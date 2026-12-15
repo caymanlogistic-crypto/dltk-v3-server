@@ -19,6 +19,7 @@ const ONEC_DATA_RELATED_FIELDS=[
     'СчетКонтрагента_Key'=>'bankAccounts',
     'ОсновнойБанковскийСчет_Key'=>'bankAccounts',
     'ВалютаДокумента_Key'=>'currencies',
+    'ВалютаВзаиморасчетов_Key'=>'currencies',
     'ДоговорКонтрагента_Key'=>'contracts',
     'Номенклатура_Key'=>'products',
     'Номенклатура'=>'products',
@@ -349,6 +350,8 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
         }
         $keySets=array_column($metadata['rows'],'keys','resource');
         $resources=array_merge(...array_column(ONEC_DATA_TABS,1));
+        // The contract directory also needs agreements not referenced by any invoice.
+        $resources[]='contracts';
         foreach (array_keys(ONEC_SYNC_LINE_PARENTS) as $resource) {
             if (isset($keySets[INTEGRATION_ONEC_RESOURCES[$resource][0]])) $resources[]=$resource;
         }
@@ -369,7 +372,7 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
             $progress();
             try {
                 $keyFields=$keySets[INTEGRATION_ONEC_RESOURCES[$resource][0]]??[];
-                if ($resource==='products' && $keyFields!==['Ref_Key']) {
+                if (in_array($resource,['products','contracts'],true) && $keyFields!==['Ref_Key']) {
                     throw new IntegrationServiceError('not_published','Справочник недоступен в публикации 1С.');
                 }
                 if (!$keyFields) throw new IntegrationServiceError('response','Набор не опубликован в 1С.');
@@ -391,8 +394,8 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
         $outcome=$succeeded===count($resources) ? 'ok' : ($succeeded ? 'partial' : $firstError);
         // Full catalogs must never be resynced as a subset of document references.
         $related=array_diff_key($related,$checks);
-        $otherSetsOk=$outcome==='ok'
-            || ($checks['products']['outcome']!=='ok' && $succeeded===count($resources)-1);
+        $otherSetsOk=$succeeded+(int)($checks['products']['outcome']!=='ok')
+            +(int)($checks['contracts']['outcome']!=='ok')===count($resources);
         if ($otherSetsOk && !onec_sync_related_catalogs($related,$keySets,$fetch,$checks,$progress,$documentStart)) {
             $outcome='partial';
         }

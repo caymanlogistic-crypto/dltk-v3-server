@@ -154,14 +154,18 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
         ORDER BY $order$lock",$args)->fetchAll();
 }
 
-function trip_billing_template(array $client,?array $queue=null): array {
-    $state=client_invoice_state($client,tripBilling:true,queue:$queue);
+function trip_billing_template(array $client,?array $queue=null,?array $previous=null): array {
+    $state=client_invoice_state($client,tripBilling:true,queue:$queue,applyPreferred:true);
     $individual=$state['templateKind']==='individual';
     $details=$individual ? $state['template'] : $state['initial'];
     $details['lines']=$state['invoiceLines'];
     $details['templateKind']=$state['templateKind'];
     $refs=array_map(static fn(object $items): array=>(array)$items,$state['references']);
-    if (!$individual && empty($details['contract']) && count($refs['contracts'])===1) {
+    // Another employee can change the common preference without changing this draft's template.
+    if ($previous && (int)$previous['template_revision']===$state['revision']) {
+        $prior=trip_billing_details($previous);
+        $details['contract']=$prior['contract']??'';
+    } elseif (!$individual && empty($details['contract']) && count($refs['contracts'])===1) {
         $details['contract']=array_key_first($refs['contracts']);
     }
     $details=client_invoice_validate_billing_requisites($client,$details,(array)$state['buyers'],$refs);
@@ -276,12 +280,12 @@ function trip_billing_projection(array $table,array $records,bool $includeDrafts
 }
 
 function trip_billing_rows(array $table,array $client,array $records,?int $draftId=null,?string $group=null,
-    ?array $projection=null,?array $queue=null,?array $mapping=null): array {
+    ?array $projection=null,?array $queue=null,?array $mapping=null,?array $previous=null): array {
     [$values,$claims,$saved,$issuedAmounts]=$projection??trip_billing_projection($table,$records,$draftId===null);
     $mapping??=trip_billing_effective_mapping(trip_billing_mapping(),trip_billing_source_overrides());
     $templateError='';
     try {
-        $template=trip_billing_template($client,$queue);
+        $template=trip_billing_template($client,$queue,$previous);
     } catch (ApiError $error) {
         $template=null;
         $templateError=$error->publicMessage;
@@ -537,7 +541,7 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
     if (count($records)!==count($ids)) throw new ApiError('not_found','В отборе есть недоступный рейс или рейс другого клиента.',404);
     $prior=$previous ? trip_billing_details($previous) : [];
     $group=$previous ? ($prior['billingGroup']??null) : $requestedGroup;
-    [$rows,$template]=trip_billing_rows($table,$client,$records,$previous ? (int)$previous['id'] : null,$group);
+    [$rows,$template]=trip_billing_rows($table,$client,$records,$previous ? (int)$previous['id'] : null,$group,previous:$previous);
     if (count($rows)!==count($ids)) throw new ApiError('not_found','Не удалось получить расчёт всех выбранных рейсов.',404);
     $sources=[];
     foreach ($rows as $row) {
@@ -949,8 +953,6 @@ function trip_billing_page(array $query): array {
     $table=trip_billing_table();
     $grid=trip_billing_grid($table);
     $catalog=(int)workspace_client_grid_catalog()['id'];
-    $clients=wquery("SELECT e.id,e.name FROM catalog_entries e WHERE e.catalog_id=? AND e.active=1
-        AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id)) ORDER BY e.name",[$catalog])->fetchAll();
     $clientId=filter_var($query['billingClient']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $search=is_string($query['q']??null) ? mb_substr(trim($query['q']),0,120) : '';
     $current=filter_var($query['bill']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -995,7 +997,7 @@ function trip_billing_page(array $query): array {
     }
     // The projected rows are handled by this view and never mount the editable Avtovyvoz grid.
     return ['table'=>$grid,'preferences'=>trip_billing_preferences($grid),'billing'=>[
-        'groups'=>$groups,'clients'=>$clients,'client'=>$clientId?:null,'draft'=>$draftClient ? ($current?:null) : null,
+        'groups'=>$groups,'client'=>$clientId?:null,'draft'=>$draftClient ? ($current?:null) : null,
         'draftClient'=>$draftClient?:null,'search'=>$search,'group'=>$group,'next'=>$next,'before'=>$before?:null,
         'canPrepare'=>workspace_role_matrix_can('trip.billing.prepare'),
         'canRepairTemplate'=>workspace_role_matrix_can('trip.billing.prepare')

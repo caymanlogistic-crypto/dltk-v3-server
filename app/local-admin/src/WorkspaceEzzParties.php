@@ -5,7 +5,7 @@ require_once __DIR__.'/WorkspaceFleetPhones.php';
 
 function workspace_ezz_onec_phone(string $resource,string $inn,string $kpp): string {
     if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn) || (strlen($inn)===10 && $kpp==='')) return '';
-    $parties=workspace_ezz_onec_parties($resource,$inn,$kpp);
+    $parties=workspace_contract_parties($resource,$inn,$kpp);
     if (count($parties)!==1) return '';
     $phones=[];
     foreach (reset($parties)['КонтактнаяИнформация']??[] as $contact) {
@@ -32,6 +32,7 @@ function workspace_ezz_sender(): array {
     if (count($matches)!==1) return $settings;
     $org=reset($matches);
     $fallback=['legalName'=>trim((string)($org['fullName']??'')),'inn'=>$org['inn'],
+        'kpp'=>trim((string)($org['kpp']??'')),
         'boxId'=>array_key_first($matches)];
     if (empty($settings['phone'])) {
         $fallback['phone']=workspace_ezz_onec_phone('organizations',$org['inn'],(string)($org['kpp']??''));
