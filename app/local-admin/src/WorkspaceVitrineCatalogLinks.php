@@ -250,7 +250,7 @@ function vitrine_require_manual_field(array $table,string $column): void {
     if ($table['slug']==='vyvoz' && $column==='DX') {
         throw new ApiError('readonly','Откройте карточку оформителя ЭТрН.',403);
     }
-    if ($table['slug']===WORKSPACE_INTERNATIONAL_REQUESTS && in_array($column,['F','C','U','V'],true)) {
+    if ($table['slug']===WORKSPACE_INTERNATIONAL_REQUESTS && in_array($column,WORKSPACE_INTERNATIONAL_REQUEST_DERIVED_FIELDS,true)) {
         throw new ApiError('derived_field','Поле заполняется автоматически.',403);
     }
     if ($table['slug']==='vyvoz' && $column===WORKSPACE_TRIP_OBSERVER_EDO_COLUMN) {
