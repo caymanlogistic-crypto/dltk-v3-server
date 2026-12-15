@@ -116,6 +116,7 @@ $menuCatalogs = $inCatalogContext ? $contextCatalogs : vitrine_bound_catalog_men
 
 foreach ($menuCatalogs as $item) {
     $kind = $item['kind'];
+    if ($kind==='carrier-register-template') continue;
     if (workspace_is_document_status_catalog($kind) || $kind==='international-order-statuses') {
         $documentColorMenu[] = $item;
         continue;
