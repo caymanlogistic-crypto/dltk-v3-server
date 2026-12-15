@@ -1673,6 +1673,8 @@
                 if (processing && storagePending) {
                   processing.hidden=storagePending.hidden=!pending;
                   processing.textContent=pending ? ' / '+result.pendingClientProcessing : '';
+                  storagePending.textContent=pending ? (result.storagePendingNote || 'Хранение ещё не рассчитано') : '';
+                  storagePending.title=storagePending.textContent;
                 }
               }
               if (typeof result.label==='string') {

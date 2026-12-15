@@ -153,6 +153,7 @@ function vitrine_rows_endpoint(): never {
                     ? workspace_trip_services_copy_version($row) : null;
                 $amounts[$rowId]['BL']['clientTotal']=$row['tripServicesClientTotal']??null;
                 $amounts[$rowId]['BL']['pendingClientProcessing']=$row['tripServicesPendingClientProcessing']??null;
+                $amounts[$rowId]['BL']['storagePendingNote']=$row['tripServicesStoragePendingNote']??null;
             }
             foreach (array_intersect_key(WORKSPACE_TRIP_TERMINAL_FIELDS,$row['kinds']) as $field=>$_) {
                 $amounts[$rowId][$field]=($amounts[$rowId][$field]??[])+['value'=>$row['values'][$field]??'',

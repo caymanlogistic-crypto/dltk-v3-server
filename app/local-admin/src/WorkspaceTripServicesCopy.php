@@ -79,7 +79,8 @@ function workspace_trip_services_copy_check(
     $manualStorage=$source['tripStorageOverrides']??[];
     $calculation=workspace_trip_storage_result($candidate,$target['references'],$terminalCatalog,true,
         clientFreeDays:workspace_trip_storage_client_free_days($profile),overrides:$manualStorage,
-        clientSvhFreeDays:workspace_trip_storage_client_free_days($profile,WORKSPACE_CLIENT_SVH_FREE_DAYS));
+        clientSvhFreeDays:workspace_trip_storage_client_free_days($profile,WORKSPACE_CLIENT_SVH_FREE_DAYS),
+        storedStorageAmount:$target['tripStoredStorageAmount']??'');
     $sourceDays=workspace_trip_service_copy_days($source,$access,$columns,$source['values']);
     $candidateDays=workspace_trip_service_copy_days($target,$access,$columns,$calculation['days']??[]);
     if ($sourceDays!==$candidateDays || workspace_trip_amount_minor($source['values']['BF']??null)
@@ -163,7 +164,7 @@ function workspace_trip_services_copy(array $body): array {
         $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$user['id'],$request])->fetchColumn();
         if ($cached) return json_decode($cached,true,512,JSON_THROW_ON_ERROR);
 
-        $data=vitrine_data([$sourceNumber,$number],false);
+        $data=vitrine_data([$sourceNumber,$number],false,includeStoredStorageAmount:true);
         $rows=array_column($data['rows'],null,'rowIndex');
         if (!isset($rows[$sourceNumber],$rows[$number])) throw new ApiError('not_found','Один из активных рейсов не найден.',404);
         $source=$rows[$sourceNumber];
