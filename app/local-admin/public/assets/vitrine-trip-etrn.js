@@ -366,7 +366,7 @@
   function updateProgress(state) {
     const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
     if (state.contractPicker) {
-      const current = value('forwarder')==='Да' && ['customerInn','customerKpp','consignorInn','waybillDate']
+      const current = value('forwarder')==='Да' && ['customerInn','customerKpp','consignorInn','consignorKpp','waybillDate']
         .every(name=>value(name)===(state.result.fields[name]?.value ?? ''));
       if (current!==state.contractPicker.active) {
         const {picker,options} = state.contractPicker;
@@ -436,7 +436,7 @@
       set = next => picker.replaceOptions(options,next);
     } else if (name==='customerContract' && state.result.contractChoices?.length && !field.readOnly) {
       const choices = state.result.contractChoices.map(({id,label})=>({value:id,label}));
-      const preferred = !state.result.phase && !field.value && state.result.fields.forwarder?.value==='Да'
+      const preferred = (!state.result.phase || state.result.phase==='discarded') && !field.value && state.result.fields.forwarder?.value==='Да'
         ? state.result.contractChoices.find(choice=>choice.preferred) : null;
       const picker = window.VitrineSelect.create(choices,preferred?.id ?? '',{
         searchable:true,showLabels:true,floating:true,

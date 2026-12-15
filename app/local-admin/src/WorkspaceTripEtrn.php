@@ -294,7 +294,7 @@ function workspace_trip_etrn_contracts(array $values,array &$identities): array 
     if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn) || $ourInn==='' || $ourInn!==workspace_trip_etrn_identity()['inn']
         || !workspace_role_matrix_can('catalog.contracts')) return [];
     $buyers=workspace_contract_parties('counterparties',$inn,strlen($inn)===10 ? ($values['customerKpp']??'') : '');
-    $orgs=workspace_contract_parties('organizations',$ourInn);
+    $orgs=workspace_contract_parties('organizations',$ourInn,strlen($ourInn)===10 ? ($values['consignorKpp']??'') : '');
     if (count($buyers)!==1 || count($orgs)!==1) return [];
     $buyer=array_key_first($buyers);
     $org=array_key_first($orgs);
@@ -324,7 +324,7 @@ function workspace_trip_etrn_contract_selection(array $form,array $effective,mix
     $id=is_array($selection) ? ($selection['id']??null) : null;
     $option=is_string($id) ? (array_column($form['contractChoices'],null,'id')[$id]??null) : null;
     $valid=$option && $option['label']===($effective['customerContract']??null) && ($effective['forwarder']??'')==='Да';
-    foreach (['customerInn','customerKpp','consignorInn','waybillDate'] as $name) {
+    foreach (['customerInn','customerKpp','consignorInn','consignorKpp','waybillDate'] as $name) {
         if (($form['fields']->{$name}['value']??'')!==($effective[$name]??'')) $valid=false;
     }
     if (!$valid) throw new ApiError('etrn_field','Договор больше не подходит. Проверьте стороны и выберите договор заново.',

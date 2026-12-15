@@ -257,8 +257,8 @@ function client_invoice_history(?string $buyer,bool $latestOnly=false): array {
     return $rows;
 }
 
-function client_invoice_references(?string $buyer,array $history): array {
-    return client_invoice_references_for_contexts([compact('buyer','history')])[0];
+function client_invoice_references(?string $buyer): array {
+    return client_invoice_references_for_contexts([compact('buyer')])[0];
 }
 
 function client_invoice_references_for_contexts(array $contexts): array {
@@ -323,6 +323,22 @@ function client_invoice_apply_contract(array $details,array $refs): array {
         $details['contract']='';
     }
     return $details;
+}
+
+function client_invoice_check_contract(array $details,array $refs): void {
+    if (empty($details['contract'])) return;
+    $info=$refs['contractInfo'][$details['contract']]??null;
+    if (!$info || $info['seller']!==$details['seller'] || ($info['currency'] && $info['currency']!==$details['currency'])) {
+        throw new ApiError('invalid_invoice','Выберите действующий договор для покупателя, поставщика и валюты счёта.',422);
+    }
+}
+
+function client_invoice_scope_contracts(array $refs,array $saved): array {
+    $allowed=array_fill_keys([$saved['contract']??''],true);
+    $refs['contracts']=array_intersect_key($refs['contracts'],$allowed);
+    $refs['contractInfo']=array_intersect_key($refs['contractInfo'],$allowed);
+    foreach ($refs['contractInfo'] as $ref=>$info) $refs['contractInfo'][$ref]['preferred']=false;
+    return $refs;
 }
 
 function client_invoice_remember_contract(array $details,array $input): void {
@@ -514,7 +530,11 @@ function client_invoice_details(array $client,array $input,bool $allowIncomplete
     if (!$isBase && !($allowIncompleteRequisites && $buyerInput==='') && ($buyer===null || !isset($buyers[$buyer]))) {
         throw new ApiError('invalid_invoice','Выберите покупателя 1С с ИНН из карточки клиента.');
     }
-    $refs=client_invoice_references($isBase ? null : $buyer,$isBase ? [] : client_invoice_history($buyer));
+    if (!$isBase && !workspace_role_matrix_can('catalog.contracts')) {
+        $saved=json_decode(client_invoice_template($client['id'])['details'],true,64,JSON_THROW_ON_ERROR);
+        if (($input['contract']??'')!==($saved['contract']??'')) workspace_role_matrix_require('catalog.contracts');
+    }
+    $refs=client_invoice_references($isBase ? null : $buyer);
     $details=$isBase ? [] : ['buyer'=>$buyer??'','buyerDetails'=>$buyers[$buyer??'']??[]];
     $fields=['seller'=>'organizations','currency'=>'currencies'];
     if (!$isBase) $fields=['contract'=>'contracts',...$fields];
@@ -531,6 +551,7 @@ function client_invoice_details(array $client,array $input,bool $allowIncomplete
         $details[$field]=$selected;
         $details[$field.'Label']=$refs[$resource][$selected];
     }
+    client_invoice_check_contract($details,$refs);
     $existing=$isBase ? json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR) : [];
     $details['lines']=client_invoice_lines($input['lines']??null,array_column($existing['lines']??[],null,'product'));
     return $details;
@@ -719,7 +740,9 @@ function client_invoice_state(array $client,mixed $requestedBuyer=null,bool $tri
     $base=$queue['base']??($id===0 ? $template : json_decode(client_invoice_template(0)['details'],true,64,JSON_THROW_ON_ERROR));
     $configured=$tripBilling && ($individual || isset($base['lines']));
     $history=$tripBilling && $individual ? [] : ($queue['history']??client_invoice_history($buyer,$configured));
-    $references=$queue['references']??client_invoice_references($buyer,$history);
+    $references=$queue['references']??client_invoice_references($buyer);
+    $canChooseContract=workspace_role_matrix_can('catalog.contracts');
+    if (!$canChooseContract) $references=client_invoice_scope_contracts($references,$individual ? $template : []);
     $defaults=!$history ? ['lines'=>[]] : ($configured
         ? client_invoice_previous_requisites(client_invoice_json($history[0]))+['lines'=>[]]
         : client_invoice_suggestion($history));
@@ -749,7 +772,7 @@ function client_invoice_state(array $client,mixed $requestedBuyer=null,bool $tri
     $templateKind=$id===0 || isset($base['lines']) ? 'base' : 'history';
     if ($individual) $templateKind='individual';
     return ['client'=>$client,'revision'=>$revision,'template'=>$template,'invoiceLines'=>$invoiceLines,
-        'templateKind'=>$templateKind,'archived'=>$archived,'buyers'=>(object)$buyers,
+        'templateKind'=>$templateKind,'archived'=>$archived,'buyers'=>(object)$buyers,'canChooseContract'=>$canChooseContract,
         'references'=>array_map(static fn(array $items): object=>(object)$items,$references),
         'initial'=>$initial,'defaults'=>$defaults,'vatOptions'=>WORKSPACE_EXPENSE_VAT_OPTIONS];
 }
@@ -765,6 +788,7 @@ function client_invoice_store_template(array $client,int $revision,array $detail
     }
     $previous=json_decode($row['details'],true,64,JSON_THROW_ON_ERROR);
     if ($id!==0) {
+        if (($details['contract']??'')!==($previous['contract']??'')) workspace_role_matrix_require('catalog.contracts');
         if (($previous['archived']??false)===true) throw new ApiError('invalid_invoice','Сначала восстановите индивидуальный шаблон.',409);
         $sourceColumns=array_intersect_key($sourceColumns??$previous['tripSourceColumns']??[],array_column($details['lines'],null,'product'));
         if ($sourceColumns) $details['tripSourceColumns']=$sourceColumns;

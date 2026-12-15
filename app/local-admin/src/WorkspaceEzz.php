@@ -247,13 +247,15 @@ function workspace_ezz_endpoint(string $method): never {
     if (!$saved && $sources['defaultPlace']) {
         $selectedSources['cargoLength']=['id'=>$sources['defaultPlace']['id'],'keys'=>WORKSPACE_EZZ_PLACE_DIMENSIONS];
     }
+    $draftSource=$canEdit && $saved ? $saved['source'] : null;
+    unset($draftSource['contractChoice']);
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,'preview'=>$canPreview,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
         'context'=>$sources['context'],
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)$errors,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
-        'draftSourceStamp'=>$canEdit && $saved ? $saved['source'] : null,'sourceReview'=>$review,
+        'draftSourceStamp'=>$draftSource,'sourceReview'=>$review,
         'sourceData'=>$showSources ? $sources['data'] : null,
         'sourceFields'=>$canEdit ? workspace_ezz_field_definitions($sources['data']) : [],
         'contractChoices'=>$contractChoices,

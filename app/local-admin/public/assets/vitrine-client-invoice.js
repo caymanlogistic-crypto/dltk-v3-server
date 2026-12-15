@@ -948,6 +948,10 @@
         [key,[value.kpp ? 'КПП '+value.kpp : '',value.name].filter(Boolean).join(' · ')]));
       const buyer=makePicker('Покупатель 1С',buyers,details.buyer,chooseBuyer,
         Object.keys(buyers).length ? 'Выберите покупателя' : 'Покупатель 1С с таким ИНН не найден');
+      if (snapshot.canChooseContract===false && details.contract) {
+        buyer.field.disabled=true;
+        buyer.field.title='Нет доступа к справочнику «Договоры».';
+      }
       const buyerField=namedField('Покупатель 1С',buyer.element);
       const buyerDetails=snapshot.buyers[details.buyer];
       if (buyerDetails) {
@@ -1013,6 +1017,10 @@
         }
         onChange();
       });
+      if (snapshot.canChooseContract===false && !baseTemplate && (field==='contract' || details.contract)) {
+        picker.field.disabled=true;
+        picker.field.title='Нет доступа к справочнику «Договоры».';
+      }
       pickers[field]=picker;
       container.append(namedField(label,picker.element));
     }

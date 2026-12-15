@@ -37,6 +37,17 @@ check_contract(client_invoice_apply_contract(['seller'=>'A','contract'=>'old'],$
 check_contract(client_invoice_apply_contract(['seller'=>'B','contract'=>'old'],$refs)['contract']==='two','Prefer B');
 check_contract(client_invoice_apply_contract([],$refs)['contract']==='','Do not guess seller');
 check_contract(client_invoice_apply_contract(['seller'=>'A','currency'=>'CNY'],$refs)['contract']==='','Different currency');
+$onlySaved=client_invoice_scope_contracts($refs+['contracts'=>['one'=>'1','two'=>'2']],['contract'=>'one']);
+check_contract($onlySaved['contracts']===['one'=>'1'] && array_keys($onlySaved['contractInfo'])===['one']
+    && !$onlySaved['contractInfo']['one']['preferred'],'Read only saved contract without directory access');
+foreach ([['seller'=>'B','currency'=>'RUB'],['seller'=>'A','currency'=>'CNY']] as $wrong) {
+    try {
+        client_invoice_check_contract($wrong+['contract'=>'one'],$refs);
+        throw new RuntimeException('Template accepted mismatched seller or currency without explicit choice');
+    } catch (ApiError $e) {
+        check_contract($e->publicCode==='invalid_invoice','Template contract validation');
+    }
+}
 $values=['forwarder'=>'Да','customerContract'=>'QA','customerInn'=>'7700000023','customerKpp'=>'770001001'];
 $form=['fields'=>(object)array_map(static fn(string $v): array=>['value'=>$v],$values),
     'contractChoices'=>[['id'=>'token','label'=>'QA']]];
@@ -44,7 +55,8 @@ $selection=['id'=>'token','chosen'=>true];
 $ids=['token'=>$choice];
 check_contract(workspace_trip_etrn_contract_selection($form,$values,$selection,$ids)===$choice,'Explicit choice');
 check_contract(workspace_trip_etrn_contract_selection($form,$values,['chosen'=>false]+$selection,$ids)===null,'Passive choice');
-foreach ([['customerKpp'=>'770001002'],['customerInn'=>'7700000001'],['customerContract'=>'Edited'],['forwarder'=>'Нет']] as $change) {
+foreach ([['customerKpp'=>'770001002'],['consignorKpp'=>'770001002'],['customerInn'=>'7700000001'],
+    ['customerContract'=>'Edited'],['forwarder'=>'Нет']] as $change) {
     try {
         workspace_trip_etrn_contract_selection($form,$change+$values,$selection,$ids);
         throw new RuntimeException('Stale ETRN option accepted');
