@@ -22,7 +22,7 @@ function diadoc_invoice_inbox_available(): bool {
 
 function diadoc_rate_require_tab(string $bucket): void {
     if (!diadoc_rate_tab_allowed($bucket)) throw new ApiError('forbidden','Эта вкладка счетов недоступна.',403);
-    if ($bucket==='unclassified') return;
+    if (in_array($bucket,['unclassified','archive'],true)) return;
     $table=workspace_table('vyvoz');
     workspace_require('table',(string)$table['id'],'view',$table['id']);
     $partyField=$bucket==='terminals' ? 'E' : 'S';

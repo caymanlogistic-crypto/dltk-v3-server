@@ -817,16 +817,16 @@ function workspace_api(string $path): never {
                 in_array($_GET['table'],['terminal-received-invoices','diadoc-invoice-terminals'],true),$_GET['table']==='diadoc-invoice-terminals');
             json_response(terminal_invoice_preferences($grid,$method==='POST' ? wbody() : null));
         }
-        if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments','carrier-received-inbox','diadoc-invoice-carriers','diadoc-invoice-unclassified'],true)) {
+        if (in_array($_GET['table']??null,['carrier-registers','carrier-invoices','carrier-invoice-adjustments','carrier-received-inbox','diadoc-invoice-carriers','diadoc-invoice-unclassified','diadoc-invoice-archive'],true)) {
             $GLOBALS['workspaceCarrierInvoicesView']=true;
             $_GET['tab']=match ($_GET['table']) {
                 'carrier-registers'=>'registers','carrier-invoice-adjustments'=>'adjustments',
-                'carrier-received-inbox','diadoc-invoice-carriers','diadoc-invoice-unclassified'=>'incoming',default=>'invoices',
+                'carrier-received-inbox','diadoc-invoice-carriers','diadoc-invoice-unclassified','diadoc-invoice-archive'=>'incoming',default=>'invoices',
             };
             require_once __DIR__.'/WorkspaceCarrierRegisters.php';
             header('Cache-Control: no-store');
             $invoiceBucket=match ($_GET['table']) {
-                'diadoc-invoice-carriers'=>'carriers','diadoc-invoice-unclassified'=>'unclassified',default=>null,
+                'diadoc-invoice-carriers'=>'carriers','diadoc-invoice-unclassified'=>'unclassified','diadoc-invoice-archive'=>'archive',default=>null,
             };
             if ($invoiceBucket!==null) {
                 require_once __DIR__.'/WorkspaceDiadocRateAccess.php';

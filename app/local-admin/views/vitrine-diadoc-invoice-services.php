@@ -1,5 +1,5 @@
 <section class="vitrine-diadoc-services" data-diadoc-preview-services hidden>
-  <h3><?= $diadocInvoiceTab==='terminals' ? 'Услуги терминала' : 'Услуги перевозчика' ?></h3>
+  <h3><?= match ($diadocInvoiceTab) {'terminals'=>'Услуги терминала','archive'=>'Услуги по счёту',default=>'Услуги перевозчика'} ?></h3>
   <p data-diadoc-preview-service-note hidden></p>
   <div class="table-scroll" tabindex="0" role="region" aria-label="Распознанные услуги">
     <table class="registry-ui-data registry-ui-table vitrine-diadoc-services-table">

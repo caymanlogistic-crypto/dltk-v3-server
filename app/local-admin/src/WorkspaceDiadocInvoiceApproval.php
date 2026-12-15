@@ -17,6 +17,39 @@ function diadoc_invoice_approval_hidden(array $row): bool {
         [DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$row['id']])->fetchColumn()===wjson($row['archive_version']);
 }
 
+function diadoc_invoice_recall_enabled(): bool {
+    $runtime=runtime_config();
+    return ($runtime['DIADOC_INVOICE_TEST_RECALL']??null)==='1'
+        && in_array(parse_url($runtime['APP_URL'],PHP_URL_HOST),['127.0.0.1','localhost','[::1]'],true);
+}
+
+function diadoc_invoice_recall_revision(array $row): string {
+    return hash('sha256',wjson([$row['id'],$row['approved_revision'],$row['approved_at']]));
+}
+
+function diadoc_invoice_approval_recall(string $bucket,array $body): void {
+    diadoc_invoice_require_registry();
+    if (!diadoc_invoice_recall_enabled()) throw new ApiError('forbidden','Возврат с работы недоступен.',403);
+    $id=filter_var($body['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $revision=$body['revision']??null;
+    if (!$id || !is_string($revision) || !preg_match('/^[a-f0-9]{64}$/D',$revision)) {
+        throw new ApiError('invalid_invoice_approval','Откройте счёт заново.',400);
+    }
+    workspace_transaction(static function() use ($bucket,$id,$revision): void {
+        workspace_current_role_codes(true);
+        diadoc_invoice_require_registry();
+        [$row,$inn]=diadoc_invoice_catalog_find($id,$bucket,diadoc_invoice_catalog_directories(),true);
+        if ($row['approved_revision']===null) return;
+        if (!hash_equals(diadoc_invoice_recall_revision($row),$revision)
+            || !diadoc_invoice_approval_current($row,$bucket,$inn) || diadoc_rate_receipts([$id])) {
+            throw new ApiError('invoice_approval_changed','Состояние счёта изменилось. Проверьте обновлённую карточку.',409);
+        }
+        wquery('DELETE FROM diadoc_invoice_approvals WHERE document_id=?',[$id]);
+        workspace_audit(['label'=>'Счёт Диадока возвращён с работы','category'=>'diadoc-invoice-approval',
+            'before'=>['document'=>$id,'bucket'=>$bucket,'sellerInn'=>$inn,'revision'=>$row['approved_revision']]]);
+    },true);
+}
+
 function diadoc_invoice_approval_set(string $bucket,array $body): void {
     diadoc_invoice_require_registry();
     $id=filter_var($body['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);

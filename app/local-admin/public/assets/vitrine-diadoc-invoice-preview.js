@@ -219,7 +219,10 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
 
   function url(parameters={}) {
     const target=new URL(root.dataset.endpoint,location.href);
-    target.searchParams.set(dialog.dataset.detailKey,opener.dataset.diadocInvoiceDocument);
+    const bucket=opener.dataset.diadocInvoiceBucket;
+    if (bucket) target.searchParams.set('tab',bucket);
+    const key=bucket==='terminals' ? 'id' : dialog.dataset.detailKey;
+    target.searchParams.set(key,opener.dataset.diadocInvoiceDocument);
     for (const [key,value] of Object.entries(parameters)) target.searchParams.set(key,value);
     return target;
   }
@@ -296,7 +299,9 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         ratePost.className=comparison.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
         footer.hidden=false;
       }
-      if (approve && approval?.revision) {
+      if (approve && (approval?.revision || approval?.recallRevision)) {
+        approve.textContent=approval.recallRevision ? 'Вернуть с работы' : 'Передать в работу';
+        approve.className=approval.recallRevision ? 'btn btn-secondary' : 'btn btn-primary btn-success';
         approve.hidden=false;
         footer.hidden=false;
       }
@@ -408,8 +413,14 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     }
   });
   if (approve) on(approve,'click',async ()=>{
-    if (posting || !approval?.revision) return;
+    const recall=Boolean(approval?.recallRevision);
+    const revision=recall ? approval.recallRevision : approval?.revision;
+    if (posting || !revision) return;
+    const action=recall ? 'recall-approval' : 'approve';
+    const failure=recall ? 'Не удалось вернуть счёт с работы.' : 'Не удалось передать счёт в работу.';
+    const success=recall ? 'Счёт возвращён с работы.' : 'Счёт передан в работу.';
     posting=true;
+    let saved=false;
     approve.disabled=true;
     close.disabled=true;
     if (summaryButton) summaryButton.disabled=true;
@@ -417,27 +428,25 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     try {
       const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
         'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
-        body:JSON.stringify({action:'approve',document:Number(opener.dataset.diadocInvoiceDocument),revision:approval.revision})});
+        body:JSON.stringify({action,document:Number(opener.dataset.diadocInvoiceDocument),revision})});
       const data=await response.json().catch(()=>null);
       if (!response.ok || !data?.saved) {
         if (response.status===409) await load();
-        throw new Error(data?.error?.message || 'Не удалось передать счёт в работу.');
+        throw new Error(data?.error?.message || failure);
       }
-      approval=null;
-      approve.hidden=true;
-      status.textContent=[status.textContent,'Счёт передан в работу.'].filter(Boolean).join(' ');
-      if (archive.hidden && bundle.hidden && (!summaryButton || summaryButton.hidden)) footer.hidden=true;
-      window.PlanexNotifications?.show({tone:'success',message:'Счёт передан в работу.'});
+      saved=true;
+      await load();
+      window.PlanexNotifications?.show({tone:'success',message:success});
     } catch (error) {
       window.PlanexNotifications?.show({tone:'danger',message:error instanceof TypeError
-        ? 'Не удалось передать счёт в работу.' : error.message});
+        ? failure : error.message});
     } finally {
       posting=false;
       approve.disabled=false;
       close.disabled=false;
       if (summaryButton) summaryButton.disabled=false;
       if (summaryCancel) summaryCancel.disabled=false;
-      if (dialog.open) (approve.hidden ? close : approve).focus();
+      if (dialog.open) (saved || approve.hidden ? close : approve).focus();
     }
   });
   on(dialog,'cancel',event=>{

@@ -3,7 +3,8 @@ declare(strict_types=1);
 $invoiceTabs=array_filter(DIADOC_INVOICE_CONNECTION_TABS,'diadoc_rate_tab_allowed',ARRAY_FILTER_USE_KEY);
 $firstInvoiceTab=array_key_first($invoiceTabs);
 $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
-$summaryHidden=$diadocInvoiceTab!=='unclassified' && ($_GET['hidden']??null)==='1';
+$categoryTab=in_array($diadocInvoiceTab,['carriers','terminals'],true);
+$summaryHidden=$categoryTab && ($_GET['hidden']??null)==='1';
 $workingInbox=!empty($diadocInvoiceInbox);
 $invoicePage=$workingInbox ? '/incoming-invoices' : '/diadoc-invoices';
 ?>
@@ -18,7 +19,7 @@ $invoicePage=$workingInbox ? '/incoming-invoices' : '/diadoc-invoices';
     <?php if (!$workingInbox): ?>
     <h1>Таблица: <strong>Контур.Диадок — Счета</strong></h1>
     <?php endif; ?>
-    <?php if ($diadocInvoiceTab!=='unclassified' && !$connectionDetail): ?>
+    <?php if ($categoryTab && !$connectionDetail && ($workingInbox || $summaryHidden)): ?>
     <a class="vitrine-tariff-back vitrine-cell-link" data-diadoc-summary-toggle<?= $summaryHidden ? '' : ' hidden' ?>
        href="<?= $escape($viewUrl($invoicePage.'?'.http_build_query(
            ['tab'=>$diadocInvoiceTab]+$invoiceLayout+($summaryHidden ? [] : ['hidden'=>'1'])))) ?>">
@@ -55,7 +56,7 @@ $invoicePage=$workingInbox ? '/incoming-invoices' : '/diadoc-invoices';
     <button class="btn btn-secondary" type="button" data-diadoc-preview-retry hidden>Повторить загрузку</button>
     <ul class="vitrine-status-list" data-diadoc-preview-files hidden></ul>
     <?php if ($diadocInvoiceTab!=='unclassified') require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
-    <?php if ($diadocInvoiceTab==='carriers'): ?>
+    <?php if (in_array($diadocInvoiceTab,['carriers','archive'],true)): ?>
     <section data-diadoc-preview-trips hidden>
       <h3 data-diadoc-preview-trips-heading></h3>
       <?php require __DIR__.'/vitrine-diadoc-trip-dates.php'; ?>

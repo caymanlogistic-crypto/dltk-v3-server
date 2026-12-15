@@ -6,8 +6,10 @@
   const page=new URL(location.href);
   const filters=Object.fromEntries(['q','before','document','fromTrip','layoutScope','hidden'].map(key=>[key,page.searchParams.get(key)]));
   const inboxTab=root.dataset.inboxTab||'incoming';
+  const archiveView=inboxTab==='archive';
   const connectionView=inboxTab!=='incoming';
   if (connectionView) filters.fromTrip=null;
+  if (archiveView) filters.document=null;
   const fetchPage=scope?.request ?? window.fetch.bind(window);
   const csrf=document.querySelector('meta[name=csrf-token]').content;
   const cutoff='2026-12-09';
@@ -175,11 +177,14 @@
     const rows=data.documents.map((item,index)=>{
       const title=item.number||item.title||'Документ №'+item.id;
       const documentLabel=connectionView && item.hasRegister ? title+' + Реестр' : title;
+      const documentKey=item.bucket==='terminals' ? 'id' : 'document';
       const documentLink=link(documentLabel,
-        item.previewUrl??local({document:item.id,before:filters.before}));
+        item.previewUrl??(archiveView ? local({tab:item.bucket,[documentKey]:item.id,hidden:'1'})
+          : local({document:item.id,before:filters.before})));
       documentLink.id='carrier-inbox-document-'+item.id;
       if (connectionView) {
         documentLink.dataset.diadocInvoiceDocument=item.id;
+        if (archiveView) documentLink.dataset.diadocInvoiceBucket=item.bucket;
         if (item.previewUrl) {
           documentLink.target='_blank';
           documentLink.rel='noopener';
@@ -188,7 +193,8 @@
           documentLink.setAttribute('aria-haspopup','dialog');
         }
         let archive=item.rawArchive && item.archive && item.archiveVersion
-          ? link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion}))
+          ? link('Скачать комплект Диадока',url(root.dataset.endpoint,{
+            tab:item.bucket,[documentKey]:item.id,archive:'1',version:item.archiveVersion}))
           : item.archive ? 'Доступен' : 'Ожидает загрузки';
         if (item.archive && !item.rawArchive) {
           archive=link('Оригиналы',local({document:item.id,before:filters.before}));
@@ -201,6 +207,7 @@
         if (item.needsRegister) original.append(' · Нужен реестр');
         const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
         const cells=[documentLink,date(item.date),item.partyName,documentType,item.sellerInn,original];
+        if (archiveView) cells.push(item.bucketLabel);
         if (inboxTab==='carriers') {
           cells.push(tripReadingCell(item,title));
           if (item.hasTripReview || item.newServiceCount || item.rateState==='posted') {
@@ -225,7 +232,7 @@
     tbody.replaceChildren(...rows);
     const empty=root.querySelector('[data-register-list-rows-empty]');
     empty.hidden=rows.length!==0;
-    empty.textContent=connectionView ? (filters.hidden==='1' ? 'Скрытых счетов нет.' : 'Счета не найдены.')
+    empty.textContent=connectionView ? (archiveView || filters.hidden==='1' ? 'Скрытых счетов нет.' : 'Счета не найдены.')
       : filters.q ? 'По вашему запросу документы не найдены.' : 'Полученных документов перевозчиков пока нет.';
     if (summaryToggle) summaryToggle.hidden=filters.hidden!=='1' && !data.hasHidden;
     const more=find('more');

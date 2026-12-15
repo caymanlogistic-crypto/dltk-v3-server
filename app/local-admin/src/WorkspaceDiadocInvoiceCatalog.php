@@ -64,7 +64,7 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false): s
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     $approvalColumns=$approval ? ",a.bucket AS approved_bucket,a.seller_inn AS approved_inn,
-        a.source_revision AS approved_revision,COALESCE(services.evidence->>'$.status'='revoked',0) AS review_revoked,
+        a.source_revision AS approved_revision,a.approved_at,COALESCE(services.evidence->>'$.status'='revoked',0) AS review_revoked,
         SHA2(JSON_ARRAY(m.archive_version,r.recognition_version,r.seller_inn,r.invoice_title,r.register_flags,
             trips.source_key,trips.parser_version,trips.reading,services.input_hash),256) AS recognition_revision" : '';
     $approvalJoins=$approval ? "LEFT JOIN diadoc_invoice_approvals a ON a.document_id=d.id
@@ -311,12 +311,13 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $before=filter_var($query['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: PHP_INT_MAX;
     $search=is_string($query['q']??null) ? diadoc_invoice_catalog_search(mb_substr(trim($query['q']),0,120)) : '';
     $byCarrier=$bucket==='carriers';
+    $archive=$bucket==='archive';
     $scope=$byCarrier ? diadoc_rate_carrier_scope(workspace_table('vyvoz')) : null;
     $boxes=[];
     $exclusions=diadoc_invoice_exclusions();
     $hidden=$bucket==='unclassified' ? [] : wquery('SELECT `key`,value FROM workspace_meta WHERE `key` LIKE ?',
         [DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.'%'])->fetchAll(PDO::FETCH_KEY_PAIR);
-    $showHidden=$bucket!=='unclassified' && ($query['hidden']??null)==='1';
+    $showHidden=$archive || ($bucket!=='unclassified' && ($query['hidden']??null)==='1');
     $hasHidden=false;
     $selected=[];
     $pending=0;
@@ -331,7 +332,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $cursor=(int)$row['id'];
             [$party,$inn,$name,$state]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
             if ($registry && $party==='unclassified' && !$state['document'] && !$state['inn']) $pending++;
-            if ($bucket!==$party) continue;
+            if ($archive ? $party==='unclassified' : $bucket!==$party) continue;
             if (!$registry && !diadoc_invoice_approval_current($row,$bucket,$inn)) continue;
             if ($byCarrier && !diadoc_rate_carrier_allowed($inn,$directories[0],$scope)) continue;
             $isHidden=$row['archive_version']!==null
@@ -344,11 +345,15 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
                 $nextBefore=(int)$selected[49][0]['id'];
                 continue;
             }
-            $selected[]=[$row,$inn,$name,$state];
+            $selected[]=[$row,$inn,$name,$state,$party];
         }
     } while (count($rows)===$chunk);
     if ($byCarrier) [$selected,$nextBefore]=diadoc_invoice_catalog_carrier_page($selected,$before);
-    return ['documents'=>diadoc_invoice_catalog_list_documents($selected,$bucket,$directories),
+    $documents=$archive
+        ? array_map(static fn(array $entry): array=>diadoc_invoice_catalog_item($entry[0],$entry[1],$entry[2])
+            +['bucket'=>$entry[4],'bucketLabel'=>DIADOC_INVOICE_CONNECTION_TABS[$entry[4]]],$selected)
+        : diadoc_invoice_catalog_list_documents($selected,$bucket,$directories);
+    return ['documents'=>$documents,
         'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'hasHidden'=>$hasHidden];
 }
 
@@ -417,6 +422,13 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
 function diadoc_invoice_catalog_api(string $bucket): never {
     diadoc_rate_require_tab($bucket);
     $method=$_SERVER['REQUEST_METHOD']??'';
+    if ($bucket==='archive') {
+        if ($method!=='GET') {
+            header('Allow: GET');
+            throw new ApiError('method_not_allowed','Архив доступен для просмотра.',405);
+        }
+        json_response(diadoc_invoice_catalog_list($bucket,$_GET,diadoc_invoice_catalog_directories()));
+    }
     if ($method==='POST' && $bucket==='unclassified') {
         diadoc_invoice_catalog_update_decision(wbody(),diadoc_invoice_catalog_directories());
         json_response(['saved'=>true]);
@@ -425,6 +437,10 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         $body=wbody();
         if (($body['action']??null)==='approve') {
             diadoc_invoice_approval_set($bucket,$body);
+            json_response(['saved'=>true]);
+        }
+        if (($body['action']??null)==='recall-approval') {
+            diadoc_invoice_approval_recall($bucket,$body);
             json_response(['saved'=>true]);
         }
         if (($body['action']??null)==='summary-visibility') {
@@ -504,7 +520,8 @@ function diadoc_invoice_catalog_api(string $bucket): never {
             $canApprove=!$approved && !$saved && $inn!==null && $item['archive'] && !$row['revoked'] && !$row['review_revoked'];
             $hidden=$canApprove && diadoc_invoice_approval_hidden($row);
             $item['approval']=['approved'=>$approved,'hidden'=>$hidden,
-                'revision'=>$canApprove && !$hidden ? diadoc_invoice_approval_revision($row,$bucket,$inn) : null];
+                'revision'=>$canApprove && !$hidden ? diadoc_invoice_approval_revision($row,$bucket,$inn) : null,
+                'recallRevision'=>$approved && !$saved && diadoc_invoice_recall_enabled() ? diadoc_invoice_recall_revision($row) : null];
         }
         if ($ratesOnly) json_response(['comparison'=>$comparison]);
         $comparison['fullyMatched']=diadoc_rate_fully_matched($comparison);

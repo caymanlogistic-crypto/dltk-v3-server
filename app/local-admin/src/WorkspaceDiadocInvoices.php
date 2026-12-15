@@ -5,7 +5,7 @@ require_once __DIR__.'/WorkspaceCarrierRegisterDocuments.php';
 
 const DIADOC_INVOICE_CONNECTION_FROM='2026-12-09';
 const DIADOC_INVOICE_CONNECTION_TABS=[
-    'carriers'=>'Счета перевозчиков','terminals'=>'Счета терминалов','unclassified'=>'Без категории',
+    'carriers'=>'Счета перевозчиков','terminals'=>'Счета терминалов','unclassified'=>'Без категории','archive'=>'Архив',
 ];
 const DIADOC_INVOICE_CONNECTION_DOCUMENT_TYPES=['ProformaInvoice','XmlProformaInvoice','Nonformalized'];
 const DIADOC_INVOICE_CONNECTION_TITLE='^[[:space:]]*Сч[её]т([[:space:]_.-]+на[[:space:]_.-]+оплату([[:space:]_.-]|№|$)'
