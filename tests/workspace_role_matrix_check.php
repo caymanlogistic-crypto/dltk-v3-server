@@ -47,15 +47,24 @@ if (array_keys($menuRows)!==['trip.row-menu.history','trip.row-menu.archive','tr
 }
 $international=[WORKSPACE_INTERNATIONAL_SENIOR_MANAGER];
 $senior=['directory_senior_manager'];
-foreach (['trip.billing.view','trip.billing.prepare','trip.billing.issue'] as $permission) {
-    if (!workspace_role_matrix_effective($permission,['superadmin'],[])) {
-        throw new RuntimeException('Superadmin must retain access to trip billing.');
-    }
+$tripDocuments=['trip.etrn','trip.etrn.prepare','trip.ezz','trip.ezz.prepare',
+    'trip.billing.view','trip.billing.prepare','trip.billing.issue'];
+foreach ($tripDocuments as $permission) {
+    if (!workspace_role_matrix_can($permission)) throw new RuntimeException('Manager cannot use '.$permission);
     foreach (array_keys(workspace_role_matrix_roles()) as $role) {
-        if ($role!=='superadmin' && workspace_role_matrix_effective($permission,[$role],[$permission=>[$role=>true]])) {
-            throw new RuntimeException('Trip billing visibility cannot be granted to '.$role);
+        if (!workspace_role_matrix_effective($permission,[$role],[])
+            || workspace_role_matrix_effective($permission,[$role],[$permission=>[$role=>false]])) {
+            throw new RuntimeException('Unexpected trip document default or override for '.$role.' / '.$permission);
         }
     }
+    foreach ([...workspace_international_role_codes(),'external'] as $role) {
+        if (workspace_role_matrix_effective($permission,[$role],[])) {
+            throw new RuntimeException('Trip documents must stay within the Vitrine role matrix.');
+        }
+    }
+}
+foreach (['trip.carrier-invoices','trip.terminal-invoices.view','integrations.view','roles.edit'] as $permission) {
+    if (workspace_role_matrix_can($permission)) throw new RuntimeException('Unexpected manager access to '.$permission);
 }
 foreach (workspace_international_role_codes() as $role) {
     foreach (['trip.archive','trip.restore','trip.row-menu.archive','trip.row-menu.restore'] as $permission) {

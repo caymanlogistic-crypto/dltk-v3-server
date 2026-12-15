@@ -16,6 +16,7 @@ function workspace_role_matrix_roles(): array {
 }
 
 function workspace_role_matrix_rows(): array {
+    $all=array_keys(workspace_role_matrix_roles());
     $super=['superadmin'];
     $admin=WORKSPACE_ROLE_MATRIX_ADMIN;
     $senior=WORKSPACE_ROLE_MATRIX_SENIOR;
@@ -28,19 +29,19 @@ function workspace_role_matrix_rows(): array {
         'menu'=>[
             'Автовывоз'=>[
                 'trip.main'=>['Основное',null],
-                'trip.etrn'=>['ЭТрН',$super],
-                'trip.ezz'=>['ЭЗЗ',$super],
-                'trip.ezz.prepare'=>['Подготовка черновика ЭЗЗ',$super],
+                'trip.etrn'=>['ЭТрН',$all],
+                'trip.ezz'=>['ЭЗЗ',$all],
+                'trip.ezz.prepare'=>['Подготовка черновика ЭЗЗ',$all],
                 'trip.expenses'=>['Терминальные расходы',null],
                 'trip.carrier-registers'=>['Реестры перевозчиков',['logist','directory_senior_logist',...$admin]],
                 'trip.carrier-invoices'=>['Счета перевозчиков',$super],
                 'trip.terminal-invoices.view'=>['Счета терминалов',$super],
                 'trip.carrier-invoice-adjustments'=>['Согласованные превышения',$super],
-                'trip.billing.view'=>['Выставление счетов',$super],
+                'trip.billing.view'=>['Выставление счетов',$all],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
             'Автовывоз · меню ячейки'=>[
-                'trip.cell-history'=>['История ячейки',array_keys(workspace_role_matrix_roles())],
+                'trip.cell-history'=>['История ячейки',$all],
             ],
             'Автовывоз · меню строки'=>[
                 'trip.row-menu.history'=>['История строки',null],
@@ -131,7 +132,7 @@ function workspace_role_matrix_rows(): array {
                 'trip.restore'=>['Восстанавливать рейс из архива',null],
                 'trip.delete'=>['Удалять рейс или выделенные рейсы',null],
                 'trip.invoices'=>['Вводить счета за перевозку и ТО',null],
-                'trip.etrn.prepare'=>['Подготовить черновик Т1 ЭТрН',$super],
+                'trip.etrn.prepare'=>['Подготовить черновик Т1 ЭТрН',$all],
                 'trip.carrier-invoice-allocate'=>['Распределять оплаты счетов перевозчиков',[]],
                 'trip.carrier-invoice-accept'=>['Принимать счета перевозчиков с корректировкой',[]],
                 'trip.carrier-invoice-prepare'=>['Формировать реестры перевозчиков и вводить реквизиты счёта',[]],
@@ -140,8 +141,8 @@ function workspace_role_matrix_rows(): array {
                 'trip.terminal-invoices.approve'=>['Связывать рейсы и согласовывать счета терминалов',$super],
                 'diadoc.rates.carriers'=>['Диадок · сверка и разнесение счетов перевозчиков',['logist','directory_senior_logist']],
                 'diadoc.rates.terminals'=>['Диадок · сверка и разнесение счетов терминалов',['manager','directory_senior_manager']],
-                'trip.billing.prepare'=>['Готовить счета клиентам',$super],
-                'trip.billing.issue'=>['Выставлять счета клиентам',$super],
+                'trip.billing.prepare'=>['Готовить счета клиентам',$all],
+                'trip.billing.issue'=>['Выставлять счета клиентам',$all],
             ],
             'Справочники'=>[
                 'catalog.edit'=>['Редактировать записи обычных справочников',null],
@@ -202,7 +203,6 @@ function workspace_role_matrix_value(string $permission,string $role,array $over
     $definition=workspace_role_matrix_definitions()[$permission]??null;
     if ($definition===null) throw new LogicException('Unknown role permission: '.$permission);
     if ($permission==='account.logout') return true;
-    if (workspace_role_matrix_billing_locked($permission,$role)) return false;
     if (in_array($role,[WORKSPACE_INTERNATIONAL_LOGIST,WORKSPACE_INTERNATIONAL_GROUPAGE_LOGIST],true)) {
         return in_array($permission,['trip.main','trip.edit','status.trips','display.personal','display.colors',
             'display.lines','display.width','colors.personal'],true);
@@ -215,10 +215,6 @@ function workspace_role_matrix_value(string $permission,string $role,array $over
         in_array($role,$definition[1],true));
 }
 
-function workspace_role_matrix_billing_locked(string $permission,string $role): bool {
-    return $role!=='superadmin' && str_starts_with($permission,'trip.billing.');
-}
-
 function workspace_role_matrix_effective(string $permission,array $roles,array $overrides): bool {
     foreach ($roles as $role) {
         if (workspace_role_matrix_value($permission,$role,$overrides)) return true;
@@ -228,7 +224,6 @@ function workspace_role_matrix_effective(string $permission,array $roles,array $
 
 function workspace_role_matrix_can(string $permission): bool {
     $roles=workspace_current_role_codes();
-    if (in_array($permission,['trip.etrn','trip.etrn.prepare'],true) && !in_array('superadmin',$roles,true)) return false;
     return workspace_role_matrix_effective($permission,$roles,workspace_role_matrix_state()['overrides']);
 }
 
@@ -324,9 +319,6 @@ function workspace_role_matrix_save(array $body): array {
         }
         foreach ($values as $role=>$value) {
             if (!isset($roles[$role]) || !is_bool($value)) throw new ApiError('invalid_permissions','Неизвестная роль или отметка.');
-            if ($value && workspace_role_matrix_billing_locked($permission,$role)) {
-                throw new ApiError('forbidden','Выставление счетов доступно только суперадмину.',403);
-            }
         }
     }
     $_SERVER['DLTK_UNDO_REQUEST']=true;

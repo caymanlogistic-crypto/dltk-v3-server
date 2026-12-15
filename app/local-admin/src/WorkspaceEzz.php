@@ -104,7 +104,7 @@ function workspace_ezz_restriction(array $trip): string {
 }
 
 function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {
-    return $canPrepare && !$transport && in_array('superadmin',workspace_current_role_codes(),true);
+    return $canPrepare && !$transport;
 }
 
 function workspace_ezz_project_grid(array $data): array {
