@@ -79,8 +79,8 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2')) ?>"></script>
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>"></script>
   <?php require_once __DIR__.'/../src/WorkspaceDiadocRateAccess.php'; ?>
-  <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=invoice-wide-4',
-      ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=9'] : []),'vitrine.js?v=topbar-opens-right&audit-v1=1',
+  <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=invoice-wide-6',
+      ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=11'] : []),'vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=8',
       'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=4',
       'workspace-activity.js?v=legacy-tables'] as $name): ?>

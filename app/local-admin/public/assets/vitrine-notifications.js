@@ -114,15 +114,16 @@
     close.dataset.planexClose = '';
     close.setAttribute('aria-label', 'Закрыть уведомление');
     close.textContent = options.closeLabel || '×';
+    let actionLink;
     if (options.action || options.closeLabel) {
       const actions = document.createElement('div');
       actions.className = 'vitrine-catalog-actions toast-actions';
       if (options.action) {
-        const link = document.createElement('a');
-        link.className = 'btn btn-primary';
-        link.href = options.action.href;
-        link.textContent = options.action.label;
-        actions.append(link);
+        actionLink = document.createElement('a');
+        actionLink.className = 'btn btn-primary';
+        actionLink.href = options.action.href;
+        actionLink.textContent = options.action.label;
+        actions.append(actionLink);
       }
       if (options.closeLabel) actions.append(close);
       content.append(actions);
@@ -190,19 +191,30 @@
         closed = true; toast.remove();
       }, 180);
     }
-    close.addEventListener('click', async () => {
+    const dismissThen = options.action?.dismissThen;
+    const dismissingLink = dismissThen ? actionLink : null;
+    async function dismissManually(afterDismiss) {
       if (closed || closing) return;
       closing = true;
       close.setAttribute('aria-disabled', 'true');
+      dismissingLink?.setAttribute('aria-disabled', 'true');
       try {
         if (options.onDismiss) await options.onDismiss();
         dismiss(true);
+        afterDismiss?.();
       } catch {
         // The owner handles failed dismissal and can leave the notification visible.
       } finally {
         closing = false;
         close.removeAttribute('aria-disabled');
+        dismissingLink?.removeAttribute('aria-disabled');
       }
+    }
+    close.addEventListener('click', () => void dismissManually());
+    dismissingLink?.addEventListener('click', event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      void dismissManually(dismissThen);
     });
     if (!options.persistent) {
       toast.addEventListener('pointerenter', () => pause('hover'));

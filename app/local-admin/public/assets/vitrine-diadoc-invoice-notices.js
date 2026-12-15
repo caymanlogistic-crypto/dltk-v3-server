@@ -4,6 +4,7 @@
   const csrf=document.querySelector('meta[name=csrf-token]').content;
   const endpoint=window.DltkPaths.path('/api/workspace/diadoc-invoice-notices')+'?persistent=1';
   const inboxUrl=window.DltkPaths.path('/incoming-invoices');
+  const inboxPath=new URL(inboxUrl,location.href).pathname;
   const fetchPage=window.fetch.bind(window);
   let popup=null;
   let popupSignature='';
@@ -18,6 +19,10 @@
       ?? dialog?.querySelector('button:not([data-planex-close]):not(:disabled)')
       ?? document.querySelector('[data-diadoc-inbox-count]')?.closest('a')
       ?? document.querySelector('.vitrine-skip,.ws-brand');
+  }
+
+  function openInbox() {
+    if (location.pathname!==inboxPath) location.assign(inboxUrl);
   }
 
   function showAnnouncements(items) {
@@ -50,7 +55,7 @@
     } else {
       popup=window.PlanexNotifications.show({tone:'info',large:true,persistent:true,
         title:'Входящие счета',message:count.textContent,content,closeLabel:'Закрыть',
-        action:{label:'Перейти к проверке',href:inboxUrl},onDismiss:closeAnnouncements,
+        action:{label:'Перейти к проверке',href:inboxUrl,dismissThen:openInbox},onDismiss:closeAnnouncements,
         focusFallback:noticeFocusTarget});
     }
     popupSignature=signature;
