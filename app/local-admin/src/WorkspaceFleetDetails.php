@@ -244,7 +244,7 @@ function workspace_fleet_create_driver_from_trip(int $catalogId,array $values): 
     $department=workspace_fleet_passport_department($values['J']??'');
     $inn=workspace_fleet_driver_inn($values['N']??'');
     $previous=workspace_fleet_documents(0);
-    $next=workspace_fleet_validate_documents($previous,$documentValues);
+    $next=workspace_fleet_validate_documents($previous,$documentValues,passportInputName:'G');
     $saved=workspace_fleet_write_entry('fleet-drivers',$catalogId,array_intersect_key($values,$profile));
     workspace_fleet_store_documents($saved['id'],$previous,$next);
     $requisites=array_filter(['passportDepartment'=>$department,'inn'=>$inn],'strlen');
@@ -264,12 +264,16 @@ function workspace_fleet_document_text_limits(): array {
     return ['passport_number'=>50,'passport_issuer'=>400,'license_number'=>80];
 }
 
+function workspace_fleet_passport_format_hint(): string {
+    return 'Введите 9 или 10 цифр, одну букву и 8 цифр либо две буквы и 7 цифр номера паспорта.';
+}
+
 function workspace_fleet_passport_format(string $value): ?string {
     $key=preg_replace('/[\s-]+/u','',mb_strtoupper(trim($value)));
     if ($key==='') return '';
     if (preg_match('/^([0-9]{2})([0-9]{2})([0-9]{6})$/D',$key,$parts)) return "$parts[1] $parts[2] $parts[3]";
     if (preg_match('/^(\p{L}{2})([0-9]{7})$/uD',$key,$parts)) return "$parts[1] $parts[2]";
-    return preg_match('/^[0-9]{9}$/D',$key) ? $key : null;
+    return preg_match('/^(?:[0-9]{9}|\p{L}[0-9]{8})$/uD',$key) ? $key : null;
 }
 
 function workspace_fleet_document_target(int $vehicle): array {
@@ -351,7 +355,7 @@ function workspace_fleet_document_cell(array $body,bool $pasteCheck): array {
     });
 }
 
-function workspace_fleet_validate_documents(array $previous,array $values): array {
+function workspace_fleet_validate_documents(array $previous,array $values,?string $passportInputName=null): array {
     $next=$previous;
     $fields=workspace_fleet_document_fields();
     $limits=workspace_fleet_document_text_limits();
@@ -374,7 +378,8 @@ function workspace_fleet_validate_documents(array $previous,array $values): arra
                 $normalized=workspace_fleet_passport_format($value);
                 if ($value===(workspace_fleet_passport_format($original)??$original)) $value=$original;
                 elseif ($normalized!==null) $value=$normalized;
-                else throw new ApiError('invalid_documents','Введите 10 цифр, 9 цифр или две буквы и 7 цифр номера паспорта.');
+                else throw new ApiError('invalid_documents',workspace_fleet_passport_format_hint(),400,
+                    $passportInputName===null ? [] : ['field'=>$passportInputName]);
             }
             $next[$field]=$value;
         }

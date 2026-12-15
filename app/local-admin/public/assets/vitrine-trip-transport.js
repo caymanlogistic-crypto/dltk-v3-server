@@ -33,7 +33,8 @@
     return window.VitrineCalendar.attach(addDialog,field,{kind,min:restrictDates ? '1900-01-01' : '1000-01-01',max});
   });
   for (const phone of addDriver.querySelectorAll('input[type="tel"]')) window.VitrineCompactInput.phone.bind(phone);
-  window.VitrineCompactInput.passportNumber.bind(addForm.elements.namedItem('G'));
+  const passportNumber=addForm.elements.namedItem('G');
+  window.VitrineCompactInput.passportNumber.bind(passportNumber);
   window.VitrineCompactInput.passportDepartment.bind(addForm.elements.namedItem('J'));
   const text=(label,value='')=>({value,label});
   const emptyFleet={tractors:[],trailers:[]};
@@ -56,7 +57,8 @@
   }
   async function readResult(response) {
     const result=await response.json();
-    if (!response.ok || result.error) throw Object.assign(new Error(result.error?.message || 'Не удалось получить данные рейса.'),{code:result.error?.code});
+    if (!response.ok || result.error) throw Object.assign(new Error(result.error?.message || 'Не удалось получить данные рейса.'),
+      {code:result.error?.code,field:result.error?.details?.field});
     return result;
   }
   function picker(key,label,options,initial,vehicle=false) {
@@ -241,7 +243,12 @@
         update(state);
         explained=explainOrder(state.assignmentWarning);
       }
-      if (!explained && !state.request.signal.aborted) showError(addError,error.message);
+      if (!explained && !state.request.signal.aborted) {
+        showError(addError,error.message);
+        if (kind==='driver' && error.code==='invalid_documents' && error.field===passportNumber.name) {
+          passportNumber.focus();
+        }
+      }
     } finally {
       context.busy=addSave.disabled=addCancel.disabled=false;
       if (addDialog.open && addForm.contains(focused) && !addForm.contains(document.activeElement)) {
