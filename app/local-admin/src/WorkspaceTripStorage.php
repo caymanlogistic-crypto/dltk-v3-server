@@ -91,6 +91,25 @@ function workspace_trip_storage_window_dates(array $values): array {
     return [$directArrival ? $released : workspace_trip_storage_date($closed),$released,$directArrival];
 }
 
+function workspace_trip_storage_tariff_source(int $catalogId): array {
+    static $sources=[];
+    return $sources[$catalogId]??=workspace_terminal_tariff_source($catalogId);
+}
+
+function workspace_trip_storage_tariff_terminal(array $values,array $references,int $catalogId,array $catalog): ?int {
+    $id=($references['E']['catalogId']??null)===$catalogId ? $references['E']['id']
+        : ($catalog['names'][vitrine_catalog_key(workspace_string($values['E']??''))]??null);
+    return $catalog['ids'][$id]??null;
+}
+
+function workspace_trip_storage_includes_release_day(array $catalog,int $terminal): bool {
+    foreach (['орехово-зуево (д)','орехово-зуево'] as $name) {
+        $id=$catalog['names'][$name]??null;
+        if ($id!==null && ($catalog['ids'][$id]??null)===$terminal) return true;
+    }
+    return false;
+}
+
 function workspace_trip_storage_result(
     array $values,array $references,int $catalogId,bool $fullAccess,bool $includeBreakdown=false,?int $clientFreeDays=null,
     array $overrides=[],?int $clientSvhFreeDays=null,?string $storedStorageAmount=null
@@ -128,15 +147,15 @@ function workspace_trip_storage_result(
         return ['value'=>$legacy,'label'=>'Укажите размер контейнера: 20, 40 или 45 футов.'];
     }
 
-    static $sources=[],$tariffs=[];
-    $source=$sources[$catalogId]??=workspace_terminal_tariff_source($catalogId);
+    static $tariffs=[];
+    $source=workspace_trip_storage_tariff_source($catalogId);
     $catalog=$source['catalog'];
-    $id=($references['E']['catalogId']??null)===$catalogId ? $references['E']['id']
-        : ($catalog['names'][vitrine_catalog_key(workspace_string($values['E']))]??null);
-    if ($id===null || !isset($catalog['ids'][$id])) {
+    $terminal=workspace_trip_storage_tariff_terminal($values,$references,$catalogId,$catalog);
+    if ($terminal===null) {
         return ['value'=>$legacy,'label'=>'Выберите терминал постановки из справочника.'];
     }
-    $terminal=$catalog['ids'][$id];
+    $includeReleaseOnSameDay=$directArrival
+        || ($closed===$released && workspace_trip_storage_includes_release_day($catalog,$terminal));
     $editions=workspace_terminal_tariff_edition_dates($source['offers'],$source['savedRevisions'],$catalog,(string)$terminal);
     $mode=workspace_trip_tariff_mode(workspace_string($values['AZ']??''));
     $rowsAt=static function(string $date) use ($catalogId,$source,$terminal,$editions,&$tariffs): array {
@@ -149,7 +168,8 @@ function workspace_trip_storage_result(
     };
     try {
         try {
-            $calculation=workspace_terminal_storage_calculate($closed,$released,$departed,(int)$size[1],$editions,$rowsAt,$mode);
+            $calculation=workspace_terminal_storage_calculate($closed,$released,$departed,(int)$size[1],
+                $editions,$rowsAt,$mode,includeReleaseOnSameDay:$includeReleaseOnSameDay);
         } catch (ApiError $error) {
             if ($departed===null) throw $error;
             $calculation=workspace_terminal_storage_calculate($closed,$released,null,(int)$size[1],$editions,$rowsAt,$mode);
@@ -169,7 +189,7 @@ function workspace_trip_storage_result(
         if ($clientFreeDays!==null) {
             try {
                 $result['clientBreakdown']=workspace_terminal_storage_calculate($closed,$released,$departed,(int)$size[1],
-                    $editions,$rowsAt,$mode,$clientFreeDays,$clientSvhFreeDays);
+                    $editions,$rowsAt,$mode,$clientFreeDays,$clientSvhFreeDays,$includeReleaseOnSameDay);
             } catch (ApiError $error) {
                 $result['clientMessage']=$error->publicMessage;
             }

@@ -336,7 +336,8 @@ function workspace_trip_services_date_changes(mixed $input,array $values,array $
     return $changes;
 }
 
-function workspace_trip_services_days(array $row,array $access,array $visible): array {
+function workspace_trip_services_days(array $row,array $table,array $access,array $columns): array {
+    $visible=array_column($columns,null,'letter');
     $days=[];
     $canSeeBefore=isset($visible['BC']) && isset($access['BA'],$access['BB']);
     $canSeeAfter=isset($visible['BE']) && isset($access['BA'],$access['BB'],$access['BD']);
@@ -350,7 +351,16 @@ function workspace_trip_services_days(array $row,array $access,array $visible): 
     if ($closed===null || $released===null || $closed>$released) return $days;
     $departed=$canSeeAfter ? workspace_trip_storage_date($row['values']['BD']??null) : null;
     if ($departed!==null && $departed<$released) $departed=null;
-    $periods=workspace_terminal_storage_periods($closed,$released,$departed);
+    $includeReleaseOnSameDay=$directArrival;
+    if (!$directArrival && $closed===$released && $departed!==null && isset($visible['E'])) {
+        $catalogId=workspace_trip_storage_catalog($table,$columns,vitrine_catalog_links($table));
+        if ($catalogId!==null) {
+            $catalog=workspace_trip_storage_tariff_source($catalogId)['catalog'];
+            $terminal=workspace_trip_storage_tariff_terminal($values,$row['references']??[],$catalogId,$catalog);
+            $includeReleaseOnSameDay=$terminal!==null && workspace_trip_storage_includes_release_day($catalog,$terminal);
+        }
+    }
+    $periods=workspace_terminal_storage_periods($closed,$released,$departed,$includeReleaseOnSameDay);
     foreach (['BC'=>'before_clearance','BE'=>'after_clearance'] as $field=>$stage) {
         if (!isset($days[$field]) || ($field==='BE' && $departed===null)) continue;
         $days[$field]=isset($periods[$stage]) ? (string)($periods[$stage][0]->diff($periods[$stage][1])->days+1) : '0';
@@ -616,7 +626,7 @@ function workspace_trip_services_preview(array $body): array {
     [$table,$row,$access,$columns]=workspace_trip_services_row($number,false);
     $changes=workspace_trip_services_date_changes($body['dates']??[], $row['values'],$access);
     $row['values']=array_replace($row['values'],$changes);
-    $days=workspace_trip_services_days($row,$access,array_column($columns,null,'letter'));
+    $days=workspace_trip_services_days($row,$table,$access,$columns);
     return ['days'=>(object)$days,'storage'=>(object)workspace_trip_services_storage_quote($row,$table,$columns),
         'rates'=>(object)(workspace_trip_services_rates($row,$table,$access)['rates']??[])];
 }
@@ -661,7 +671,7 @@ function workspace_trip_services_read(int $number,bool $archive): array {
     return ['items'=>$items,'trip'=>(object)$trip,'dates'=>(object)$dates,'commission'=>$commission,
         'canViewTariff'=>($trip['terminal']??'')!=='' && workspace_trip_quick_tariff_catalog($table,$archive)!==null,
         'client'=>(object)workspace_trip_services_client($table,$row,$archive),
-        'days'=>(object)workspace_trip_services_days($row,$access,array_column($columns,null,'letter')),
+        'days'=>(object)workspace_trip_services_days($row,$table,$access,$columns),
         'storage'=>(object)$storage,'version'=>workspace_trip_services_version($row,$services),
         'editable'=>in_array(true,$access,true) || in_array(true,$storage['editable']??[],true)];
 }

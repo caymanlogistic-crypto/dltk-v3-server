@@ -855,6 +855,17 @@
 
   cancel.addEventListener('click',()=>dialog.close());
   dialog.addEventListener('cancel',event=>{if (active?.saving) event.preventDefault();});
+  dialog.addEventListener('keydown',event=>{
+    if (event.key!=='Tab' || event.defaultPrevented) return;
+    const controls=[...dialog.querySelectorAll('button,input,select,textarea,a[href],[tabindex]')]
+      .filter(control=>control.tabIndex>=0 && !control.matches(':disabled') && control.getClientRects().length);
+    if (!controls.length) return;
+    const first=controls[0],last=controls.at(-1);
+    const boundary=event.shiftKey ? first : last;
+    if (document.activeElement!==boundary) return;
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  });
   dialog.addEventListener('close',()=>{
     active?.controller.abort();
     active?.storagePreview?.controller.abort();
