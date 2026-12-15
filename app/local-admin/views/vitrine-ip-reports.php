@@ -20,7 +20,7 @@ $ipUrl=static function(string $report,?string $month=null,bool $calculation=fals
 };
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
-    array $secondaryAmounts=[],?int $minimumTableWidth=null) use ($escape,$ipSelected,$ipWidthScope): void {
+    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[]) use ($escape,$ipSelected,$ipWidthScope): void {
     $weights=WORKSPACE_IP_REPORT_COLUMN_WEIGHTS[$ipSelected][$layoutPart]??[];
     $layout=['direction'=>'ip','report'=>$ipSelected,'part'=>$layoutPart];
     if ($ipWidthScope==='system') $layout['layoutScope']='system';
@@ -36,7 +36,9 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
          data-ip-column-layout="<?= $escape(http_build_query($layout)) ?>"<?= $minimumTableWidth===null ? '' : ' data-ip-table-width="'.$minimumTableWidth.'"' ?>>
       <table class="ws-table" aria-label="<?= $escape($label) ?>">
         <colgroup>
-          <?php foreach ($weights as $weight): ?><col data-ip-column-weight="<?= $weight ?>"><?php endforeach; ?>
+          <?php foreach ($weights as $index=>$weight): ?>
+            <col data-ip-column-weight="<?= $weight ?>"<?= isset($minimumColumnWidths[$index]) ? ' data-ip-column-minimum="'.$minimumColumnWidths[$index].'"' : '' ?>>
+          <?php endforeach; ?>
         </colgroup>
         <thead><tr>
           <?php foreach ($headings as $index=>$caption): ?>
@@ -83,8 +85,8 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2')) ?>"></script>
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>"></script>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
-      'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=9',
-      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=5',
+      'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=10',
+      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=6',
       'workspace-activity.js?v=legacy-tables'] as $name): ?>
     <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>

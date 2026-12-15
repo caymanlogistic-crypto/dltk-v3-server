@@ -56,7 +56,8 @@
      const weights=columns.map(column=>Number(column.dataset.ipColumnWeight));
      table.dataset.ipColumnsReady='';
      const minimumTableWidth=Number(wrap.dataset.ipTableWidth)||0;
-     attachColumns({scope:wrap.dataset.ipColumnLayout,wrap,columns,headers,weights,editable,minimumTableWidth});
+     const minimumColumnWidths=columns.map(column=>Number(column.dataset.ipColumnMinimum)||0);
+     attachColumns({scope:wrap.dataset.ipColumnLayout,wrap,columns,headers,weights,editable,minimumTableWidth,minimumColumnWidths});
    }
    return;
  }
