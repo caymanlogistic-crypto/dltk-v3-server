@@ -265,12 +265,13 @@
       const restoration = values ? {values,targets:table ? result.restoredCells : undefined,
         slots:table==='vyvoz' ? result.restoredSlots?.map(target=>target.draft) : undefined,focus,fallbackFocus} : null;
       const change = {...result,actorId:document.body.dataset.workspaceUser,restoration};
+      const expenseReset=window.VitrineTripDelivered?.notifyCarrierExpenseReset(result.carrierExpenseResets??[]);
       if (editorBusy()) {
-        notice(messages[direction].success,'success');
+        if (!expenseReset) notice(messages[direction].success,'success');
         remoteRefresh.set(Symbol(),change);
         scheduleRemoteRefresh();
       } else {
-        await updateView([change],direction);
+        await updateView([change],expenseReset ? undefined : direction);
       }
     } catch (error) {
       cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));

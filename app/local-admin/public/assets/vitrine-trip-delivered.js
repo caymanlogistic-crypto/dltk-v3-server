@@ -105,6 +105,21 @@
     return new Promise(resolve=>{settleOrder=resolve;});
   }
 
+  function notifyCarrierExpenseReset(resets) {
+    const affected=resets.filter(Boolean);
+    if (!affected.length) return false;
+    const removed=affected.includes('removed');
+    let message='Перевозчик изменён. Внесите расход заново.';
+    if (affected.length>1) {
+      message=removed ? 'Внесите заново расход по затронутым рейсам. Если перевозчик снят, сначала выберите нового.'
+        : 'Перевозчики изменены. Внесите заново расход по затронутым рейсам.';
+    } else if (removed) {
+      message='Перевозчик снят. Выберите нового перевозчика и внесите расход заново.';
+    }
+    window.PlanexNotifications.show({tone:'danger',title:'Расход сброшен',message});
+    return true;
+  }
+
   async function write(fetch,endpoint,options,{inlineExpenseHint=false}={}) {
     for (let attempt=0;;attempt++) {
       const response=await fetch(endpoint,options);
@@ -163,5 +178,5 @@
     if (!blocked(cell)) window.VitrineGrid?.openDeliveredField(cell);
   });
 
-  window.VitrineTripDelivered={message,lockedRow,blocked,paint,write,cancelled,tripOrderHint,tripError};
+  window.VitrineTripDelivered={message,lockedRow,blocked,paint,write,cancelled,tripOrderHint,tripError,notifyCarrierExpenseReset};
 },['VitrineTripDelivered']);

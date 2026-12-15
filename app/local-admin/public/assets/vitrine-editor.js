@@ -781,6 +781,9 @@
     const result = await save;
     if(retryable)retryableCellRequests.delete(cell);
     applySavedEffects(cell,result,editAction);
+    if (result.carrierExpenseReset && !result.removedRow) {
+      window.VitrineTripDelivered?.notifyCarrierExpenseReset([result.carrierExpenseReset]);
+    }
     return result;
   }
   function applySavedEffects(cell,result,editAction) {

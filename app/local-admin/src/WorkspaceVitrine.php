@@ -1593,6 +1593,9 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $rowActionPatch=['rowToken'=>workspace_table_row_token($savedRow),'rowVersion'=>$savedRow['updated_at']];
         }
         $result=['revision'=>$revision,'value'=>$value,'edited'=>$active,'requestId'=>$request,'referenceId'=>(int)($reference??0),'catalogId'=>(int)($binding??0)]+$derived+$orderResult+$catalogStyle+$unloadResult+$orderedPartyResult+$dropoffResult+$formulaResult+$fieldColorChange['result']+$chargeUndo+$carrierResult+$rowActionPatch+$statusPatch+$expenseMarginResult+$expenseVatResult;
+        if ($carrierChanged && trim($previousExpense)!=='' && workspace_can('field','Y','view',$t['id'])) {
+            $result['carrierExpenseReset']=$nextCarrier ? 'changed' : 'removed';
+        }
         if ($transitStatusChanged) $result['tripTransitChanged']=true;
         $dropoffEvent=$dropoffChanged ? ['dropoffDetails'=>array_diff_key($nextDropoff,['legacy'=>true])] : [];
         $tripMoveEvent=!empty($body['tripMove']) ? ['tripMove'=>true] : [];

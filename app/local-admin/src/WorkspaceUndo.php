@@ -893,6 +893,11 @@ function workspace_undo_flash_targets(string $scope,array $previous,array $actua
         $id = (int)$after['id'];
         $old = json_decode($before['values_json']??'{}',true,512,JSON_THROW_ON_ERROR);
         $new = json_decode($after['values_json'],true,512,JSON_THROW_ON_ERROR);
+        if ($scope==='vyvoz' && $before!==null && !$before['archived'] && !$after['archived'] &&
+            ($old['S']??'')!==($new['S']??'') && trim(workspace_string($old['Y']??''))!=='' &&
+            trim(workspace_string($new['Y']??''))==='' && workspace_can('field','Y','view',$tableId)) {
+            $targets['carrierExpenseResets'][]=trim(workspace_string($new['S']??''))==='' ? 'removed' : 'changed';
+        }
         if (($old['tripManualGrey']??false)!==($new['tripManualGrey']??false)) $manualGrey[$id]=true;
         foreach (array_unique([...array_keys($old),...array_keys($new)]) as $column) {
             if (preg_match('/^(?:[A-Z]{1,3}|U2)$/D',(string)$column) &&
