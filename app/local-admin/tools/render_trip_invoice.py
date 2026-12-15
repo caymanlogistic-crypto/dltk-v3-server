@@ -88,7 +88,7 @@ def bank_block(canvas, seller, bank, offset):
     rule(canvas, left, top, right, top)
     rule(canvas, left, top + 12.6, bank_code, top + 12.6)
     rule(canvas, left, bank_top, right, bank_top)
-    rule(canvas, bank_code, bank_top + 12.6, right, bank_top + 12.6)
+    rule(canvas, bank_code, bank_top + 12.6, account, bank_top + 12.6)
     rule(canvas, left, bottom, right, bottom)
     rule(canvas, kpp, top, kpp, top + 12.6)
     for edge in (left, bank_code, account, right):
