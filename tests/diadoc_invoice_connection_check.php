@@ -16,6 +16,10 @@ $approval=$invoiceForApproval;
 $approval['approved_bucket']='carriers';
 $approval['approved_inn']=$approvalInn;
 $approval['approved_revision']=diadoc_invoice_approval_revision($approval,'carriers',$approvalInn);
+check_invoice_connection(diadoc_invoice_transfer_revision($approval['approved_revision'],null)===$approval['approved_revision']
+    && diadoc_invoice_transfer_revision($approval['approved_revision'],'first')!==
+        diadoc_invoice_transfer_revision($approval['approved_revision'],'second'),
+    'A recalled invoice requires a fresh view before transfer');
 check_invoice_connection(diadoc_invoice_approval_current($approval,'carriers',$approvalInn)
     && !diadoc_invoice_approval_current($approval,'terminals',$approvalInn)
     && !diadoc_invoice_approval_current($approval,'carriers','9876543210'),

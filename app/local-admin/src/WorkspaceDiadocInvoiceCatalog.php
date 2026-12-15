@@ -64,10 +64,12 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false): s
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     $approvalColumns=$approval ? ",a.bucket AS approved_bucket,a.seller_inn AS approved_inn,
-        a.source_revision AS approved_revision,a.approved_at,COALESCE(services.evidence->>'$.status'='revoked',0) AS review_revoked,
+        a.source_revision AS approved_revision,a.approved_at,recall.value AS recall_generation,
+        COALESCE(services.evidence->>'$.status'='revoked',0) AS review_revoked,
         SHA2(JSON_ARRAY(m.archive_version,r.recognition_version,r.seller_inn,r.invoice_title,r.register_flags,
             trips.source_key,trips.parser_version,trips.reading,services.input_hash),256) AS recognition_revision" : '';
     $approvalJoins=$approval ? "LEFT JOIN diadoc_invoice_approvals a ON a.document_id=d.id
+        LEFT JOIN workspace_meta recall ON recall.`key`=CONCAT('".DIADOC_INVOICE_RECALL_PREFIX."',d.id)
         LEFT JOIN diadoc_invoice_trip_readings trips ON trips.invoice_id=d.id AND trips.invoice_archive_version=m.archive_version
         LEFT JOIN diadoc_invoice_service_reviews services ON services.invoice_id=d.id AND services.invoice_archive_version=m.archive_version" : '';
     return "SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,
@@ -520,7 +522,8 @@ function diadoc_invoice_catalog_api(string $bucket): never {
             $canApprove=!$approved && !$saved && $inn!==null && $item['archive'] && !$row['revoked'] && !$row['review_revoked'];
             $hidden=$canApprove && diadoc_invoice_approval_hidden($row);
             $item['approval']=['approved'=>$approved,'hidden'=>$hidden,
-                'revision'=>$canApprove && !$hidden ? diadoc_invoice_approval_revision($row,$bucket,$inn) : null,
+                'revision'=>$canApprove && !$hidden ? diadoc_invoice_transfer_revision(
+                    diadoc_invoice_approval_revision($row,$bucket,$inn),$row['recall_generation']) : null,
                 'recallRevision'=>$approved && !$saved && diadoc_invoice_recall_enabled() ? diadoc_invoice_recall_revision($row) : null];
         }
         if ($ratesOnly) json_response(['comparison'=>$comparison]);

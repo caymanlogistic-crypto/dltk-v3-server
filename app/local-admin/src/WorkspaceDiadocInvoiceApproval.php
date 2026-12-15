@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+const DIADOC_INVOICE_RECALL_PREFIX='diadoc-invoice-recall:';
+
 function diadoc_invoice_approval_revision(array $row,string $bucket,string $inn): string {
     [$register,$ambiguous]=diadoc_invoice_catalog_register($row,$inn);
     return hash('sha256',wjson([$row['recognition_revision'],$bucket,$inn,$ambiguous,
@@ -20,7 +22,12 @@ function diadoc_invoice_approval_hidden(array $row): bool {
 function diadoc_invoice_recall_enabled(): bool {
     $runtime=runtime_config();
     return ($runtime['DIADOC_INVOICE_TEST_RECALL']??null)==='1'
-        && in_array(parse_url($runtime['APP_URL'],PHP_URL_HOST),['127.0.0.1','localhost','[::1]'],true);
+        && in_array(parse_url($runtime['APP_URL'],PHP_URL_HOST),['127.0.0.1','localhost','[::1]'],true)
+        && in_array($_SERVER['REMOTE_ADDR']??null,['127.0.0.1','::1'],true);
+}
+
+function diadoc_invoice_transfer_revision(string $source,?string $recallGeneration): string {
+    return $recallGeneration===null ? $source : hash('sha256',wjson([$source,$recallGeneration]));
 }
 
 function diadoc_invoice_recall_revision(array $row): string {
@@ -45,6 +52,8 @@ function diadoc_invoice_approval_recall(string $bucket,array $body): void {
             throw new ApiError('invoice_approval_changed','Состояние счёта изменилось. Проверьте обновлённую карточку.',409);
         }
         wquery('DELETE FROM diadoc_invoice_approvals WHERE document_id=?',[$id]);
+        wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?) AS proposed ON DUPLICATE KEY UPDATE value=proposed.value',
+            [DIADOC_INVOICE_RECALL_PREFIX.$id,wjson($revision)]);
         workspace_audit(['label'=>'Счёт Диадока возвращён с работы','category'=>'diadoc-invoice-approval',
             'before'=>['document'=>$id,'bucket'=>$bucket,'sellerInn'=>$inn,'revision'=>$row['approved_revision']]]);
     },true);
@@ -62,7 +71,8 @@ function diadoc_invoice_approval_set(string $bucket,array $body): void {
         diadoc_invoice_require_registry();
         $directories=diadoc_invoice_catalog_directories();
         [$row,$inn]=diadoc_invoice_catalog_find($id,$bucket,$directories,true);
-        if ($inn===null || !hash_equals(diadoc_invoice_approval_revision($row,$bucket,$inn),$revision)) {
+        $sourceRevision=$inn===null ? null : diadoc_invoice_approval_revision($row,$bucket,$inn);
+        if ($sourceRevision===null || !hash_equals(diadoc_invoice_transfer_revision($sourceRevision,$row['recall_generation']),$revision)) {
             throw new ApiError('invoice_approval_changed','Данные счёта изменились. Проверьте обновлённую карточку.',409);
         }
         if (diadoc_invoice_approval_current($row,$bucket,$inn)) return;
@@ -77,8 +87,8 @@ function diadoc_invoice_approval_set(string $bucket,array $body): void {
         wquery('INSERT INTO diadoc_invoice_approvals (document_id,bucket,seller_inn,source_revision,actor_id)
             VALUES (?,?,?,?,?) AS proposed ON DUPLICATE KEY UPDATE bucket=proposed.bucket,seller_inn=proposed.seller_inn,
             source_revision=proposed.source_revision,actor_id=proposed.actor_id,approved_at=UTC_TIMESTAMP(6)',
-            [$id,$bucket,$inn,$revision,$actor['id']]);
+            [$id,$bucket,$inn,$sourceRevision,$actor['id']]);
         workspace_audit(['label'=>'Счёт Диадока передан в работу','category'=>'diadoc-invoice-approval',
-            'after'=>['document'=>$id,'bucket'=>$bucket,'sellerInn'=>$inn,'revision'=>$revision]]);
+            'after'=>['document'=>$id,'bucket'=>$bucket,'sellerInn'=>$inn,'revision'=>$sourceRevision]]);
     },true);
 }
