@@ -768,7 +768,7 @@
     const length=windowLength();
     const viewportHeight=availableHeight();
     // A shorter result must mount the window at the same offset the browser can display.
-    const displayTop=plan?.selectionChanged
+    const displayTop=plan && (plan.selectionChanged || plan.clampViewport)
       ? Math.min(plan.top,Math.max(0,unitOffset(length)-viewportHeight))
       : plan?.top??scroll.scrollTop;
     const visible=Math.max(1,Math.ceil(viewportHeight/height));
@@ -805,8 +805,9 @@
       if(rows.some(row=>!row))throw new Error('Не удалось загрузить все строки окна. Повторите прокрутку.');
       const mountStarted=performance.now();
       const historyRefresh=reloadGeneration!==mountedReloadGeneration;
-      const focused=(plan?.keepFocus || (historyRefresh && !compactWindow)) && body.contains(document.activeElement)
-        ? document.activeElement : null;
+      const activeElement=document.activeElement;
+      const focused=(plan?.keepFocus || (historyRefresh && !compactWindow)) && body.contains(activeElement)
+        ? activeElement : activeElement===document.body ? plan?.fallbackFocus : null;
       if (historyRefresh) rows=keepMountedHistoryRows(rows);
       rows.forEach((row,index)=>{
         setRowPosition(row,dateLayout?.rowIndex(row.dataset.rowNumber)??startRecord+index);
@@ -1314,6 +1315,7 @@
     if (rowRangeSets.length) rowRangesToReload.set(rowsReloadGeneration,rowRangeSets);
     if (restoration!==undefined) pendingRestoration=restoration ? {
       values:restoration.values,generation:rowsReloadGeneration,slots:restoration.slots??[],focus:restoration.focus,
+      fallbackFocus:restoration.fallbackFocus,
       targets:restoration.targets && new Map(restoration.targets.map(target=>[String(target.row),{
         columns:new Set(target.columns),restored:target.restored,fullRow:target.fullRow
       }]))
@@ -1458,11 +1460,16 @@
         setCounts();
         const restoredFocus=pendingRestoration?.focus;
         const keepRestoredFocus=restoredFocus && document.activeElement===restoredFocus && positions.has(restoredFocus.dataset.row);
-        const top=hadRows && (preserveViewport || keepRestoredFocus) && !preserveLiveWindow && !searchChanged && !filterChanged
+        const restoredTargets=pendingRestoration?.targets;
+        const keepUnchangedWindow=Boolean(restoredTargets?.size) && !structureChanged &&
+          ![...restoredTargets.keys()].some(row=>positions.has(row));
+        const top=hadRows && (preserveViewport || keepRestoredFocus || keepUnchangedWindow) && !preserveLiveWindow && !selectionChanged
           ? physicalViewport.top : viewportTop(preserveLiveWindow ? physicalViewport : viewport);
         if (preserveLiveWindow && keepMountedTripWindow(previousWindow,top,reloadGeneration)) continue;
         viewportPlan={top,left:!hadRows && ids.length ? viewport.left : undefined,dateMoves,
-          keepFocus:preserveLiveWindow||scopedRefresh||keepRestoredFocus,scopedRefresh,selectionChanged};
+          keepFocus:preserveLiveWindow||scopedRefresh||keepRestoredFocus||keepUnchangedWindow,scopedRefresh,selectionChanged,
+          fallbackFocus:keepUnchangedWindow ? pendingRestoration.fallbackFocus : null,
+          clampViewport:Boolean(pendingRestoration) && Boolean(query || tripFilter!==noTripFilter || columnFilters!=='{}' || onlyDepotTrips())};
         await render();
       }while(refreshAgain);
     })().finally(()=>{
