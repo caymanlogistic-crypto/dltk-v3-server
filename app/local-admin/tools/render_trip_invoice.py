@@ -40,8 +40,8 @@ def paragraph(value, size=9, *, bold=False, align=0, leading=None):
     return Paragraph(escape(str(value)).replace("\n", "<br/>"), style)
 
 
-def table(rows, widths, extra=(), *, repeat=0, padding=0, split_in_row=0):
-    result = Table(rows, colWidths=widths, hAlign="LEFT", repeatRows=repeat, splitInRow=split_in_row)
+def table(rows, widths, extra=(), *, repeat=0, padding=0):
+    result = Table(rows, colWidths=widths, hAlign="LEFT", repeatRows=repeat)
     result.setStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 2),
@@ -117,7 +117,7 @@ def items_table(invoice, footer):
         ("LEFTPADDING", (0, -1), (-1, -1), 0),
         ("RIGHTPADDING", (0, -1), (-1, -1), 0),
         ("NOSPLIT", (0, -3), (-1, -1)),
-    ], repeat=1, padding=0.65, split_in_row=1)
+    ], repeat=1, padding=0.65)
 
 
 def signatures(director, accountant):
