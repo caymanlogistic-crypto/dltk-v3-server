@@ -192,8 +192,8 @@ function workspace_client_manager_card(int $clientId,?array $body=null): array {
     }
 }
 
-function workspace_client_catalog_metadata(string $key): array {
-    $raw = wquery('SELECT value FROM workspace_meta WHERE `key`=?', [$key])->fetchColumn();
+function workspace_client_catalog_metadata(string $key,bool $lockForShare=false): array {
+    $raw = wquery('SELECT value FROM workspace_meta WHERE `key`=?'.($lockForShare ? ' FOR SHARE' : ''), [$key])->fetchColumn();
     $values = json_decode((string)$raw, true);
     return is_array($values) ? $values : [];
 }
