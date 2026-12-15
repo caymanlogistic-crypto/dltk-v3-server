@@ -5,6 +5,8 @@ require_once __DIR__.'/WorkspaceDiadocInvoiceCatalog.php';
 
 const DIADOC_INVOICE_NOTICE_SHOWN=1;
 const DIADOC_INVOICE_NOTICE_SEEN=2;
+const DIADOC_INVOICE_NOTICE_RETAINED=4;
+const DIADOC_INVOICE_NOTICE_DISMISSED=8;
 
 function diadoc_invoice_notice_tabs(): array {
     if (!diadoc_invoice_inbox_available()) return [];
@@ -27,7 +29,7 @@ function diadoc_invoice_notice_supplier(string $name,string $inn): string {
     return implode(' / ',array_unique(array_filter($names))) ?: $name;
 }
 
-function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce): array {
+function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $persistent=false,array $dismissed=[]): array {
     $tabs=diadoc_invoice_notice_tabs();
     $result=['total'=>0,'unread'=>0,'pending'=>false,'announcements'=>[],
         'versions'=>array_fill_keys($tabs,hash('sha256','[]')),'counts'=>array_fill_keys($tabs,0)];
@@ -69,13 +71,28 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce): array {
         if (!$row['notify_recipient'] || isset($posted[$id])) continue;
         $after=$before;
         $claimed=null;
-        if (!($before & DIADOC_INVOICE_NOTICE_SHOWN) && empty($receipt['held'])) {
+        $retained=(bool)($before & DIADOC_INVOICE_NOTICE_RETAINED);
+        $unshown=!($before & DIADOC_INVOICE_NOTICE_SHOWN);
+        if ($persistent && !($before & DIADOC_INVOICE_NOTICE_DISMISSED) && ($retained || $unshown)) {
+            if ($retained || $announce) {
+                $after|=DIADOC_INVOICE_NOTICE_RETAINED;
+                $key=hash('sha256',wjson([$id,$row['approved_at']]));
+                if (isset($dismissed[$key])) {
+                    $after|=DIADOC_INVOICE_NOTICE_DISMISSED;
+                } else {
+                    $result['announcements'][]=['key'=>$key,'supplier'=>diadoc_invoice_notice_supplier($name,$inn),
+                        'document'=>diadoc_invoice_notice_document($row)];
+                }
+            } else {
+                $result['pending']=true;
+            }
+        } elseif (!$persistent && !$retained && $unshown && empty($receipt['held'])) {
             if ($announce) {
                 $claim??=bin2hex(random_bytes(16));
                 $claimed=$claim;
                 $announcedVersions[]=[$id,$row['approved_at']];
                 $result['announcements'][]=['supplier'=>diadoc_invoice_notice_supplier($name,$inn),'inn'=>$inn,
-                    'document'=>$row['document_number'] ? 'Счёт № '.$row['document_number'] : ($row['title'] ?: 'Счёт без номера')];
+                    'document'=>diadoc_invoice_notice_document($row)];
             } else {
                 $result['pending']=true;
             }
@@ -105,19 +122,36 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce): array {
     return $result;
 }
 
+function diadoc_invoice_notice_document(array $row): string {
+    return $row['document_number'] ? 'Счёт № '.$row['document_number'] : ($row['title'] ?: 'Счёт без номера');
+}
+
 function diadoc_invoice_notice_api(string $method): never {
     if (!diadoc_invoice_inbox_available()) throw new ApiError('forbidden','Входящие счета недоступны.',403);
+    $persistent=($_GET['persistent']??null)==='1';
     if ($method==='GET') {
         if (!hash_equals(csrf_token(),$_SERVER['HTTP_X_CSRF_TOKEN']??'')) {
             throw new ApiError('csrf','Сеанс Витрины изменился.',403);
         }
-        json_response(diadoc_invoice_notice_snapshot(null,false));
+        json_response(diadoc_invoice_notice_snapshot(null,false,$persistent));
     }
     if ($method!=='POST') {
         header('Allow: GET, POST');
         throw new ApiError('method_not_allowed','Метод не поддерживается.',405);
     }
     $body=wbody();
+    $dismissed=[];
+    if ($persistent && array_key_exists('dismissed',$body)) {
+        if (!is_array($body['dismissed']) || !array_is_list($body['dismissed']) || !$body['dismissed']) {
+            throw new ApiError('invalid_notice_keys','Не удалось закрыть уведомление.',400);
+        }
+        foreach ($body['dismissed'] as $key) {
+            if (!is_string($key) || !preg_match('/^[a-f0-9]{64}$/D',$key)) {
+                throw new ApiError('invalid_notice_keys','Не удалось закрыть уведомление.',400);
+            }
+            $dismissed[$key]=true;
+        }
+    }
     if (array_key_exists('displayed',$body)) {
         $claim=$body['displayed'];
         if (!is_string($claim) || !preg_match('/^[a-f0-9]{32}$/D',$claim)) {
@@ -125,8 +159,8 @@ function diadoc_invoice_notice_api(string $method): never {
         }
         workspace_transaction(static function() use ($claim): void {
             wquery('UPDATE diadoc_invoice_notice_receipts SET flags=flags|?,claim_token=NULL,claim_until=NULL
-                WHERE user_id=? AND claim_token=?',
-                [DIADOC_INVOICE_NOTICE_SHOWN,(int)workspace_current_user()['id'],$claim]);
+                WHERE user_id=? AND claim_token=? AND (flags & ?)=0',
+                [DIADOC_INVOICE_NOTICE_SHOWN,(int)workspace_current_user()['id'],$claim,DIADOC_INVOICE_NOTICE_RETAINED]);
         });
         json_response(['saved'=>true]);
     }
@@ -134,9 +168,9 @@ function diadoc_invoice_notice_api(string $method): never {
     if ($viewed!==null && !in_array($viewed,['carriers','terminals'],true)) {
         throw new ApiError('invalid_inbox_tab','Вкладка входящих счетов не найдена.',400);
     }
-    json_response(workspace_transaction(static function() use ($viewed): array {
+    json_response(workspace_transaction(static function() use ($viewed,$persistent,$dismissed): array {
         workspace_current_role_codes(true);
         workspace_role_matrix_state(true);
-        return diadoc_invoice_notice_snapshot($viewed,true);
+        return diadoc_invoice_notice_snapshot($viewed,true,$persistent,$dismissed);
     },true));
 }

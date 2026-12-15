@@ -74,7 +74,7 @@
     return stack;
   }
 
-  function present(entry,large,dedupeKey) {
+  function present(entry,large,dedupeKey,options) {
     const host = container();
     const duplicate = Array.from(host.children).some(toast => dedupeKey
       ? toast.dataset.notificationKey === dedupeKey
@@ -105,21 +105,36 @@
     title.textContent = entry.title;
     const description = document.createElement('div');
     description.className = 'toast-desc';
-    description.textContent = entry.message;
+    description.append(options.content ?? entry.message);
     content.append(title, description);
 
     const close = document.createElement('button');
     close.type = 'button';
-    close.className = 'toast-close';
+    close.className = options.closeLabel ? 'btn btn-secondary' : 'toast-close';
+    close.dataset.planexClose = '';
     close.setAttribute('aria-label', 'Закрыть уведомление');
-    close.textContent = '×';
-    toast.append(icon, content, close);
+    close.textContent = options.closeLabel || '×';
+    if (options.action || options.closeLabel) {
+      const actions = document.createElement('div');
+      actions.className = 'vitrine-catalog-actions toast-actions';
+      if (options.action) {
+        const link = document.createElement('a');
+        link.className = 'vitrine-cell-link';
+        link.href = options.action.href;
+        link.textContent = options.action.label;
+        actions.append(link);
+      }
+      if (options.closeLabel) actions.append(close);
+      content.append(actions);
+    }
+    toast.append(icon, content);
+    if (!options.closeLabel) toast.append(close);
     host.prepend(toast);
 
     const opener = document.activeElement;
     const clock = () => window.performance?.now() ?? Date.now();
     const paused = new Set();
-    let closed = false, removing = false, timer = null, exitTimer = null;
+    let closed = false, removing = false, timer = null, exitTimer = null, closing = false;
     let remaining = 10000, deadline = 0;
     const hasFocus = () => !!document.activeElement && toast.contains(document.activeElement);
     function startTimer() {
@@ -161,9 +176,10 @@
       if (manual || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         closed = true; toast.remove();
         if (restoreFocus) {
-          const target = neighbor?.querySelector('.toast-close');
+          const target = neighbor?.querySelector('[data-planex-close]');
           if (target?.isConnected) target.focus();
           else if (opener?.isConnected && opener !== document.body) opener.focus();
+          if (document.activeElement===document.body) options.focusFallback?.()?.focus();
         }
         return;
       }
@@ -174,14 +190,33 @@
         closed = true; toast.remove();
       }, 180);
     }
-    toast.addEventListener('pointerenter', () => pause('hover'));
-    toast.addEventListener('pointerleave', () => resume('hover'));
-    toast.addEventListener('focusin', () => pause('focus'));
-    toast.addEventListener('focusout', event => {
-      if (!event.relatedTarget || !toast.contains(event.relatedTarget)) resume('focus');
+    close.addEventListener('click', async () => {
+      if (closed || closing) return;
+      closing = true;
+      close.setAttribute('aria-disabled', 'true');
+      try {
+        if (options.onDismiss) await options.onDismiss();
+        dismiss(true);
+      } catch {
+        // The owner handles failed dismissal and can leave the notification visible.
+      } finally {
+        closing = false;
+        close.removeAttribute('aria-disabled');
+      }
     });
-    close.addEventListener('click', () => dismiss(true));
-    startTimer();
+    if (!options.persistent) {
+      toast.addEventListener('pointerenter', () => pause('hover'));
+      toast.addEventListener('pointerleave', () => resume('hover'));
+      toast.addEventListener('focusin', () => pause('focus'));
+      toast.addEventListener('focusout', event => {
+        if (!event.relatedTarget || !toast.contains(event.relatedTarget)) resume('focus');
+      });
+      startTimer();
+    }
+    return {
+      setContent(content) { description.replaceChildren(content); },
+      close() { dismiss(true); }
+    };
   }
 
   window.PlanexNotifications = Object.freeze({
@@ -189,12 +224,14 @@
       if (callback !== null && typeof callback !== 'function') throw new TypeError('A notification text resolver must be a function or null');
       templateResolver = callback;
     },
-    show({tone = 'success', title, message, eventKey, variables, large = false, dedupeKey} = {}) {
+    show({tone = 'success', title, message, eventKey, variables, large = false, dedupeKey,
+      content, action, closeLabel, persistent = false, onDismiss, focusFallback} = {}) {
       if (!Object.hasOwn(labels, tone)) throw new TypeError('Unknown notification tone');
       const body = String(message ?? '').trim();
       if (!body) return;
       const original = {tone, title: String(title ?? labels[tone].title), message: body};
-      present(resolveText(original, eventKey, variables),large,dedupeKey);
+      return present(resolveText(original, eventKey, variables),large,dedupeKey,
+        {content,action,closeLabel,persistent,onDismiss,focusFallback});
     }
   });
 })();
