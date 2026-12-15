@@ -70,7 +70,7 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
         $carrierLogists??=$all || !$catalogId ? [] : workspace_carrier_logist_accounts($catalogId);
         foreach ($records as $record) {
             $values=json_decode($record['values_json'],true,flags:JSON_THROW_ON_ERROR);
-            $logist=(int)($values['tripLogistAccountId']??0) ?: (int)($carrierLogists[$record['carrier_id']]??0);
+            $logist=(int)($values['tripLogistAccountId']??0) ?: (int)($carrierLogists[$record['carrier_id']??0]??0);
             if (!$all && $logist!==(int)$actor) continue;
             $record['values']=$values;
             unset($record['values_json']);
