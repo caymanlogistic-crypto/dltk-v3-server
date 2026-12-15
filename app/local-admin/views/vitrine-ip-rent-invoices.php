@@ -47,9 +47,9 @@ if ($ipRentView==='summary'):
     } ?>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Счета за аренду</h2></header>
-  <p class="analytics-note">Порядок сумм в ячейке — без НДС / с НДС.</p>
+  <p class="analytics-note">Сверху сумма без НДС, под ней серым — сумма с НДС.</p>
   <?php $renderIpTable('Счета',['Месяц услуг','Счёт 1С','Дата счёта','Договор','Арендатор',...$amountLabels,
-      'Срок оплаты','Статус','До месяца услуг'],$invoices,range(5,10),alertAmounts:$invoiceWarnings,layoutPart:'invoices',secondaryAmounts:$withVatRows,minimumTableWidth:1980); ?>
+      'Срок оплаты','Статус','До месяца услуг'],$invoices,range(5,10),alertAmounts:$invoiceWarnings,layoutPart:'invoices',secondaryAmounts:$withVatRows,minimumTableWidth:1216); ?>
   <p class="analytics-note">Суммы за месяц услуг. Прочерк означает, что значение не подтверждено.</p>
 </section>
 <?php else: ?>

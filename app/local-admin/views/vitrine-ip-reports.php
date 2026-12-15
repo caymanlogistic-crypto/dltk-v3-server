@@ -52,7 +52,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
                 <strong class="analytics-amount-warning"><?= $escape((string)$value) ?></strong>
               <?php else: ?><?= $escape((string)($value??'—')) ?><?php endif; ?>
               <?php if (isset($secondaryAmounts[$rowIndex][$index])): ?>
-                <span class="cell-muted"> / <?= $escape($secondaryAmounts[$rowIndex][$index]) ?></span>
+                <br><strong class="cell-muted"><?= $escape($secondaryAmounts[$rowIndex][$index]) ?></strong>
               <?php endif; ?>
             </td>
             <?php endforeach; ?>
