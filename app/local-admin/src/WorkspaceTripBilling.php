@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/VitrineClipboard.php';
 require_once __DIR__.'/WorkspaceClientInvoices.php';
 require_once __DIR__.'/WorkspaceVitrine.php';
 require_once __DIR__.'/WorkspaceTripBillingTransport.php';
@@ -90,6 +91,11 @@ function trip_billing_client(int $id): array {
     return ['id'=>$id,'name'=>$entry['name'],'inn'=>$requisites['D']??''];
 }
 
+function trip_billing_has_act_date(string $value): bool {
+    $date=trim($value);
+    return $date!=='' && vitrine_compact_input($date,'documentDate')===$date;
+}
+
 function trip_billing_records(array $table,?array $client,array $options=[]): array {
     $ids=$options['ids']??[];
     $terminal=($options['group']??null)==='terminal';
@@ -112,7 +118,8 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
         $where.=' AND r.id IN ('.implode(',',array_fill(0,count($ids),'?')).')';
         array_push($args,...$ids);
     } elseif (!$terminal) {
-        $act="LOWER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.AQ'))))='да'";
+        // Filter for the stored shape. trip_billing_rows validates the calendar date.
+        $act="JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.AQ')) LIKE '%__.__.20__%'";
         $issued="EXISTS (SELECT 1 FROM trip_client_billing_claims c JOIN trip_client_billing b ON b.draft_id=c.draft_id
             WHERE c.record_id=r.id AND b.onec_status='saved')";
         $where.=empty($options['keepIssued']) ? " AND $act AND NOT $issued" : " AND ($act OR $issued)";
@@ -320,7 +327,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         if ($hasValue($oldInvoice) && !in_array(mb_strtolower($oldInvoice),['нет','0'],true)) {
             $legacy['transport']??=$oldInvoice;
         }
-        $hasAct=mb_strtolower(trim((string)($v['AQ']??'')))==='да';
+        $hasActDate=trip_billing_has_act_date((string)($v['AQ']??''));
         $gross=workspace_trip_amount_minor($v['X']??null);
         $terminalItems=$data['terminalItems']??[];
         $covered=array_filter($allClaims,static fn(array $claim): bool=>(int)$claim['draft_id']!==$draftId);
@@ -366,7 +373,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         $cancelled=workspace_trip_cancelled_name($v['A']??'');
         if ($cancelled) $report('Рейс отменён','trip','A');
         if ($group===null) {
-            if (!$hasAct) $report('Укажите «Да» в столбце «Акт Пор»','trip','AQ');
+            if (!$hasActDate) $report('Укажите дату в столбце «Акт Пор»','trip','AQ');
             if ($issued) $report('Клиентский счёт уже выставлен');
             if ($pending) $report('Результат выставления счёта ещё проверяется');
         }
@@ -440,7 +447,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         if ($keepIssued) $legacy=array_diff($legacy,array_column($documents,'onec_number'));
         if ($group===null && !$keepIssued && isset($saved[$id])) $documents[]=$saved[$id];
         $rows[$id]=['id'=>$id,'row'=>$number,'date'=>$v['F']??'','container'=>$v['H']??'','client'=>$client['name'],
-            'ready'=>$ready && !$keepIssued,'eligible'=>$hasAct && !$issued && !$cancelled,'keptIssued'=>$keepIssued,
+            'ready'=>$ready && !$keepIssued,'eligible'=>$hasActDate && !$issued && !$cancelled,'keptIssued'=>$keepIssued,
             'status'=>$keepIssued ? 'Счёт выставлен' : $state,'reason'=>$keepIssued ? [] : array_values(array_unique($reason)),
             'gross'=>$keepIssued ? $issuedAmounts[$id] : workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
             'documents'=>$documents,'lines'=>$lines,'serviceAmounts'=>$serviceAmounts,'repairs'=>$keepIssued ? [] : array_values($repairs),
