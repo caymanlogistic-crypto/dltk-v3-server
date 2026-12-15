@@ -244,7 +244,7 @@ function workspace_fleet_create_driver_from_trip(int $catalogId,array $values): 
     $department=workspace_fleet_passport_department($values['J']??'');
     $inn=workspace_fleet_driver_inn($values['N']??'');
     $previous=workspace_fleet_documents(0);
-    $next=workspace_fleet_validate_documents($previous,$documentValues);
+    $next=workspace_fleet_validate_documents($previous,$documentValues,passportInputName:'G');
     $saved=workspace_fleet_write_entry('fleet-drivers',$catalogId,array_intersect_key($values,$profile));
     workspace_fleet_store_documents($saved['id'],$previous,$next);
     $requisites=array_filter(['passportDepartment'=>$department,'inn'=>$inn],'strlen');
@@ -355,7 +355,7 @@ function workspace_fleet_document_cell(array $body,bool $pasteCheck): array {
     });
 }
 
-function workspace_fleet_validate_documents(array $previous,array $values): array {
+function workspace_fleet_validate_documents(array $previous,array $values,?string $passportInputName=null): array {
     $next=$previous;
     $fields=workspace_fleet_document_fields();
     $limits=workspace_fleet_document_text_limits();
@@ -378,7 +378,8 @@ function workspace_fleet_validate_documents(array $previous,array $values): arra
                 $normalized=workspace_fleet_passport_format($value);
                 if ($value===(workspace_fleet_passport_format($original)??$original)) $value=$original;
                 elseif ($normalized!==null) $value=$normalized;
-                else throw new ApiError('invalid_documents',workspace_fleet_passport_format_hint());
+                else throw new ApiError('invalid_documents',workspace_fleet_passport_format_hint(),400,
+                    $passportInputName===null ? [] : ['field'=>$passportInputName]);
             }
             $next[$field]=$value;
         }
