@@ -273,6 +273,15 @@ $visibleStorageFields=array_fill_keys(['AZ','BA','BB','BC','BD','BE'],[]);
 $storageDateAccess=['BA'=>true,'BB'=>true,'BD'=>true];
 storage_check(workspace_trip_services_days(['values'=>$directArrival],$storageDateAccess,$visibleStorageFields),
     ['BC'=>'0','BE'=>'4'],'Service pop-up shows the same actual days as the GTD storage calculation');
+foreach (['12 345','0'] as $savedAmount) {
+    $savedStorage=$directArrival+['BF'=>$savedAmount];
+    storage_check(workspace_trip_storage_result($savedStorage,[],12,true,true),
+        ['value'=>$savedAmount,'label'=>'Сумма из исходной таблицы.'],'Preserve a saved direct GTD amount in the grid');
+    storage_check(workspace_trip_storage_result($directArrival+['BF'=>'8 000'],[],12,true,true,storedStorageAmount:$savedAmount),
+        ['value'=>$savedAmount,'label'=>'Сумма из исходной таблицы.'],'Prefer the saved amount to a projected amount in the dialog');
+    storage_check(workspace_trip_services_days(['values'=>$savedStorage,'tripStoredStorageAmount'=>$savedAmount],
+        $storageDateAccess,$visibleStorageFields),['BC'=>'','BE'=>''],'Historical GTD amount does not show estimated actual days');
+}
 unset($visibleStorageFields['AZ']);
 storage_check(workspace_trip_services_days(['values'=>$directArrival],$storageDateAccess,$visibleStorageFields),
     ['BC'=>'','BE'=>''],'A hidden customs mode does not affect the service pop-up dates');

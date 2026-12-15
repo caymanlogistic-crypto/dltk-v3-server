@@ -93,10 +93,14 @@ function workspace_trip_storage_window_dates(array $values): array {
 
 function workspace_trip_storage_result(
     array $values,array $references,int $catalogId,bool $fullAccess,bool $includeBreakdown=false,?int $clientFreeDays=null,
-    array $overrides=[],?int $clientSvhFreeDays=null
+    array $overrides=[],?int $clientSvhFreeDays=null,?string $storedStorageAmount=null
 ): array {
     $legacy=workspace_string($values['BF']??'');
     [$closed,$released,$directArrival]=workspace_trip_storage_window_dates($values);
+    if ($directArrival && $fullAccess) {
+        $legacy=$storedStorageAmount??$legacy;
+        if (workspace_trip_amount_minor($legacy)!==null) return ['value'=>$legacy,'label'=>'Сумма из исходной таблицы.'];
+    }
     $required=$directArrival ? ['E','I','BB'] : ['E','I','BA','BB'];
     foreach ($required as $key) {
         if (trim(workspace_string($values[$key]??''))!=='') continue;
