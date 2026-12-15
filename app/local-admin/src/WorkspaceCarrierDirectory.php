@@ -49,8 +49,8 @@ function workspace_carrier_entry_details(int $entryId): array {
     return workspace_carrier_details(workspace_client_catalog_metadata('carrier_details_'.$entryId));
 }
 
-function workspace_carrier_logist_accounts(int $catalogId): array {
-    return workspace_client_catalog_metadata('catalog_logist_accounts_'.$catalogId);
+function workspace_carrier_logist_accounts(int $catalogId,bool $lockForShare=false): array {
+    return workspace_client_catalog_metadata('catalog_logist_accounts_'.$catalogId,$lockForShare);
 }
 
 function workspace_carrier_logist_people(): array {
