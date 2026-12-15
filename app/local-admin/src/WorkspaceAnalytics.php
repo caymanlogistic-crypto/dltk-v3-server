@@ -1270,7 +1270,7 @@ function workspace_analytics_operations(array $trips,string $filter,bool $termin
     return workspace_analytics_trip_table($options[$filter],$trips,'operations')+['options'=>$options,'selectedOption'=>$filter];
 }
 
-function workspace_analytics_report(array $query,?callable $readDiadocReviews=null): array {
+function workspace_analytics_report(array $query): array {
     $selected=workspace_analytics_selection($query,'report')??'summary';
     if (!isset(WORKSPACE_ANALYTICS_REPORTS[$selected])) throw new ApiError('analytics_report','Отчёт не найден.',404);
     $terminal=$selected!=='receivables' && (($query['direction']??null)==='terminal' || $selected==='terminals');
@@ -1283,7 +1283,7 @@ function workspace_analytics_report(array $query,?callable $readDiadocReviews=nu
     $scoped=$access!==null;
     $accessReport=$selected==='trip' ? (workspace_analytics_selection($query,'sourceReport')??'') : $selected;
     workspace_analytics_require_tab($access,$direction,$accessReport);
-    $showDiadocReviews=!$terminal && !$scoped && $readDiadocReviews!==null;
+    $showDiadocReviews=!$terminal && !$scoped && workspace_analytics_diadoc_workflow_available();
     if ($selected==='diadoc-discrepancies' && !$showDiadocReviews) {
         throw new ApiError('analytics_report','Отчёт не найден.',404);
     }
@@ -1306,7 +1306,7 @@ function workspace_analytics_report(array $query,?callable $readDiadocReviews=nu
     $from=$start->format('Y-m-d');
     $to=$end->format('Y-m-d');
     $diadocReviews=$showDiadocReviews
-        ? workspace_analytics_diadoc_reviews($readDiadocReviews($from,$to),$from,$to,$today) : null;
+        ? workspace_analytics_diadoc_workflow_rows($from,$to,$selected==='diadoc-discrepancies') : null;
     $loadingDay=$query['loadingDay']??null;
     if ($loadingDay!==null && (workspace_margin_calendar_date($loadingDay)!==$loadingDay || $loadingDay<$from || $loadingDay>$to)) {
         throw new ApiError('analytics_loading_day','Выберите день загрузки в пределах недели.',422);
@@ -1378,8 +1378,9 @@ function workspace_analytics_report(array $query,?callable $readDiadocReviews=nu
         'exceptions'=>[count($exceptions),$gaps ? 'До порога '.workspace_analytics_money(array_sum($gaps)) : null],
     ];
     if ($diadocReviews!==null) {
-        $cards['diadoc-discrepancies']=[$diadocReviews['count'],null];
-        $todayCounts['diadoc-discrepancies']=$diadocReviews['todayCount'];
+        $cards['diadoc-discrepancies']=[count($diadocReviews),null];
+        $todayCounts['diadoc-discrepancies']=count(array_filter($diadocReviews,static fn(array $review): bool=>
+            workspace_analytics_event_time($review['approved_at'])->format('Y-m-d')===$today));
     }
     $activity=null;
     if ($scoped || !workspace_activity_can_report()) {
@@ -1431,7 +1432,7 @@ function workspace_analytics_report(array $query,?callable $readDiadocReviews=nu
             'incomplete'=>workspace_analytics_trip_table('Рейсы с неполным расчётом',$incomplete,'incomplete'),
             'operations'=>workspace_analytics_operations($terminal ? $trips : $weekTrips,$filter??'upcoming',$terminal),
             'exceptions'=>workspace_analytics_exception_table($exceptions,$today),
-            'diadoc-discrepancies'=>$diadocReviews['detail'],
+            'diadoc-discrepancies'=>workspace_analytics_diadoc_reviews($diadocReviews,$today),
             'expense-attempts'=>workspace_analytics_expense_attempts($table,$weekTrips,$primary,$today),
             'activity'=>$activity['detail'],
             'carriers'=>workspace_analytics_carriers($trips,$primary),

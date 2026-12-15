@@ -457,19 +457,16 @@ if (workspace_analytics_activity_page_groups($groups,0,2)!==[['title'=>'Отде
 }
 $diadocFixture=require __DIR__.'/fixtures/diadoc_analytics_decisions.php';
 $diadocDecisions=$diadocFixture(new DateTimeImmutable('2026-12-15',workspace_activity_moscow()));
-$diadocWeek=workspace_analytics_diadoc_reviews($diadocDecisions,'2026-12-14','2026-12-20','2026-12-15');
-$diadocRows=$diadocWeek['detail']['rows'];
-if ($diadocWeek['count']!==2 || $diadocWeek['todayCount']!==2 ||
-    array_column($diadocRows,2)!==['Терминал','Перевозчик','Перевозчик'] ||
-    array_column($diadocRows,4)!==['УЧ-43','УЧ-42','УЧ-42'] ||
-    array_column($diadocRows,9)!==['+0,03 ₽','-300 ₽','+503 ₽'] ||
-    $diadocRows[1][0]!==['text'=>'15.12.2026 00:05','today'=>true] || $diadocRows[0][10]!==null) {
-    throw new RuntimeException('Diadoc report must count unique approvals and preserve both directions and kopecks per line');
-}
-$diadocPast=workspace_analytics_diadoc_reviews($diadocDecisions,'2026-12-07','2026-12-13','2026-12-15');
-$diadocEmpty=workspace_analytics_diadoc_reviews($diadocDecisions,'2026-12-21','2026-12-27','2026-12-15');
-if ($diadocPast['count']!==1 || $diadocPast['todayCount']!==0 || count($diadocPast['detail']['rows'])!==2 ||
-    $diadocEmpty['count']!==0 || $diadocEmpty['todayCount']!==0 || $diadocEmpty['detail']['rows']!==[]) {
-    throw new RuntimeException('Diadoc approvals belong to the week of the decision in Moscow time');
+$diadocWeek=workspace_analytics_diadoc_reviews([$diadocDecisions[1],$diadocDecisions[0]],'2026-12-15');
+$diadocRows=$diadocWeek['rows'];
+if ($diadocWeek['footer'][0]!=='Итого · счетов: 2 · строк: 4' ||
+    array_column($diadocRows,2)!==['Терминал','Перевозчик','Перевозчик','Перевозчик'] ||
+    array_column($diadocRows,4)!==['УЧ-43','УЧ-42','УЧ-42','УЧ-42'] ||
+    array_column($diadocRows,5)!==['№ 103','№ 101','№ 102','№ 102'] ||
+    array_column(array_column($diadocRows,7),'text')!==['Хранение','Итого по реестру','Перевозка','Простой'] ||
+    array_column($diadocRows,10)!==['+0,03 ₽','-300 ₽','+503 ₽','-503 ₽'] ||
+    $diadocRows[1][0]!==['text'=>'15.12.2026 00:05','today'=>true] || $diadocRows[0][11]!==null ||
+    workspace_analytics_diadoc_reviews([],'2026-12-15')['rows']!==[]) {
+    throw new RuntimeException('Diadoc report must prefer a nonzero registry total, preserve offsetting services and exclude internal lines');
 }
 echo "Owner analytics coverage, original status, margin rule and Diadoc approvals passed\n";

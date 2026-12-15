@@ -1,19 +1,30 @@
 <?php
 declare(strict_types=1);
 
-function workspace_analytics_diadoc_workflow_rows(string $from,string $to): array {
+function workspace_analytics_diadoc_workflow_available(): bool {
+    static $available=null;
+    return $available??=(bool)wquery("SELECT 1 FROM information_schema.tables
+        WHERE table_schema=DATABASE() AND table_name='diadoc_invoice_workflow'")->fetchColumn();
+}
+
+function workspace_analytics_diadoc_workflow_rows(string $from,string $to,bool $details): array {
     $moscow=workspace_activity_moscow();
     $utc=new DateTimeZone('UTC');
     $start=(new DateTimeImmutable($from,$moscow))->setTimezone($utc)->format('Y-m-d H:i:s');
     $end=(new DateTimeImmutable($to,$moscow))->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s');
-    $rows=wquery('SELECT workflow.id,workflow.document_id,workflow.bucket,workflow.approved_at,workflow.has_difference,
-            workflow.comparison,workflow.comment,approver.name AS decided_by_name
-        FROM diadoc_invoice_workflow workflow LEFT JOIN users approver ON approver.id=workflow.decided_by
-        WHERE workflow.has_difference=1 AND workflow.approved_at>=? AND workflow.approved_at<?',
-        [$start,$end])->fetchAll();
+    $select=$details ? 'latest.approved_at,workflow.bucket,workflow.comparison,workflow.comment,approver.name AS decided_by_name'
+        : 'latest.approved_at';
+    $joins=$details ? 'JOIN diadoc_invoice_workflow workflow ON workflow.id=latest.id
+        LEFT JOIN users approver ON approver.id=workflow.decided_by' : '';
+    $rows=wquery("SELECT $select FROM (
+            SELECT id,approved_at,ROW_NUMBER() OVER (PARTITION BY document_id ORDER BY approved_at DESC,id DESC) AS chronology
+            FROM diadoc_invoice_workflow WHERE has_difference=1 AND approved_at>=? AND approved_at<?
+        ) latest $joins WHERE latest.chronology=1 ORDER BY latest.approved_at DESC,latest.id DESC",[$start,$end])->fetchAll();
+    if (!$details) return $rows;
     foreach ($rows as &$row) {
         $comparison=json_decode($row['comparison']??'',true);
-        if (!is_array($comparison) || !is_array($comparison['lines']??null)) {
+        if (!is_array($comparison) || !is_array($comparison['lines']??null) ||
+            !is_array($comparison['registryTripTotals']??[])) {
             throw new ApiError('analytics_diadoc_comparison','Снимок сверки согласованного счёта недоступен.',503);
         }
         $row['comparison']=$comparison;
@@ -22,48 +33,56 @@ function workspace_analytics_diadoc_workflow_rows(string $from,string $to): arra
     return $rows;
 }
 
-function workspace_analytics_diadoc_reviews(array $decisions,string $from,string $to,string $today): array {
-    require_once __DIR__.'/WorkspaceDiadocRatePosting.php';
-    $categories=['carriers'=>'Перевозчик','terminals'=>'Терминал'];
-    $approved=[];
-    foreach ($decisions as $decision) {
-        $category=$categories[$decision['bucket']]??null;
-        if ($category===null || $decision['approved_at']===null || !(bool)$decision['has_difference']) continue;
-        $time=workspace_analytics_event_time($decision['approved_at']);
-        $date=$time->format('Y-m-d');
-        if ($date<$from || $date>$to) continue;
-        $approved[]=['time'=>$time,'date'=>$date,'category'=>$category,'decision'=>$decision];
+function workspace_analytics_diadoc_discrepancy_lines(array $comparison): array {
+    $matched=static fn(array $line): bool=>is_int($line['recordId']??null) && $line['recordId']>0
+        && ($line['issue']??null)===null && is_int($line['incomingMinor']??null)
+        && is_int($line['baseMinor']??null) && is_int($line['differenceMinor']??null);
+    $totals=[];
+    foreach ($comparison['registryTripTotals']??[] as $total) {
+        if ($matched($total) && $total['differenceMinor']!==0 && empty($total['needsBreakdown'])) {
+            $totals[$total['recordId']]??=array_replace($total,['service'=>'Итого по реестру']);
+        }
     }
-    usort($approved,static fn(array $a,array $b): int=>
-        ($b['time']<=>$a['time']) ?: ($b['decision']['id']<=>$a['decision']['id']));
-    $invoices=$todayInvoices=[];
+    $services=[];
+    foreach ($comparison['lines'] as $line) {
+        if (!$matched($line) || isset($totals[$line['recordId']]) || $line['differenceMinor']===0
+            || empty($line['key']) || !empty($line['old'])
+            || !empty($line['compareOnly']) || ($line['type']??null)==='part_of_carrier_rate') continue;
+        $services[]=$line;
+    }
+    return [...array_values($totals),...$services];
+}
+
+function workspace_analytics_diadoc_reviews(array $decisions,string $today): array {
+    $categories=['carriers'=>'Перевозчик','terminals'=>'Терминал'];
     $rows=[];
-    foreach ($approved as ['time'=>$time,'date'=>$date,'category'=>$category,'decision'=>$decision]) {
+    foreach ($decisions as $decision) {
+        $time=workspace_analytics_event_time($decision['approved_at']);
+        $category=$categories[$decision['bucket']];
         $comparison=$decision['comparison'];
-        foreach (diadoc_rate_notification_lines($comparison) as $line) {
+        $supplier=$comparison['supplier']??null;
+        foreach (workspace_analytics_diadoc_discrepancy_lines($comparison) as $line) {
             $billed=$line['incomingMinor'];
             $expected=$line['baseMinor'];
             $difference=$line['differenceMinor'];
-            if ($billed===null || $expected===null || $difference===null || $difference===0) continue;
-            $invoices[$decision['document_id']]=true;
-            if ($date===$today) $todayInvoices[$decision['document_id']]=true;
             $rows[]=[
-                ['text'=>$time->format('d.m.Y H:i'),'today'=>$date===$today],
+                ['text'=>$time->format('d.m.Y H:i'),'today'=>$time->format('Y-m-d')===$today],
                 $decision['decided_by_name']===null ? null : ['text'=>$decision['decided_by_name'],'wrap'=>true],$category,
-                $comparison['supplier']===null ? null : ['text'=>$comparison['supplier'],'wrap'=>true],$comparison['number'],
-                $line['trip']===null ? null : '№ '.$line['trip'],$line['container'],
+                $supplier===null ? null : ['text'=>$supplier,'wrap'=>true],$comparison['number']??null,
+                isset($line['trip']) ? '№ '.$line['trip'] : null,$line['container']??null,
+                isset($line['service']) ? ['text'=>$line['service'],'wrap'=>true] : null,
                 workspace_trip_amount_label($billed).' ₽',workspace_trip_amount_label($expected).' ₽',
                 ($difference>0 ? '+' : '').workspace_trip_amount_label($difference).' ₽',
                 $decision['comment']===null ? null : ['text'=>$decision['comment'],'wrap'=>true],
             ];
         }
     }
-    $count=count($invoices);
     $detail=workspace_analytics_table(WORKSPACE_ANALYTICS_REPORTS['diadoc-discrepancies'],
         ['Согласовано, МСК','Кто согласовал','Категория','Поставщик','Счёт','Рейс','Контейнер',
-            'По счёту','По рейсу','Разница','Комментарий'],
-        $rows,'Разница по строке — сумма по счёту минус сумма по рейсу.',[7,8,9],
-        ['Итого · счетов: '.$count.' · строк: '.count($rows)]);
+            'Позиция сверки','По счёту','По рейсу','Разница','Комментарий'],
+        $rows,'Разница по строке — сумма по счёту минус сумма по рейсу.',[8,9,10],
+        ['Итого · счетов: '.count($decisions).' · строк: '.count($rows)]);
+    $detail['columnKeys']=['c0','c1','c2','c3','c4','c5','c6','c11','c7','c8','c9','c10'];
     $detail['emptyMessage']='За эту неделю нет согласованных счетов с разночтениями.';
-    return ['detail'=>$detail,'count'=>$count,'todayCount'=>count($todayInvoices)];
+    return $detail;
 }
