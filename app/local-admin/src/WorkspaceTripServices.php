@@ -532,13 +532,17 @@ function workspace_trip_services_storage_quote(array $row,array $table,array $co
     }
     $storage=workspace_trip_storage_result($row['values'],$row['references'],$catalog,true,true,$clientFreeDays,
         clientSvhFreeDays:$clientSvhFreeDays,storedStorageAmount:$row['tripStoredStorageAmount']??'');
+    $showTotals=!array_diff(WORKSPACE_TRIP_SERVICE_FIELDS,array_keys($visible));
     return [
         'terminal'=>$storage['breakdown']??null,
+        'storedTerminalAmount'=>$storage['storedTerminalAmount']??null,
+        'storedTerminalTotal'=>$showTotals && isset($storage['storedTerminalAmount'])
+            ? workspace_trip_amount_minor($row['values']['BL']??null) : null,
         'clientVisible'=>$clientVisible,
         'client'=>$storage['clientBreakdown']??null,
         'editable'=>['terminal'=>$edit,'client'=>$edit && $clientVisible],
         'overrides'=>(object)$visibleOverrides,
-        'showTotals'=>!array_diff(WORKSPACE_TRIP_SERVICE_FIELDS,array_keys($visible)),
+        'showTotals'=>$showTotals,
         'message'=>isset($storage['breakdown']) ? '' : $storage['label'],
         'clientMessage'=>$storage['clientMessage']??$clientMessage,
     ];
