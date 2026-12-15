@@ -130,6 +130,9 @@ function workspace_ip_report_data(callable $read,string $report,array $parameter
         || ($applied['to']??null)!==$parameters['to'] || !workspace_ip_rent_months_in_period($data,$parameters['from'],$parameters['to']))) {
         throw new IntegrationServiceError('response','Некорректные месяцы в ответе отчёта.');
     }
+    if ($report==='monthly-rent-invoices' && (($applied['amount_basis']??null)!=='net' || ($data['amount_basis']??null)!=='net')) {
+        throw new IntegrationServiceError('response','Источник не предоставил суммы без НДС.');
+    }
     return $data;
 }
 
@@ -141,7 +144,9 @@ function workspace_ip_rent_all_months(callable $read,?DateTimeImmutable $now=nul
     $parts=[];
     for ($from=$first;$from<=$last;$from=$to->modify('+1 month')) {
         $to=min($last,$from->modify('+23 months'));
-        $parts[]=workspace_ip_report_data($read,'monthly-rent-invoices',['from'=>$from->format('Y-m'),'to'=>$to->format('Y-m')]);
+        $parts[]=workspace_ip_report_data($read,'monthly-rent-invoices',[
+            'from'=>$from->format('Y-m'),'to'=>$to->format('Y-m'),'amount_basis'=>'net',
+        ]);
     }
     return count($parts)===1 ? $parts[0] : workspace_ip_merge_rent_periods($parts);
 }
@@ -169,8 +174,7 @@ function workspace_ip_merge_rent_periods(array $parts): array {
         }
         foreach ($amounts as $key=>&$amount) {
             $minor=workspace_trip_amount_minor($part['totals'][$key]);
-            if ($minor===null) throw new IntegrationServiceError('response','Некорректная сумма в итогах аренды.');
-            $amount+=$minor;
+            $amount=$amount===null || $minor===null ? null : $amount+$minor;
         }
         unset($amount);
     }
@@ -178,7 +182,8 @@ function workspace_ip_merge_rent_periods(array $parts): array {
     usort($issues,static fn(array $a,array $b): int =>
         [$a['service_months'][0]??'',$a['invoice_number']??'',$a['reason']]
         <=> [$b['service_months'][0]??'',$b['invoice_number']??'',$b['reason']]);
-    $totals=array_map('workspace_ip_report_minor_decimal',$amounts)+['distinct_invoice_count'=>count($invoiceIds)];
+    $totals=array_map(static fn(?int $amount): ?string=>
+        $amount===null ? null : workspace_ip_report_minor_decimal($amount),$amounts)+['distinct_invoice_count'=>count($invoiceIds)];
     return compact('months','rows','issues','totals')+$first;
 }
 
@@ -208,22 +213,25 @@ function workspace_ip_rent_report_valid(array $data): bool {
     $counts=['issued_count','issued_before_month_count','settled_count','waiting_count','overdue_count','review_count'];
     foreach ($months as $month) {
         if (!is_array($month) || !workspace_ip_report_is_month($month['service_month']??null)
-            || !workspace_ip_rent_amounts_valid($month,[...$amounts,'difference'])) return false;
+            || !workspace_ip_rent_summary_amounts_valid($month,$amounts)) return false;
         foreach ($counts as $key) {
             if (!is_int($month[$key]??null) || $month[$key]<0) return false;
         }
     }
     if (!is_int($data['totals']['distinct_invoice_count']??null) || $data['totals']['distinct_invoice_count']<0
-        || !workspace_ip_rent_amounts_valid($data['totals'],[...$amounts,'difference'])) return false;
+        || !workspace_ip_rent_summary_amounts_valid($data['totals'],$amounts)) return false;
 
     foreach ($data['rows'] as $row) {
+        $withVat=$row['amounts_with_vat']??null;
+        if (!is_array($withVat) || !workspace_ip_rent_amounts_valid($withVat,[...$amounts,'balance'],['paid_amount','balance'])) return false;
         if (!workspace_ip_report_is_month($row['service_month']??null)
             || !workspace_ip_report_columns_valid($row,['invoice_id','invoice_number','contract_number','tenant'])
             || !in_array($row['status']??null,['settled','waiting','overdue','review'],true)
             || !is_bool($row['issued_before_month']??null)
             || workspace_ip_report_date($row['invoice_date']??null)==='—'
             || (isset($row['due_date']) && workspace_ip_report_date($row['due_date'])==='—')
-            || !workspace_ip_rent_amounts_valid($row,[...$amounts,'balance'],['paid_amount','balance'])) return false;
+            || !workspace_ip_rent_amounts_valid($row,[...$amounts,'balance'],
+                ($row['issued_amount']??null)===null ? [...$amounts,'balance'] : ['paid_amount','balance'])) return false;
     }
     foreach ($issues as $issue) {
         if (!is_array($issue) || !is_bool($issue['included']??null) || !is_string($issue['reason']??null)
@@ -236,12 +244,17 @@ function workspace_ip_rent_report_valid(array $data): bool {
     return true;
 }
 
+function workspace_ip_rent_summary_amounts_valid(array $summary,array $amounts): bool {
+    $fields=[...$amounts,'difference'];
+    return workspace_ip_rent_amounts_valid($summary,$fields,($summary['issued_amount']??null)===null ? $fields : []);
+}
+
 function workspace_ip_rent_amounts_valid(array $row,array $fields,array $nullable=[]): bool {
     foreach ($fields as $key) {
         if (!array_key_exists($key,$row)) return false;
         $amount=$row[$key];
         if ($amount===null && in_array($key,$nullable,true)) continue;
-        if (!is_string($amount) || preg_match('/^-?[0-9]+(?:\.[0-9]{1,2})?$/D',$amount)!==1) return false;
+        if (($row['issued_amount']??null)===null || !is_string($amount) || preg_match('/^-?[0-9]+(?:\.[0-9]{1,2})?$/D',$amount)!==1) return false;
     }
     return true;
 }

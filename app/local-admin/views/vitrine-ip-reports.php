@@ -19,7 +19,8 @@ $ipUrl=static function(string $report,?string $month=null,bool $calculation=fals
     return $viewUrl('/ip-reports?'.http_build_query($query));
 };
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
-    array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null) use ($escape,$ipSelected,$ipWidthScope): void {
+    array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
+    array $secondaryAmounts=[]) use ($escape,$ipSelected,$ipWidthScope): void {
     $weights=WORKSPACE_IP_REPORT_COLUMN_WEIGHTS[$ipSelected][$layoutPart]??[];
     $layout=['direction'=>'ip','report'=>$ipSelected,'part'=>$layoutPart];
     if ($ipWidthScope==='system') $layout['layoutScope']='system';
@@ -50,6 +51,9 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
               <?php if (($alertAmounts[$rowIndex]??null)===$index && $value!==null && $value!=='—'): ?>
                 <strong class="analytics-amount-warning"><?= $escape((string)$value) ?></strong>
               <?php else: ?><?= $escape((string)($value??'—')) ?><?php endif; ?>
+              <?php if (isset($secondaryAmounts[$rowIndex][$index])): ?>
+                <br><span class="cell-muted"><?= $escape($secondaryAmounts[$rowIndex][$index]) ?></span>
+              <?php endif; ?>
             </td>
             <?php endforeach; ?>
           </tr>
