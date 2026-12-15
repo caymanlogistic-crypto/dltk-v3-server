@@ -259,4 +259,83 @@ check_workflow_transport(diadoc_invoice_workflow_preflight_documents(['documents
     && diadoc_invoice_workflow_preflight_documents(['documents'=>[$row,$row]])===[],
     'The manifest must contain unique valid source documents');
 
+$registerEntity='99999999-9999-9999-9999-999999999999';
+$registerRequestId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+$register=diadoc_invoice_workflow_remote_document(array_replace($row,['entity_id'=>$registerEntity]));
+$registerInspection=$generic;
+$registerInspection['evidence']['matchedDocument']=$register;
+$entries=[
+    7=>['document'=>$register,'inspection'=>$registerInspection,'receipt'=>true,'comment'=>'Подпишите извещение.'],
+    2=>['document'=>diadoc_invoice_workflow_remote_document($row),'inspection'=>$inspection,'receipt'=>false,'comment'=>'Проверьте счёт.'],
+];
+$packetCalls=[];
+$packetResponse='full';
+$packetRequest=static function(string $path,array $parameters,?array $body) use (
+    &$packetCalls,&$packetResponse,$entity,$requestId,$registerRequestId,$department
+): array {
+    $packetCalls[]=[$path,$parameters,$body];
+    check_workflow_transport($path==='/V4/PostMessagePatch','Only one patch may write a packet');
+    $entities=[];
+    foreach ($body['ResolutionRequests'] as $entry) {
+        $isInvoice=$entry['InitialDocumentId']===$entity;
+        if (!$isInvoice && $packetResponse==='partial') continue;
+        $entities[]=[
+            'EntityId'=>$isInvoice || $packetResponse==='duplicate-id' ? $requestId : $registerRequestId,
+            'ParentEntityId'=>$entry['InitialDocumentId'],
+            'Labels'=>$packetResponse==='no-label' ? [] : ($entry['Labels']??[]),
+            'ResolutionRequestInfo'=>['RequestType'=>$entry['Type'],'Target'=>['DepartmentId'=>$department]
+                +($packetResponse==='wrong-target' ? ['UserId'=>$registerRequestId] : [])],
+        ];
+    }
+    return ['MessageId'=>$body['MessageId'],'Entities'=>array_reverse($entities)];
+};
+$accountingTarget=['TargetDepartmentId'=>$department];
+$packet=diadoc_invoice_workflow_remote_send_packet($entries,$accountingTarget,'kit-1',$packetRequest);
+check_workflow_transport(count($packetCalls)===1 && array_keys($packet)===[7,2]
+    && $packet[7]['outcome']==='requested' && $packet[7]['completionKind']==='receipt_signature'
+    && $packet[7]['evidence']['requestId']===integration_diadoc_id($registerRequestId)
+    && $packet[2]['outcome']==='requested' && $packet[2]['evidence']['requestId']===integration_diadoc_id($requestId)
+    && $packet[7]['operationId']===$packet[2]['operationId']
+    && $packetCalls[0][2]===['BoxId'=>$box,'MessageId'=>$message,'ResolutionRequests'=>[
+        ['InitialDocumentId'=>$entity,'Type'=>'SignatureRequest','TargetDepartmentId'=>$department,'Comment'=>'Проверьте счёт.'],
+        ['InitialDocumentId'=>$registerEntity,'Type'=>'ApprovementRequest','TargetDepartmentId'=>$department,
+            'Comment'=>'Подпишите извещение.','Labels'=>[DIADOC_INVOICE_RECEIPT_TASK_LABEL]],
+    ]],'One patch submits both actionable documents and matches responses by document, target and action');
+$reordered=diadoc_invoice_workflow_remote_send_packet(array_reverse($entries,true),$accountingTarget,'kit-1',$packetRequest);
+$changed=$entries;
+$changed[7]['comment']='Проверьте реестр и подпишите извещение.';
+$edited=diadoc_invoice_workflow_remote_send_packet($changed,$accountingTarget,'kit-1',$packetRequest);
+$newOperation=diadoc_invoice_workflow_remote_send_packet($entries,$accountingTarget,'kit-2',$packetRequest);
+check_workflow_transport(array_keys($reordered)===[2,7] && $packetCalls[0]===$packetCalls[1]
+    && $packet[7]['operationId']!==$edited[7]['operationId'] && $packet[7]['operationId']!==$newOperation[7]['operationId'],
+    'The staged key and complete payload determine the operation ID independently of entry order');
+
+$mixed=$entries;
+$mixed[7]['document']['messageId']=$supplier;
+$mixed[7]['inspection']['evidence']['matchedDocument']=$mixed[7]['document'];
+$differentBox=$entries;
+$differentBox[7]['document']['boxId']=$supplier;
+$differentBox[7]['inspection']['evidence']['matchedDocument']=$differentBox[7]['document'];
+$duplicate=$entries;
+$duplicate[7]['document']['entityId']=integration_diadoc_id($entity);
+$packetCalls=[];
+foreach ([$mixed,$differentBox,$duplicate] as $invalidEntries) {
+    try {
+        diadoc_invoice_workflow_remote_send_packet($invalidEntries,$accountingTarget,'kit-3',$packetRequest);
+        throw new RuntimeException('An invalid packet must fail before POST');
+    } catch (IntegrationServiceError $error) {
+        check_workflow_transport($error->kind==='invoice_packet' && !$packetCalls,'No write for documents from different messages or boxes or duplicates');
+    }
+}
+foreach (['partial','no-label','duplicate-id','wrong-target'] as $packetResponse) {
+    try {
+        diadoc_invoice_workflow_remote_send_packet($entries,$accountingTarget,'kit-4',$packetRequest);
+        throw new RuntimeException('Incomplete evidence must fail the whole packet');
+    } catch (IntegrationServiceError $error) {
+        check_workflow_transport($error->kind==='response','Only a full set of exact unique confirmations proves a successful handoff');
+    }
+}
+check_workflow_transport(count($packetCalls)===4 && $packetCalls[0]===$packetCalls[3],
+    'Unconfirmed responses never trigger a second patch and replay uses the same operation ID and payload');
+
 echo "Diadoc invoice workflow transport tests passed.\n";

@@ -257,25 +257,79 @@ function diadoc_invoice_workflow_remote_prepare(
 function diadoc_invoice_workflow_remote_send(
     array $result,array $document,array $target,string $operationKey,string $reason,callable $request,bool $receipt=false
 ): array {
-    $type=$receipt ? 'ApprovementRequest' : 'SignatureRequest';
-    $requestBody=['InitialDocumentId'=>$document['entityId'],'Type'=>$type]+$target;
-    if ($reason!=='') $requestBody['Comment']=$reason;
-    if ($receipt) $requestBody['Labels']=[DIADOC_INVOICE_RECEIPT_TASK_LABEL];
-    $operationId=diadoc_invoice_workflow_remote_guid(substr(hash('sha256',json_encode(
-        [$receipt ? 'diadoc-invoice-receipt' : 'diadoc-invoice-sign',$operationKey,$document,$target],JSON_THROW_ON_ERROR)),0,32));
-    $patch=$request('/V4/PostMessagePatch',['operationId'=>$operationId],[
-        'BoxId'=>$document['boxId'],'MessageId'=>$document['messageId'],'ResolutionRequests'=>[$requestBody],
-    ]);
-    $requestId=diadoc_invoice_workflow_remote_patch_request_id($patch,$document,$target,$receipt);
-    if ($requestId===null) {
-        throw new IntegrationServiceError('response','Диадок не подтвердил заявку на подпись. Повторите ту же операцию.');
+    return diadoc_invoice_workflow_remote_send_packet([[
+        'document'=>$document,'inspection'=>$result,'receipt'=>$receipt,'comment'=>$reason,
+    ]],$target,$operationKey,$request)[0];
+}
+
+function diadoc_invoice_workflow_remote_send_packet(
+    array $entries,array $target,string $operationKey,callable $request
+): array {
+    $targetKey=array_key_first($target);
+    $targetId=diadoc_invoice_workflow_remote_guid($target[$targetKey]??null);
+    if (!$entries || $operationKey==='' || strlen($operationKey)>128 || count($target)!==1
+        || !in_array($targetKey,['TargetUserId','TargetDepartmentId'],true) || $targetId===null) {
+        throw new IntegrationServiceError('invoice_packet','Проверьте документы, номер операции и получателя в Диадоке.');
     }
-    $result['state']='requested';
-    $result['evidence']['requestId']=$requestId;
-    $result['operationId']=$operationId;
-    $result['message']=$receipt ? 'Диадок принял поручение бухгалтерии подписать извещение о получении.'
-        : 'Диадок принял запрос бухгалтерии на подпись.';
-    return $result+['outcome'=>'requested'];
+    $target=[$targetKey=>$targetId];
+    $message=null;
+    $documents=[];
+    $requests=[];
+    foreach ($entries as $index=>$entry) {
+        $document=$entry['document']??[];
+        $entityId=diadoc_invoice_workflow_remote_guid($document['entityId']??null);
+        $pair=['BoxId'=>diadoc_invoice_workflow_remote_guid($document['boxId']??null),
+            'MessageId'=>diadoc_invoice_workflow_remote_guid($document['messageId']??null)];
+        $document=['boxId'=>$pair['BoxId'],'messageId'=>$pair['MessageId'],'entityId'=>$entityId];
+        $receipt=$entry['receipt']??null;
+        $comment=$entry['comment']??null;
+        if ($entityId===null || in_array(null,$pair,true) || isset($requests[$entityId])
+            || ($message!==null && $pair!==$message)) {
+            throw new IntegrationServiceError('invoice_packet','В комплекте должны быть разные документы одного сообщения Диадока.');
+        }
+        if (($entry['inspection']['evidence']['matchedDocument']??null)!==$document
+            || !is_bool($receipt) || !is_string($comment) || !mb_check_encoding($comment,'UTF-8')
+            || mb_strlen($comment,'UTF-8')>500) {
+            throw new IntegrationServiceError('invoice_packet','Проверьте результаты проверки документов и комментарии к поручениям.');
+        }
+        $message=$pair;
+        $documents[$index]=$document;
+        $requestBody=['InitialDocumentId'=>$entityId,'Type'=>$receipt ? 'ApprovementRequest' : 'SignatureRequest']+$target;
+        if ($comment!=='') $requestBody['Comment']=$comment;
+        if ($receipt) $requestBody['Labels']=[DIADOC_INVOICE_RECEIPT_TASK_LABEL];
+        $requests[$entityId]=$requestBody;
+    }
+
+    ksort($requests,SORT_STRING);
+    $body=$message+['ResolutionRequests'=>array_values($requests)];
+    $operationId=diadoc_invoice_workflow_remote_guid(substr(hash('sha256',json_encode(
+        ['diadoc-invoice-packet',$operationKey,$body],JSON_THROW_ON_ERROR)),0,32));
+    $patch=$request('/V4/PostMessagePatch',['operationId'=>$operationId],$body);
+    $requestIds=[];
+    foreach ($documents as $index=>$document) {
+        $requestId=diadoc_invoice_workflow_remote_patch_request_id($patch,$document,$target,$entries[$index]['receipt']);
+        if ($requestId===null || in_array($requestId,$requestIds,true)) {
+            throw new IntegrationServiceError('response','Диадок не подтвердил все поручения по комплекту. Проверьте состояние в Диадоке.');
+        }
+        $requestIds[$index]=$requestId;
+    }
+
+    $results=[];
+    foreach ($entries as $index=>$entry) {
+        $result=$entry['inspection'];
+        $result['state']='requested';
+        $result['outcome']='requested';
+        $result['evidence']['requestId']=$requestIds[$index];
+        $result['operationId']=$operationId;
+        $result['message']=$entry['receipt'] ? 'Диадок принял поручение бухгалтерии подписать извещение о получении.'
+            : 'Диадок принял запрос бухгалтерии на подпись.';
+        if ($entry['receipt']) {
+            $result['completionKind']='receipt_signature';
+            $result['accountingTarget']=$target;
+        }
+        $results[$index]=$result;
+    }
+    return $results;
 }
 
 function diadoc_invoice_workflow_remote_document(array $row): array {
@@ -366,22 +420,30 @@ function diadoc_invoice_workflow_remote_target_request_id(array $resolution,arra
 }
 
 function diadoc_invoice_workflow_remote_patch_request_id(array $patch,array $document,array $target,bool $receipt): ?string {
-    if (integration_diadoc_id($patch['MessageId']??null)!==integration_diadoc_id($document['messageId'])) return null;
-    foreach ($patch['Entities']??[] as $entity) {
+    if (integration_diadoc_id($patch['MessageId']??null)!==integration_diadoc_id($document['messageId'])
+        || !is_array($patch['Entities']??null)) return null;
+    $requestId=null;
+    foreach ($patch['Entities'] as $entity) {
         $info=$entity['ResolutionRequestInfo']??[];
+        $receivedTarget=$info['Target']??null;
         if (($info['RequestType']??null)===($receipt ? 'ApprovementRequest' : 'SignatureRequest')
             && integration_diadoc_id($entity['ParentEntityId']??null)===integration_diadoc_id($document['entityId'])
-            && (!$receipt || in_array(DIADOC_INVOICE_RECEIPT_TASK_LABEL,$entity['Labels']??[],true))
-            && diadoc_invoice_workflow_remote_same_target($info['Target']??[],$target)) {
-            return integration_diadoc_id($entity['EntityId']??null);
+            && is_array($entity['Labels']??[])
+            && in_array(DIADOC_INVOICE_RECEIPT_TASK_LABEL,$entity['Labels']??[],true)===$receipt
+            && is_array($receivedTarget) && diadoc_invoice_workflow_remote_same_target($receivedTarget,$target)) {
+            if ($requestId!==null) return null;
+            $requestId=integration_diadoc_id($entity['EntityId']??null);
+            if ($requestId===null) return null;
         }
     }
-    return null;
+    return $requestId;
 }
 
 function diadoc_invoice_workflow_remote_same_target(array $received,array $target): bool {
     $key=isset($target['TargetUserId']) ? 'UserId' : 'DepartmentId';
-    return integration_diadoc_id($received[$key]??null)===integration_diadoc_id($target['Target'.$key]);
+    $otherKey=$key==='UserId' ? 'DepartmentId' : 'UserId';
+    return (($received[$otherKey]??'')==='')
+        && integration_diadoc_id($received[$key]??null)===integration_diadoc_id($target['Target'.$key]);
 }
 
 function diadoc_invoice_workflow_remote_requester(): callable {
