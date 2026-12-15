@@ -568,7 +568,8 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         $workflow=diadoc_invoice_workflow_record($row);
         if ($row['approved_bucket']!==null && diadoc_invoice_workflow_storage_ready()
             && diadoc_invoice_approval_current($row,$bucket,$inn)) {
-            $item['workflow']=diadoc_invoice_workflow_view($row,$comparison,$workflow,diadoc_invoice_workflow_documents($row,$item));
+            $item['workflow']=diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$workflow,
+                diadoc_invoice_workflow_documents($row,$item));
             $canPostAccepted=diadoc_invoice_workflow_can_post($workflow,$row,$item,$comparison,$rates);
             if (!$saved && $item['workflow']['state']==='accepted' && !$canPostAccepted) {
                 $item['workflow']['needsRecheck']=true;
