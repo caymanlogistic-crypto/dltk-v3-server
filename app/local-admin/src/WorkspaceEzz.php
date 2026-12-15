@@ -213,7 +213,7 @@ function workspace_ezz_endpoint(string $method): never {
     if ($archive=workspace_ezz_archived_trips([$id])[$id]??null) {
         json_response(workspace_ezz_archived_detail($trip,$archive));
     }
-    if ($method==='GET' && $trip['mayManage'] && workspace_ezz_fixture_enabled()) workspace_ezz_observe($id);
+    if ($method==='GET' && $trip['mayManage'] && workspace_ezz_fixture_enabled()) workspace_ezz_observe($table,$id);
     $document=workspace_ezz_document($id);
     $queue=workspace_ezz_diadoc_enabled()
         ? wquery('SELECT post_attempted,review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() : false;
@@ -385,7 +385,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             $provider=$remote ? null : workspace_ezz_fixture_message($operation,true);
             if ($provider && (int)$provider['revision']>$expected) {
                 $db->commit();
-                workspace_ezz_observe($recordId);
+                workspace_ezz_observe($table,$recordId);
                 throw new ApiError('ezz_changed','Предыдущее сохранение завершилось. Откройте актуальный документ.',409);
             }
         }
@@ -402,10 +402,10 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         throw $error;
     }
     if ($remote) {
-        workspace_ezz_diadoc_save($recordId,$operation,$expected,$wanted);
+        workspace_ezz_diadoc_save($table,$recordId,$operation,$expected,$wanted);
     } else {
-        workspace_ezz_fixture_draft($recordId,$operation,$expected,$wanted);
-        workspace_ezz_observe($recordId);
+        workspace_ezz_fixture_draft($table,$recordId,$operation,$expected,$wanted);
+        workspace_ezz_observe($table,$recordId);
     }
     $resolved=workspace_ezz_document($recordId);
     $resolvedVersion=$resolved ? workspace_ezz_document_version($resolved) : null;

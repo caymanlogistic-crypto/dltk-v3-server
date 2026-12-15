@@ -114,13 +114,13 @@ function workspace_ezz_diadoc_attachment(array $message): array {
     return $entities[0];
 }
 
-function workspace_ezz_diadoc_save(int $id,string $operation,int $expected,array $wanted): void {
+function workspace_ezz_diadoc_save(array $table,int $id,string $operation,int $expected,array $wanted): void {
     $lock='ezz-post-'.$operation;
     if (!(bool)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()) {
         throw new ApiError('ezz_pending','Контур завершает предыдущее сохранение.',409);
     }
     try {
-        workspace_ezz_diadoc_send_pending($id,$operation,$expected,$wanted);
+        workspace_ezz_diadoc_send_pending($table,$id,$operation,$expected,$wanted);
     } finally {
         wquery('SELECT RELEASE_LOCK(?)',[$lock]);
     }
@@ -139,7 +139,7 @@ function workspace_ezz_diadoc_discard_pending(int $id,int $expected,array $wante
     });
 }
 
-function workspace_ezz_diadoc_send_pending(int $id,string $operation,int $expected,array $wanted): void {
+function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operation,int $expected,array $wanted): void {
     $data=$wanted['data'];
     workspace_ezz_diadoc_check_boxes($data['shipperBox'],$data['carrierBox']);
     $document=workspace_ezz_document($id);
@@ -164,7 +164,8 @@ function workspace_ezz_diadoc_send_pending(int $id,string $operation,int $expect
         if (!$wasAttempted) workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected');
         throw new ApiError('ezz_diadoc','Контур не сформировал титул. '.$error->getMessage(),502);
     }
-    $start=workspace_transaction(static function() use ($id,$expected,$wanted,$xml): bool {
+    $start=workspace_transaction(static function() use ($table,$id,$expected,$wanted,$xml): bool {
+        workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true,true)[$id]??null);
         $document=workspace_ezz_document($id,true);
         if (!$document || (int)$document['revision']!==$expected
             || !workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) return false;
@@ -261,7 +262,7 @@ function workspace_ezz_diadoc_observe(array $table,int $id): void {
     if ($document['pending_json']!==null) {
         $pending=workspace_ezz_version($document['pending_json']);
         if ($pending && (bool)wquery('SELECT post_attempted FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetchColumn()) {
-            workspace_ezz_diadoc_save($id,$document['operation_id'],(int)$document['revision'],$pending);
+            workspace_ezz_diadoc_save($table,$id,$document['operation_id'],(int)$document['revision'],$pending);
         }
         return;
     }

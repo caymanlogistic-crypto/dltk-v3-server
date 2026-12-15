@@ -20,10 +20,11 @@ function workspace_ezz_fixture_message(string $operationId,bool $lock=false): ?a
         [$operationId])->fetch() ?: null;
 }
 
-function workspace_ezz_fixture_draft(int $recordId,string $operationId,int $expected,array $wanted): void {
+function workspace_ezz_fixture_draft(array $table,int $recordId,string $operationId,int $expected,array $wanted): void {
     $db=workspace_db();
     $db->beginTransaction();
     try {
+        workspace_ezz_require_manageable(workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null);
         $document=workspace_ezz_document($recordId,true);
         if (!$document || $document['operation_id']!==$operationId) {
             throw new ApiError('ezz_conflict','Испытательный черновик изменился.',409);
@@ -58,18 +59,14 @@ function workspace_ezz_fixture_draft(int $recordId,string $operationId,int $expe
     if ($receiptLost) throw new ApiError('ezz_timeout','Ответ испытательного контура потерян. Откройте заявку для проверки сохранения.',504);
 }
 
-function workspace_ezz_observe(int $recordId): void {
-    $db=workspace_db();
-    $db->beginTransaction();
-    try {
+function workspace_ezz_observe(array $table,int $recordId): void {
+    workspace_transaction(static function() use ($table,$recordId): void {
+        $trip=workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null;
+        if (empty($trip['mayManage'])) return;
         $document=workspace_ezz_document($recordId,true);
         $provider=$document ? workspace_ezz_fixture_message($document['operation_id'],true) : null;
         if ($provider) workspace_ezz_record_observation($document,$provider);
-        $db->commit();
-    } catch (Throwable $error) {
-        if ($db->inTransaction()) $db->rollBack();
-        throw $error;
-    }
+    });
 }
 
 function workspace_ezz_record_observation(array $document,array $provider): void {
@@ -170,7 +167,7 @@ function workspace_ezz_fixture_endpoint(string $method): never {
             $expectedRevision,$expectedMessageId);
         json_response(workspace_ezz_fixture_snapshot($id,$message));
     }
-    workspace_ezz_observe($id);
+    workspace_ezz_observe($table,$id);
     $document=workspace_ezz_document($id);
     $message=$document ? workspace_ezz_fixture_message($document['operation_id']) : null;
     if (!$message) throw new ApiError('not_found','Испытательный документ не найден.',404);
