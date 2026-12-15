@@ -38,7 +38,11 @@ function diadoc_invoice_workflow_can_post(?array $record,array $row,array $item,
 function diadoc_invoice_workflow_order_snapshot(array $snapshot): array {
     foreach (['lines','registryTripTotals'] as $group) {
         if (!isset($snapshot[$group])) continue;
-        foreach ($snapshot[$group] as &$line) ksort($line,SORT_STRING);
+        foreach ($snapshot[$group] as &$line) {
+            // The pinned trip revision covers the container. Older snapshots may lack its display value.
+            unset($line['container']);
+            ksort($line,SORT_STRING);
+        }
         unset($line);
     }
     ksort($snapshot,SORT_STRING);
@@ -270,6 +274,11 @@ function diadoc_invoice_workflow_view(array $row,array $comparison,?array $recor
 function diadoc_invoice_workflow_snapshot(array $item,array $comparison,array $rates): array {
     $withRecord=static function(array $line) use ($rates): array {
         $record=$rates[$line['trip']??0]['record']??null;
+        if ($record!==null && !isset($line['container'])) {
+            $values=json_decode($record['values_json'],true,64,JSON_THROW_ON_ERROR);
+            $container=trim((string)($values['H']??''));
+            if ($container!=='') $line['container']=$container;
+        }
         return $line+['recordId'=>$record===null ? null : (int)$record['id']];
     };
     return array_intersect_key($comparison,array_fill_keys(['state','hasDifference','number','date','supplier','total'],true))

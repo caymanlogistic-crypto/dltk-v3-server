@@ -50,6 +50,18 @@ try {
     if ($original===diadoc_invoice_workflow_content_hash($replaced)) {
         throw new RuntimeException('A changed register must invalidate the source package');
     }
+    $item=['id'=>1,'sellerInn'=>'7712345678'];
+    $comparison=['lines'=>[['trip'=>9,'incomingMinor'=>500,'baseMinor'=>400,'differenceMinor'=>100]]];
+    $rates=[9=>['record'=>['id'=>90,'values_json'=>wjson(['H'=>'TSTU1234567'])]]];
+    $snapshot=diadoc_invoice_workflow_snapshot($item,$comparison,$rates);
+    if ($snapshot['lines'][0]['recordId']!==90 || ($snapshot['lines'][0]['container']??null)!=='TSTU1234567') {
+        throw new RuntimeException('The report must receive the container from the pinned trip in the invoice snapshot');
+    }
+    $legacy=$snapshot;
+    unset($legacy['lines'][0]['container']);
+    if (diadoc_invoice_workflow_order_snapshot($legacy)!==diadoc_invoice_workflow_order_snapshot($snapshot)) {
+        throw new RuntimeException('Adding the display value must not invalidate previously accepted snapshots');
+    }
     echo "Invoice workflow package identity: unsigned, signed and replaced register passed.\n";
 } finally {
     foreach ($paths as $path) unlink($path);
