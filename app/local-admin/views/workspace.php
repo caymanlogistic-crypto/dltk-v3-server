@@ -40,7 +40,7 @@ $sectionTitle=match ($workspaceSection) {
 <?php if ($showUndo): ?>
 <meta name="workspace-user" content="<?= $layoutUserId ?>">
 <meta name="vitrine-tab-key" content="<?= $escape(vitrine_tab_account_key($layoutUserId)) ?>">
-<script defer blocking="render" data-vitrine-gate-script src="<?= $asset('vitrine-tab-gate.js?v=document-ready-frame') ?>"></script>
+<script defer blocking="render" data-vitrine-gate-script src="<?= $asset('vitrine-tab-gate.js?v=parallel-workspaces') ?>"></script>
 <template id="vitrine-startup-scripts">
 <?php endif; ?>
 <?php if ($workspaceSection==='activity'): ?>
