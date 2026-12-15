@@ -47,8 +47,7 @@ if (array_keys($menuRows)!==['trip.row-menu.history','trip.row-menu.archive','tr
 }
 $international=[WORKSPACE_INTERNATIONAL_SENIOR_MANAGER];
 $senior=['directory_senior_manager'];
-$tripDocuments=['trip.etrn','trip.etrn.prepare','trip.ezz','trip.ezz.prepare',
-    'trip.billing.view','trip.billing.prepare','trip.billing.issue'];
+$tripDocuments=['trip.etrn','trip.etrn.prepare','trip.ezz','trip.ezz.prepare'];
 foreach ($tripDocuments as $permission) {
     if (!workspace_role_matrix_can($permission)) throw new RuntimeException('Manager cannot use '.$permission);
     foreach (array_keys(workspace_role_matrix_roles()) as $role) {
@@ -74,10 +73,18 @@ foreach (workspace_international_role_codes() as $role) {
     }
 }
 $templateView='accounting.templates.view';
-foreach (workspace_role_matrix_roles() as $role=>$label) {
-    $expected=in_array($role,[...WORKSPACE_ROLE_MATRIX_SENIOR,'superadmin'],true);
-    if (workspace_role_matrix_effective($templateView,[$role],[])!==$expected) {
-        throw new RuntimeException('Unexpected invoice template visibility for '.$role);
+$matrix=workspace_role_matrix_rows();
+if (!isset($matrix['menu']['Справочники'][$templateView],$matrix['actions']['Справочники']['accounting.templates.edit'])
+    || isset($matrix['menu']['Бухгалтерия'])) {
+    throw new RuntimeException('Invoice template permissions belong to the directory menu and actions.');
+}
+foreach ([$templateView,'accounting.templates.edit','trip.billing.view','trip.billing.prepare','trip.billing.issue'] as $permission) {
+    foreach ([...array_keys(workspace_role_matrix_roles()),...workspace_international_role_codes(),'external'] as $role) {
+        $expected=in_array($role,['manager','directory_senior_manager','directory_senior_logist','superadmin'],true);
+        if (workspace_role_matrix_effective($permission,[$role],[])!==$expected
+            || workspace_role_matrix_effective($permission,[$role],[$permission=>[$role=>false]])) {
+            throw new RuntimeException('Unexpected billing access for '.$role.' / '.$permission);
+        }
     }
 }
 if (workspace_role_matrix_effective($templateView,$international,[])

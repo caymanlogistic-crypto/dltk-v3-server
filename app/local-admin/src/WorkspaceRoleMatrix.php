@@ -20,6 +20,7 @@ function workspace_role_matrix_rows(): array {
     $super=['superadmin'];
     $admin=WORKSPACE_ROLE_MATRIX_ADMIN;
     $senior=WORKSPACE_ROLE_MATRIX_SENIOR;
+    $billing=['manager',...$senior,...$super];
     $quick=[...$senior,...$admin];
     $accounts=[...$quick,'directory_analytics'];
     $technical=[...$quick,'directory_analytics'];
@@ -37,7 +38,7 @@ function workspace_role_matrix_rows(): array {
                 'trip.carrier-invoices'=>['Счета перевозчиков',$super],
                 'trip.terminal-invoices.view'=>['Счета терминалов',$super],
                 'trip.carrier-invoice-adjustments'=>['Согласованные превышения',$super],
-                'trip.billing.view'=>['Выставление счетов',$all],
+                'trip.billing.view'=>['Выставление счетов',$billing],
                 'trip.settlements'=>['Взаиморасчёты с контрагентами',null],
             ],
             'Автовывоз · меню ячейки'=>[
@@ -99,14 +100,12 @@ function workspace_role_matrix_rows(): array {
                 'catalog.dropoff'=>['Точки сдачи',null],
                 'catalog.margin'=>['Минимальная маржа',null],
                 'catalog.carrier-register-template'=>['Шаблон реестра рейсов для перевозчика',null],
+                'accounting.templates.view'=>['Шаблоны счетов',$billing],
             ],
             'Контрагенты'=>[
                 'catalog.clients'=>['Клиенты',null],
                 'catalog.carriers'=>['Перевозчики',null],
                 'catalog.edo-parties'=>['Контрагенты ЭДО',null],
-            ],
-            'Бухгалтерия'=>[
-                'accounting.templates.view'=>['Шаблоны счетов',[...$senior,...$super]],
             ],
             'Тех. справочники'=>[
                 'catalog.edo'=>['Операторы ЭДО',$technical],
@@ -141,11 +140,12 @@ function workspace_role_matrix_rows(): array {
                 'trip.terminal-invoices.approve'=>['Связывать рейсы и согласовывать счета терминалов',$super],
                 'diadoc.rates.carriers'=>['Диадок · сверка и разнесение счетов перевозчиков',['logist','directory_senior_logist']],
                 'diadoc.rates.terminals'=>['Диадок · сверка и разнесение счетов терминалов',['manager','directory_senior_manager']],
-                'trip.billing.prepare'=>['Готовить счета клиентам',$all],
-                'trip.billing.issue'=>['Выставлять счета клиентам',$all],
+                'trip.billing.prepare'=>['Готовить счета клиентам',$billing],
+                'trip.billing.issue'=>['Выставлять счета клиентам',$billing],
             ],
             'Справочники'=>[
                 'catalog.edit'=>['Редактировать записи обычных справочников',null],
+                'accounting.templates.edit'=>['Редактировать шаблоны счетов',$billing],
                 'client-unload.edit'=>['Добавлять и править точки в окне «Клиенты»',null],
                 'client-unload.delete'=>['Удалять точку в окне «Клиенты»',null],
                 'tariffs.import'=>['Менять тарифы через загрузку Excel',[...$journal,...$senior]],

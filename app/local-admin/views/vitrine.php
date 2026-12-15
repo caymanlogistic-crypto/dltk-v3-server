@@ -77,16 +77,8 @@ $catalogFolders = [
         'edo-counterparties' => null,
     ],
 ];
-$invoiceCatalog=workspace_role_matrix_can('accounting.templates.view') && workspace_role_matrix_can('catalog.clients')
-    ? workspace_client_grid_catalog() : null;
-if ($invoiceCatalog && workspace_can('catalog',(string)$invoiceCatalog['id'],'view')) {
-    $catalogFolders['Бухгалтерия']=[
-        'invoice-templates'=>['title'=>'Шаблоны счетов','url'=>'/accounting/invoice-templates',
-            'current'=>$invoiceTemplatesView],
-    ];
-}
 $boundCatalogMenu = $documentColorMenu = [];
-$isGroupedCatalog = $clientCatalog || $invoiceTemplatesView;
+$isGroupedCatalog = $clientCatalog;
 $currentCatalogId = in_array($directory,['entries','terminal-discounts'],true) ? (int)($catalogGrid['id'] ?? 0) : 0;
 $previewTable = vitrine_login_preview_table();
 if ($previewTable && !in_array($previewTable['id'],array_column($workspaceTables,'id'),true)) $workspaceTables[] = $previewTable;
@@ -142,6 +134,12 @@ foreach ($menuCatalogs as $item) {
             : '/vitrine?catalog=terminal-discounts&id='.$item['id'];
     }
     $boundCatalogMenu[] = $item;
+}
+$invoiceCatalog=!$inCatalogContext && workspace_role_matrix_can('accounting.templates.view')
+    && workspace_role_matrix_can('catalog.clients') ? workspace_client_grid_catalog() : null;
+if ($invoiceCatalog && workspace_can('catalog',(string)$invoiceCatalog['id'],'view')) {
+    $boundCatalogMenu[]=['kind'=>'invoice-templates','title'=>'Шаблоны счетов',
+        'url'=>'/accounting/invoice-templates','current'=>$invoiceTemplatesView];
 }
 $catalogKind = $currentTable['catalogKind'] ?? '';
 $terminalView = $terminalDiscountDirectory!==null ? 'discounts' : ($catalogKind==='terminals-main'

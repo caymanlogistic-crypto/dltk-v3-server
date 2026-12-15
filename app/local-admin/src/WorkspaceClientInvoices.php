@@ -22,18 +22,19 @@ function client_invoice_text_markup(string $text): string {
 
 function client_invoice_catalog(bool $write=false): int {
     workspace_role_matrix_require('accounting.templates.view');
-    if ($write) crone_require_admin();
     workspace_role_matrix_require('catalog.clients');
     $directory=workspace_client_grid_catalog();
     if (!$directory) throw new ApiError('forbidden','Справочник «Клиенты» недоступен.',403);
     $catalog=(int)$directory['id'];
-    if ($write) workspace_role_matrix_require('catalog.edit');
-    workspace_require('catalog',(string)$catalog,$write?'edit':'view');
+    workspace_require('catalog',(string)$catalog,'view');
+    if ($write && !client_invoice_can_edit($catalog)) {
+        throw new ApiError('forbidden','Нет права на изменение шаблонов счетов.',403);
+    }
     return $catalog;
 }
 
 function client_invoice_can_edit(int $catalog): bool {
-    return in_array('superadmin',workspace_current_role_codes(),true)
+    return workspace_role_matrix_can('accounting.templates.edit')
         && workspace_role_matrix_can('catalog.edit') && workspace_can('catalog',(string)$catalog,'edit');
 }
 
