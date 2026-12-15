@@ -20,7 +20,7 @@ $ipUrl=static function(string $report,?string $month=null,bool $calculation=fals
 };
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
-    array $secondaryAmounts=[]) use ($escape,$ipSelected,$ipWidthScope): void {
+    array $secondaryAmounts=[],?int $minimumTableWidth=null) use ($escape,$ipSelected,$ipWidthScope): void {
     $weights=WORKSPACE_IP_REPORT_COLUMN_WEIGHTS[$ipSelected][$layoutPart]??[];
     $layout=['direction'=>'ip','report'=>$ipSelected,'part'=>$layoutPart];
     if ($ipWidthScope==='system') $layout['layoutScope']='system';
@@ -33,7 +33,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
       </tr>
     <?php }; ?>
     <div class="ws-scroll" role="region" aria-label="<?= $escape($label) ?>" tabindex="0"
-         data-ip-column-layout="<?= $escape(http_build_query($layout)) ?>">
+         data-ip-column-layout="<?= $escape(http_build_query($layout)) ?>"<?= $minimumTableWidth===null ? '' : ' data-ip-table-width="'.$minimumTableWidth.'"' ?>>
       <table class="ws-table" aria-label="<?= $escape($label) ?>">
         <colgroup>
           <?php foreach ($weights as $weight): ?><col data-ip-column-weight="<?= $weight ?>"><?php endforeach; ?>
@@ -52,7 +52,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
                 <strong class="analytics-amount-warning"><?= $escape((string)$value) ?></strong>
               <?php else: ?><?= $escape((string)($value??'—')) ?><?php endif; ?>
               <?php if (isset($secondaryAmounts[$rowIndex][$index])): ?>
-                <br><span class="cell-muted"><?= $escape($secondaryAmounts[$rowIndex][$index]) ?></span>
+                <span class="cell-muted"> / <?= $escape($secondaryAmounts[$rowIndex][$index]) ?></span>
               <?php endif; ?>
             </td>
             <?php endforeach; ?>
@@ -83,8 +83,8 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2')) ?>"></script>
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>"></script>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
-      'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=8',
-      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=4',
+      'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=9',
+      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=5',
       'workspace-activity.js?v=legacy-tables'] as $name): ?>
     <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>

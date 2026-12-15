@@ -334,9 +334,10 @@
       };
     }
 
-    function attachColumns({scope,wrap,columns,headers,keys=headers.map((_,index)=>'c'+index),weights,editable}) {
+    function attachColumns({scope,wrap,columns,headers,keys=headers.map((_,index)=>'c'+index),weights,editable,minimumTableWidth=0}) {
       const state=layout(scope);
-      const availableWidth=()=>Math.max(wrap.clientWidth,wrap.querySelector('table')?.clientWidth??0);
+      const availableWidth=()=>minimumTableWidth ? Math.max(wrap.clientWidth,minimumTableWidth)
+        : Math.max(wrap.clientWidth,wrap.querySelector('table')?.clientWidth??0);
       const min=()=>Math.min(minimumWidth,Math.floor(availableWidth()/headers.length));
       const max=()=>Math.min(maximumWidth,Math.max(min(),availableWidth()-min()*(headers.length-1)));
       const grips=[];
@@ -350,7 +351,10 @@
           return share===null ? null : share*available;
         });
         const shares=distribute(available,weights,requested,min(),wrap.querySelector('[data-analytics-column-order]')!==null);
-        columns.forEach((column,index)=>column.style.setProperty('--analytics-column-width',100*shares[index]+'%'));
+        columns.forEach((column,index)=>{
+          const width=minimumTableWidth ? `${available*shares[index]}px` : `${100*shares[index]}%`;
+          column.style.setProperty('--analytics-column-width',width);
+        });
         grips.forEach(grip=>grip.update());
       }
       if (editable) headers.forEach((header,index)=>{

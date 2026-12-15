@@ -21,11 +21,11 @@ if ($ipRentView==='summary'):
     }
     $totals=$ipData['totals']; ?>
 <section class="analytics-list">
-  <header class="analytics-report-heading"><h2>Счета за аренду по месяцам услуг</h2></header>
+  <header class="analytics-report-heading"><h2>Счета за аренду по месяцам услуг (без НДС)</h2></header>
   <?php $renderIpTable('Отчёт по месяцам услуг',['Месяц услуг','Выставлено, шт.',...$amountLabels,'Контроль'],
       $months,range(1,8),['Итого',$totals['distinct_invoice_count'],...$amountCells($totals),$money($totals['difference'])],
       alertAmounts:$monthWarnings,layoutPart:'months',alertTotalAmount:workspace_trip_amount_minor($totals['overdue_amount'])>0 ? 6 : null); ?>
-  <p class="analytics-note">Все суммы без НДС. В итоге указано число уникальных счетов за период.
+  <p class="analytics-note">В итоге указано число уникальных счетов за период.
     <?php if ($totals['issued_amount']===null): ?>Прочерк в итогах означает, что по части счетов из «Сверки» не подтверждён НДС.<?php endif; ?></p>
 </section>
 <section class="analytics-list">
@@ -47,9 +47,9 @@ if ($ipRentView==='summary'):
     } ?>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Счета за аренду</h2></header>
-  <p class="analytics-note">В каждой денежной ячейке сверху сумма без НДС, снизу сумма с НДС.</p>
+  <p class="analytics-note">Порядок сумм в ячейке — без НДС / с НДС.</p>
   <?php $renderIpTable('Счета',['Месяц услуг','Счёт 1С','Дата счёта','Договор','Арендатор',...$amountLabels,
-      'Срок оплаты','Статус','До месяца услуг'],$invoices,range(5,10),alertAmounts:$invoiceWarnings,layoutPart:'invoices',secondaryAmounts:$withVatRows); ?>
+      'Срок оплаты','Статус','До месяца услуг'],$invoices,range(5,10),alertAmounts:$invoiceWarnings,layoutPart:'invoices',secondaryAmounts:$withVatRows,minimumTableWidth:1980); ?>
   <p class="analytics-note">Суммы за месяц услуг. Прочерк означает, что значение не подтверждено.</p>
 </section>
 <?php else: ?>
