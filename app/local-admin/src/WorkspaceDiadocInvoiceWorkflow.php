@@ -254,10 +254,11 @@ function diadoc_invoice_workflow_view(array $row,array $item,array $comparison,a
         if (in_array('request_inactive',$outcomes,true)) {
             $actions=[];
             $reason=$operation['last_error'];
-        } elseif ($actions && !diadoc_invoice_workflow_comparison_matches($record,$row,$item,$comparison,$rates)) {
+        } elseif (!diadoc_invoice_workflow_comparison_matches($record,$row,$item,$comparison,$rates)) {
             $actions=[];
             $needsRecheck=true;
-            $reason='Сверка изменилась после первой попытки. Проверьте суммы и рейсы ниже. После исправления данных обновите сверку и повторите решение.';
+            $reason=trim(($reason??'').' Сверка изменилась после первой попытки. Проверьте суммы и рейсы ниже. '
+                .'После исправления данных обновите сверку и повторите решение.');
         }
         $reason??=$operation['last_error']??'Диадок не подтвердил операцию. Проверьте комплект и повторите действие.';
     }
