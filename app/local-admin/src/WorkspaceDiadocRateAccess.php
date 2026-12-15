@@ -41,6 +41,12 @@ function diadoc_rate_carrier_scope(array $table): ?array {
         static fn($user): bool=>(int)$user===$actor);
 }
 
+function diadoc_rate_senior_carrier_inbox(string $bucket): bool {
+    if ($bucket!=='carriers') return false;
+    $roles=workspace_current_role_codes();
+    return in_array('directory_senior_logist',$roles,true) && !in_array('superadmin',$roles,true);
+}
+
 function diadoc_rate_carrier_allowed(?string $inn,array $directory,?array $scope): bool {
     if ($scope===null) return true;
     $ids=$directory[1][$inn]??[];

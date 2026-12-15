@@ -345,14 +345,17 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $pending=0;
     $sentCount=0;
     $registry=diadoc_rate_full_archive_allowed();
+    $seniorCarrierInbox=diadoc_rate_senior_carrier_inbox($bucket);
     $nextBefore=null;
     $cursor=PHP_INT_MAX;
     $chunk=120;
     $sql=diadoc_invoice_catalog_query(approval:true).($registry ? '' : ' AND a.bucket=?').' AND d.id<? ORDER BY d.id DESC LIMIT '.$chunk;
     do {
         $rows=wquery($sql,$registry ? [$cursor] : [$bucket,$cursor])->fetchAll();
+        $workflows=$seniorCarrierInbox ? diadoc_invoice_workflow_records(array_column($rows,'id')) : [];
         foreach ($rows as $row) {
             $cursor=(int)$row['id'];
+            if ($seniorCarrierInbox && !diadoc_invoice_workflow_carrier_escalated($workflows[$cursor]??null)) continue;
             [$party,$inn,$name,$state]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
             if ($registry && $party==='unclassified' && !$state['document'] && !$state['inn']) $pending++;
             $approved=($registry || $party===$bucket) && diadoc_invoice_approval_current($row,$party,$inn);
@@ -415,6 +418,10 @@ function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,b
     }
     $row['resolved_register']=diadoc_invoice_resolve_register($row,$inn);
     if (!diadoc_rate_full_archive_allowed() && !diadoc_invoice_approval_current($row,$bucket,$inn)) {
+        throw new ApiError('not_found','Входящий счёт не найден в этой вкладке.',404);
+    }
+    if (diadoc_rate_senior_carrier_inbox($bucket)
+        && !diadoc_invoice_workflow_carrier_escalated(diadoc_invoice_workflow_record($row,$lock))) {
         throw new ApiError('not_found','Входящий счёт не найден в этой вкладке.',404);
     }
     return [$row,$inn,$name];

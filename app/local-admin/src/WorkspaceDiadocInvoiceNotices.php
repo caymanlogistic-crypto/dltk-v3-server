@@ -43,6 +43,7 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
     $table=workspace_table('vyvoz');
     $directories=diadoc_invoice_catalog_directories($table);
     $carrierScope=in_array('carriers',$tabs,true) ? diadoc_rate_carrier_scope($table) : null;
+    $seniorCarrierInbox=in_array('carriers',$tabs,true) && diadoc_rate_senior_carrier_inbox('carriers');
     $slots=implode(',',array_fill(0,count($tabs),'?'));
     $rows=wquery(diadoc_invoice_catalog_query(true,true).
         " AND a.bucket IN ($slots) ORDER BY a.approved_at DESC,d.id DESC",$tabs)->fetchAll();
@@ -78,6 +79,7 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
         if ($row['approved_bucket']!==$bucket || ($bucket==='carriers' && !diadoc_rate_carrier_allowed($inn,$directories[0],$carrierScope))
             || !diadoc_invoice_approval_current($row,$bucket,$inn)) continue;
         $workflow=$workflows[$id]??null;
+        if ($bucket==='carriers' && $seniorCarrierInbox && !diadoc_invoice_workflow_carrier_escalated($workflow)) continue;
         $versions[$bucket][]=[$id,$row['approved_at'],$workflow];
         $result['total']++;
         if (isset($posted[$id])) continue;

@@ -21,6 +21,10 @@ function diadoc_invoice_workflow_records(array $ids): array {
             AND w.source_revision=a.source_revision WHERE w.document_id IN ($slots)",$ids)->fetchAll(),null,'document_id');
 }
 
+function diadoc_invoice_workflow_carrier_escalated(?array $record): bool {
+    return ($record['assigned_role']??null)==='directory_senior_logist' && $record['submitted_at']!==null;
+}
+
 function diadoc_invoice_workflow_locks_transfer(?array $record): bool {
     return $record!==null && $record['state']!=='senior_review';
 }
