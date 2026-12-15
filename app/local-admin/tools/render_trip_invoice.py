@@ -2,173 +2,271 @@ import json
 import sys
 from datetime import date
 from decimal import Decimal
-from html import escape
+from math import floor
 
 from num2words import num2words
-from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_RIGHT
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib.units import mm
+from reportlab.lib.utils import simpleSplit
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import (
-    BaseDocTemplate, Frame, HRFlowable, KeepTogether, PageTemplate, Paragraph, Spacer, Table,
-)
+from reportlab.pdfgen.canvas import Canvas
 
 
-MONTHS = (
-    "января", "февраля", "марта", "апреля", "мая", "июня",
-    "июля", "августа", "сентября", "октября", "ноября", "декабря",
+PAGE_WIDTH, PAGE_HEIGHT = 595.32, 841.92
+BODY_BOTTOM = 805
+REGULAR, BOLD = "InvoiceRegular", "InvoiceBold"
+TEXT_SIZE = 9.48
+LINE_STEP = 10.92
+ROW_PADDING = 1.68
+TOTAL_HEIGHT = 12.84
+ITEM_EDGES = (33.6, 48.48, 193.2, 228.12, 258, 322.8, 387.72, 432.6, 497.4, 562.2)
+MONEY_COLUMNS = (4, 5, 7, 8)
+HEADER_TEXT = (
+    (35.64, "№", None),
+    (71.04, "Наименование работ,", (108.96, "услуг")),
+    (203.04, "Ед.", None),
+    (233.4, "Кол.", None),
+    (277.32, "Цена,", (281.88, "rub.")),
+    (338.76, "Сумма,", (346.8, "rub.")),
+    (394.32, "Ставка", (399.72, "НДС")),
+    (453.24, "НДС,", (456.48, "rub.")),
+    (515.64, "Всего,", (521.28, "rub.")),
 )
-WIDTH = 482
-LEFT = 34
-HEADER_WIDTHS = [147.6, 131.4, 34.6, 181]
-ITEM_WIDTHS = [24.1, 245.5, 40.7, 31.6, 64.9, 75.2]
+PAYMENT_TERMS = (
+    "Оплачивая настоящий счет, клиент подтверждает факт надлежащего оказания услуг и отсутствие претензий по",
+    "оказанным услугам.",
+)
 
 
 def money(minor):
     return f"{Decimal(minor) / 100:,.2f}".replace(",", " ").replace(".", ",")
 
 
-def paragraph(value, size=9.8, *, bold=False, align=0, leading=None, indent=0):
-    style = ParagraphStyle(
-        "Invoice", fontName="InvoiceBold" if bold else "InvoiceRegular",
-        fontSize=size, leading=leading or size * 1.1, alignment=align,
-        splitLongWords=True, leftIndent=indent,
-    )
-    return Paragraph(escape(str(value)).replace("\n", "<br/>"), style)
+def fit_lines(value, width, font=REGULAR, size=TEXT_SIZE):
+    lines = []
+    for line in str(value).split("\n"):
+        for wrapped in simpleSplit(line, font, size, width) or [""]:
+            if pdfmetrics.stringWidth(wrapped, font, size) <= width:
+                lines.append(wrapped)
+                continue
+            # A continuous code or reference can be wider than the service cell.
+            part = ""
+            for char in wrapped:
+                if pdfmetrics.stringWidth(part + char, font, size) > width:
+                    lines.append(part)
+                    part = ""
+                part += char
+            lines.append(part)
+    return lines
 
 
-def table(rows, widths, extra=(), *, repeat=0, padding=0, min_heights=None, split_in_row=0):
-    result = Table(rows, colWidths=widths, minRowHeights=min_heights, hAlign="LEFT", repeatRows=repeat,
-                   splitInRow=split_in_row)
-    result.setStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 1.5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 1.5),
-        ("TOPPADDING", (0, 0), (-1, -1), padding),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), padding),
-        *extra,
-    ])
-    return result
+def label(canvas, x, y, value, font=REGULAR, size=TEXT_SIZE):
+    canvas.setFont(font, size)
+    canvas.drawString(x, PAGE_HEIGHT - y, str(value))
 
 
-def bank_table(seller, bank):
-    bottom = ("VALIGN", (0, 1), (0, 1), "BOTTOM")
-    return table([
-        [paragraph(bank["name"], 9), "", paragraph("БИК", 9), paragraph(bank["bik"], 9)],
-        [paragraph("Банк получателя", 8), "", paragraph("Сч. №", 9), paragraph(bank["correspondent"], 9)],
-        [paragraph(f"ИНН    {seller['inn']}", 9), paragraph(f"КПП    {seller['kpp']}", 9),
-         paragraph("Сч. №", 9), paragraph(bank["account"], 9)],
-        [paragraph(seller["name"], 9), "", "", ""],
-        [paragraph("Получатель", 8), "", "", ""],
-    ], HEADER_WIDTHS, [
-        ("SPAN", (0, 0), (1, 0)), ("SPAN", (0, 1), (1, 1)),
-        ("SPAN", (0, 3), (1, 3)), ("SPAN", (0, 4), (1, 4)),
-        ("SPAN", (2, 2), (2, 4)), ("SPAN", (3, 2), (3, 4)),
-        ("BOX", (0, 0), (-1, -1), 0.75, colors.black),
-        ("LINEAFTER", (1, 0), (1, -1), 0.75, colors.black),
-        ("LINEAFTER", (2, 0), (2, -1), 0.75, colors.black),
-        ("LINEAFTER", (0, 2), (0, 2), 0.75, colors.black),
-        ("LINEBELOW", (2, 0), (2, 0), 0.75, colors.black),
-        ("LINEBELOW", (0, 1), (-1, 1), 0.75, colors.black),
-        ("LINEBELOW", (0, 2), (1, 2), 0.75, colors.black),
-        bottom,
-    ], padding=1, min_heights=[13, 22, 13, 19, 13])
+def rule(canvas, x1, y1, x2, y2):
+    canvas.line(x1, PAGE_HEIGHT - y1, x2, PAGE_HEIGHT - y2)
 
 
-def party_details(party):
-    values = [party["name"]]
-    if party["inn"]:
-        values.append(f"ИНН {party['inn']}")
-    if party["kpp"]:
-        values.append(f"КПП {party['kpp']}")
-    values.extend(value for value in (party["address"], f"тел.: {party['phone']}" if party["phone"] else "") if value)
-    return ", ".join(values)
+def grid_row(canvas, top, bottom, edges):
+    rule(canvas, edges[0], bottom, edges[-1], bottom)
+    for edge in edges:
+        rule(canvas, edge, top, edge, bottom)
 
 
-def items_table(lines):
-    header = ["№", "Товары (работы, услуги)", "Кол-во", "Ед.", "Цена", "Сумма"]
-    rows = [[paragraph(label, bold=True, align=TA_CENTER) for label in header]]
-    for index, line in enumerate(lines, start=1):
-        quantity = line["quantity"].replace(".", ",")
-        rows.append([
-            paragraph(index, 8, align=TA_CENTER, leading=9.2), paragraph(line["text"], 8, leading=9.2),
-            paragraph(quantity, 8, align=TA_RIGHT, leading=9.2), paragraph(line["unit"], 8, leading=9.2),
-            paragraph(money(line["price"]), 8, align=TA_RIGHT, leading=9.2),
-            paragraph(money(line["net"]), 8, align=TA_RIGHT, leading=9.2),
-        ])
-    return table(rows, ITEM_WIDTHS, [
-        ("GRID", (0, 0), (-1, -1), 0.75, colors.black),
-        ("BOX", (0, 0), (-1, -1), 1.5, colors.black),
-    ], repeat=1, padding=0.8, split_in_row=1)
+def bank_block(canvas, seller, bank, offset):
+    left, kpp, bank_code, account, right = 33.6, 168.24, 312.84, 382.68, 562.2
+    top = 101.28 + offset
+    recipient = fit_lines(bank["recipient"] or seller["name"], bank_code - left - 4)
+    bank_name = fit_lines(f"{bank['bik']} {bank['name']}", bank_code - left - 4)
+    recipient_extra = (len(recipient) - 1) * LINE_STEP
+    bank_extra = (len(bank_name) - 1) * LINE_STEP
+    bank_top = top + 36.12 + recipient_extra
+    bottom = bank_top + 25.2 + bank_extra
+
+    label(canvas, 35.16, top - 5.76, "Образец заполнения платежного поручения", size=8.52)
+    rule(canvas, left, top, right, top)
+    rule(canvas, left, top + 12.6, bank_code, top + 12.6)
+    rule(canvas, left, bank_top, right, bank_top)
+    rule(canvas, bank_code, bank_top + 12.6, account, bank_top + 12.6)
+    rule(canvas, left, bottom, right, bottom)
+    rule(canvas, kpp, top, kpp, top + 12.6)
+    for edge in (left, bank_code, account, right):
+        rule(canvas, edge, top, edge, bottom)
+
+    label(canvas, 35.4, top + 9.24, f"ИНН {seller['inn']}")
+    label(canvas, 170.04, top + 9.24, f"КПП {seller['kpp']}")
+    label(canvas, 333.84, top + 9.24, "Сч. №")
+    label(canvas, 384.48, top + 9.24, bank["account"])
+    label(canvas, 35.4, top + 21.84, "Получатель")
+    for index, line in enumerate(recipient):
+        label(canvas, 35.4, top + 32.76 + index * LINE_STEP, line)
+    label(canvas, 35.4, bank_top + 9.24, "Банк получателя")
+    for index, line in enumerate(bank_name):
+        label(canvas, 35.4, bank_top + 20.16 + index * LINE_STEP, line)
+    label(canvas, 338.16, bank_top + 9.24, "БИК")
+    label(canvas, 384.48, bank_top + 9.24, bank["bik"])
+    label(canvas, 333.84, bank_top + 21.84, "Сч. №")
+    label(canvas, 384.48, bank_top + 21.84, bank["correspondent"])
+    return recipient_extra + bank_extra
 
 
-def summary(invoice, director, accountant):
-    training = invoice.get("training", False)
-    amounts = [("Итого:", invoice["net"])]
-    for rate, total in invoice["taxes"].items():
-        amounts.append(("Без НДС:" if rate == "none" else f"Сумма НДС {rate}%:", total))
-    amounts.append(("Сумма учебного счёта:" if training else "Всего к оплате:", invoice["gross"]))
-    totals = [[paragraph(label, bold=True, align=TA_RIGHT), paragraph(money(total), bold=True, align=TA_RIGHT)]
-              for label, total in amounts]
-    words = num2words(Decimal(invoice["gross"]) / 100, lang="ru", to="currency", currency="RUB", cents=False)
-    names = len(invoice["lines"])
-    blocks = [
-        Spacer(1, 5.5),
-        table(totals, [407, 75], padding=1.1),
-        paragraph(f"Всего наименований {names}, на сумму {money(invoice['gross'])} руб.", indent=1.5),
-        Spacer(1, 2),
-        paragraph(words.replace(", ", " ").capitalize(), bold=True, indent=1.5),
-        Spacer(1, 7),
-        HRFlowable(width=WIDTH, thickness=1.5, color=colors.black, hAlign="LEFT"),
-    ]
+def invoice_heading(canvas, invoice, title, training):
+    seller, buyer = invoice["seller"], invoice["buyer"]
+    seller_name = fit_lines(seller["name"], 526, BOLD, 10.44)
+    contacts = ", ".join(filter(None, (seller["address"], f"тел.: {seller['phone']}" if seller["phone"] else "")))
+    seller_lines = seller_name + (fit_lines(contacts, 526, BOLD, 10.44) if contacts else [])
+    for index, line in enumerate(seller_lines):
+        label(canvas, 35.88, 48.96 + index * 12.36, line, BOLD, 10.44)
+    shift = (len(seller_lines) - 3) * 12.36
     if not training:
-        blocks.extend([Spacer(1, 20), table([[
-            paragraph("Руководитель", bold=True), paragraph(director, 8.5, align=TA_RIGHT), "",
-            paragraph("Бухгалтер", bold=True), paragraph(accountant, 8.5, align=TA_RIGHT),
-        ]], [83.5, 182.3, 16.8, 63.3, 136.1], [
-            ("LINEBELOW", (1, 0), (1, 0), 0.75, colors.black),
-            ("LINEBELOW", (4, 0), (4, 0), 0.75, colors.black),
-        ])])
-    return KeepTogether(blocks)
+        shift += bank_block(canvas, seller, invoice["bank"], shift)
+    else:
+        shift -= 75
+
+    canvas.setFont(BOLD, 11.4)
+    canvas.drawCentredString(PAGE_WIDTH / 2, PAGE_HEIGHT - 189.24 - shift, title)
+    buyer_fields = [buyer["name"]]
+    if buyer["inn"]:
+        buyer_fields.append(f"ИНН: {buyer['inn']}")
+    if buyer["address"]:
+        buyer_fields.append(buyer["address"])
+    buyer_lines = fit_lines("Покупатель: " + ", ".join(buyer_fields), 525)
+    for index, line in enumerate(buyer_lines):
+        label(canvas, 35.4, 223.2 + shift + index * LINE_STEP, line)
+    shift += (len(buyer_lines) - 2) * LINE_STEP
+    if not training:
+        for index, line in enumerate(PAYMENT_TERMS):
+            label(canvas, 35.4, 246.72 + shift + index * LINE_STEP, line)
+    else:
+        shift -= 23.52
+    return 265.8 + shift
 
 
-def training_footer(canvas, _document):
-    canvas.saveState()
-    canvas.setFont("InvoiceBold", 9)
-    canvas.drawString(LEFT, 9 * mm, "Учебный документ. Оплате не подлежит.")
-    canvas.restoreState()
+def table_header(canvas, top):
+    rule(canvas, ITEM_EDGES[0], top, ITEM_EDGES[-1], top)
+    for x, value, second in HEADER_TEXT:
+        label(canvas, x, top + 9.24, value)
+        if second:
+            label(canvas, second[0], top + 22.08, second[1])
+    bottom = top + 25.68
+    grid_row(canvas, top, bottom, ITEM_EDGES)
+    return bottom
+
+
+def cell(canvas, column, y, value, *, right=False):
+    left, end = ITEM_EDGES[column:column + 2]
+    canvas.setFont(REGULAR, TEXT_SIZE)
+    if right:
+        canvas.drawRightString(end - 2.45, PAGE_HEIGHT - y, str(value))
+    else:
+        canvas.drawCentredString((left + end) / 2, PAGE_HEIGHT - y, str(value))
+
+
+def item_cells(number, item):
+    rate = "Без НДС" if item["vatRate"] == "none" else f"{item['vatRate']}%"
+    values = (number, item["text"], item["unit"], item["quantity"].replace(".", ","),
+              money(item["price"]), money(item["net"]), rate, money(item["vat"]),
+              money(item["net"] + item["vat"]))
+    return [
+        fit_lines(value, ITEM_EDGES[column + 1] - ITEM_EDGES[column] - (4.9 if column in MONEY_COLUMNS else 3.6))
+        for column, value in enumerate(values)
+    ]
+
+
+def item_part(canvas, top, cells, start, count):
+    for column, lines in enumerate(cells):
+        for index, value in enumerate(lines[start:start + count]):
+            baseline = top + 9.24 + index * LINE_STEP
+            if column == 1:
+                label(canvas, 50.28, baseline, value)
+            else:
+                cell(canvas, column, baseline, value, right=column in MONEY_COLUMNS)
+    bottom = top + ROW_PADDING + count * LINE_STEP
+    grid_row(canvas, top, bottom, ITEM_EDGES)
+    return bottom
+
+def invoice_footer(canvas, invoice, top, training, totals, words):
+    y = top + 9.24
+    label(canvas, 35.4, y, "ИТОГО:")
+    cell(canvas, 6, y, "X")
+    for column, lines in totals.items():
+        for index, value in enumerate(lines):
+            cell(canvas, column, y + index * LINE_STEP, value, right=True)
+    bottom = top + TOTAL_HEIGHT + (max(map(len, totals.values())) - 1) * LINE_STEP
+    grid_row(canvas, top, bottom, (ITEM_EDGES[0], *ITEM_EDGES[5:]))
+    label(canvas, 35.4, bottom + 19.2,
+          f"Всего наименований {len(invoice['lines'])}, на сумму {money(invoice['gross'])} руб.")
+    for index, line in enumerate(words):
+        label(canvas, 35.64, bottom + 31.92 + index * LINE_STEP, line, BOLD)
+    bottom += (len(words) - 1) * LINE_STEP
+    if not training:
+        label(canvas, 34.92, bottom + 54.48, "Директор", BOLD)
+        label(canvas, 156.48, bottom + 80.16, invoice["director"])
+        rule(canvas, 33.24, bottom + 81.96, 123, bottom + 81.96)
+        label(canvas, 35.64, bottom + 103.92, "Главный бухгалтер", BOLD)
+        label(canvas, 155.76, bottom + 127.92, invoice["accountant"])
+        rule(canvas, 33.24, bottom + 130.44, 123, bottom + 130.44)
+        label(canvas, 240.6, bottom + 144, "М.П.")
+
+def page_setup(canvas, training):
+    canvas.setLineWidth(0.71)
+    if training:
+        label(canvas, ITEM_EDGES[0], 816, "Учебный документ. Оплате не подлежит.", BOLD)
+
+
+def line_capacity(top, reserve=0):
+    return floor((BODY_BOTTOM - top - reserve - ROW_PADDING) / LINE_STEP)
 
 
 def render(invoice, output):
     issue = date.fromisoformat(invoice["date"][:10])
     training = invoice.get("training", False)
-    label = "Учебный счёт" if training else "Счет на оплату"
-    title = f"{label} № {invoice['number']} от {issue.day:02d} {MONTHS[issue.month - 1]} {issue.year} г."
-    frame = Frame(LEFT, 42, sum(HEADER_WIDTHS), A4[1] - 64,
-                  topPadding=0, rightPadding=0, bottomPadding=0, leftPadding=0)
-    template = PageTemplate(frames=[frame], **({"onPage": training_footer} if training else {}))
-    document = BaseDocTemplate(output, pagesize=A4, title=title, invariant=True, pageTemplates=[template])
-    details = [
-        [paragraph("Поставщик\n(Исполнитель):", 9.5), paragraph(party_details(invoice["seller"]), bold=True)],
-        [paragraph("Покупатель\n(Заказчик):", 9.5), paragraph(party_details(invoice["buyer"]), bold=True)],
-        [paragraph("Основание:", 9.5), paragraph(invoice["contract"], bold=True)],
-    ]
-    header = [Spacer(1, 28)]
-    if not training:
-        header.extend([bank_table(invoice["seller"], invoice["bank"]), Spacer(1, 10.5)])
-    document.build([
-        *header, paragraph(title, 14.3, bold=True, indent=3), Spacer(1, 11),
-        HRFlowable(width=WIDTH, thickness=1.5, color=colors.black, hAlign="LEFT"),
-        Spacer(1, 2), table(details, [74, 408], padding=4),
-        Spacer(1, 5), items_table(invoice["lines"]),
-        summary(invoice, invoice["director"], invoice["accountant"]),
-    ])
+    title = f"{'Учебный счёт' if training else 'Счет'} №{invoice['number']} от {issue:%d.%m.%Y}"
+    canvas = Canvas(output, pagesize=(PAGE_WIDTH, PAGE_HEIGHT), invariant=True)
+    canvas.setTitle(title)
+    page_setup(canvas, training)
+    y = table_header(canvas, invoice_heading(canvas, invoice, title, training))
+    continuation_top = 40
+    continuation_body = continuation_top + 25.68
+    amounts = {5: invoice["net"], 7: sum(invoice["taxes"].values()), 8: invoice["gross"]}
+    totals = {
+        column: fit_lines(money(amount), ITEM_EDGES[column + 1] - ITEM_EDGES[column] - 4.9)
+        for column, amount in amounts.items()
+    }
+    words = num2words(Decimal(invoice["gross"]) / 100, lang="ru", to="currency", currency="RUB", cents=False)
+    words = fit_lines(words.replace(", ", " ").capitalize(), 526, BOLD)
+    footer_space = TOTAL_HEIGHT + (37 if training else 148)
+    footer_space += (max(map(len, totals.values())) + len(words) - 2) * LINE_STEP
+
+    for number, item in enumerate(invoice["lines"], start=1):
+        cells = item_cells(number, item)
+        total_lines = max(map(len, cells))
+        is_last = number == len(invoice["lines"])
+        reserve = footer_space if is_last else 0
+        start = 0
+        while start < total_lines:
+            remaining = total_lines - start
+            capacity = line_capacity(y)
+            if remaining <= line_capacity(y, reserve):
+                take = remaining
+            elif (capacity <= 0 or remaining <= line_capacity(continuation_body, reserve)
+                  or (is_last and remaining == 1)):
+                canvas.showPage()
+                page_setup(canvas, training)
+                y = table_header(canvas, continuation_top)
+                continue
+            else:
+                # The last item always keeps a part with the totals and signatures.
+                take = min(capacity, remaining - int(is_last))
+            y = item_part(canvas, y, cells, start, take)
+            start += take
+
+    invoice_footer(canvas, invoice, y, training, totals, words)
+    canvas.save()
 
 
 if __name__ == "__main__":
-    pdfmetrics.registerFont(TTFont("InvoiceRegular", sys.argv[1]))
-    pdfmetrics.registerFont(TTFont("InvoiceBold", sys.argv[2]))
+    pdfmetrics.registerFont(TTFont(REGULAR, sys.argv[1]))
+    pdfmetrics.registerFont(TTFont(BOLD, sys.argv[2]))
     render(json.load(sys.stdin.buffer), sys.stdout.buffer)

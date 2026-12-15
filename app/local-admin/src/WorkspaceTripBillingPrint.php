@@ -105,13 +105,11 @@ function trip_billing_print_data(array $record): array {
     $account=trip_billing_print_reference(INTEGRATION_ONEC_RESOURCES['bankAccounts'][0],$seller['ОсновнойБанковскийСчет_Key']??null);
     $bank=trip_billing_print_reference('Catalog_Банки',$account['Банк_Key']??null);
     $payment=['name'=>trim(($bank['Description']??'').' '.($bank['Город']??'')),
-        'bik'=>trim($bank['Code']??''),'correspondent'=>trim($bank['КоррСчет']??''),'account'=>trim($account['НомерСчета']??'')];
+        'recipient'=>trim($seller['НаименованиеПолное']??''),'bik'=>trim($bank['Code']??''),'correspondent'=>trim($bank['КоррСчет']??''),'account'=>trim($account['НомерСчета']??'')];
     if (($account['Owner']??null)!==$seller['Ref_Key'] || !preg_match('/^\d{9}$/D',$payment['bik'])
         || !preg_match('/^\d{20}$/D',$payment['correspondent']) || !preg_match('/^\d{20}$/D',$payment['account'])) {
         throw new ApiError('billing_pdf','Проверьте банковские реквизиты поставщика в 1С.',409);
     }
-    $contractRef=onec_data_guid($invoice['ДоговорКонтрагента_Key']);
-    $contract=$contractRef===null ? '' : trip_billing_print_reference(INTEGRATION_ONEC_RESOURCES['contracts'][0],$contractRef)['Description'];
     [$director,$accountant]=trip_billing_print_signers($invoice);
     $lines=$taxes=[];
     $net=0;
@@ -119,15 +117,16 @@ function trip_billing_print_data(array $record): array {
         $line=$details['lines'][$index];
         $amount=workspace_trip_amount_minor($row['Сумма']);
         $vat=$line['vat'];
-        $taxes[$vat]=($taxes[$vat]??0)+workspace_trip_amount_minor($row['СуммаНДС']);
+        $vatAmount=workspace_trip_amount_minor($row['СуммаНДС']);
+        $taxes[$vat]=($taxes[$vat]??0)+$vatAmount;
         $net+=$amount;
         $lines[]=['text'=>$row['Содержание'],'quantity'=>$line['quantity'],
             'unit'=>client_invoice_service_unit($line['unit']??null,$line['code']??null),
-            'price'=>workspace_trip_amount_minor($row['Цена']),'net'=>$amount];
+            'price'=>workspace_trip_amount_minor($row['Цена']),'net'=>$amount,'vatRate'=>$vat,'vat'=>$vatAmount];
     }
     $gross=workspace_trip_amount_minor($invoice['СуммаДокумента']);
     if ($net+array_sum($taxes)!==$gross) throw new ApiError('billing_pdf','Строки и итог счёта в 1С расходятся.',409);
-    return ['number'=>$number,'date'=>$invoice['Date'],'contract'=>$contract,'bank'=>$payment,
+    return ['number'=>$number,'date'=>$invoice['Date'],'bank'=>$payment,
         'seller'=>trip_billing_print_party($seller,true),'buyer'=>$buyerPrint,'director'=>$director,'accountant'=>$accountant,
         'lines'=>$lines,'net'=>$net,'taxes'=>(object)$taxes,'gross'=>$gross];
 }
@@ -151,14 +150,15 @@ function trip_billing_training_pdf(array $record): array {
         if ($totals===null) throw new ApiError('billing_pdf','Для печати не заполнены суммы счёта.',409);
         $amount=workspace_trip_amount_minor($totals['net']);
         $vat=$line['vat'];
-        $taxes[$vat]=($taxes[$vat]??0)+workspace_trip_amount_minor($totals['vat']);
+        $vatAmount=workspace_trip_amount_minor($totals['vat']);
+        $taxes[$vat]=($taxes[$vat]??0)+$vatAmount;
         $net+=$amount;
         $lines[]=['text'=>$line['text'],'quantity'=>$line['quantity'],'unit'=>$line['unit'],
-            'price'=>workspace_trip_amount_minor($line['price']),'net'=>$amount];
+            'price'=>workspace_trip_amount_minor($line['price']),'net'=>$amount,'vatRate'=>$vat,'vat'=>$vatAmount];
     }
     $number=$record['onec_number'];
     $pdf=trip_billing_print_render(['training'=>true,'number'=>$number,'date'=>$record['created_at'],
-        'contract'=>$details['contractLabel'],'seller'=>['name'=>$details['sellerLabel']]+$emptyParty,
+        'seller'=>['name'=>$details['sellerLabel']]+$emptyParty,
         'buyer'=>array_intersect_key($details['buyerDetails'],array_flip(['name','inn','kpp']))+$emptyParty,
         'director'=>'','accountant'=>'','lines'=>$lines,'net'=>$net,'taxes'=>(object)$taxes,'gross'=>$net+array_sum($taxes)]);
     if (!str_starts_with($pdf,'%PDF-') || strlen($pdf)>8000000 || !str_contains(substr($pdf,-1024),'%%EOF')) {
