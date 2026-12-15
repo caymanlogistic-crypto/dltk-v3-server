@@ -251,6 +251,42 @@ storage_check(workspace_trip_storage_date(46328),'2026-11-02','Imported Excel da
 storage_check(workspace_trip_storage_date('02.11.26'),'2026-11-02','Grid date');
 storage_check(workspace_trip_storage_date('31.09.26'),null,'Invalid date');
 storage_check(workspace_trip_storage_date('02.11 — 04.11.26'),null,'Date ranges cannot be used for storage');
+
+$directArrival=['AZ'=>'ГТД','BA'=>'','BB'=>'09.12.26','BD'=>'12.12.26'];
+[$directClosed,$directReleased,$directMode]=workspace_trip_storage_window_dates($directArrival);
+storage_check([$directClosed,$directReleased,$directMode],['2026-12-09','2026-12-09',true],
+    'Direct GTD starts its only storage period on arrival');
+storage_check(workspace_trip_storage_window_dates(array_replace($directArrival,['BA'=>'08.12.26'])),
+    ['2026-12-08','2026-12-09',false],'GTD with a real closing date keeps the ordinary periods');
+storage_check(workspace_trip_storage_window_dates(array_replace($directArrival,['BA'=>'invalid'])),
+    [null,'2026-12-09',false],'An invalid closing date does not count as blank');
+foreach (['ВТТ',''] as $tripMode) {
+    storage_check(workspace_trip_storage_window_dates(array_replace($directArrival,['AZ'=>$tripMode])),
+        [null,'2026-12-09',false],'VTT with a blank closing date still needs closing');
+}
+$directCharge=workspace_terminal_storage_calculate($directClosed,$directReleased,'2026-12-12',40,[$first],
+    static fn()=>storage_rows($after,3,[[4,null,3700]],'ГТД'),'ГТД');
+storage_check(array_map(static fn(array $segment): array=>[$segment['stage'],$segment['from'],$segment['amount']],
+    $directCharge['segments']),[[$after,'2026-12-09',0],[$after,'2026-12-12',370000]],
+    'Use the actual GTD tariff and include arrival in its free interval');
+$visibleStorageFields=array_fill_keys(['AZ','BA','BB','BC','BD','BE'],[]);
+$storageDateAccess=['BA'=>true,'BB'=>true,'BD'=>true];
+storage_check(workspace_trip_services_days(['values'=>$directArrival],$storageDateAccess,$visibleStorageFields),
+    ['BC'=>'0','BE'=>'4'],'Service pop-up shows the same actual days as the GTD storage calculation');
+foreach (['12 345','0'] as $savedAmount) {
+    $savedStorage=$directArrival+['BF'=>$savedAmount];
+    $savedResult=['value'=>$savedAmount,'storedTerminalAmount'=>workspace_trip_amount_minor($savedAmount),
+        'label'=>'Сумма хранения из исходной таблицы. Разбивка по дням недоступна.'];
+    storage_check(workspace_trip_storage_result($savedStorage,[],12,true,true),
+        $savedResult,'Preserve a saved direct GTD amount in the grid and expose it separately from calculated storage');
+    storage_check(workspace_trip_storage_result($directArrival+['BF'=>'8 000'],[],12,true,true,storedStorageAmount:$savedAmount),
+        $savedResult,'Prefer the saved amount to a projected amount in the dialog');
+    storage_check(workspace_trip_services_days(['values'=>$savedStorage,'tripStoredStorageAmount'=>$savedAmount],
+        $storageDateAccess,$visibleStorageFields),['BC'=>'','BE'=>''],'Historical GTD amount does not show estimated actual days');
+}
+unset($visibleStorageFields['AZ']);
+storage_check(workspace_trip_services_days(['values'=>$directArrival],$storageDateAccess,$visibleStorageFields),
+    ['BC'=>'','BE'=>''],'A hidden customs mode does not affect the service pop-up dates');
 $svhColumns=workspace_trip_calculation_columns(12,[...WORKSPACE_TRIP_SVH_INPUTS,'BC','BE','BF']);
 storage_check($svhColumns['BC']['field'],implode(' ',WORKSPACE_TRIP_SVH_INPUTS),'SVH is available without access to departure');
 storage_check($svhColumns['BE']['field'],'','Terminal days require access to departure');
