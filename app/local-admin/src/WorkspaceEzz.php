@@ -69,10 +69,13 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
                 LEFT JOIN catalog_entries e ON e.id=v.status_id AND e.active
                 WHERE r.table_id=? AND r.archived=0 AND r.{$key} IN (".implode(',',array_fill(0,count($chunk),'?')).')'
                 .($lock ? ' FOR UPDATE OF r' : ''),$arguments)->fetchAll();
-        $carrierLogists??=$isSuperadmin || !$catalogId ? [] : workspace_carrier_logist_accounts($catalogId);
         foreach ($records as $record) {
             $values=json_decode($record['values_json'],true,flags:JSON_THROW_ON_ERROR);
-            $logist=(int)($values['tripLogistAccountId']??0) ?: (int)($carrierLogists[$record['carrier_id']??0]??0);
+            $logist=(int)($values['tripLogistAccountId']??0);
+            if (!$isSuperadmin && !$logist && $record['carrier_id']) {
+                $carrierLogists??=workspace_carrier_logist_accounts($catalogId,$lock);
+                $logist=(int)($carrierLogists[$record['carrier_id']]??0);
+            }
             $record['mayManage']=$isSuperadmin || $logist===$actor;
             if (!$readAll && !$record['mayManage']) continue;
             $record['values']=$values;
