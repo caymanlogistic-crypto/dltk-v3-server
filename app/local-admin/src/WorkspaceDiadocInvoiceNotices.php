@@ -21,9 +21,16 @@ function diadoc_invoice_notice_tabs(): array {
     return $tabs;
 }
 
+function diadoc_invoice_notice_supplier(string $name,string $inn): string {
+    $suffix='/\h+(?:·\h*)?(?:ИНН\h*)?'.$inn.'$/iuD';
+    $names=array_map(static fn(string $part): string=>trim(preg_replace($suffix,'',trim($part))),explode(' / ',$name));
+    return implode(' / ',array_unique(array_filter($names))) ?: $name;
+}
+
 function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce): array {
     $tabs=diadoc_invoice_notice_tabs();
-    $result=['total'=>0,'unread'=>0,'pending'=>false,'announcements'=>[]];
+    $result=['total'=>0,'unread'=>0,'pending'=>false,'announcements'=>[],
+        'versions'=>array_fill_keys($tabs,hash('sha256','[]')),'counts'=>array_fill_keys($tabs,0)];
     if (!$tabs) return $result;
     if ($viewed!==null && !in_array($viewed,$tabs,true)) {
         throw new ApiError('forbidden','Эта вкладка счетов недоступна.',403);
@@ -48,12 +55,14 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce): array {
     $exclusions=diadoc_invoice_exclusions();
     $claim=null;
     $announcedVersions=[];
+    $versions=array_fill_keys($tabs,[]);
     foreach ($rows as $row) {
         $id=(int)$row['id'];
         if (($hidden[DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$id]??null)===wjson($row['archive_version'])) continue;
         [$bucket,$inn,$name]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
         if ($row['approved_bucket']!==$bucket || ($bucket==='carriers' && !diadoc_rate_carrier_allowed($inn,$directories[0],$carrierScope))
             || !diadoc_invoice_approval_current($row,$bucket,$inn)) continue;
+        $versions[$bucket][]=[$id,$row['approved_at']];
         $result['total']++;
         $receipt=$receipts[$id]??null;
         $before=(int)($receipt['flags']??0);
@@ -65,7 +74,8 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce): array {
                 $claim??=bin2hex(random_bytes(16));
                 $claimed=$claim;
                 $announcedVersions[]=[$id,$row['approved_at']];
-                $result['announcements'][]=['supplier'=>$name];
+                $result['announcements'][]=['supplier'=>diadoc_invoice_notice_supplier($name,$inn),'inn'=>$inn,
+                    'document'=>$row['document_number'] ? 'Счёт № '.$row['document_number'] : ($row['title'] ?: 'Счёт без номера')];
             } else {
                 $result['pending']=true;
             }
@@ -87,6 +97,10 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce): array {
     if ($claim!==null) {
         $result['claim']=$claim;
         $result['announcementKey']=hash('sha256',wjson($announcedVersions));
+    }
+    foreach ($versions as $bucket=>$documents) {
+        $result['versions'][$bucket]=hash('sha256',wjson($documents));
+        $result['counts'][$bucket]=count($documents);
     }
     return $result;
 }

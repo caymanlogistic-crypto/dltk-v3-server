@@ -10,6 +10,25 @@ const diadocTripLabel=result=>({
 }[result?.state]??'');
 const diadocTripSummary=result=>[...new Set([diadocTripNumber(result),diadocTripLabel(result)].filter(Boolean))].join(' · ');
 
+window.VitrineDiadocTransferChoice=(row,item)=>{
+  if (!item.transferRevision) return row;
+  const header=row.firstElementChild;
+  const label=document.createElement('label');
+  label.className='vitrine-billing-row-number';
+  const checkbox=document.createElement('input');
+  checkbox.type='checkbox';
+  checkbox.className='ui-checkbox';
+  checkbox.dataset.diadocTransfer=String(item.id);
+  checkbox.dataset.revision=item.transferRevision;
+  checkbox.dataset.invoiceLabel=[item.title || item.number || 'Счёт без номера',item.partyName].filter(Boolean).join(' · ');
+  checkbox.setAttribute('aria-label','Выбрать счёт '+checkbox.dataset.invoiceLabel);
+  const number=document.createElement('span');
+  number.textContent=header.textContent;
+  label.append(checkbox,number);
+  header.replaceChildren(label);
+  return row;
+};
+
 function diadocPreviewRow(values,amountColumn=-1) {
   const row=document.createElement('tr');
   for (const [index,value] of values.entries()) {
@@ -215,7 +234,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const close=dialog.querySelector('.modal-close');
   const request=scope?.request ?? window.fetch.bind(window);
   const on=scope?.on ?? ((target,type,listener)=>target.addEventListener(type,listener));
-  let opener, pending, comparison, approval, summary, posting=false;
+  let opener, pending, comparison, approval, summary, posting=false, refreshTransferChoices=false;
 
   function url(parameters={}) {
     const target=new URL(root.dataset.endpoint,location.href);
@@ -439,6 +458,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         dialog.close();
         root.dispatchEvent(new Event('diadoc-summary-changed'));
       } else {
+        refreshTransferChoices=Boolean(root.querySelector('[data-diadoc-batch]'));
         await load();
       }
       window.PlanexNotifications?.show({tone:'success',message:success});
@@ -461,14 +481,115 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     close.focus();
     void load();
   });
-  on(dialog,'close',()=>{
+  on(dialog,'close',async ()=>{
     if (dialog.open) return;
     pending?.abort();
+    const linkId=opener?.id;
     const active=document.activeElement;
     if (active===document.body || dialog.contains(active)) {
       const target=opener?.isConnected ? opener : root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
       target?.focus();
     }
+    if (refreshTransferChoices) {
+      refreshTransferChoices=false;
+      const detail={result:null};
+      root.dispatchEvent(new CustomEvent('diadoc-approval-changed',{detail}));
+      await detail.result;
+      if (document.activeElement===document.body) {
+        (document.getElementById(linkId) ?? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]'))?.focus();
+      }
+    }
   });
   scope?.cleanup(()=>pending?.abort());
+});
+
+window.VitrineViewLifecycle?.register(scope=>{
+  const dialog=document.querySelector('[data-diadoc-batch]');
+  if (!dialog) return;
+  const root=dialog.closest('[data-endpoint]');
+  const open=root.querySelector('[data-diadoc-batch-open]');
+  const cancel=dialog.querySelector('[data-diadoc-batch-cancel]');
+  const form=dialog.querySelector('form');
+  const confirm=form.querySelector('button[type="submit"]');
+  const documents=dialog.querySelector('[data-diadoc-batch-documents]');
+  const errorText=dialog.querySelector('[data-diadoc-batch-error]');
+  const body=root.querySelector('tbody[data-register-list-rows],tbody[data-terminal-invoice-rows]');
+  const choices=new Map();
+  let saving=false;
+  let reloadAfterClose=false;
+
+  function syncChoices() {
+    const available=new Map([...body.querySelectorAll('[data-diadoc-transfer]')]
+      .map(input=>[Number(input.dataset.diadocTransfer),input]));
+    for (const [id,choice] of choices) {
+      if (available.get(id)?.dataset.revision!==choice.revision) choices.delete(id);
+    }
+    for (const [id,input] of available) input.checked=choices.has(id);
+    open.textContent=choices.size ? `Передать в работу (${choices.size})` : 'Передать в работу';
+    open.disabled=choices.size===0;
+  }
+  scope.observe(new MutationObserver(syncChoices)).observe(body,{childList:true});
+  scope.on(body,'change',event=>{
+    const input=event.target;
+    if (!input.matches('[data-diadoc-transfer]')) return;
+    const id=Number(input.dataset.diadocTransfer);
+    if (input.checked) choices.set(id,{revision:input.dataset.revision,label:input.dataset.invoiceLabel});
+    else choices.delete(id);
+    syncChoices();
+  });
+  scope.on(open,'click',()=>{
+    const items=[...choices.values()].map(({label})=>{
+      const item=document.createElement('li');
+      item.textContent=label;
+      return item;
+    });
+    documents.replaceChildren(...items);
+    errorText.hidden=true;
+    confirm.disabled=false;
+    dialog.showModal();
+  });
+  scope.on(cancel,'click',()=>dialog.close());
+  scope.on(dialog,'cancel',event=>{if (saving) event.preventDefault();});
+  scope.on(dialog,'close',()=>{
+    if (reloadAfterClose) {
+      reloadAfterClose=false;
+      root.dispatchEvent(new CustomEvent('diadoc-approval-changed',{detail:{result:null}}));
+    }
+    (open.disabled ? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]') : open)?.focus();
+  });
+  scope.on(form,'submit',async event=>{
+    event.preventDefault();
+    if (saving || confirm.disabled || !choices.size) return;
+    saving=true;
+    cancel.disabled=true;
+    confirm.disabled=true;
+    errorText.hidden=true;
+    const selected=[...choices].map(([document,{revision}])=>({document,revision}));
+    try {
+      const response=await scope.request(root.dataset.endpoint,{method:'POST',
+        headers:{'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content,'Content-Type':'application/json'},
+        body:JSON.stringify({action:'approve-batch',documents:selected})});
+      const data=await response.json().catch(()=>null);
+      if (!response.ok || !data?.saved) {
+        reloadAfterClose=response.status===409;
+        const label=choices.get(data?.error?.details?.document)?.label;
+        throw new Error([label,data?.error?.message || 'Не удалось передать счета. Повторите попытку.'].filter(Boolean).join(' · '));
+      }
+      choices.clear();
+      syncChoices();
+      reloadAfterClose=true;
+      dialog.close();
+      window.PlanexNotifications.show({tone:'success',
+        message:selected.length===1 ? 'Счёт передан в работу.' : `Передано в работу счетов: ${selected.length}.`});
+    } catch (error) {
+      errorText.textContent=error instanceof TypeError ? 'Не удалось передать счета. Повторите попытку.' : error.message;
+      errorText.hidden=false;
+      window.PlanexNotifications.show({tone:'danger',message:errorText.textContent});
+    } finally {
+      saving=false;
+      cancel.disabled=false;
+      confirm.disabled=reloadAfterClose;
+      if (dialog.open) (confirm.disabled ? cancel : confirm).focus();
+    }
+  });
 });

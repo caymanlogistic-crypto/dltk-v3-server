@@ -3145,7 +3145,7 @@ input,select,textarea,button{font-family:var(--font)}
 .toast-stack--system:has(.toast--system-large) .toast--system:not(.toast--system-large){max-width:420px}
 .toast.toast--system-large{padding:14px 16px}
 .toast--system-large .toast-title{font-size:15px}
-.toast--system-large .toast-desc{font-size:14px}
+.toast--system-large .toast-desc{font-size:14px;font-weight:700;white-space:pre-line;overflow-wrap:anywhere;max-height:50vh;overflow:auto}
 .vitrine-inbox-count-new{color:var(--p-success);font-weight:700}
 .registry-ui-data tbody tr.registry-ui-save-flash--neutral>td,.registry-ui-data tbody tr.registry-ui-save-flash--neutral:hover>td{background:color-mix(in srgb,var(--p-muted) 18%,var(--p-surface))}
 .cs-room-picker{min-width:0;flex:1}

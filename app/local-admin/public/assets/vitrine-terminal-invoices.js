@@ -177,8 +177,9 @@
           original.dataset.diadocInvoiceTrips=title;
           original.setAttribute('aria-haspopup','dialog');
         }
-        return row(index+1,[date(item.date),source,item.partyName,item.sellerInn,documentType,
+        const entry=row(index+1,[date(item.date),source,item.partyName,item.sellerInn,documentType,
           status,matches,matched,original],[],['A','B','C','D','E','F','H','I','G']);
+        return item.transferRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }
       const trips=node('div','','vitrine-catalog-actions');
       const linked=item.trips.filter(trip=>trip.linked);
@@ -214,24 +215,38 @@
       return row(index+1,[date(item.date),source,item.terminal,item.containers.join(', ')||'—',trips,status,files]);
     }
 
-    async function loadReceived(before=null,restore=null) {
+    async function loadReceived(before=null,restore=null,renderLive=null,preservePages=Boolean(renderLive)) {
+      if (renderLive && root.hasAttribute('aria-busy')) return false;
       const key=++request;
       const q=receivedSearch();
-      if (progress && !connectionView) progress.hidden=false;
-      root.setAttribute('aria-busy','true');
-      showMore.disabled=true;
-      pageError();
+      if (!renderLive) {
+        if (progress && !connectionView) progress.hidden=false;
+        root.setAttribute('aria-busy','true');
+        showMore.disabled=true;
+        pageError();
+      }
       try {
         const data=await send({q,before,current:recent ? '1' : null,hidden:showHidden ? '1' : null});
+        if (preservePages) {
+          while (key===request && data.nextBefore && data.documents.length<items.length) {
+            const page=await send({q,before:data.nextBefore});
+            data.documents.push(...page.documents);
+            data.nextBefore=page.nextBefore;
+          }
+        }
         if (key!==request || q!==receivedSearch()) return;
-        if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
-        if (summaryToggle) summaryToggle.hidden=!showHidden && !data.hasHidden;
-        items=before ? [...items,...data.documents] : data.documents;
-        nextBefore=data.nextBefore;
-        const emptyMessage=connectionView ? (showHidden ? 'Скрытых счетов нет.' : 'Счета терминалов не найдены.')
-          : recent ? 'Документы с рейсами с 09.12.2026 не найдены.' : 'Входящие документы терминалов не найдены.';
-        setRows(items.map(receivedRow),emptyMessage);
-        find('pagination').hidden=!nextBefore;
+        const applyRows=()=>{
+          if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
+          if (summaryToggle) summaryToggle.hidden=!showHidden && !data.hasHidden;
+          items=before ? [...items,...data.documents] : data.documents;
+          nextBefore=data.nextBefore;
+          const emptyMessage=connectionView ? (showHidden ? 'Скрытых счетов нет.' : 'Счета терминалов не найдены.')
+            : recent ? 'Документы с рейсами с 09.12.2026 не найдены.' : 'Входящие документы терминалов не найдены.';
+          setRows(items.map(receivedRow),emptyMessage);
+          find('pagination').hidden=!nextBefore;
+        };
+        if (renderLive) return renderLive(()=>{applyRows();pageError();});
+        applyRows();
         const url=new URL(location.href);
         if (q) url.searchParams.set('q',q); else url.searchParams.delete('q');
         if (connectionView) url.searchParams.delete('from');
@@ -242,9 +257,9 @@
           (document.getElementById(target)??filter??root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]'))?.focus();
         }
       } catch (error) {
-        if (key===request) pageError(error.message);
+        if (!renderLive && key===request) pageError(error.message);
       } finally {
-        if (key===request) {
+        if (!renderLive && key===request) {
           root.removeAttribute('aria-busy');
           showMore.disabled=false;
           if (progress) progress.hidden=true;
@@ -339,6 +354,8 @@
     filter?.addEventListener('input',()=>{clearTimeout(timer); timer=setTimeout(loadReceived,220);});
     showMore.addEventListener('click',()=>{ if (nextBefore) void loadReceived(nextBefore); });
     find('retry').addEventListener('click',()=>loadReceived());
+    scope?.on(document,'diadoc-inbox-refresh',event=>{event.detail.result=loadReceived(null,null,event.detail.render);});
+    root.addEventListener('diadoc-approval-changed',event=>{event.detail.result=loadReceived(null,null,null,true);});
     root.addEventListener('diadoc-summary-changed',async ()=>{
       await loadReceived();
       (root.querySelector('[data-diadoc-invoice-matched]')??root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]'))?.focus();

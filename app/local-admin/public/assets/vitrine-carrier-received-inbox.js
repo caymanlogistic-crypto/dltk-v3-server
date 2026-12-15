@@ -224,7 +224,8 @@
           } else cells.push('—');
         }
         if (decisionDialog) cells.push(decisionCell(item));
-        return row(index,cells);
+        const entry=row(index,cells);
+        return item.transferRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }
       return row(index,[documentLink,date(item.date),item.carrier,item.type,proposals(item.lines),recognition(item)]);
     });
@@ -280,31 +281,34 @@
       return row(index,[line.container,date(line.date),proposals([{trips:candidates}]),state],true);
     }));
   }
-  async function load(recognize=false) {
+  async function load(recognize=false,renderLive=null) {
     if (loading) return;
     loading=true;
     const trigger=find('recognize');
     trigger?.setAttribute('aria-disabled','true');
-    root.setAttribute('aria-busy','true');
+    if (!renderLive) root.setAttribute('aria-busy','true');
     if (!connectionView) status(recognize ? 'Распознаём оригинал…' : 'Загружаем документы…');
     const options=recognize ? {method:'POST',headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},
       body:JSON.stringify({document:Number(filters.document)})} : {};
     try {
       const query=connectionView && filters.document && inboxTab==='carriers' ? {...filters,comparison:'1'} : filters;
-      const response=await fetchPage(url(root.dataset.endpoint,query),options);
+      const response=await fetchPage(url(root.dataset.endpoint,query),renderLive ? {cache:'no-store'} : options);
       const data=await response.json();
       if (!response.ok) throw new Error(data.error?.message||'Не удалось открыть входящие документы.');
+      if (renderLive) return renderLive(()=>{renderList(data);status('');});
       if (data.document) {
         renderDetail(data.document);
         if (!recognize && document.activeElement===document.body) find('title').focus();
       } else {renderList(data);status('');}
-    } catch (error) {status(error.message);}
+    } catch (error) {if (!renderLive) status(error.message);}
     finally {
       loading=false;
       root.removeAttribute('aria-busy');
       trigger?.removeAttribute('aria-disabled');
     }
   }
+  scope?.on(document,'diadoc-inbox-refresh',event=>{event.detail.result=load(false,event.detail.render);});
+  root.addEventListener('diadoc-approval-changed',event=>{event.detail.result=load();});
   find('recognize')?.addEventListener('click',()=>load(true));
   root.addEventListener('diadoc-summary-changed',async ()=>{
     await load();

@@ -198,7 +198,7 @@ function diadoc_invoice_catalog_reading(array $row,string $source,?array $saved,
     return $terminal ? $reading : diadoc_carrier_rate_proposals($reading);
 }
 
-function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,array $directories): array {
+function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,array $directories,bool $allowTransfer): array {
     $lookups=[];
     foreach ($selected as [$row,$inn]) {
         if (((int)$row['register_flags'] & DIADOC_REGISTER_PACKAGE_CHECKED)===0) {
@@ -277,6 +277,15 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         foreach ($documents as &$document) {
             $id=$document['id'];
             $saved=$receipts[$id]??null;
+            if ($allowTransfer) {
+                $row=$originals[$id];
+                $inn=$document['sellerInn'];
+                $approved=diadoc_invoice_approval_current($row,$bucket,$inn);
+                if (diadoc_invoice_approval_can_transfer($row,$inn,$document['archive'],$saved,$approved)) {
+                    $document['transferRevision']=diadoc_invoice_transfer_revision(
+                        diadoc_invoice_approval_revision($row,$bucket,$inn),$row['recall_generation']);
+                }
+            }
             $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$saved);
             $fullyMatched=diadoc_rate_fully_matched($comparison);
             if ($fullyMatched && $saved===null) {
@@ -356,7 +365,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $documents=$overview
         ? array_map(static fn(array $entry): array=>diadoc_invoice_catalog_item($entry[0],$entry[1],$entry[2])
             +['bucket'=>$entry[4],'bucketLabel'=>DIADOC_INVOICE_CONNECTION_TABS[$entry[4]],'hidden'=>$entry[5]],$selected)
-        : diadoc_invoice_catalog_list_documents($selected,$bucket,$directories);
+        : diadoc_invoice_catalog_list_documents($selected,$bucket,$directories,$registry && !$showHidden && $bucket!=='unclassified');
     return ['documents'=>$documents,
         'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'hasHidden'=>$hasHidden];
 }
@@ -439,7 +448,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     }
     if ($method==='POST') {
         $body=wbody();
-        if (($body['action']??null)==='approve') {
+        if (in_array($body['action']??null,['approve','approve-batch'],true)) {
             diadoc_invoice_approval_set($bucket,$body);
             json_response(['saved'=>true]);
         }
@@ -521,7 +530,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         if (diadoc_rate_full_archive_allowed()) {
             $comparison['canPost']=false;
             $approved=diadoc_invoice_approval_current($row,$bucket,$inn);
-            $canApprove=!$approved && !$saved && $inn!==null && $item['archive'] && !$row['revoked'] && !$row['review_revoked'];
+            $canApprove=diadoc_invoice_approval_can_transfer($row,$inn,$item['archive'],$saved,$approved);
             $hidden=$canApprove && diadoc_invoice_approval_hidden($row);
             $item['approval']=['approved'=>$approved,'hidden'=>$hidden,
                 'revision'=>$canApprove && !$hidden ? diadoc_invoice_transfer_revision(
