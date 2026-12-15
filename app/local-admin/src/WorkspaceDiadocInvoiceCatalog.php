@@ -313,13 +313,14 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $before=filter_var($query['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: PHP_INT_MAX;
     $search=is_string($query['q']??null) ? diadoc_invoice_catalog_search(mb_substr(trim($query['q']),0,120)) : '';
     $byCarrier=$bucket==='carriers';
-    $archive=$bucket==='archive';
+    $overview=in_array($bucket,DIADOC_INVOICE_OVERVIEW_TABS,true);
+    $sent=$bucket==='sent';
     $scope=$byCarrier ? diadoc_rate_carrier_scope(workspace_table('vyvoz')) : null;
     $boxes=[];
     $exclusions=diadoc_invoice_exclusions();
     $hidden=$bucket==='unclassified' ? [] : wquery('SELECT `key`,value FROM workspace_meta WHERE `key` LIKE ?',
         [DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.'%'])->fetchAll(PDO::FETCH_KEY_PAIR);
-    $showHidden=$archive || ($bucket!=='unclassified' && ($query['hidden']??null)==='1');
+    $showHidden=$bucket==='archive' || ($bucket!=='unclassified' && ($query['hidden']??null)==='1');
     $hasHidden=false;
     $selected=[];
     $pending=0;
@@ -334,26 +335,27 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $cursor=(int)$row['id'];
             [$party,$inn,$name,$state]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
             if ($registry && $party==='unclassified' && !$state['document'] && !$state['inn']) $pending++;
-            if ($archive ? $party==='unclassified' : $bucket!==$party) continue;
+            if ($overview ? $party==='unclassified' : $bucket!==$party) continue;
+            if ($sent && !diadoc_invoice_approval_current($row,$party,$inn)) continue;
             if (!$registry && !diadoc_invoice_approval_current($row,$bucket,$inn)) continue;
             if ($byCarrier && !diadoc_rate_carrier_allowed($inn,$directories[0],$scope)) continue;
             $isHidden=$row['archive_version']!==null
                 && ($hidden[DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$cursor]??null)===wjson($row['archive_version']);
             $hasHidden=$hasHidden || $isHidden;
-            if ($showHidden!==$isHidden || (!$byCarrier && ($cursor>=$before || $nextBefore!==null))) continue;
+            if ((!$sent && $showHidden!==$isHidden) || (!$byCarrier && ($cursor>=$before || $nextBefore!==null))) continue;
             $haystack=implode(' ',[$row['title'],$row['provider_title'],$row['document_number'],$name,$inn]);
             if ($search!=='' && !str_contains(diadoc_invoice_catalog_search($haystack),$search)) continue;
             if (!$byCarrier && count($selected)===50) {
                 $nextBefore=(int)$selected[49][0]['id'];
                 continue;
             }
-            $selected[]=[$row,$inn,$name,$state,$party];
+            $selected[]=[$row,$inn,$name,$state,$party,$isHidden];
         }
     } while (count($rows)===$chunk);
     if ($byCarrier) [$selected,$nextBefore]=diadoc_invoice_catalog_carrier_page($selected,$before);
-    $documents=$archive
+    $documents=$overview
         ? array_map(static fn(array $entry): array=>diadoc_invoice_catalog_item($entry[0],$entry[1],$entry[2])
-            +['bucket'=>$entry[4],'bucketLabel'=>DIADOC_INVOICE_CONNECTION_TABS[$entry[4]]],$selected)
+            +['bucket'=>$entry[4],'bucketLabel'=>DIADOC_INVOICE_CONNECTION_TABS[$entry[4]],'hidden'=>$entry[5]],$selected)
         : diadoc_invoice_catalog_list_documents($selected,$bucket,$directories);
     return ['documents'=>$documents,
         'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'hasHidden'=>$hasHidden];
@@ -424,10 +426,10 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
 function diadoc_invoice_catalog_api(string $bucket): never {
     diadoc_rate_require_tab($bucket);
     $method=$_SERVER['REQUEST_METHOD']??'';
-    if ($bucket==='archive') {
+    if (in_array($bucket,DIADOC_INVOICE_OVERVIEW_TABS,true)) {
         if ($method!=='GET') {
             header('Allow: GET');
-            throw new ApiError('method_not_allowed','Архив доступен для просмотра.',405);
+            throw new ApiError('method_not_allowed','Список доступен для просмотра.',405);
         }
         json_response(diadoc_invoice_catalog_list($bucket,$_GET,diadoc_invoice_catalog_directories()));
     }

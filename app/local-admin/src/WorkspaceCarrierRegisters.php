@@ -32,7 +32,7 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
         $labels['E']='ИНН поставщика';
         $labels['F']='Оригинал';
         if ($invoiceBucket==='unclassified') $labels['G']='Решение';
-        if ($invoiceBucket==='archive') $labels['G']='Категория';
+        if (in_array($invoiceBucket,DIADOC_INVOICE_OVERVIEW_TABS,true)) $labels['G']='Категория';
         if ($invoiceBucket==='carriers') {
             $labels['G']='Дата перевозки · контейнер';
             $labels['H']='Услуги по рейсам новой базы';
@@ -43,7 +43,9 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
     $slug=$invoiceBucket!==null ? 'diadoc-invoice-'.$invoiceBucket
         : match ($tab) {'incoming'=>'carrier-received-inbox','invoices'=>'carrier-invoices','adjustments'=>'carrier-invoice-adjustments',default=>'carrier-registers'};
     return ['id'=>$table['id'],'slug'=>$slug,'sourceTable'=>'vyvoz',
-        'directoryKey'=>$slug,'title'=>$invoiceBucket==='archive' ? 'Архив' : match ($tab) {'incoming'=>'Полученные счета','invoices'=>'Счета перевозчиков','adjustments'=>'Согласованные превышения',default=>'Реестры перевозчиков'},
+        'directoryKey'=>$slug,'title'=>$invoiceBucket!==null && in_array($invoiceBucket,DIADOC_INVOICE_OVERVIEW_TABS,true)
+            ? DIADOC_INVOICE_CONNECTION_TABS[$invoiceBucket]
+            : match ($tab) {'incoming'=>'Полученные счета','invoices'=>'Счета перевозчиков','adjustments'=>'Согласованные превышения',default=>'Реестры перевозчиков'},
         'columns'=>$columns]+($invoiceBucket==='carriers' ? ['columnOrderVersion'=>2,'columnOrderAfter'=>['G'=>['H']]] : []);
 }
 

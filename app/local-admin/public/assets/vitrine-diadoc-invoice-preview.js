@@ -435,7 +435,12 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         throw new Error(data?.error?.message || failure);
       }
       saved=true;
-      await load();
+      if (recall && root.dataset.inboxTab==='sent') {
+        dialog.close();
+        root.dispatchEvent(new Event('diadoc-summary-changed'));
+      } else {
+        await load();
+      }
       window.PlanexNotifications?.show({tone:'success',message:success});
     } catch (error) {
       window.PlanexNotifications?.show({tone:'danger',message:error instanceof TypeError

@@ -56,7 +56,7 @@ $invoicePage=$workingInbox ? '/incoming-invoices' : '/diadoc-invoices';
     <button class="btn btn-secondary" type="button" data-diadoc-preview-retry hidden>Повторить загрузку</button>
     <ul class="vitrine-status-list" data-diadoc-preview-files hidden></ul>
     <?php if ($diadocInvoiceTab!=='unclassified') require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
-    <?php if (in_array($diadocInvoiceTab,['carriers','archive'],true)): ?>
+    <?php if ($diadocInvoiceTab==='carriers' || in_array($diadocInvoiceTab,DIADOC_INVOICE_OVERVIEW_TABS,true)): ?>
     <section data-diadoc-preview-trips hidden>
       <h3 data-diadoc-preview-trips-heading></h3>
       <?php require __DIR__.'/vitrine-diadoc-trip-dates.php'; ?>

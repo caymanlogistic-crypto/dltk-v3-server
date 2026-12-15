@@ -7,7 +7,7 @@ $inboxPath=!empty($diadocInvoiceInbox) ? '/incoming-invoices' : ($connectionView
 $inboxTab=$connectionView ? $diadocInvoiceTab : 'incoming';
 $endpoint=$connectionView ? '/api/diadoc-invoices?tab='.$inboxTab : '/api/carrier-received-inbox';
 $filter=!$connectionView && ($_GET['fromTrip']??null)==='1';
-$document=$inboxTab!=='archive' && array_key_exists('document',$_GET);
+$document=!in_array($inboxTab,['sent','archive'],true) && array_key_exists('document',$_GET);
 $connectionDetail=$connectionView && $document;
 $documentId=filter_var($_GET['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
 $query=['tab'=>$inboxTab];
