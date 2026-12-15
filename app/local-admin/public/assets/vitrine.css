@@ -3141,6 +3141,12 @@ input,select,textarea,button{font-family:var(--font)}
 /* Opt-in components only; ordinary save, native fields and approved registries keep their defaults. */
 .toast.toast--system.is-info{--status-toast-ink:var(--p-info);--status-toast-fill:var(--p-info-fill);background:var(--status-toast-fill);border-color:var(--status-toast-ink);color:var(--p-secondary)}
 .toast.toast--system.is-info .toast-icon{color:var(--p-info)}
+.toast-stack--system:has(.toast--system-large){width:min(580px,calc(100vw - 32px));justify-items:center}
+.toast-stack--system:has(.toast--system-large) .toast--system:not(.toast--system-large){max-width:420px}
+.toast.toast--system-large{padding:14px 16px}
+.toast--system-large .toast-title{font-size:15px}
+.toast--system-large .toast-desc{font-size:14px}
+.vitrine-inbox-count-new{color:var(--p-success);font-weight:700}
 .registry-ui-data tbody tr.registry-ui-save-flash--neutral>td,.registry-ui-data tbody tr.registry-ui-save-flash--neutral:hover>td{background:color-mix(in srgb,var(--p-muted) 18%,var(--p-surface))}
 .cs-room-picker{min-width:0;flex:1}
 .cs-room-picker .cs-trigger{width:100%;height:auto;min-height:var(--control-h);text-align:left}

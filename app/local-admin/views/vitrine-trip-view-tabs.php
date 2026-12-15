@@ -54,9 +54,17 @@ foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label) {
   <span class="vitrine-catalog-actions">
     <a class="vitrine-tariff-back<?= !$switchInPlace ? ' analytics-tab' : '' ?>"
        <?= $terminal ? 'data-terminal-invoice-link' : '' ?>
+       <?php if ($inbox): ?>aria-label="Входящие счета" aria-describedby="diadoc-inbox-count"<?php endif; ?>
        <?php if ($switchInPlace): ?>data-trip-view-link="<?= $escape($view) ?>"<?php endif; ?>
        href="<?= $escape($viewUrl($url)) ?>"<?= $selected ? ' aria-current="page"' : '' ?>>
       <?php if ($selected): ?><strong><?= $escape($label) ?></strong><?php else: ?><?= $escape($label) ?><?php endif; ?>
+      <?php if ($inbox): ?>
+      <span id="diadoc-inbox-count" aria-live="polite" aria-atomic="true" hidden
+            data-diadoc-inbox-count data-bucket="<?= $escape($selected && empty($connectionDetail)
+                && ($_GET['hidden']??null)!=='1' ? ($diadocInvoiceTab??'') : '') ?>">
+        (<span data-diadoc-inbox-known></span><strong class="vitrine-inbox-count-new" data-diadoc-inbox-new hidden></strong>)
+      </span>
+      <?php endif; ?>
     </a>
     <?php if ($selected && !$registry && !$terminal && !$inbox) require __DIR__.'/vitrine-grid-settings-button.php'; ?>
   </span>

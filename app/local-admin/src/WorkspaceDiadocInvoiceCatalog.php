@@ -64,7 +64,7 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false): s
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     $approvalColumns=$approval ? ",a.bucket AS approved_bucket,a.seller_inn AS approved_inn,
-        a.source_revision AS approved_revision,a.approved_at,recall.value AS recall_generation,
+        a.source_revision AS approved_revision,a.approved_at,a.notify_recipient,recall.value AS recall_generation,
         COALESCE(services.evidence->>'$.status'='revoked',0) AS review_revoked,
         SHA2(JSON_ARRAY(m.archive_version,r.recognition_version,r.seller_inn,r.invoice_title,r.register_flags,
             trips.source_key,trips.parser_version,trips.reading,services.input_hash),256) AS recognition_revision" : '';

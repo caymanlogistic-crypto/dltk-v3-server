@@ -84,9 +84,9 @@ function diadoc_invoice_approval_set(string $bucket,array $body): void {
             throw new ApiError('invoice_approval_hidden','Верните счёт в сводку перед передачей.',409);
         }
         $actor=workspace_current_user();
-        wquery('INSERT INTO diadoc_invoice_approvals (document_id,bucket,seller_inn,source_revision,actor_id)
-            VALUES (?,?,?,?,?) AS proposed ON DUPLICATE KEY UPDATE bucket=proposed.bucket,seller_inn=proposed.seller_inn,
-            source_revision=proposed.source_revision,actor_id=proposed.actor_id,approved_at=UTC_TIMESTAMP(6)',
+        wquery('INSERT INTO diadoc_invoice_approvals (document_id,bucket,seller_inn,source_revision,actor_id,notify_recipient)
+            VALUES (?,?,?,?,?,TRUE) AS proposed ON DUPLICATE KEY UPDATE bucket=proposed.bucket,seller_inn=proposed.seller_inn,
+            source_revision=proposed.source_revision,actor_id=proposed.actor_id,approved_at=UTC_TIMESTAMP(6),notify_recipient=TRUE',
             [$id,$bucket,$inn,$sourceRevision,$actor['id']]);
         workspace_audit(['label'=>'Счёт Диадока передан в работу','category'=>'diadoc-invoice-approval',
             'after'=>['document'=>$id,'bucket'=>$bucket,'sellerInn'=>$inn,'revision'=>$sourceRevision]]);

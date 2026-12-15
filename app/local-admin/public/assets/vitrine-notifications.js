@@ -74,18 +74,20 @@
     return stack;
   }
 
-  function present(entry) {
+  function present(entry,large,dedupeKey) {
     const host = container();
-    const duplicate = Array.from(host.children).some(toast =>
-      toast.classList.contains(`is-${entry.tone}`) &&
-      toast.querySelector('.toast-title')?.textContent === entry.title &&
-      toast.querySelector('.toast-desc')?.textContent === entry.message
+    const duplicate = Array.from(host.children).some(toast => dedupeKey
+      ? toast.dataset.notificationKey === dedupeKey
+      : toast.classList.contains(`is-${entry.tone}`) &&
+        toast.querySelector('.toast-title')?.textContent === entry.title &&
+        toast.querySelector('.toast-desc')?.textContent === entry.message
     );
     if (duplicate) return;
     if (entry.tone === 'danger') window.dispatchEvent(new Event('planex:notification-error'));
 
     const toast = document.createElement('div');
-    toast.className = `toast toast--system is-${entry.tone}`;
+    toast.className = `toast toast--system is-${entry.tone}${large ? ' toast--system-large' : ''}`;
+    if (dedupeKey) toast.dataset.notificationKey = dedupeKey;
     toast.setAttribute('role', entry.tone === 'danger' ? 'alert' : 'status');
 
     const icon = document.createElement('span');
@@ -187,12 +189,12 @@
       if (callback !== null && typeof callback !== 'function') throw new TypeError('A notification text resolver must be a function or null');
       templateResolver = callback;
     },
-    show({tone = 'success', title, message, eventKey, variables} = {}) {
+    show({tone = 'success', title, message, eventKey, variables, large = false, dedupeKey} = {}) {
       if (!Object.hasOwn(labels, tone)) throw new TypeError('Unknown notification tone');
       const body = String(message ?? '').trim();
       if (!body) return;
       const original = {tone, title: String(title ?? labels[tone].title), message: body};
-      present(resolveText(original, eventKey, variables));
+      present(resolveText(original, eventKey, variables),large,dedupeKey);
     }
   });
 })();
