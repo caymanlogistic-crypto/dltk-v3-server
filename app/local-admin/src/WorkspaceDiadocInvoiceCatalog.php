@@ -10,6 +10,7 @@ require_once __DIR__.'/WorkspaceDiadocInvoiceTripReadings.php';
 require_once __DIR__.'/WorkspaceDiadocServiceReviews.php';
 require_once __DIR__.'/WorkspaceDiadocRatePosting.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceApproval.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflow.php';
 
 const DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX='diadoc-invoice-summary-hidden:';
 
@@ -45,6 +46,9 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
         $current=wquery('SELECT value FROM workspace_meta WHERE `key`=? FOR UPDATE',[$key])->fetchColumn();
         if (($current===wjson($version))===$hidden) return;
         if ($hidden) {
+            if (diadoc_invoice_workflow_locks_transfer(diadoc_invoice_workflow_record($row,true))) {
+                throw new ApiError('invoice_workflow_in_progress','Счёт уже обрабатывается в Диадоке.',409);
+            }
             [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
             if (!empty($row['revoked']) || !diadoc_invoice_summary_can_hide($item,$reading) || diadoc_rate_receipts([$id])) {
                 throw new ApiError('invoice_summary_changed','Счёт требует сверки в рабочей сводке.',409);
@@ -273,10 +277,16 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
     unset($document);
     if ($bucket!=='unclassified') {
         $table=workspace_table('vyvoz');
+        $workingInbox=!diadoc_rate_full_archive_allowed() && diadoc_invoice_workflow_storage_ready();
+        $workflows=$workingInbox ? diadoc_invoice_workflow_records(array_keys($originals)) : [];
         $rates=diadoc_rate_trip_state($table,$inputs,$terminal);
         foreach ($documents as &$document) {
             $id=$document['id'];
             $saved=$receipts[$id]??null;
+            if ($workingInbox) {
+                $document['workflow']=['state'=>$workflows[$id]['state']
+                    ?? ($saved!==null ? 'posted' : ($terminal ? 'senior_review' : 'review'))];
+            }
             if ($allowTransfer) {
                 $row=$originals[$id];
                 $inn=$document['sellerInn'];
@@ -367,12 +377,17 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     if ($byCarrier) [$selected,$nextBefore]=diadoc_invoice_catalog_carrier_page($selected,$before);
     if ($overview) {
         $allowRecall=$sent && $registry && diadoc_invoice_recall_enabled();
-        $receipts=$allowRecall ? diadoc_rate_receipts(array_column(array_column($selected,0),'id')) : [];
-        $documents=array_map(static function(array $entry) use ($allowRecall,$receipts): array {
+        $ids=array_column(array_column($selected,0),'id');
+        $receipts=$allowRecall ? diadoc_rate_receipts($ids) : [];
+        $workflows=$sent ? diadoc_invoice_workflow_records($ids) : [];
+        $documents=array_map(static function(array $entry) use ($allowRecall,$receipts,$workflows): array {
             [$row,$inn,$name,,$category,$hidden]=$entry;
             $item=diadoc_invoice_catalog_item($row,$inn,$name)
                 +['bucket'=>$category,'bucketLabel'=>DIADOC_INVOICE_CONNECTION_TABS[$category],'hidden'=>$hidden];
-            if ($allowRecall && !isset($receipts[$item['id']])) $item['recallRevision']=diadoc_invoice_recall_revision($row);
+            if ($allowRecall && !isset($receipts[$item['id']])
+                && !diadoc_invoice_workflow_locks_transfer($workflows[$item['id']]??null)) {
+                $item['recallRevision']=diadoc_invoice_recall_revision($row);
+            }
             return $item;
         },$selected);
     } else {
@@ -444,6 +459,19 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
     return [$item,$evidence];
 }
 
+function diadoc_invoice_catalog_rate_comparison(
+    array $row,array $item,array $reading,string $bucket,array $directories,array $table,?array $saved=null
+): array {
+    $terminal=$bucket==='terminals';
+    if ($saved===null) {
+        $row['rate_currency']=diadoc_rate_preview_currency($row,true);
+        $row['rate_duplicate']=$row['rate_currency']===true && diadoc_rate_conflicting_original($row,$item['sellerInn'],$directories);
+    }
+    $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal) : [];
+    $rates=diadoc_rate_trip_state($table,$input ? [$input] : [],$terminal);
+    return [diadoc_rate_comparison($item,$input,$rates,$table,$bucket,$saved),$rates];
+}
+
 function diadoc_invoice_catalog_api(string $bucket): never {
     diadoc_rate_require_tab($bucket);
     $method=$_SERVER['REQUEST_METHOD']??'';
@@ -467,6 +495,9 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     }
     if ($method==='POST') {
         $body=wbody();
+        if (($body['action']??null)==='invoice-workflow') {
+            json_response(['saved'=>true,'workflow'=>diadoc_invoice_workflow_request($bucket,$body)]);
+        }
         if (in_array($body['action']??null,['approve','approve-batch','recall-approval'],true)) {
             diadoc_invoice_approval_set($bucket,$body);
             json_response(['saved'=>true]);
@@ -533,14 +564,13 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     if ($bucket!=='unclassified' && ($ratesOnly || ($_GET['comparison']??null)==='1')) {
         $saved=diadoc_rate_receipts([$id])[$id]??null;
         $table=workspace_table('vyvoz');
-        $terminal=$bucket==='terminals';
-        if ($saved===null) {
-            $row['rate_currency']=diadoc_rate_preview_currency($row,true);
-            $row['rate_duplicate']=$row['rate_currency']===true && diadoc_rate_conflicting_original($row,$inn,$directories);
+        [$comparison,$rates]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table,$saved);
+        $workflow=diadoc_invoice_workflow_record($row);
+        if ($row['approved_bucket']!==null && diadoc_invoice_workflow_storage_ready()
+            && diadoc_invoice_approval_current($row,$bucket,$inn)) {
+            $item['workflow']=diadoc_invoice_workflow_view($row,$comparison,$workflow,diadoc_invoice_workflow_documents($row,$item));
+            $comparison['canPost']=$comparison['canPost'] && diadoc_invoice_workflow_can_post($workflow,$row,$item,$comparison,$rates);
         }
-        $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal) : [];
-        $rates=diadoc_rate_trip_state($table,$input ? [$input] : [],$terminal);
-        $comparison=diadoc_rate_comparison($item,$input,$rates,$table,$bucket,$saved);
         unset($comparison['identity']);
         if (diadoc_rate_full_archive_allowed()) {
             $comparison['canPost']=false;
@@ -550,16 +580,18 @@ function diadoc_invoice_catalog_api(string $bucket): never {
             $item['approval']=['approved'=>$approved,'hidden'=>$hidden,
                 'revision'=>$canApprove && !$hidden ? diadoc_invoice_transfer_revision(
                     diadoc_invoice_approval_revision($row,$bucket,$inn),$row['recall_generation']) : null,
-                'recallRevision'=>$approved && !$saved && diadoc_invoice_recall_enabled() ? diadoc_invoice_recall_revision($row) : null];
+                'recallRevision'=>$approved && !$saved && diadoc_invoice_recall_enabled()
+                    && !diadoc_invoice_workflow_locks_transfer($workflow) ? diadoc_invoice_recall_revision($row) : null];
         }
-        if ($ratesOnly) json_response(['comparison'=>$comparison]);
+        if ($ratesOnly) json_response(['comparison'=>$comparison]+array_intersect_key($item,['workflow'=>true]));
         $comparison['fullyMatched']=diadoc_rate_fully_matched($comparison);
         $item['rateComparison']=$comparison;
         if (diadoc_invoice_summary_manage_allowed($bucket) && $row['archive_version']!==null) {
             $mark=wquery('SELECT value FROM workspace_meta WHERE `key`=?',
                 [DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$id])->fetchColumn();
             if ($mark===wjson($row['archive_version'])) $item['summaryAction']='restore';
-            elseif (!$saved && empty($row['revoked']) && diadoc_invoice_summary_can_hide($item,$reading)) {
+            elseif (!$saved && empty($row['revoked']) && !diadoc_invoice_workflow_locks_transfer($workflow)
+                && diadoc_invoice_summary_can_hide($item,$reading)) {
                 $item['summaryAction']='hide';
             }
         }

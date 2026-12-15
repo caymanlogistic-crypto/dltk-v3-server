@@ -12,7 +12,8 @@ function diadoc_invoice_approval_revision(array $row,string $bucket,string $inn)
 
 function diadoc_invoice_approval_current(array $row,string $bucket,?string $inn): bool {
     return !$row['revoked'] && !$row['review_revoked'] && $inn!==null && $row['approved_bucket']===$bucket
-        && $row['approved_inn']===$inn && $row['approved_revision']===diadoc_invoice_approval_revision($row,$bucket,$inn);
+        && $row['approved_inn']===$inn && ($row['approved_revision']===diadoc_invoice_approval_revision($row,$bucket,$inn)
+            || diadoc_invoice_workflow_retains_approval($row));
 }
 
 function diadoc_invoice_approval_hidden(array $row): bool {
@@ -45,6 +46,9 @@ function diadoc_invoice_approval_recall(string $bucket,int $id,string $revision,
     if ($saved!==null || !hash_equals(diadoc_invoice_recall_revision($row),$revision)
         || !diadoc_invoice_approval_current($row,$bucket,$inn)) {
         throw new ApiError('invoice_approval_changed','Состояние счёта изменилось. Проверьте обновлённую карточку.',409);
+    }
+    if (diadoc_invoice_workflow_locks_transfer(diadoc_invoice_workflow_record($row,true))) {
+        throw new ApiError('invoice_workflow_in_progress','По счёту уже передано решение для Диадока.',409);
     }
     wquery('DELETE FROM diadoc_invoice_approvals WHERE document_id=?',[$id]);
     wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?) AS proposed ON DUPLICATE KEY UPDATE value=proposed.value',
@@ -101,6 +105,9 @@ function diadoc_invoice_approval_write(string $bucket,int $id,string $revision,a
     if ($sourceRevision===null || !hash_equals(diadoc_invoice_transfer_revision($sourceRevision,$row['recall_generation']),$revision)) {
         throw new ApiError('invoice_approval_changed','Данные счёта изменились. Проверьте обновлённую карточку.',409);
     }
+    if (diadoc_invoice_workflow_locks_transfer(diadoc_invoice_workflow_record($row,true))) {
+        throw new ApiError('invoice_workflow_in_progress','По счёту уже передано решение для Диадока.',409);
+    }
     if (diadoc_invoice_approval_current($row,$bucket,$inn)) return;
     $item=diadoc_invoice_catalog_item($row,$inn,'');
     if (!diadoc_invoice_approval_can_transfer($row,$inn,$item['archive'],$saved,false)) {
@@ -113,6 +120,7 @@ function diadoc_invoice_approval_write(string $bucket,int $id,string $revision,a
         VALUES (?,?,?,?,?,TRUE) AS proposed ON DUPLICATE KEY UPDATE bucket=proposed.bucket,seller_inn=proposed.seller_inn,
         source_revision=proposed.source_revision,actor_id=proposed.actor_id,approved_at=UTC_TIMESTAMP(6),notify_recipient=TRUE',
         [$id,$bucket,$inn,$sourceRevision,$actor]);
+    if ($bucket==='terminals') diadoc_invoice_workflow_route_terminal($id,$actor);
     workspace_audit(['label'=>'Счёт Диадока передан в работу','category'=>'diadoc-invoice-approval',
         'after'=>['document'=>$id,'bucket'=>$bucket,'sellerInn'=>$inn,'revision'=>$sourceRevision]]);
 }

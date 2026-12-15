@@ -52,3 +52,10 @@ function diadoc_rate_override_allowed(string $bucket): bool {
     return in_array($role,workspace_current_role_codes(),true)
         && workspace_role_matrix_can('diadoc.rates.'.$bucket);
 }
+
+function diadoc_invoice_workflow_worker_allowed(string $bucket): bool {
+    if (diadoc_rate_full_archive_allowed()) return false;
+    if ($bucket==='terminals') return diadoc_rate_override_allowed($bucket);
+    return $bucket==='carriers' && diadoc_rate_tab_allowed($bucket)
+        && (bool)array_intersect(['logist','directory_senior_logist'],workspace_current_role_codes());
+}
