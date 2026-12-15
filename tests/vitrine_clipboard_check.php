@@ -632,6 +632,13 @@ verify(array_column(array_slice($requestLayout['columns'],0,6),'letter')===['F',
     array_column(array_slice($requestLayout['columns'],0,6),'displayLetter')===['A','B','C','D','E','F'] &&
     !isset($requestLayout['defaultHiddenColumns']),
     'International requests retain original storage keys behind the sheet order');
+foreach (['C','D','H'] as $manualField) vitrine_require_manual_field($requestLayout,$manualField);
+verify(workspace_international_request_staff_field('international-requests','C') &&
+    workspace_international_request_staff_field('international-requests','D') &&
+    !workspace_international_request_staff_field('international','D'),
+    'Only Requests restrict the KAM and logistician to the named accounts');
+verify(WORKSPACE_INTERNATIONAL_REQUEST_DERIVED_FIELDS===['F','U','V'],
+    'The request reference and timestamps remain automatic while KAM is editable');
 require_once dirname(__DIR__).'/app/local-admin/src/WorkspaceGridPreferences.php';
 foreach ([$layout,$requestLayout] as $register) {
     $currentVersion=$register['columnOrderVersion'];

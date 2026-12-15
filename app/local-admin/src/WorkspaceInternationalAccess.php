@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 const WORKSPACE_INTERNATIONAL_TABLE = 'international';
 const WORKSPACE_INTERNATIONAL_REQUESTS = 'international-requests';
+const WORKSPACE_INTERNATIONAL_REQUEST_DERIVED_FIELDS = ['F','U','V'];
 const WORKSPACE_INTERNATIONAL_LOGIST = 'directory_intl_logist';
 const WORKSPACE_INTERNATIONAL_GROUPAGE_LOGIST = 'directory_intl_groupage';
 const WORKSPACE_INTERNATIONAL_VIEWS = [

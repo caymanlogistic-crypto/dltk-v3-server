@@ -965,7 +965,7 @@
       return;
     }
     if (!reset && value === null) {
-      report(isContainerTypeCell(editor.cell)
+      report(editor.requestIncoterms ? 'Выберите условия перевозки из списка.' : isContainerTypeCell(editor.cell)
         ? 'Выберите тип контейнера из подсказок.'
         : isUnloadingCell(editor.cell) ? 'Выберите точку выгрузки из подсказок.'
           : editor.cell.dataset.column === 'O' ? 'Выберите машину из подсказок.' : 'Выберите клиента из подсказок.','danger');
@@ -1481,11 +1481,14 @@
     const globalRuleLabel=cell.dataset.column==='D' ? document.body.dataset.marginGlobalLabel : '';
     const marginClient=Boolean(globalRuleLabel);
     const buildInternational=cell.dataset.internationalEditor && window.VitrineInternationalEditor;
-    const useCustom = !buildInternational && ( marginClient || tripLogistEditor || (!mask && (catalog || !isSingleLine) && (isStatus || choices.length > 0 || Number(cell.dataset.catalogId) > 0)));
+    const internationalRequests=!catalog && document.body.dataset.workspaceTable==='international-requests';
+    const requestStaff=internationalRequests && ['C','D'].includes(cell.dataset.column);
+    const requestIncoterms=internationalRequests && cell.dataset.column==='H';
+    const useCustom = !buildInternational && (requestStaff || marginClient || tripLogistEditor || (!mask && (catalog || !isSingleLine) && (isStatus || choices.length > 0 || Number(cell.dataset.catalogId) > 0)));
     const typeEditor = isContainerTypeCell(cell);
     const unloadClient = catalog==='entries' && cell.dataset.column==='A' && document.getElementById('unload-contacts-dialog');
     const fleetSearchKey = window.VitrineSelect.vehicleSearchKey;
-    const searchableCatalog = marginClient || tripLogistEditor || isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
+    const searchableCatalog = requestIncoterms || marginClient || tripLogistEditor || isEdoPartyCell(cell) || fleetEditor || dropoffEditor || pickupEditor || typeEditor || unloadEditor || unloadClient || cell.hasAttribute('data-order-status');
     const savedParties=orderedPartyEditor ? window.VitrineTripUnload.savedParties(cell) : [];
     const catalogOptions = () => {
       if (tripLogistEditor) {
@@ -1504,7 +1507,7 @@
         return option;
       });
       const current=cell.dataset.selectedChoice??cell.textContent;
-      if (!required && !typeEditor && !tripModeEditor && !unloadEditor && !orderedPartyEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && current && current!==globalRuleLabel && !items.some(item => item.value === current)) options.push({value:current,label:current + (fleetEditor ? '' : ' · вне справочника')});
+      if (!requestStaff && !required && !typeEditor && !tripModeEditor && !unloadEditor && !orderedPartyEditor && !documentStatusEditor && (!dropoffEditor || Number(cell.dataset.referenceId)) && current && current!==globalRuleLabel && !items.some(item => item.value === current)) options.push({value:current,label:current + (fleetEditor ? '' : ' · вне справочника')});
       options.push(...items.filter(item => item.value!=='' && item.value!==globalRuleLabel));
       if (orderedPartyEditor) for (const value of savedParties) {
         if (!items.some(item=>item.value===value)) options.push({value,label:value+' · вне справочника',display:value});
@@ -1777,7 +1780,7 @@
     cell.classList.add('is-editing');
     select(cell);
     active = { panel, cell, field, initialValue, tariff, inlinePassword:password, orderField, orderControl, orderOptions:cellStatus?.options, initialOrder:orderControl?.resolveValue(), requestField, initialRequest, slotDayField, dropoff, unload, orderedParties, fleetDriver, cargoWeights, international, clientFreeDays, globalRule, initialGlobal, expenseVat,
-      resolveValue:globalRule ? ()=>globalRule.checked ? globalRuleLabel : control.resolveValue() : control?.resolveValue, buttons, saveButton, error, saving:false };
+      resolveValue:globalRule ? ()=>globalRule.checked ? globalRuleLabel : control.resolveValue() : control?.resolveValue, requestIncoterms, buttons, saveButton, error, saving:false };
     if (tripLogistEditor) active.tripLogistRevision=Number(cell.dataset.revision || 0);
     window.dispatchEvent(new CustomEvent('vitrine-editor-opened',{detail:{row:Number(cell.dataset.row),column:cell.dataset.column,panel,cell,field,dropoffDate:dropoff?.dateField,opening}}));
     table?.classList.add('has-editor');
@@ -1811,7 +1814,7 @@
     if (tariff) fillTripCharge(active,tariff,firstCharacter===null);
     const caret=firstCharacter===null && searchableCatalog ? 0 : field.value.length;
     if (!international) field.setSelectionRange(caret,caret);
-    if ((fleetEditor || dropoffEditor || typeEditor || unloadEditor || orderedPartyEditor) && firstCharacter !== null) {
+    if ((requestIncoterms || fleetEditor || dropoffEditor || typeEditor || unloadEditor || orderedPartyEditor) && firstCharacter !== null) {
       field.dispatchEvent(new InputEvent('input',{inputType:'insertText',bubbles:true}));
     }
   }
