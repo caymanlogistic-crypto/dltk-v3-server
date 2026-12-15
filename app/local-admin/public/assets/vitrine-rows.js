@@ -756,7 +756,7 @@
     const length=windowLength();
     const viewportHeight=availableHeight();
     // A shorter result must mount the window at the same offset the browser can display.
-    const displayTop=plan?.selectionChanged
+    const displayTop=plan && (plan.selectionChanged || plan.clampViewport)
       ? Math.min(plan.top,Math.max(0,unitOffset(length)-viewportHeight))
       : plan?.top??scroll.scrollTop;
     const visible=Math.max(1,Math.ceil(viewportHeight/height));
@@ -793,8 +793,9 @@
       if(rows.some(row=>!row))throw new Error('Не удалось загрузить все строки окна. Повторите прокрутку.');
       const mountStarted=performance.now();
       const historyRefresh=reloadGeneration!==mountedReloadGeneration;
-      const focused=(plan?.keepFocus || (historyRefresh && !compactWindow)) && body.contains(document.activeElement)
-        ? document.activeElement : null;
+      const activeElement=document.activeElement;
+      const focused=(plan?.keepFocus || (historyRefresh && !compactWindow)) && body.contains(activeElement)
+        ? activeElement : activeElement===document.body ? plan?.fallbackFocus : null;
       if (historyRefresh) rows=keepMountedHistoryRows(rows);
       rows.forEach((row,index)=>{
         setRowPosition(row,dateLayout?.rowIndex(row.dataset.rowNumber)??startRecord+index);
@@ -1233,14 +1234,20 @@
   }
   let pendingRestoration=null;
   const localRowWrites=new Map();
+  const localCellWrites=new Map();
   const directoryView=Boolean(document.body.dataset.vitrineCatalog);
   const manifestEditorOpen=()=>window.VitrineGrid?.editing() || (directoryView && document.querySelector('dialog[open]'));
   const scopedRefreshBlocked=()=>manifestEditorOpen() || document.querySelector('dialog[open]:not(.vitrine-trip-driver-dialog)');
-  function trackRowWrite(requestId,result) {
-    localRowWrites.set(requestId,result);
+  function trackWrite(writes,requestId,result) {
+    writes.set(requestId,result);
     result.then(()=>setTimeout(()=>{
-      if(localRowWrites.get(requestId)===result)localRowWrites.delete(requestId);
+      if(writes.get(requestId)===result)writes.delete(requestId);
     },30000));
+  }
+  function refreshAfterCellChange(requestId,refresh) {
+    const local=localCellWrites.get(requestId);
+    if (!local) return refresh();
+    void local.then(confirmed=>{if (!confirmed) refresh();});
   }
   function refreshAfterRowChange(patch,options) {
     const local=localRowWrites.get(patch.requestId);
@@ -1296,6 +1303,7 @@
     if (rowRangeSets.length) rowRangesToReload.set(rowsReloadGeneration,rowRangeSets);
     if (restoration!==undefined) pendingRestoration=restoration ? {
       values:restoration.values,generation:rowsReloadGeneration,slots:restoration.slots??[],focus:restoration.focus,
+      fallbackFocus:restoration.fallbackFocus,
       targets:restoration.targets && new Map(restoration.targets.map(target=>[String(target.row),{
         columns:new Set(target.columns),restored:target.restored,fullRow:target.fullRow
       }]))
@@ -1440,11 +1448,16 @@
         setCounts();
         const restoredFocus=pendingRestoration?.focus;
         const keepRestoredFocus=restoredFocus && document.activeElement===restoredFocus && positions.has(restoredFocus.dataset.row);
-        const top=hadRows && (preserveViewport || keepRestoredFocus) && !preserveLiveWindow && !searchChanged && !filterChanged
+        const restoredTargets=pendingRestoration?.targets;
+        const keepUnchangedWindow=Boolean(restoredTargets?.size) && !structureChanged &&
+          ![...restoredTargets.keys()].some(row=>positions.has(row));
+        const top=hadRows && (preserveViewport || keepRestoredFocus || keepUnchangedWindow) && !preserveLiveWindow && !selectionChanged
           ? physicalViewport.top : viewportTop(preserveLiveWindow ? physicalViewport : viewport);
         if (preserveLiveWindow && keepMountedTripWindow(previousWindow,top,reloadGeneration)) continue;
         viewportPlan={top,left:!hadRows && ids.length ? viewport.left : undefined,dateMoves,
-          keepFocus:preserveLiveWindow||scopedRefresh||keepRestoredFocus,scopedRefresh,selectionChanged};
+          keepFocus:preserveLiveWindow||scopedRefresh||keepRestoredFocus||keepUnchangedWindow,scopedRefresh,selectionChanged,
+          fallbackFocus:keepUnchangedWindow ? pendingRestoration.fallbackFocus : null,
+          clampViewport:Boolean(pendingRestoration) && Boolean(query || tripFilter!==noTripFilter || columnFilters!=='{}' || onlyDepotTrips())};
         await render();
       }while(refreshAgain);
     })().finally(()=>{
@@ -1697,7 +1710,9 @@
     syncSearchHistory,
     refreshAfterViewRollback,
     refreshActiveColumnFilters,
-    trackRowWrite,
+    trackRowWrite:(requestId,result)=>trackWrite(localRowWrites,requestId,result),
+    trackCellWrite:(requestId,result)=>trackWrite(localCellWrites,requestId,result),
+    refreshAfterCellChange,
     updateSettlementAmount,
     patchInvoiceResults,
     patchInvoiceComparison,

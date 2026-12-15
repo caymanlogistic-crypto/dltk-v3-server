@@ -293,6 +293,7 @@ function checkTerminalServicesViewUpdates() {
   const rows=read('vitrine-rows.js');
   const filterCode=rows.slice(rows.indexOf('  const terminalCalculationColumns='),rows.indexOf('  let rowsReloadGeneration='));
   const focusCode=rows.slice(rows.indexOf('        const restoredFocus='),rows.indexOf('        await render();',rows.indexOf('        const restoredFocus=')));
+  const offsetCode=rows.slice(rows.indexOf('    const displayTop='),rows.indexOf('    const visible=',rows.indexOf('    const displayTop=')));
   const terminalColumns='BA BB BC BD BE BF BG BH BI BJ BK BL BV CJ CK CL CM CN CO CP CQ CR CS CT DC DD DE DN DO'.split(' ');
   const condition={mode:'equals',value:'3 782'};
   for (const column of terminalColumns) {
@@ -309,17 +310,36 @@ function checkTerminalServicesViewUpdates() {
     });
   }
   const focus={dataset:{row:'32751'}};
+  const view={query:'QABL97000018',tripFilter:'all',noTripFilter:'all',columnFilters:'{}',onlyDepotTrips:()=>false,
+    hadRows:true,preserveViewport:false,preserveLiveWindow:false,physicalViewport:{top:0},viewportTop:()=>640,
+    viewport:{top:640},viewportPlan:null,dateMoves:null,scopedRefresh:false,selectionChanged:false};
   for (const [present,focused,top] of [[true,true,0],[false,true,640],[true,false,640]]) {
     const plan=vm.runInNewContext(focusCode.replace('continue;','throw new Error("Unexpected reuse");')+'\nviewportPlan',{
-      pendingRestoration:{focus},document:{activeElement:focused ? focus : {}},
-      positions:new Map(present ? [['32751',0]] : []),hadRows:true,ids:present ? [32751] : [],
-      preserveViewport:false,preserveLiveWindow:false,searchChanged:false,filterChanged:false,
-      physicalViewport:{top:0},viewportTop:()=>640,viewport:{top:640},viewportPlan:null,
-      dateMoves:null,scopedRefresh:false,selectionChanged:false,
+      ...view,pendingRestoration:{focus},document:{activeElement:focused ? focus : {}},
+      positions:new Map(present ? [['32751',0]] : []),ids:present ? [32751] : [],
     });
     assert.equal(plan.top,top);
     assert.equal(plan.keepFocus,present && focused);
   }
+
+  const tabB={...view,pendingRestoration:{targets:new Map([['32709',{}]]),fallbackFocus:focus},document:{activeElement:{}},
+    positions:new Map([['32718',0]]),ids:[32718],structureChanged:false};
+  const viewportAfterUndo=vm.runInNewContext(focusCode.replace('continue;','throw new Error("Unexpected reuse");')+'\nviewportPlan',tabB);
+  assert.equal(viewportAfterUndo.top,0,'Undo in A keeps the visible row in B');
+  assert.equal(viewportAfterUndo.keepFocus,true);
+  assert.equal(viewportAfterUndo.fallbackFocus,focus);
+  assert.equal(viewportAfterUndo.clampViewport,true);
+
+  const filteredResult={...tabB,structureChanged:true,positions:new Map([['32709',0]]),ids:[32709],
+    columnFilters:'{"D":{"mode":"equals","value":"QA112"}}'};
+  const afterFilterChange=vm.runInNewContext(focusCode.replace('continue;','throw new Error("Unexpected reuse");')+'\nviewportPlan',filteredResult);
+  assert.equal(afterFilterChange.top,640,'Changes in membership still use the normal viewport anchor');
+  assert.equal(afterFilterChange.keepFocus,false);
+  assert.equal(afterFilterChange.fallbackFocus,null);
+  const shown=vm.runInNewContext(offsetCode+'\ndisplayTop',{
+    plan:afterFilterChange,length:3,unitOffset:length=>length*24,viewportHeight:200,scroll:{scrollTop:640},
+  });
+  assert.equal(shown,0,'Undo mounts a short filtered result at its actual viewport');
 }
 
 async function checkSeries() {
