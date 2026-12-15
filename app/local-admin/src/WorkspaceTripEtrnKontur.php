@@ -104,9 +104,12 @@ function workspace_trip_etrn_kontur_recover(callable $request,string $box,array 
 
 function workspace_trip_etrn_kontur_bind(array $doc,array $input,array $saved): void {
     unset($input['diadocXml'],$input['konturAttempt']);
-    wquery("UPDATE trip_etrn_drafts SET phase='linked',document_id=?,title_id=?,transportation_id=?,document_input=?,revision=revision+1
-        WHERE record_id=? AND operation_id=? AND phase='pending'",
-        [$saved['transportation'],$saved['draft'],$saved['transportation'],wjson($input),$doc['record_id'],$doc['operation_id']]);
+    workspace_transaction(static function() use ($doc,$input,$saved): void {
+        $update=wquery("UPDATE trip_etrn_drafts SET phase='linked',document_id=?,title_id=?,transportation_id=?,document_input=?,revision=revision+1
+            WHERE record_id=? AND operation_id=? AND phase='pending'",
+            [$saved['transportation'],$saved['draft'],$saved['transportation'],wjson($input),$doc['record_id'],$doc['operation_id']]);
+        if ($update->rowCount() && isset($input['contractChoice'])) workspace_contract_remember($input['contractChoice']);
+    });
 }
 
 function workspace_trip_etrn_kontur_complete(array $doc,array $table,array $record,

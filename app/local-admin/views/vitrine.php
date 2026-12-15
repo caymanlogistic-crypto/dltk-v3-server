@@ -80,16 +80,8 @@ $catalogFolders = [
     ],
     'Тех. справочники' => array_fill_keys(WORKSPACE_TECHNICAL_CATALOG_KINDS,null),
 ];
-$invoiceCatalog=workspace_role_matrix_can('accounting.templates.view') && workspace_role_matrix_can('catalog.clients')
-    ? workspace_client_grid_catalog() : null;
-if ($invoiceCatalog && workspace_can('catalog',(string)$invoiceCatalog['id'],'view')) {
-    $catalogFolders['Бухгалтерия']=[
-        'invoice-templates'=>['title'=>'Шаблоны счетов','url'=>'/accounting/invoice-templates',
-            'current'=>$invoiceTemplatesView],
-    ];
-}
 $boundCatalogMenu = $documentColorMenu = [];
-$isGroupedCatalog = $clientCatalog || $invoiceTemplatesView;
+$isGroupedCatalog = $clientCatalog;
 $currentCatalogId = in_array($directory,['entries','terminal-discounts'],true) ? (int)($catalogGrid['id'] ?? 0) : 0;
 $previewTable = vitrine_login_preview_table();
 if ($previewTable && !in_array($previewTable['id'],array_column($workspaceTables,'id'),true)) $workspaceTables[] = $previewTable;
@@ -145,6 +137,16 @@ foreach ($menuCatalogs as $item) {
             : '/vitrine?catalog=terminal-discounts&id='.$item['id'];
     }
     $boundCatalogMenu[] = $item;
+}
+if (!$inCatalogContext && workspace_role_matrix_can('catalog.contracts')) {
+    $boundCatalogMenu[]=['kind'=>'contracts','title'=>'Договоры',
+        'url'=>'/vitrine?catalog=contracts','current'=>$directory==='contracts'];
+}
+$invoiceCatalog=!$inCatalogContext && workspace_role_matrix_can('accounting.templates.view')
+    && workspace_role_matrix_can('catalog.clients') ? workspace_client_grid_catalog() : null;
+if ($invoiceCatalog && workspace_can('catalog',(string)$invoiceCatalog['id'],'view')) {
+    $boundCatalogMenu[]=['kind'=>'invoice-templates','title'=>'Шаблоны счетов',
+        'url'=>'/accounting/invoice-templates','current'=>$invoiceTemplatesView];
 }
 $catalogKind = $currentTable['catalogKind'] ?? '';
 $terminalView = $terminalDiscountDirectory!==null ? 'discounts' : ($catalogKind==='terminals-main'
@@ -304,7 +306,7 @@ if ($tripViewFragment) ob_start();
   <template id="vitrine-startup-scripts">
   <script data-src="<?= $escape($viewUrl('/assets/workspace-activity.js?v=legacy-tables')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-ezz.js?v=31')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-ezz.js?v=33')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=analytics-margin-popup&history=1')) ?>"></script>
   <?php endif; ?>
@@ -355,7 +357,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-editor.js?v=grid-embedded-field&view-mount=1&container-paste=1&trip-status=normal&numbered-rows=2&row-feedback=2&invoice-forms=1&settlement-amounts=1&delivered-trip-lock=2&unload-points=2&deferred-drafts=2&live-color-options=3&carrier-fleet=1&trip-opening=2&dropoff-copy=1&decimal-weight=3&terminal-fields=1&clear-range=3&cargo-places-text=1&unload-contacts=2&transport-copy=1&transport-statuses=3&trip-expense-hints=3&trip-logist=1&margin-override=1&international-order-date=1&shared-order-draft=1&shared-row-operations=1&international-summary=1&expense-distance-formula=2&time-range=1&cargo-weights=1&trip-formula-copy=1&column-status-catalogs=1&driver-documents=2&two-day-slot=1&margin-rule-tiers=1&expense-vat=11&dropoff-copy-button=1&trip-vat-display=1&virtual-range-copy=1&terminal-pickup-filter=1&ticket-80-copy=1&round-trip-margin=1&observers=2&cancelled-status=3&cargo-value-decimals=1&trip-transit=1&transit-draft-status=1&dropoff-keyboard=1&consignees=2&table-copy=4&terminal-services-copy=4&international-registers=6&international-toolbar=1&database-dump-link=1&international-requests-staff=1&parallel-workspaces=2&terminal-address-draft=1')) ?>"></script>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-transport.js?v=trip-order-structured-2&view-mount=1&trip-status=normal&delivered-trip-lock=1&add-fleet=3&transport-statuses=3&inline-expense-hint=1&driver-documents=1&cancelled-transport-clear=1&transport-expense-clear=1&transit-draft-status=1')) ?>"></script>
-  <?php if ($isAvtovyvoz && workspace_role_matrix_can('trip.etrn')): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-etrn.js?v=32')) ?>"></script><?php endif; ?>
+  <?php if ($isAvtovyvoz && workspace_role_matrix_can('trip.etrn')): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-etrn.js?v=35')) ?>"></script><?php endif; ?>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || in_array(true,array_column($columns,'tripDriverCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-driver.js?v=trip-copy-preview&view-mount=1&carrier-only=1&ticket-25=1')) ?>"></script>
@@ -416,14 +418,14 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&shared-row-operations=1&cancelled-status=3&transit-draft-status=1&invoice-template-menu=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($invoiceTemplatesView || $billingView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=13&invoice-tokens=1&billing-repair=3&unit=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=13&invoice-tokens=1&billing-repair=5&unit=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$billingView && !$directory && workspace_role_matrix_can('trip.billing.view')
       && workspace_role_matrix_can('trip.billing.prepare')): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-billing-repair-route.js?v=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($billingView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=28&confirm-gross=1&row-number=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=29&confirm-gross=1&row-number=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=1')) ?>"></script>

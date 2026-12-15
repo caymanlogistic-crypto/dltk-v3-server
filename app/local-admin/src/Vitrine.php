@@ -636,7 +636,7 @@ function vitrine_save_cell_request(): never {
     if ($directory==='integrations') throw new ApiError('readonly','Используйте настройки интеграции.',403);
     if ($directory==='crone') throw new ApiError('readonly','Используйте настройки задания в его строке.',403);
     if ($directory==='database-dumps') throw new ApiError('readonly','Дамп БД доступен для просмотра и скачивания.',403);
-    if ($directory==='onec-data') throw new ApiError('readonly','Данные 1С доступны для просмотра.',403);
+    if ($directory==='onec-data' || $directory==='contracts') throw new ApiError('readonly','Данные 1С доступны для просмотра.',403);
     if ($directory==='kontur-data') throw new ApiError('readonly','Данные Контур.Логистики доступны для просмотра.',403);
     if ($directory==='diadoc-data') throw new ApiError('readonly','Данные Контур.Диадока доступны для просмотра.',403);
     if (isset($_GET['quickOrder'])) vitrine_quick_catalog_reorder();
@@ -1098,7 +1098,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
     }
     catch (Throwable $e) {
         if ($tripViewFragment || (!$embeddedCatalog && $e instanceof ApiError
-            && $e->publicCode==='forbidden' && $e->httpStatus===403 && app_is_html_navigation())) throw $e;
+            && $e->publicCode==='forbidden' && $e->httpStatus===403 && ($billingView || app_is_html_navigation()))) throw $e;
         http_response_code($directory && $e instanceof ApiError ? $e->httpStatus : 503);
         $error = $e instanceof ApiError ? $e->publicMessage : 'Не удалось прочитать данные. Проверьте доступность локальной базы и обновите страницу.';
     }

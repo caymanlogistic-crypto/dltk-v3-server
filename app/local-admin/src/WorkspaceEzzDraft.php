@@ -40,7 +40,9 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
             $selection=[['pointId'=>$match['id']]];
         }
     }
-    $data=workspace_ezz_initial_fields($table,$trip,$row,$details);
+    $sender=workspace_ezz_sender();
+    $shipperKpp=strlen((string)($sender['inn']??''))===10 ? trim((string)($sender['kpp']??'')) : '';
+    $data=workspace_ezz_initial_fields($table,$trip,$row,$details,$sender);
     $containerDimensions=workspace_ezz_trip_container_dimensions($table,$row);
     $containerType=trim((string)($values['I']??''));
     $containerPlaces=isset($visible['AJ']) ? workspace_ezz_container_place_choices(vitrine_container_input((string)($values['H']??'')),
@@ -50,7 +52,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
     $carrierIdentity=[$trip['carrier_id'],$values['S']??null];
     $carrierKpp=$data['carrierInn']==='' ? '' : workspace_carrier_entry_details((int)$trip['carrier_id'])['kpp'];
     $contractParties=['carrier'=>(int)$trip['carrier_id'],'carrierInn'=>$data['carrierInn'],
-        'carrierKpp'=>$carrierKpp,'shipperInn'=>$data['shipperInn']];
+        'carrierKpp'=>$carrierKpp,'shipperInn'=>$data['shipperInn'],'shipperKpp'=>$shipperKpp];
     $nativeCarrier=[...$carrierIdentity,array_intersect_key($data,array_fill_keys(WORKSPACE_EZZ_CARRIER_FIELDS,true))];
     $notes=[];
     $mirrorFields=workspace_ezz_mirror_parties($data);
@@ -87,6 +89,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
         'shipper'=>$fromFields(WORKSPACE_EZZ_SHIPPER_FIELDS),
         'vehicle'=>$vehicleDefaults,
     ];
+    if ($shipperKpp!=='') $groups['shipper']['shipperKpp']=$shipperKpp;
     if ($carrierKpp!=='') {
         $groups['carrier'][]=$carrierKpp;
         $nativeCarrier[]=$carrierKpp;
@@ -208,7 +211,7 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
         foreach ($keys as $key) $rejectOld($key,[$old[$key]??''],$payload[$key]??'',$sources['data'][$key]??'');
     }
     $contractChanged=isset($previous['contractParties'])
-        ? $previous['contractParties']!==($current['contractParties']??null)
+        ? $previous['contractParties']!=($current['contractParties']??null)
         : (($previous['carrier']??null)!==($current['carrier']??null)
             || (($previous['carrierFields']['carrierInn']??null)!==($current['carrierFields']['carrierInn']??null) && isset($changes['carrier']))
             || (isset($changes['shipper']) && ($old['shipperInn']??'')!==($sources['data']['shipperInn']??'')));
@@ -279,8 +282,8 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
     return $errors;
 }
 
-function workspace_ezz_initial_fields(array $table,array $trip,array $row,array $details): array {
-    $settings=workspace_ezz_sender();
+function workspace_ezz_initial_fields(array $table,array $trip,array $row,array $details,?array $settings=null): array {
+    $settings??=workspace_ezz_sender();
     $links=vitrine_catalog_links($table);
     $carrierId=(int)($trip['carrier_id']??0);
     $carrierVisible=$carrierId && isset($links['S']) && workspace_can('catalog',(string)$links['S']['id'],'view',$table['id']);

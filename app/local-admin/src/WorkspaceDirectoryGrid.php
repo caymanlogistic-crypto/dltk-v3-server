@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 function vitrine_directory_requested(): ?string {
     if (!isset($_GET['catalog'])) return null;
+    if ($_GET['catalog']==='contracts') {
+        workspace_role_matrix_require('catalog.contracts');
+        return 'contracts';
+    }
     if (($_GET['catalog']==='entries' && ($_GET['discounts']??null)==='1')) return 'terminal-discounts';
     if (!is_string($_GET['catalog']) || (!in_array($_GET['catalog'],['clients','employees','roles','flight-statuses','entries','integrations','terminal-discounts','crone','database-dumps','onec-data','kontur-data','diadoc-data'],true)
         && workspace_order_status_directory($_GET['catalog'])===null)) {
@@ -36,6 +40,10 @@ function workspace_directory_order_entries(array $entries,int|string $catalogId)
 }
 
 function workspace_directory_grid_model(string $directory): array {
+    if ($directory==='contracts') {
+        require_once __DIR__.'/WorkspaceContracts.php';
+        return workspace_contracts_grid_model();
+    }
     if ($directory==='database-dumps') {
         require_once __DIR__.'/WorkspaceDatabaseDumps.php';
         return database_dump_grid_model();
@@ -95,6 +103,10 @@ function workspace_directory_grid_model(string $directory): array {
 }
 
 function workspace_directory_grid_data(string $directory,?array $requestedRows=null,bool $complete=false,bool $ignoreToolbar=false): array {
+    if ($directory==='contracts') {
+        require_once __DIR__.'/WorkspaceContracts.php';
+        return workspace_contracts_grid_data($requestedRows,$complete,$ignoreToolbar);
+    }
     if ($directory==='database-dumps') {
         require_once __DIR__.'/WorkspaceDatabaseDumps.php';
         return database_dump_grid_data($requestedRows,$complete,$ignoreToolbar);

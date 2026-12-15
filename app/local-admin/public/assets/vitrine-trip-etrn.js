@@ -173,6 +173,7 @@
   function render(state, result) {
     state.result = result;
     state.inputs = new Map();
+    state.contractSelection = state.contractPicker = null;
     state.progress = [];
     state.partyNames = new Map();
     const date = result.date?.split('-').reverse().join('.');
@@ -362,8 +363,51 @@
     }
   }
 
+  const contractFields = ['customerInn','customerKpp','consignorInn','consignorKpp','waybillDate'];
+  const contractItems = choices=>choices.map(({id,label})=>({value:id,label}));
+
+  function refreshContracts(state,value) {
+    const control = state.contractPicker;
+    const {picker} = control;
+    const fields = Object.fromEntries(contractFields.map(name=>[name,value(name)]));
+    const key = JSON.stringify([value('forwarder'),fields]);
+    if (control.key===key) return;
+    const first = !control.key;
+    control.key = key;
+    clearTimeout(control.timer);
+    if (first && value('forwarder')==='Да') return;
+    picker.replaceOptions([]);
+    if (state.contractSelection || (!first && !control.manual)) picker.field.value = '';
+    state.contractSelection = null;
+    picker.field.removeAttribute('aria-busy');
+    if (value('forwarder')!=='Да' || ![fields.customerInn,fields.consignorInn].every(inn=>/^(?:\d{10}|\d{12})$/.test(inn))
+      || ![fields.customerKpp,fields.consignorKpp].every(kpp=>!kpp || /^\d{9}$/.test(kpp))) return;
+    const generation = ++control.generation;
+    const current = ()=>active===state && state.contractPicker===control && control.key===key && control.generation===generation;
+    picker.field.setAttribute('aria-busy','true');
+    control.timer = setTimeout(async ()=>{
+      if (!current()) return;
+      try {
+        const {contractChoices} = await getResult(state,{intent:'contractChoices',fields});
+        if (!current()) return;
+        const preferred = !control.manual && !picker.field.value && !state.busy
+          ? contractChoices.find(option=>option.preferred) : null;
+        const reopen = document.activeElement===picker.field;
+        picker.replaceOptions(contractItems(contractChoices),preferred?.id);
+        if (preferred) state.contractSelection = {id:preferred.id,chosen:false};
+        if (reopen) picker.open();
+        updateProgress(state);
+      } catch (problem) {
+        if (current()) window.PlanexNotifications?.show({tone:'warning',message:problem.message});
+      } finally {
+        if (current()) picker.field.removeAttribute('aria-busy');
+      }
+    },150);
+  }
+
   function updateProgress(state) {
     const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
+    if (state.contractPicker) refreshContracts(state,value);
     for (const [role,element] of state.partyNames) element.title = element.textContent = value(role);
     const customer = value('forwarder')==='Да' || Boolean(value('customer') || value('customerInn'));
     const trailer = Boolean(value('trailer'));
@@ -420,6 +464,26 @@
       control = picker.element;
       value = () => picker.resolveValue() ?? '';
       set = next => picker.replaceOptions(options,next);
+    } else if (name==='customerContract' && state.result.canChooseContract && !field.readOnly) {
+      const choices = contractItems(state.result.contractChoices);
+      const preferred = (!state.result.phase || state.result.phase==='discarded') && !field.value && state.result.fields.forwarder?.value==='Да'
+        ? state.result.contractChoices.find(choice=>choice.preferred) : null;
+      const picker = window.VitrineSelect.create(choices,preferred?.id ?? '',{
+        searchable:true,showLabels:true,floating:true,
+        onSelect(id) {
+          state.contractPicker.manual = false;
+          state.contractSelection = {id,chosen:true};
+        }
+      });
+      state.contractPicker = {picker,generation:0,manual:false};
+      if (preferred) state.contractSelection = {id:preferred.id,chosen:false};
+      input = picker.field;
+      input.maxLength = 1000;
+      if (!preferred) input.value = field.value;
+      input.addEventListener('input',()=>{ state.contractSelection = null; state.contractPicker.manual = true; });
+      control = picker.element;
+      value = () => input.value;
+      set = next => { input.value = next; state.contractSelection = null; state.contractPicker.manual = true; };
     } else {
       input = node('input',null,'field-input');
       input.type = ['loadingPlan','loadingArrival','loadingDeparture'].includes(name) ? 'datetime-local'
@@ -618,7 +682,9 @@
     try {
       const {record,revision,sourceRevision} = state.result;
       const intent = state.result.canRetry ? 'recover' : 'save';
-      const result = await getResult(state,{record,revision,sourceRevision,intent,fields:updates});
+      if (state.contractSelection) updates.customerContract=state.inputs.get('customerContract').value();
+      const result = await getResult(state,{record,revision,sourceRevision,intent,fields:updates,
+        contractSelection:state.contractSelection});
       if (active!==state) return;
       state.changedFields = null;
       state.oldEdits = null;
