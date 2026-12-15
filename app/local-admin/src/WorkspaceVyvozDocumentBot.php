@@ -107,20 +107,25 @@ final class WorkspaceVyvozDocumentBot {
             || !is_array($marks) || !$marks || array_diff(array_keys($marks),self::MARKS)) {
             throw new ApiError('invalid_bot_marks','Проверьте рейс, запрос и список отметок AO–AR.');
         }
+        $legacyMark=null;
         foreach ($marks as $field=>$value) {
-            if ($field==='AR') {
-                $date=is_string($value) && preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$value)
-                    ? vitrine_compact_input($value,'documentDate') : null;
-                if (!$date) throw new ApiError('invalid_transfer_date','Передайте действительную дату AR в формате ГГГГ-ММ-ДД.');
-                $marks[$field]=$date;
-            } elseif ($value!=='да') {
-                throw new ApiError('invalid_document_mark','Допустимое значение AO, AP и AQ — «да».');
+            if ($field!=='AR' && $value==='да') {
+                // Preserve the request hash for receipts saved before these fields accepted dates.
+                $legacyMark??=$field;
+                continue;
             }
+            $date=is_string($value) && preg_match('/^20[0-9]{2}-[0-9]{2}-[0-9]{2}$/D',$value)
+                ? vitrine_compact_input($value,'documentDate') : null;
+            if (!$date) {
+                throw new ApiError($field==='AR'?'invalid_transfer_date':'invalid_document_mark',
+                    "Передайте действительную дату $field в формате ГГГГ-ММ-ДД.");
+            }
+            $marks[$field]=$date;
         }
         ksort($marks);
         $receiptId=self::REQUEST_PREFIX.strtolower($request);
         $payload=hash('sha256',wjson([$container,$trip,$selection,$marks]));
-        return workspace_transaction(static function () use ($trip,$container,$selection,$secret,$marks,$receiptId,$payload): array {
+        return workspace_transaction(static function () use ($trip,$container,$selection,$secret,$marks,$receiptId,$payload,$legacyMark): array {
             $actor=workspace_current_user()['id'];
             $cached=wquery('SELECT result FROM request_deduplication WHERE user_id=? AND request_id=?',[$actor,$receiptId])->fetchColumn();
             if ($cached!==false) {
@@ -129,6 +134,9 @@ final class WorkspaceVyvozDocumentBot {
                     throw new ApiError('request_id_conflict','Идентификатор уже использован для другого запроса.',409);
                 }
                 return $receipt['result'];
+            }
+            if ($legacyMark!==null) {
+                throw new ApiError('invalid_document_mark',"Передайте действительную дату $legacyMark в формате ГГГГ-ММ-ДД.");
             }
             $table=workspace_table('vyvoz');
             foreach (self::MATCH_FIELDS as $field) workspace_require('field',$field,'view',$table['id']);
