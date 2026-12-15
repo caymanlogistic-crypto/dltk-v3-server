@@ -52,7 +52,8 @@ function workspace_fleet_legacy_trip_documents(string $source): array {
 
     [$passportText,$licenseText]=array_pad(preg_split('~(?=\b(?:дата\h+выдачи\h+|(?:серия\h+и\h+)?номер\h+)?'.$license.'\b)~iu',$text,2) ?: [],2,'');
     $numberLabel='[,\h]*(?:номер\h*[:№]?\h*|№\h*)?';
-    $passport='(?:\p{L}{2}'.$numberLabel.'[0-9]{7}|[0-9]{2}\h*[0-9]{2}'.$numberLabel.'[0-9]{6}|[0-9]{9})';
+    $passport='(?:\p{L}{2}'.$numberLabel.'[0-9]{7}|\p{L}'.$numberLabel.'[0-9]{8}'
+        .'|[0-9]{2}\h*[0-9]{2}'.$numberLabel.'[0-9]{6}|[0-9]{9})';
     $issue='(?:выдан(?:а|о)?|выдача|дата\h+выдачи(?:\h+паспорта)?)';
     $formatPassport=static fn(string $value): ?string=>workspace_fleet_passport_format(preg_replace('~номер|[:,№]~iu','',$value));
     $series='(?:серия\h*[:№]?\h*)?';

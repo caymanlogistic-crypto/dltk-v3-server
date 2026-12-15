@@ -40,7 +40,7 @@ function preview_document_date(string $input,string $type): string {
 function preview_passport(string $value): string {
     $formatted=workspace_fleet_passport_format(workspace_unload_text($value,50));
     if ($formatted!==null) return $formatted;
-    preview_error('Введите 10 цифр, 9 цифр или две буквы и 7 цифр номера паспорта.');
+    preview_error(workspace_fleet_passport_format_hint());
 }
 
 function preview_value(array $sample,string $input,bool $paste,DateTimeImmutable $today): string {

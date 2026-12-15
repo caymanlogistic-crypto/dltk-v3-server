@@ -21,6 +21,17 @@ trip_documents_check($foreign['additional'],[
 ],'Explicitly labelled additional passport information is retained.');
 trip_documents_check($foreign['remaining'],'','Fully recognised data leaves no duplicate source text.');
 
+$oneLetterPassport=workspace_fleet_legacy_trip_documents(
+    "Паспорт серия n, номер 00000017 выдан Учебным отделом, 01.02.2020"
+);
+trip_documents_check([$oneLetterPassport['values']['J'],$oneLetterPassport['values']['N'],
+    $oneLetterPassport['values']['O'],$oneLetterPassport['remaining']],
+    ['N00000017','Учебным отделом','01.02.2020',''],'One-letter passport is mapped without dropping leading zeros.');
+foreach (['000000009'=>'000000009','0000000010'=>'00 00 000010','ab 0000011'=>'AB 0000011',
+    'n-00000017'=>'N00000017','N0000017'=>null,'N000000017'=>null] as $input=>$expected) {
+    trip_documents_check(workspace_fleet_passport_format((string)$input),$expected,'Passport format: '.$input);
+}
+
 $domestic=workspace_fleet_legacy_trip_documents('00 00 000003 выдан Учебным отделом, дата выдачи 7.8.2020 · ВУ 0000 000004, выдано 09.10.2021');
 trip_documents_check([$domestic['values']['J'],$domestic['values']['N'],$domestic['values']['O'],
     $domestic['values']['L'],$domestic['remaining']],
