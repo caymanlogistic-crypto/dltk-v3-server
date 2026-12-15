@@ -260,6 +260,9 @@
     report(cell.dataset.emptyLabel,'info');
     return true;
   }
+  function isTerminalAddress(cell) {
+    return document.body.dataset.vitrineCatalogKind==='terminals-main' && cell.dataset.column==='E';
+  }
   const loadError = document.querySelector('meta[name="vitrine-load-error"]')?.content;
   if (loadError) report(loadError,'danger');
   function element(tag, className, text) {
@@ -950,6 +953,11 @@
       : copiedExpense || (!reset && isTripFormulaCopy(editor.cell,editor.paste?.source)) ? editor.paste.source.value
       : expenseVat ? expenseVat.value
       : editor.resolveValue ? editor.resolveValue() : editor.field.value);
+    if (!reset && !clear && isTerminalAddress(editor.cell) && [...value].length>1024) {
+      report('Укажите адрес терминала длиной до 1024 символов.','danger');
+      editor.field.focus({preventScroll:true});
+      return;
+    }
     if (editor.tripLogistRevision!==undefined && (value===null || !/^\d+$/.test(value))) {
       report('Выберите логиста из списка.','danger');
       editor.field.focus({preventScroll:true});
@@ -2346,6 +2354,8 @@
     }
     const inEditor = active && (event.target===active.field || event.target===active.cargoWeights?.gross);
     if ((!cell && !inEditor) || !event.clipboardData) return;
+    // Keep pasted address text in the draft so it can be corrected before saving.
+    if (inEditor && isTerminalAddress(active.cell)) return;
     if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
       || active.cell.closest('[data-draft-slot]'))) return;
     if (selectableOrderRows && !inEditor && range?.pendingRowCopy?.() && window.VitrineRowClipboard) {
