@@ -6,8 +6,10 @@
   const page=new URL(location.href);
   const filters=Object.fromEntries(['q','before','document','fromTrip','layoutScope','hidden'].map(key=>[key,page.searchParams.get(key)]));
   const inboxTab=root.dataset.inboxTab||'incoming';
+  const overview=['sent','archive'].includes(inboxTab);
   const connectionView=inboxTab!=='incoming';
   if (connectionView) filters.fromTrip=null;
+  if (overview) filters.document=null;
   const fetchPage=scope?.request ?? window.fetch.bind(window);
   const csrf=document.querySelector('meta[name=csrf-token]').content;
   const cutoff='2026-12-09';
@@ -16,6 +18,7 @@
   const decisionDialog=root.querySelector('[data-diadoc-invoice-decision]');
   const decisionField=name=>decisionDialog?.querySelector('[data-decision-'+name+']');
   const pendingCount=root.querySelector('[data-diadoc-invoice-pending-count]');
+  const sentCount=root.querySelector('[data-diadoc-invoice-sent-count]');
   const summaryToggle=root.querySelector('[data-diadoc-summary-toggle]');
   let loading=false;
   let savingDecision=false;
@@ -169,18 +172,23 @@
     if (reading.dateField) result.title=reading.dateField;
     return result;
   }
-  function renderList(data) {
+  function renderList(data,{live=false}={}) {
     if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
+    if (sentCount && sentCount.textContent!==` (${data.sentCount})`) sentCount.textContent=` (${data.sentCount})`;
     const tbody=root.querySelector('[data-register-list-rows]');
     const rows=data.documents.map((item,index)=>{
       const title=item.number||item.title||'Документ №'+item.id;
       const documentLabel=connectionView && item.hasRegister ? title+' + Реестр' : title;
+      const documentKey=item.bucket==='terminals' ? 'id' : 'document';
+      const previewUrl=item.workflow ? null : item.previewUrl;
       const documentLink=link(documentLabel,
-        item.previewUrl??local({document:item.id,before:filters.before}));
+        previewUrl??(overview ? local({tab:item.bucket,[documentKey]:item.id,hidden:item.hidden ? '1' : null})
+          : local({document:item.id,before:filters.before})));
       documentLink.id='carrier-inbox-document-'+item.id;
       if (connectionView) {
         documentLink.dataset.diadocInvoiceDocument=item.id;
-        if (item.previewUrl) {
+        if (overview) documentLink.dataset.diadocInvoiceBucket=item.bucket;
+        if (previewUrl) {
           documentLink.target='_blank';
           documentLink.rel='noopener';
           documentLink.setAttribute('aria-label',documentLink.textContent+' — открыть в новой вкладке');
@@ -188,7 +196,8 @@
           documentLink.setAttribute('aria-haspopup','dialog');
         }
         let archive=item.rawArchive && item.archive && item.archiveVersion
-          ? link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion}))
+          ? link('Скачать комплект Диадока',url(root.dataset.endpoint,{
+            tab:item.bucket,[documentKey]:item.id,archive:'1',version:item.archiveVersion}))
           : item.archive ? 'Доступен' : 'Ожидает загрузки';
         if (item.archive && !item.rawArchive) {
           archive=link('Оригиналы',local({document:item.id,before:filters.before}));
@@ -200,7 +209,9 @@
         original.append(archive);
         if (item.needsRegister) original.append(' · Нужен реестр');
         const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
-        const cells=[documentLink,date(item.date),item.partyName,documentType,item.sellerInn,original];
+        const cells=[window.VitrineDiadocWorkflowDocument(documentLink,item.workflow),date(item.date),
+          item.partyName,documentType,item.sellerInn,original];
+        if (overview) cells.push(item.bucketLabel);
         if (inboxTab==='carriers') {
           cells.push(tripReadingCell(item,title));
           if (item.hasTripReview || item.newServiceCount || item.rateState==='posted') {
@@ -217,7 +228,8 @@
           } else cells.push('—');
         }
         if (decisionDialog) cells.push(decisionCell(item));
-        return row(index,cells);
+        const entry=row(index,cells);
+        return item.transferRevision || item.recallRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }
       return row(index,[documentLink,date(item.date),item.carrier,item.type,proposals(item.lines),recognition(item)]);
     });
@@ -225,7 +237,8 @@
     tbody.replaceChildren(...rows);
     const empty=root.querySelector('[data-register-list-rows-empty]');
     empty.hidden=rows.length!==0;
-    empty.textContent=connectionView ? (filters.hidden==='1' ? 'Скрытых счетов нет.' : 'Счета не найдены.')
+    empty.textContent=connectionView ? (inboxTab==='sent' ? 'Переданных счетов нет.'
+      : inboxTab==='archive' || filters.hidden==='1' ? 'Скрытых счетов нет.' : 'Счета не найдены.')
       : filters.q ? 'По вашему запросу документы не найдены.' : 'Полученных документов перевозчиков пока нет.';
     if (summaryToggle) summaryToggle.hidden=filters.hidden!=='1' && !data.hasHidden;
     const more=find('more');
@@ -234,7 +247,7 @@
     if (/^#carrier-inbox-document-\d+$/.test(location.hash) && document.activeElement===document.body) {
       const returnTarget=document.getElementById(location.hash.slice(1)) ?? find('search')?.elements.q
         ?? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
-      returnTarget?.focus();
+      returnTarget?.focus({preventScroll:live});
     }
   }
   function renderDetail(item) {
@@ -272,31 +285,34 @@
       return row(index,[line.container,date(line.date),proposals([{trips:candidates}]),state],true);
     }));
   }
-  async function load(recognize=false) {
+  async function load(recognize=false,renderLive=null) {
     if (loading) return;
     loading=true;
     const trigger=find('recognize');
     trigger?.setAttribute('aria-disabled','true');
-    root.setAttribute('aria-busy','true');
+    if (!renderLive) root.setAttribute('aria-busy','true');
     if (!connectionView) status(recognize ? 'Распознаём оригинал…' : 'Загружаем документы…');
     const options=recognize ? {method:'POST',headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},
       body:JSON.stringify({document:Number(filters.document)})} : {};
     try {
       const query=connectionView && filters.document && inboxTab==='carriers' ? {...filters,comparison:'1'} : filters;
-      const response=await fetchPage(url(root.dataset.endpoint,query),options);
+      const response=await fetchPage(url(root.dataset.endpoint,query),renderLive ? {cache:'no-store'} : options);
       const data=await response.json();
       if (!response.ok) throw new Error(data.error?.message||'Не удалось открыть входящие документы.');
+      if (renderLive) return renderLive(()=>{renderList(data,{live:true});status('');});
       if (data.document) {
         renderDetail(data.document);
         if (!recognize && document.activeElement===document.body) find('title').focus();
       } else {renderList(data);status('');}
-    } catch (error) {status(error.message);}
+    } catch (error) {if (!renderLive) status(error.message);}
     finally {
       loading=false;
       root.removeAttribute('aria-busy');
       trigger?.removeAttribute('aria-disabled');
     }
   }
+  scope?.on(document,'diadoc-inbox-refresh',event=>{event.detail.result=load(false,event.detail.render);});
+  root.addEventListener('diadoc-approval-changed',event=>{event.detail.result=load();});
   find('recognize')?.addEventListener('click',()=>load(true));
   root.addEventListener('diadoc-summary-changed',async ()=>{
     await load();

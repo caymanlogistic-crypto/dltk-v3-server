@@ -9,6 +9,52 @@ const diadocTripLabel=result=>({
   carrier_mismatch:'ИНН перевозчика не совпадает',carrier_unverified:'ИНН перевозчика рейса не подтверждён',
 }[result?.state]??'');
 const diadocTripSummary=result=>[...new Set([diadocTripNumber(result),diadocTripLabel(result)].filter(Boolean))].join(' · ');
+const diadocWorkflowStates={
+  review:'На проверке',
+  senior_review:'На согласовании',
+  prepare_pending:'Передача на подпись ожидает подтверждения',
+  reject_pending:'Отклонение ожидает подтверждения',
+  approved:'Согласовано',
+  accepted:'Принято бухгалтерией',
+  posted:'Разнесён ранее',
+  rejected:'Отклонено',
+  operation_failed:'Действие в Диадоке не подтверждено'
+};
+
+window.VitrineDiadocWorkflowLabel=workflow=>Object.hasOwn(diadocWorkflowStates,workflow?.state)
+  ? diadocWorkflowStates[workflow.state] : '';
+
+window.VitrineDiadocWorkflowDocument=(link,workflow)=>{
+  const label=workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
+  if (!label) return link;
+  const status=document.createElement('span');
+  status.className='registry-ui-secondary';
+  status.textContent=label;
+  const cell=document.createElement('span');
+  cell.append(link,' · ',status);
+  return cell;
+};
+
+window.VitrineDiadocTransferChoice=(row,item)=>{
+  const revision=item.transferRevision ?? item.recallRevision;
+  if (!revision) return row;
+  const header=row.firstElementChild;
+  const label=document.createElement('label');
+  label.className='vitrine-billing-row-number';
+  const checkbox=document.createElement('input');
+  checkbox.type='checkbox';
+  checkbox.className='ui-checkbox';
+  checkbox.dataset.diadocTransfer=String(item.id);
+  checkbox.dataset.revision=revision;
+  if (item.recallRevision) checkbox.dataset.bucket=item.bucket;
+  checkbox.dataset.invoiceLabel=[item.title || item.number || 'Счёт без номера',item.partyName].filter(Boolean).join(' · ');
+  checkbox.setAttribute('aria-label','Выбрать счёт '+checkbox.dataset.invoiceLabel);
+  const number=document.createElement('span');
+  number.textContent=header.textContent;
+  label.append(checkbox,number);
+  header.replaceChildren(label);
+  return row;
+};
 
 function diadocPreviewRow(values,amountColumn=-1) {
   const row=document.createElement('tr');
@@ -206,19 +252,67 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const archive=dialog.querySelector('[data-diadoc-preview-archive]');
   const bundle=dialog.querySelector('[data-diadoc-preview-bundle]');
   const ratePost=dialog.querySelector('[data-diadoc-rate-post]');
+  const approve=dialog.querySelector('[data-diadoc-invoice-approve]');
   const summaryButton=dialog.querySelector('[data-diadoc-summary-action]');
   const summaryCancel=dialog.querySelector('[data-diadoc-summary-cancel]');
   const rateError=dialog.querySelector('[data-diadoc-rate-error]');
   const title=dialog.querySelector('#diadoc-invoice-selector-title');
   const party=dialog.querySelector('[data-diadoc-preview-party]');
   const close=dialog.querySelector('.modal-close');
+  const workflowStatus=dialog.querySelector('[data-diadoc-workflow-status]');
+  const workflowButtons=[...dialog.querySelectorAll('[data-diadoc-workflow-action]')];
+  const workflowDialog=root.querySelector('[data-diadoc-workflow-dialog]');
+  const workflowField=name=>workflowDialog?.querySelector('[data-diadoc-workflow-'+name+']');
+  const workflowForm=workflowDialog?.querySelector('form');
+  const workflowComment=workflowForm?.elements.comment;
+  const workflowConfirm=workflowField('confirm');
+  const workflowCancel=workflowField('cancel');
+  const workflowError=workflowField('error');
   const request=scope?.request ?? window.fetch.bind(window);
   const on=scope?.on ?? ((target,type,listener)=>target.addEventListener(type,listener));
-  let opener, pending, comparison, summary, posting=false;
+  const isReviewList=Boolean(root.querySelector('[data-diadoc-batch]'));
+  let opener, pending, comparison, approval, summary, posting=false, refreshTransferList=false;
+  let invoiceWorkflow=null, workflowDraft=null, workflowTrigger=null, workflowNeedsReload=false, hasWorkflowRegister=false;
+
+  function renderWorkflow(workflow) {
+    invoiceWorkflow=workflow;
+    if (workflowStatus) {
+      const label=window.VitrineDiadocWorkflowLabel(workflow);
+      workflowStatus.hidden=!label;
+      workflowStatus.querySelector('[data-diadoc-workflow-state]').textContent=label;
+      const details=[
+        ['block',workflow?.blockReason],
+        ['comment',workflow?.comment ? `Комментарий · ${workflow.comment}` : '']
+      ];
+      for (const [field,text] of details) {
+        const element=workflowStatus.querySelector(`[data-diadoc-workflow-${field}]`);
+        element.textContent=text || '';
+        element.hidden=!text;
+      }
+      if (workflow?.needsRecheck) {
+        retry.textContent='Обновить сверку';
+        retry.hidden=false;
+      } else if (retry.textContent==='Обновить сверку') {
+        retry.hidden=true;
+      }
+    }
+    for (const button of workflowButtons) {
+      const operation=button.dataset.diadocWorkflowAction;
+      button.hidden=!workflow?.actions?.includes(operation);
+    }
+    if (ratePost) {
+      ratePost.hidden=!(comparison?.canPost && (!workflow || workflow.state==='accepted'));
+      ratePost.className=comparison?.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
+    }
+    if (workflowButtons.some(button=>!button.hidden) || ratePost && !ratePost.hidden) footer.hidden=false;
+  }
 
   function url(parameters={}) {
     const target=new URL(root.dataset.endpoint,location.href);
-    target.searchParams.set(dialog.dataset.detailKey,opener.dataset.diadocInvoiceDocument);
+    const bucket=opener.dataset.diadocInvoiceBucket;
+    if (bucket) target.searchParams.set('tab',bucket);
+    const key=bucket==='terminals' ? 'id' : dialog.dataset.detailKey;
+    target.searchParams.set(key,opener.dataset.diadocInvoiceDocument);
     for (const [key,value] of Object.entries(parameters)) target.searchParams.set(key,value);
     return target;
   }
@@ -230,6 +324,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     const matchedView=opener.hasAttribute('data-diadoc-invoice-matched');
     status.textContent=matchedView ? '' : 'Загружаем документы…';
     retry.hidden=true;
+    retry.textContent='Повторить загрузку';
     footer.hidden=true;
     archive.hidden=true;
     archive.removeAttribute('href');
@@ -239,10 +334,12 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     files.hidden=true;
     if (trips) trips.hidden=true;
     if (services) services.hidden=true;
-    if (ratePost) ratePost.hidden=true;
+    if (approve) approve.hidden=true;
     if (summaryButton) summaryButton.hidden=true;
     if (summaryCancel) summaryCancel.hidden=true;
     comparison=null;
+    renderWorkflow(null);
+    approval=null;
     summary=null;
     try {
       const response=await request(url(services ? {comparison:'1'} : {}),{signal:controller.signal});
@@ -252,6 +349,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         throw new Error(data?.error?.message || (matchedView ? 'Не удалось открыть сверку.' : 'Не удалось открыть список документов.'));
       }
       const item=data.document??data;
+      approval=item.approval??null;
+      hasWorkflowRegister=Boolean(item.hasRegister || item.bundleUrl);
       party.textContent=item.partyName??'';
       party.hidden=!party.textContent;
       for (const file of item.previews??[]) {
@@ -281,21 +380,25 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         comparison.state!=='posted' && comparison.hasDifference);
       window.VitrineDiadocRenderTrips(trips,item.tripReading);
       window.VitrineDiadocRenderServices(services,item.serviceReading??item.tripReading,matched,comparison);
-      if (matchedView && summaryButton && item.summaryAction) {
+      if (summaryButton && item.summaryAction && (matchedView || item.summaryAction==='restore')) {
         summary={archiveVersion:item.archiveVersion,hidden:item.summaryAction==='hide'};
         summaryButton.textContent=summary.hidden ? 'Скрыть из сводки' : 'Вернуть в сводку';
         summaryButton.hidden=false;
         footer.hidden=false;
       }
-      if (ratePost && comparison?.canPost) {
-        ratePost.hidden=false;
-        ratePost.className=comparison.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
+      renderWorkflow(item.workflow??null);
+      if (approve && (approval?.revision || approval?.recallRevision)) {
+        approve.textContent=approval.recallRevision ? 'Вернуть с работы' : 'Передать в работу';
+        approve.className=approval.recallRevision ? 'btn btn-secondary' : 'btn btn-primary btn-success';
+        approve.hidden=false;
         footer.hidden=false;
       }
       const registerNotice=item.needsRegister && !comparison?.messages?.includes('Нужен реестр.');
       status.textContent=registerNotice ? 'Нужен реестр.' : (!item.needsRegister && files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : '');
+      if (approval?.approved) status.textContent=[status.textContent,'Счёт передан в работу.'].filter(Boolean).join(' ');
+      if (approval?.hidden) status.textContent=[status.textContent,'Верните счёт в сводку перед передачей.'].filter(Boolean).join(' ');
       if (item.bundleUrl) {
         bundle.href=item.bundleUrl;
         bundle.hidden=false;
@@ -307,13 +410,31 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         archive.href=url({archive:'1',version:item.archiveVersion});
         footer.hidden=false;
       }
+      return true;
     } catch (error) {
       if (controller.signal.aborted || !dialog.open) return;
       status.textContent=error instanceof TypeError
         ? (matchedView ? 'Не удалось открыть сверку.' : 'Не удалось открыть список документов.') : error.message;
       retry.hidden=false;
+      return false;
     }
   }
+
+  on(document,'diadoc-workflow-refresh',event=>{
+    if (!dialog.open || !invoiceWorkflow) return;
+    if (posting || workflowDialog?.open) {
+      event.detail.result=false;
+      return;
+    }
+    const focused=document.activeElement;
+    event.detail.result=load().then(loaded=>{
+      if (dialog.open && !dialog.contains(document.activeElement)) {
+        const target=focused?.isConnected && !focused.hidden && dialog.contains(focused) ? focused : close;
+        target.focus();
+      }
+      return loaded;
+    });
+  });
 
   on(root,'click',event=>{
     const trigger=event.target.closest('[data-diadoc-invoice-document]');
@@ -321,6 +442,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     opener=trigger;
+    workflowDraft=null;
     const name=trigger.dataset.diadocInvoiceTrips??trigger.textContent.trim();
     title.textContent=name;
     party.hidden=true;
@@ -330,6 +452,82 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     close.focus();
     void load();
   });
+  if (workflowDialog) {
+    for (const button of workflowButtons) on(button,'click',()=>{
+      const operation=button.dataset.diadocWorkflowAction;
+      if (posting || !invoiceWorkflow?.actions?.includes(operation)) return;
+      if (workflowDraft?.operation!==operation) workflowDraft={operation,comment:''};
+      workflowTrigger=button;
+      workflowNeedsReload=false;
+      const withComment=operation!=='prepare';
+      const reasonLabel=operation==='reject' ? 'Причина'
+        : 'Комментарий (необязательно)';
+      workflowField('title').textContent=button.textContent+'?';
+      workflowField('document').textContent=[title.textContent,party.textContent,
+        hasWorkflowRegister ? 'Счёт и реестр целиком' : ''].filter(Boolean).join(' · ');
+      workflowField('reason').hidden=!withComment;
+      workflowField('reason-label').textContent=reasonLabel;
+      workflowComment.disabled=!withComment;
+      workflowComment.value=workflowDraft.comment;
+      workflowError.hidden=true;
+      workflowConfirm.disabled=false;
+      workflowConfirm.classList.toggle('btn-danger',operation==='reject');
+      workflowConfirm.classList.toggle('btn-primary',operation!=='reject');
+      workflowConfirm.textContent=button.textContent;
+      workflowDialog.showModal();
+    });
+    on(workflowCancel,'click',()=>workflowDialog.close());
+    on(workflowDialog,'cancel',event=>{
+      if (posting) event.preventDefault();
+    });
+    on(workflowDialog,'close',async ()=>{
+      if (workflowDraft) workflowDraft.comment=workflowComment.value;
+      if (!dialog.open) return;
+      if (workflowNeedsReload) await load();
+      if (dialog.open) (workflowTrigger?.hidden ? close : workflowTrigger??close).focus();
+    });
+    on(workflowComment,'input',()=>{
+      if (!workflowNeedsReload) workflowError.hidden=true;
+    });
+    on(workflowForm,'submit',async event=>{
+      event.preventDefault();
+      const operation=workflowDraft?.operation;
+      if (posting || workflowNeedsReload || !invoiceWorkflow?.actions?.includes(operation)) return;
+      const comment=workflowComment.disabled ? '' : workflowComment.value.trim();
+      posting=true;
+      workflowConfirm.disabled=true;
+      workflowCancel.disabled=true;
+      workflowComment.readOnly=true;
+      workflowError.hidden=true;
+      const failure='Не удалось выполнить действие со счётом.';
+      try {
+        const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
+          'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
+          body:JSON.stringify({action:'invoice-workflow',operation,document:Number(opener.dataset.diadocInvoiceDocument),
+            revision:invoiceWorkflow.revision,comment})});
+        const data=await response.json().catch(()=>null);
+        if (!response.ok || !data?.saved || !data.workflow) {
+          workflowNeedsReload=response.status===409;
+          throw new Error(data?.error?.message || failure);
+        }
+        workflowDraft=null;
+        renderWorkflow(data.workflow);
+        refreshTransferList=true;
+        workflowDialog.close();
+      } catch (error) {
+        if (!workflowDialog.open) return;
+        workflowError.textContent=error instanceof TypeError ? failure : error.message;
+        workflowError.hidden=false;
+        if (workflowNeedsReload) workflowError.textContent+=' Закройте подтверждение и проверьте обновлённый счёт.';
+      } finally {
+        posting=false;
+        workflowConfirm.disabled=workflowNeedsReload;
+        workflowCancel.disabled=false;
+        workflowComment.readOnly=false;
+        if (workflowDialog.open) (workflowNeedsReload ? workflowCancel : workflowConfirm).focus();
+      }
+    });
+  }
   if (summaryCancel) on(summaryCancel,'click',()=>{
     summaryCancel.hidden=true;
     summaryButton.textContent='Скрыть из сводки';
@@ -397,21 +595,180 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (dialog.open && document.activeElement===document.body) (ratePost.hidden ? close : ratePost).focus();
     }
   });
+  if (approve) on(approve,'click',async ()=>{
+    const recall=Boolean(approval?.recallRevision);
+    const revision=recall ? approval.recallRevision : approval?.revision;
+    if (posting || !revision) return;
+    const action=recall ? 'recall-approval' : 'approve';
+    const failure=recall ? 'Не удалось вернуть счёт с работы.' : 'Не удалось передать счёт в работу.';
+    const success=recall ? 'Счёт возвращён с работы.' : 'Счёт передан в работу.';
+    posting=true;
+    let saved=false;
+    approve.disabled=true;
+    close.disabled=true;
+    if (summaryButton) summaryButton.disabled=true;
+    if (summaryCancel) summaryCancel.disabled=true;
+    try {
+      const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
+        'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
+        body:JSON.stringify({action,document:Number(opener.dataset.diadocInvoiceDocument),revision})});
+      const data=await response.json().catch(()=>null);
+      if (!response.ok || !data?.saved) {
+        if (response.status===409) await load();
+        throw new Error(data?.error?.message || failure);
+      }
+      saved=true;
+      if (isReviewList || recall) {
+        refreshTransferList=true;
+        dialog.close();
+      } else {
+        await load();
+      }
+      window.PlanexNotifications?.show({tone:'success',message:success});
+    } catch (error) {
+      window.PlanexNotifications?.show({tone:'danger',message:error instanceof TypeError
+        ? failure : error.message});
+    } finally {
+      posting=false;
+      approve.disabled=false;
+      close.disabled=false;
+      if (summaryButton) summaryButton.disabled=false;
+      if (summaryCancel) summaryCancel.disabled=false;
+      if (dialog.open) (saved || approve.hidden ? close : approve).focus();
+    }
+  });
   on(dialog,'cancel',event=>{
     if (posting) event.preventDefault();
   });
-  on(retry,'click',()=>{
+  on(retry,'click',async ()=>{
+    const recheck=invoiceWorkflow?.needsRecheck;
+    if (recheck && rateError) rateError.hidden=true;
     close.focus();
-    void load();
+    await load();
+    if (recheck && dialog.open && document.activeElement===close) {
+      if (!retry.hidden) retry.focus();
+      else if (ratePost && !ratePost.hidden) ratePost.focus();
+    }
   });
-  on(dialog,'close',()=>{
+  on(dialog,'close',async ()=>{
     if (dialog.open) return;
     pending?.abort();
+    const linkId=opener?.id;
     const active=document.activeElement;
     if (active===document.body || dialog.contains(active)) {
       const target=opener?.isConnected ? opener : root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
       target?.focus();
     }
+    if (refreshTransferList) {
+      refreshTransferList=false;
+      const detail={result:null};
+      root.dispatchEvent(new CustomEvent('diadoc-approval-changed',{detail}));
+      await detail.result;
+      if (document.activeElement===document.body) {
+        (document.getElementById(linkId) ?? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]'))?.focus();
+      }
+    }
   });
   scope?.cleanup(()=>pending?.abort());
+});
+
+window.VitrineViewLifecycle?.register(scope=>{
+  const dialog=document.querySelector('[data-diadoc-batch]');
+  if (!dialog) return;
+  const root=dialog.closest('[data-endpoint]');
+  const open=root.querySelector('[data-diadoc-batch-open]');
+  const action=dialog.dataset.diadocBatch;
+  const recall=action==='recall-approval-batch';
+  const actionLabel=open.textContent.trim();
+  const failure=recall ? 'Не удалось вернуть счета с работы. Повторите попытку.' : 'Не удалось передать счета. Повторите попытку.';
+  const cancel=dialog.querySelector('[data-diadoc-batch-cancel]');
+  const form=dialog.querySelector('form');
+  const confirm=form.querySelector('button[type="submit"]');
+  const documents=dialog.querySelector('[data-diadoc-batch-documents]');
+  const errorText=dialog.querySelector('[data-diadoc-batch-error]');
+  const body=root.querySelector('tbody[data-register-list-rows],tbody[data-terminal-invoice-rows]');
+  const choices=new Map();
+  let saving=false;
+  let reloadAfterClose=false;
+
+  function syncChoices() {
+    const available=new Map([...body.querySelectorAll('[data-diadoc-transfer]')]
+      .map(input=>[Number(input.dataset.diadocTransfer),input]));
+    for (const [id,choice] of choices) {
+      if (available.get(id)?.dataset.revision!==choice.revision) choices.delete(id);
+    }
+    for (const [id,input] of available) input.checked=choices.has(id);
+    open.textContent=choices.size ? `${actionLabel} (${choices.size})` : actionLabel;
+    open.disabled=choices.size===0;
+  }
+  scope.observe(new MutationObserver(syncChoices)).observe(body,{childList:true});
+  scope.on(body,'change',event=>{
+    const input=event.target;
+    if (!input.matches('[data-diadoc-transfer]')) return;
+    const id=Number(input.dataset.diadocTransfer);
+    if (input.checked) choices.set(id,{revision:input.dataset.revision,label:input.dataset.invoiceLabel,bucket:input.dataset.bucket});
+    else choices.delete(id);
+    syncChoices();
+  });
+  scope.on(open,'click',()=>{
+    const items=[...choices.values()].map(({label})=>{
+      const item=document.createElement('li');
+      item.textContent=label;
+      return item;
+    });
+    documents.replaceChildren(...items);
+    errorText.hidden=true;
+    confirm.disabled=false;
+    dialog.showModal();
+  });
+  scope.on(cancel,'click',()=>dialog.close());
+  scope.on(dialog,'cancel',event=>{if (saving) event.preventDefault();});
+  scope.on(dialog,'close',async ()=>{
+    const activeTab=root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
+    (open.disabled ? activeTab : open)?.focus();
+    if (reloadAfterClose) {
+      reloadAfterClose=false;
+      const detail={result:null};
+      root.dispatchEvent(new CustomEvent('diadoc-approval-changed',{detail}));
+      await detail.result;
+      if (document.activeElement===document.body) activeTab?.focus();
+    }
+  });
+  scope.on(form,'submit',async event=>{
+    event.preventDefault();
+    if (saving || confirm.disabled || !choices.size) return;
+    saving=true;
+    cancel.disabled=true;
+    confirm.disabled=true;
+    errorText.hidden=true;
+    const selected=[...choices].map(([document,{revision,bucket}])=>({document,revision,bucket}));
+    try {
+      const response=await scope.request(root.dataset.endpoint,{method:'POST',
+        headers:{'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content,'Content-Type':'application/json'},
+        body:JSON.stringify({action,documents:selected})});
+      const data=await response.json().catch(()=>null);
+      if (!response.ok || !data?.saved) {
+        reloadAfterClose=response.status===409;
+        const label=choices.get(data?.error?.details?.document)?.label;
+        throw new Error([label,data?.error?.message || failure].filter(Boolean).join(' · '));
+      }
+      choices.clear();
+      syncChoices();
+      reloadAfterClose=true;
+      dialog.close();
+      const message=recall
+        ? (selected.length===1 ? 'Счёт возвращён с работы.' : `Возвращено с работы счетов: ${selected.length}.`)
+        : (selected.length===1 ? 'Счёт передан в работу.' : `Передано в работу счетов: ${selected.length}.`);
+      window.PlanexNotifications.show({tone:'success',message});
+    } catch (error) {
+      errorText.textContent=error instanceof TypeError ? failure : error.message;
+      errorText.hidden=false;
+      window.PlanexNotifications.show({tone:'danger',message:errorText.textContent});
+    } finally {
+      saving=false;
+      cancel.disabled=false;
+      confirm.disabled=reloadAfterClose;
+      if (dialog.open) (confirm.disabled ? cancel : confirm).focus();
+    }
+  });
 });

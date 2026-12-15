@@ -189,7 +189,18 @@ function diadoc_rate_trip_state(array $table,array $inputs,bool $terminal): arra
         }
     }
     $records=array_column(array_column($rows,'record'),'id');
-    if (!$records || !diadoc_rate_storage_ready()) return $rows;
+    [$claims,$legacy]=diadoc_rate_trip_cost_facts($records,$terminal);
+    foreach ($rows as &$row) {
+        $id=$row['record']['id']??0;
+        $row['claims']=$claims[$id]??[];
+        $row['legacy']=$legacy[$id]??[];
+    }
+    unset($row);
+    return $rows;
+}
+
+function diadoc_rate_trip_cost_facts(array $records,bool $terminal): array {
+    if (!$records || !diadoc_rate_storage_ready()) return [[],[]];
     $slots=implode(',',array_fill(0,count($records),'?'));
     $claims=$legacy=[];
     foreach (wquery("SELECT c.record_id,c.service_key,c.amount_minor,p.snapshot FROM diadoc_invoice_rate_claims c
@@ -215,13 +226,7 @@ function diadoc_rate_trip_state(array $table,array $inputs,bool $terminal): arra
             $legacy[$id]['idlePlan']=($plan['idle']??0)+($plan['overweight']??0);
         }
     }
-    foreach ($rows as &$row) {
-        $id=$row['record']['id']??0;
-        $row['claims']=$claims[$id]??[];
-        $row['legacy']=$legacy[$id]??[];
-    }
-    unset($row);
-    return $rows;
+    return [$claims,$legacy];
 }
 
 function diadoc_rate_terminal_written(array $claims): array {
@@ -426,6 +431,7 @@ function diadoc_rate_post(string $bucket,array $body): array {
             if (!hash_equals($preview['revision'],$revision)) {
                 throw new ApiError('revision_conflict','Данные изменились. Проверьте обновлённые суммы.',409);
             }
+            diadoc_invoice_workflow_require_accepted($row,$item,$preview,$rows);
             if ($preview['state']==='review') throw new ApiError('rate_posting_review','Проверьте строки счёта.',409);
             if (!$preview['canPost']) throw new ApiError('forbidden','У вас нет права разнести этот счёт.',403);
             $duplicate=wquery('SELECT document_id FROM diadoc_invoice_rate_postings WHERE identity_hash=?',[$preview['identity']])->fetchColumn();

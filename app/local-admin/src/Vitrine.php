@@ -971,7 +971,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
     return $result + ['original'=>$original,'baseHash'=>$current['baseHash'],'conflict'=>false,'statusColor'=>$statusColor,'statusId'=>$resultStatusId];
 }
 
-function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false,bool $carrierRegisterView=false,bool $terminalInvoiceView=false,bool $terminalReceivedView=false,?string $diadocInvoiceTab=null,bool $invoiceTemplatesView=false,?array $tripRegistrySource=null): void {
+function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?string $onecView=null,bool $ipReportsView=false,bool $carrierRegisterView=false,bool $terminalInvoiceView=false,bool $terminalReceivedView=false,?string $diadocInvoiceTab=null,bool $invoiceTemplatesView=false,?array $tripRegistrySource=null,bool $diadocInvoiceInbox=false): void {
     $tripRegistryView=$tripRegistrySource!==null;
     if (!$tripRegistryView && !$invoiceTemplatesView && !$terminalReceivedView && $diadocInvoiceTab===null && !$roleMatrixView && !$analyticsView && !$ipReportsView && !$terminalInvoiceView && !$carrierRegisterView && $onecView===null && !isset($_GET['catalog'])
         && ($_GET['table']??'vyvoz')==='vyvoz' && ($_GET['tripView']??null)==='etrn') {
@@ -1046,7 +1046,7 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
             $data['palette']=workspace_palette();
         } elseif ($carrierRegisterView) {
             $data['table']=workspace_carrier_register_grid(workspace_table('vyvoz'),$diadocInvoiceTab);
-            if ($diadocInvoiceTab==='carriers') $data['preferences']=workspace_carrier_register_preferences($data['table']);
+            if (in_array($diadocInvoiceTab,['carriers','sent','archive'],true)) $data['preferences']=workspace_carrier_register_preferences($data['table']);
             $data['columns']=$data['table']['columns'];
             $data['palette']=workspace_palette();
         } elseif ($roleMatrixView) {

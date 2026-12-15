@@ -5,6 +5,7 @@ require_once __DIR__.'/WorkspaceDiadocSync.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
 require_once __DIR__.'/Vitrine.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceCatalog.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflowSync.php';
 
 function diadoc_invoice_archive_scope(): string {
     return 'EXISTS (SELECT 1 FROM diadoc_documents d WHERE d.box_id=m.box_id AND d.message_id=m.message_id AND '
@@ -97,6 +98,10 @@ function diadoc_invoice_connection_run(bool $drain=false,bool $offline=false,boo
             } while ($drain && $reading['processed']+$reading['currencyChecked']>0);
             $checks[]=['resource'=>"Даты перевозки и контейнеры: распознано пар $pairs",'outcome'=>'ok','updated'=>$readings];
             $checks[]=['resource'=>'Проверка валюты оригиналов','outcome'=>'ok','updated'=>$currencies];
+            if (!$offline && (runtime_config()['DIADOC_INVOICE_WORKFLOW_ENABLED']??null)==='1') {
+                $checks[]=['resource'=>'Согласование и подпись входящих счетов','outcome'=>'ok',
+                    'updated'=>diadoc_invoice_workflow_sync()];
+            }
         } catch (Throwable $error) {
             $outcome=$error instanceof IntegrationServiceError ? $error->kind : 'unavailable';
             $checks[]=['resource'=>'Синхронизация счетов','outcome'=>$outcome,

@@ -1,4 +1,7 @@
-<?php $marginCatalogId = vitrine_analytics_margin_catalog($boundCatalogMenu); ?>
+<?php
+require_once __DIR__.'/../src/WorkspaceDiadocRateAccess.php';
+$marginCatalogId = vitrine_analytics_margin_catalog($boundCatalogMenu);
+?>
 <!doctype html>
 <html lang="ru" data-color-preset="<?= ($preferences['colorPreset']['value']??$preferences['defaultColorPreset']['value']??null)==='night' ? 'night' : 'light' ?>">
 <head>
@@ -12,7 +15,8 @@
   <?php $vitrineStylesheet(); ?>
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2')) ?>"></script>
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>" data-await-page></script>
-  <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
+  <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=invoice-overlay-8',
+      ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=13'] : []),'vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=8','vitrine-slot.js?v=receivables-decimal-limit',

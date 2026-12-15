@@ -7,6 +7,31 @@ function check_invoice_connection(bool $value,string $message): void {
     if (!$value) throw new RuntimeException($message);
 }
 
+$approvalInn='1234567890';
+$invoiceForApproval=['approved_bucket'=>null,'approved_inn'=>null,'approved_revision'=>null,
+    'recognition_revision'=>str_repeat('a',64),'resolved_register'=>[null,false],'revoked'=>false,'review_revoked'=>false];
+check_invoice_connection(!diadoc_invoice_approval_current($invoiceForApproval,'carriers',$approvalInn),
+    'A recognized invoice stays private until a supervisor confirms it');
+$approval=$invoiceForApproval;
+$approval['approved_bucket']='carriers';
+$approval['approved_inn']=$approvalInn;
+$approval['approved_revision']=diadoc_invoice_approval_revision($approval,'carriers',$approvalInn);
+check_invoice_connection(diadoc_invoice_transfer_revision($approval['approved_revision'],null)===$approval['approved_revision']
+    && diadoc_invoice_transfer_revision($approval['approved_revision'],'first')!==
+        diadoc_invoice_transfer_revision($approval['approved_revision'],'second'),
+    'A recalled invoice requires a fresh view before transfer');
+check_invoice_connection(diadoc_invoice_approval_current($approval,'carriers',$approvalInn)
+    && !diadoc_invoice_approval_current($approval,'terminals',$approvalInn)
+    && !diadoc_invoice_approval_current($approval,'carriers','9876543210'),
+    'Approval applies to the confirmed category and supplier');
+$newRegister=['box_id'=>str_repeat('b',32),'message_id'=>str_repeat('c',32),
+    'archive_version'=>str_repeat('d',64),'archive_member'=>2];
+foreach ([['recognition_revision'=>str_repeat('e',64)],['resolved_register'=>[$newRegister,false]],
+    ['resolved_register'=>[null,true]],['revoked'=>true],['review_revoked'=>true]] as $change) {
+    check_invoice_connection(!diadoc_invoice_approval_current(array_replace($approval,$change),'carriers',$approvalInn),
+        'Approval stops exposing a changed or revoked invoice');
+}
+
 $historical=['invoice_title'=>'Счёт на оплату № 1364 от 30 ноября 2026 г.','document_type'=>'Nonformalized',
     'provider_document_date'=>'2026-12-09','document_date'=>'2026-12-09'];
 check_invoice_connection(diadoc_invoice_trip_date_hint($historical)===['invoiceDateHint'=>'2026-11-30',
