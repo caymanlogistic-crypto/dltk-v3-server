@@ -223,7 +223,8 @@ function workspace_ezz_endpoint(string $method): never {
     $saved=$pendingRemote ? workspace_ezz_version($document['pending_json'])
         : ($reviewDraft ?? ($document ? workspace_ezz_document_version($document) : null));
     $fields=$saved['data']??$sources['data'];
-    $contractChoices=$showSources ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data']) : [];
+    $contractChoices=$showSources ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data'],
+        $sources['stamp']['contractParties']['shipperKpp']) : [];
     $selectedSources=$saved['source']['selections']??[];
     if (!$saved && empty($fields['contractNumber']) && empty($fields['contractDate'])) {
         foreach ($contractChoices as $choice) {

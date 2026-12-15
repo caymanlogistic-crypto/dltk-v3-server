@@ -29,7 +29,7 @@ function workspace_ezz_onec_contract_option(array $contract,string $organization
     return ['label'=>$label,'expires'=>$end,'fields'=>['contractNumber'=>$number,'contractDate'=>$date]];
 }
 
-function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fields,?array &$identities=null): array {
+function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fields,string $shipperKpp,?array &$identities=null): array {
     if (!workspace_role_matrix_can('catalog.contracts')) return [];
     $carrierId=(int)($trip['carrier_id']??0);
     $catalogId=vitrine_catalog_links($table)['S']['id']??null;
@@ -40,7 +40,7 @@ function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fie
         || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$shipperInn)) return [];
     $kpp=strlen($carrierInn)===10 ? workspace_carrier_entry_details($carrierId)['kpp'] : '';
     $suppliers=workspace_contract_parties('counterparties',$carrierInn,$kpp);
-    $organizations=workspace_contract_parties('organizations',$shipperInn);
+    $organizations=workspace_contract_parties('organizations',$shipperInn,$shipperKpp);
     if (count($suppliers)!==1 || count($organizations)!==1) return [];
     $supplier=array_key_first($suppliers);
     $organization=array_key_first($organizations);
@@ -128,10 +128,12 @@ function workspace_ezz_source_selections(array $table,array $trip,array $sources
         $keys=is_array($choice) ? ($choice['keys']??null) : null;
         if (!is_string($id) || !is_array($keys) || $keys===[]) continue;
         $contract=$name==='contractNumber';
-        $options=$contract ? workspace_ezz_onec_contract_choices($table,$trip,$initial,$identities) : $sources['containerPlaces'];
+        $options=$contract ? workspace_ezz_onec_contract_choices($table,$trip,$initial,
+            $sources['stamp']['contractParties']['shipperKpp'],$identities) : $sources['containerPlaces'];
         $option=array_column($options,null,'id')[$id]??null;
         $valid=$option && ($contract
             ? ($payload['shipperInn']===$initial['shipperInn'] && $payload['carrierInn']===$initial['carrierInn']
+                && $payload['shipperBox']===$initial['shipperBox']
                 && workspace_ezz_contract_covers($option,$payload['date']))
             : ($payload['cargoPlaces']==='1' && $payload['cargoPackaging']==='CN'));
         $matched=[];

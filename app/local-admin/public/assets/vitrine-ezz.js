@@ -308,7 +308,7 @@
     if (editableFields) {
       const value = key => String(fields.get(key)?.read() ?? '').trim();
       appendSourcePicker(dialog,'contractNumber','Договор перевозки из 1С',model.contractChoices,
-        () => ['shipperInn','carrierInn'].every(key => value(key) === model.sourceData?.[key]),
+        () => ['shipperInn','shipperBox','carrierInn'].every(key => value(key) === model.sourceData?.[key]),
         option => option.fields.contractDate <= value('date') && (!option.expires || option.expires >= value('date')));
       appendSourcePicker(dialog,'cargoLength','Грузовое место по маркировке контейнера',model.containerPlaceChoices,
         () => ['', '1'].includes(value('cargoPlaces')) && value('cargoPackaging') === 'CN');

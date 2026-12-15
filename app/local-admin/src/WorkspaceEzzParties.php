@@ -32,6 +32,7 @@ function workspace_ezz_sender(): array {
     if (count($matches)!==1) return $settings;
     $org=reset($matches);
     $fallback=['legalName'=>trim((string)($org['fullName']??'')),'inn'=>$org['inn'],
+        'kpp'=>trim((string)($org['kpp']??'')),
         'boxId'=>array_key_first($matches)];
     if (empty($settings['phone'])) {
         $fallback['phone']=workspace_ezz_onec_phone('organizations',$org['inn'],(string)($org['kpp']??''));
