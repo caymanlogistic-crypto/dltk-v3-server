@@ -77,6 +77,10 @@ function workspace_current_role_codes(bool $refresh=false): array {
     $international=array_values(array_intersect($assigned,workspace_international_role_codes()));
     return $codes=$international ?: $assigned;
 }
+function trip_registry_allowed(): bool {
+    return (bool)array_intersect(workspace_current_role_codes(),['logist','directory_senior_logist','superadmin']);
+}
+
 function workspace_password_verify(string $password,string $hash): bool {
     if(str_starts_with($hash,'pbkdf2_sha256$')){ $p=explode('$',$hash);return count($p)===4&&hash_equals($p[3],hash_pbkdf2('sha256',$password,$p[2],(int)$p[1],64)); }
     return password_verify($password,$hash);
@@ -821,6 +825,12 @@ function workspace_api(string $path): never {
         json_response($manifest);
     }
     if($path==='/api/workspace/preferences'){
+        if (($_GET['table']??null)==='trip-registry') {
+            require_once __DIR__.'/WorkspaceTripRegistry.php';
+            header('Cache-Control: no-store');
+            $grid=trip_registry_grid(trip_registry_source());
+            json_response(trip_registry_preferences($grid,$method==='POST' ? wbody() : null));
+        }
         if (($_GET['catalog']??null)==='invoice-templates' && in_array($_GET['tab']??null,['base','individual'],true)) {
             require_once __DIR__.'/WorkspaceClientInvoices.php';
             client_invoice_catalog();

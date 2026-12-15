@@ -220,3 +220,19 @@ function workspace_carrier_register_template(): never {
     if (!$columns) throw new ApiError('empty_template','Добавьте или покажите хотя бы один столбец шаблона.',422);
     json_response(['columns'=>$columns]);
 }
+
+function workspace_carrier_register_report_layout(array $table,bool $optional=false): ?array {
+    $catalog=(int)wquery("SELECT c.id FROM catalogs c JOIN catalog_bindings b ON b.catalog_id=c.id
+        WHERE c.kind='carrier-register-template' AND b.table_id=?",[$table['id']])->fetchColumn();
+    if (!$catalog && $optional) return null;
+    if (!$catalog) throw new ApiError('template_missing','Настройте справочник «Шаблон реестра рейсов для перевозчика».',409);
+    $state=workspace_carrier_register_state($catalog);
+    $columns=workspace_carrier_register_columns($catalog,$state);
+    $model=['id'=>0,'slug'=>'catalog-entries','title'=>'Шаблон реестра рейсов для перевозчика',
+        'catalogKind'=>'carrier-register-template','catalogId'=>$catalog,'carrierTemplate'=>true,
+        'directoryKey'=>'carrier-register-template-'.$catalog,'columns'=>$columns];
+    $preferences=workspace_preferences($model);
+    $layout=workspace_grid_initial_columns($columns,$preferences);
+    $entries=array_column($state,null,'id');
+    return [$layout,$entries];
+}
