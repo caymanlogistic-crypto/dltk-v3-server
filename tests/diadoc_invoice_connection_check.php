@@ -44,14 +44,16 @@ check_invoice_connection(diadoc_invoice_trip_date_hint(array_replace($historical
 check_invoice_connection(diadoc_invoice_trip_date_hint(array_replace($historical,['document_type'=>'ProformaInvoice']))===[],
     'Conflicting invoice dates do not supply a hint');
 $xml='<Файл xmlns="urn:invoice"><Документ ДатаДок="15.12.2026"><СодСч><Табл>'
-    .'<СведТовЦенПок НаимТов="Автоперевозка контейнера ABCD1234567"/>'
-    .'<СведТовЦенПок НаимТов="Простой контейнера ABCD1234567"/>'
+    .'<СведТовЦенПок НаимТов="Автоперевозка контейнера ABCD1234567 по счёту № 15"/>'
+    .'<СведТовЦенПок НаимТов="Простой контейнера ABCD1234567 по заявке от 13.12.2026"/>'
     .'<СведТовЦенПок НаимТов="Перевозка EFGH2345678, дата перевозки 12.12.2026"/>'
     .'</Табл></СодСч><СведТовЦенПок НаимТов="Иной контейнер IJKL3456789"/></Документ></Файл>';
 $xmlReading=diadoc_invoice_trip_file(['name'=>'invoice.xml','bytes'=>$xml],false,hrtime(true)+1_000_000_000);
 check_invoice_connection($xmlReading['pairs']===[['container'=>'EFGH2345678','date'=>'2026-12-12']]
     && $xmlReading['undated']===['ABCD1234567','EFGH2345678'] && !$xmlReading['complete'],
     'Proforma XML reads only invoice lines and uses only explicitly stated transport dates');
+check_invoice_connection(carrier_inbox_xml($xml)['lines']===[],
+    'Proforma XML lines are enabled only in the Diadoc invoice recognition path');
 $legacyXml='<Файл><СведТов НаимТов="Перевозка контейнера ABCD1234567"/></Файл>';
 check_invoice_connection(diadoc_invoice_trip_file(['name'=>'invoice.xml','bytes'=>$legacyXml],
     false,hrtime(true)+1_000_000_000)['undated']===['ABCD1234567'],'The previous XML line format remains readable');

@@ -247,8 +247,8 @@ function diadoc_invoice_trip_workbook(array $sheets,bool $truncated=false): arra
         'dateField'=>count($dateFields)===1 ? array_key_first($dateFields) : null,'undated'=>$undated,'structuredRows'=>true];
 }
 
-function diadoc_invoice_trip_explicit_line(string $line): array {
-    $lines=carrier_inbox_text_trip_lines($line);
+function diadoc_invoice_trip_explicit_line(string $line,bool $serviceLine=false): array {
+    $lines=carrier_inbox_text_trip_lines($line,$serviceLine);
     if (count($lines)===1 && $lines[0]['date']!==null &&
         preg_match('/\bдата\h+(?:перевозки|рейса|подачи|выгрузки|загрузки|доставки)\h*[:№]?\h*'
             .'(\d{1,2}\.\d{1,2}\.\d{2,4}|\d{4}-\d{2}-\d{2})(?!\d)/iu',$line,$date) &&
@@ -292,7 +292,8 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
         return diadoc_invoice_trip_workbook($book,$truncated)+['services'=>$services];
     }
     if ($ext==='xml') {
-        $lines=carrier_inbox_xml($bytes,'diadoc_invoice_trip_explicit_line')['lines']??[];
+        $lines=carrier_inbox_xml($bytes,'diadoc_invoice_trip_explicit_line',
+            static fn(string $label): array=>diadoc_invoice_trip_explicit_line($label,true))['lines']??[];
         return ['pairs'=>diadoc_invoice_trip_pairs($lines),'complete'=>false,'missing'=>0,
             'undated'=>array_column(carrier_inbox_trip_lines($lines),'container')];
     }
@@ -389,7 +390,7 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
     $cached=diadoc_invoice_trip_readings(array_keys($invoices));
     $deadline=hrtime(true)+$budget*1_000_000_000;
     foreach ($invoices as $id=>[$row,$inn,$party]) {
-        if ($outcome['processed']+$outcome['currencyChecked']+$outcome['errors']>=$limit || hrtime(true)>=$deadline) break;
+        if ($outcome['processed']+$outcome['currencyChecked']>=$limit || hrtime(true)>=$deadline) break;
         $source=diadoc_invoice_trip_source($row,$matches[$id]??[]);
         if ($source==='invoice' && isset($reviews[$id])) $source='awaiting_register';
         $path=diadoc_invoice_connection_archive_path($row);
