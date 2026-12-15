@@ -171,7 +171,6 @@ $showIpReportsMenu=workspace_role_matrix_can('ip.reports.view');
 $showRoleMatrix=workspace_role_matrix_is_admin();
 $showOnecMenu=in_array('superadmin',workspace_current_role_codes(),true);
 require_once __DIR__.'/../src/WorkspaceDiadocRateAccess.php';
-$showDiadocRates=diadoc_rate_tab_allowed('carriers') || diadoc_rate_tab_allowed('terminals');
 $isSystemDirectory = $isCroneDirectory || $isDatabaseDumpDirectory || $roleMatrixView || isset($systemDirectoryLinks[$directory]);
 $showDiagnostics = function_exists('diagnostics_enabled') && diagnostics_enabled();
 $showDiagnosticsMenu = $showDiagnostics && diagnostics_superadmin();
@@ -388,7 +387,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
   <?php if (isset($diadocInvoiceTab)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=25')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=26')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalInvoiceView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=26')) ?>"></script>

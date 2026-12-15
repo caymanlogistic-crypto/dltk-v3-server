@@ -10,6 +10,16 @@ function diadoc_rate_tab_allowed(string $bucket): bool {
     return in_array($bucket,['carriers','terminals'],true) && workspace_role_matrix_can('diadoc.rates.'.$bucket);
 }
 
+function diadoc_invoice_require_registry(): void {
+    if (!diadoc_rate_full_archive_allowed()) {
+        throw new ApiError('forbidden','Реестр Диадока доступен суперадминистратору.',403);
+    }
+}
+
+function diadoc_invoice_inbox_available(): bool {
+    return !diadoc_rate_full_archive_allowed() && (diadoc_rate_tab_allowed('carriers') || diadoc_rate_tab_allowed('terminals'));
+}
+
 function diadoc_rate_require_tab(string $bucket): void {
     if (!diadoc_rate_tab_allowed($bucket)) throw new ApiError('forbidden','Эта вкладка счетов недоступна.',403);
     if ($bucket==='unclassified') return;

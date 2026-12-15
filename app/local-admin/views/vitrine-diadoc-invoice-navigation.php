@@ -4,13 +4,23 @@ $invoiceTabs=array_filter(DIADOC_INVOICE_CONNECTION_TABS,'diadoc_rate_tab_allowe
 $firstInvoiceTab=array_key_first($invoiceTabs);
 $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
 $summaryHidden=$diadocInvoiceTab!=='unclassified' && ($_GET['hidden']??null)==='1';
+$workingInbox=!empty($diadocInvoiceInbox);
+$invoicePage=$workingInbox ? '/incoming-invoices' : '/diadoc-invoices';
 ?>
-<section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar vitrine-diadoc-toolbar" aria-label="Контур.Диадок — Счета">
+<?php if ($workingInbox): ?>
+<section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Виды и настройки Автовывоза">
+  <h1>Таблица: <strong>Автовывоз</strong></h1>
+  <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
+</section>
+<?php endif; ?>
+<section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar vitrine-diadoc-toolbar" aria-label="<?= $workingInbox ? 'Входящие счета' : 'Контур.Диадок — Счета' ?>">
   <div class="vitrine-catalog-actions">
+    <?php if (!$workingInbox): ?>
     <h1>Таблица: <strong>Контур.Диадок — Счета</strong></h1>
+    <?php endif; ?>
     <?php if ($diadocInvoiceTab!=='unclassified' && !$connectionDetail): ?>
     <a class="vitrine-tariff-back vitrine-cell-link" data-diadoc-summary-toggle<?= $summaryHidden ? '' : ' hidden' ?>
-       href="<?= $escape($viewUrl('/diadoc-invoices?'.http_build_query(
+       href="<?= $escape($viewUrl($invoicePage.'?'.http_build_query(
            ['tab'=>$diadocInvoiceTab]+$invoiceLayout+($summaryHidden ? [] : ['hidden'=>'1'])))) ?>">
       <?= $summaryHidden ? 'Вернуться к сводке' : 'Скрытые счета' ?>
     </a>
@@ -20,7 +30,7 @@ $summaryHidden=$diadocInvoiceTab!=='unclassified' && ($_GET['hidden']??null)==='
     <?php foreach ($invoiceTabs as $kind=>$label): ?>
       <?php if ($kind!==$firstInvoiceTab): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
       <span class="vitrine-catalog-actions">
-        <a class="vitrine-tariff-back vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl('/diadoc-invoices?'.http_build_query(['tab'=>$kind]+$invoiceLayout))) ?>"<?= $diadocInvoiceTab===$kind ? ' aria-current="page"' : '' ?>>
+        <a class="vitrine-tariff-back vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl($invoicePage.'?'.http_build_query(['tab'=>$kind]+$invoiceLayout))) ?>"<?= $diadocInvoiceTab===$kind ? ' aria-current="page"' : '' ?>>
           <?php if ($diadocInvoiceTab===$kind): ?><strong><?php endif; ?><?= $escape($label) ?><?php if ($kind==='unclassified'): ?><span data-diadoc-invoice-pending-count></span><?php endif; ?><?php if ($diadocInvoiceTab===$kind): ?></strong><?php endif; ?>
         </a>
         <?php if ($diadocInvoiceTab===$kind && !$connectionDetail): ?>
@@ -58,7 +68,11 @@ $summaryHidden=$diadocInvoiceTab!=='unclassified' && ($_GET['hidden']??null)==='
     <?php if ($diadocInvoiceTab!=='unclassified'): ?>
     <button class="btn btn-secondary" type="button" data-diadoc-summary-cancel hidden>Отмена</button>
     <button class="btn btn-secondary" type="button" data-diadoc-summary-action hidden>Скрыть из сводки</button>
+    <?php if ($workingInbox): ?>
     <button class="btn btn-primary btn-success" type="button" data-diadoc-rate-post hidden>Разнести</button>
+    <?php else: ?>
+    <button class="btn btn-primary btn-success" type="button" data-diadoc-invoice-approve hidden>Передать в работу</button>
+    <?php endif; ?>
     <?php endif; ?>
   </footer>
 </dialog>

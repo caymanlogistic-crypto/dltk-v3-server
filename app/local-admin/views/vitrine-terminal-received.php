@@ -5,7 +5,7 @@ $connectionView=($diadocInvoiceTab??null)==='terminals';
 $connectionDetail=$connectionView && array_key_exists('id',$_GET);
 $recent=!$connectionView && ($_GET['current']??null)==='1';
 $layout=$systemLayout ? ['layoutScope'=>'system'] : [];
-$pagePath=$connectionView ? '/diadoc-invoices' : '/terminal-invoices';
+$pagePath=!empty($diadocInvoiceInbox) ? '/incoming-invoices' : ($connectionView ? '/diadoc-invoices' : '/terminal-invoices');
 $pageQuery=$connectionView ? ['tab'=>'terminals'] : [];
 $endpoint=$connectionView ? '/api/diadoc-invoices?tab=terminals' : '/api/terminal-invoices?tab=received';
 $tripViewQuery=['table'=>'vyvoz']+$layout;

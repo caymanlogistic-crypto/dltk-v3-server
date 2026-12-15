@@ -3,7 +3,7 @@ declare(strict_types=1);
 $searchValue=workspace_carrier_register_search_query();
 $connectionView=isset($diadocInvoiceTab);
 $inboxLabel=$connectionView ? DIADOC_INVOICE_CONNECTION_TABS[$diadocInvoiceTab] : 'Полученные счета перевозчиков';
-$inboxPath=$connectionView ? '/diadoc-invoices' : '/carrier-invoices';
+$inboxPath=!empty($diadocInvoiceInbox) ? '/incoming-invoices' : ($connectionView ? '/diadoc-invoices' : '/carrier-invoices');
 $inboxTab=$connectionView ? $diadocInvoiceTab : 'incoming';
 $endpoint=$connectionView ? '/api/diadoc-invoices?tab='.$inboxTab : '/api/carrier-received-inbox';
 $filter=!$connectionView && ($_GET['fromTrip']??null)==='1';

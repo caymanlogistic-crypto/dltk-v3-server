@@ -928,6 +928,7 @@ function workspace_api(string $path): never {
         if(!empty($_GET['before'])){$where[]='h.id<?';$args[]=(int)$_GET['before'];}
         if(!empty($_GET['column'])){$where[]='h.field_key=?';$args[]=(string)$_GET['column'];}
         if(!empty($_GET['category'])){$where[]='h.category=?';$args[]=(string)$_GET['category'];}
+        if (!in_array('superadmin',workspace_current_role_codes(),true)) $where[]="h.category<>'diadoc-invoice-approval'";
         foreach(['from'=>'>=','to'=>'<='] as $key=>$op)if(!empty($_GET[$key])){ $date=(string)$_GET[$key];if(!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date))throw new ApiError('invalid_date','Некорректная дата фильтра.');$where[]="h.created_at $op ?";$args[]=$date.($key==='to'?' 23:59:59.999999':' 00:00:00'); }
         $limit=max(1,min(100,(int)($_GET['limit']??50)));$rows=wquery('SELECT h.*,t.title AS table_title,t.slug AS table_slug FROM change_history h LEFT JOIN table_definitions t ON t.id=h.table_id WHERE '.implode(' AND ',$where).' ORDER BY h.id DESC LIMIT '.($limit+1),$args)->fetchAll();$more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);$events=[];
         $fleetDocuments=workspace_fleet_catalog('fleet-drivers')>0;

@@ -206,6 +206,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const archive=dialog.querySelector('[data-diadoc-preview-archive]');
   const bundle=dialog.querySelector('[data-diadoc-preview-bundle]');
   const ratePost=dialog.querySelector('[data-diadoc-rate-post]');
+  const approve=dialog.querySelector('[data-diadoc-invoice-approve]');
   const summaryButton=dialog.querySelector('[data-diadoc-summary-action]');
   const summaryCancel=dialog.querySelector('[data-diadoc-summary-cancel]');
   const rateError=dialog.querySelector('[data-diadoc-rate-error]');
@@ -214,7 +215,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const close=dialog.querySelector('.modal-close');
   const request=scope?.request ?? window.fetch.bind(window);
   const on=scope?.on ?? ((target,type,listener)=>target.addEventListener(type,listener));
-  let opener, pending, comparison, summary, posting=false;
+  let opener, pending, comparison, approval, summary, posting=false;
 
   function url(parameters={}) {
     const target=new URL(root.dataset.endpoint,location.href);
@@ -240,9 +241,11 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     if (trips) trips.hidden=true;
     if (services) services.hidden=true;
     if (ratePost) ratePost.hidden=true;
+    if (approve) approve.hidden=true;
     if (summaryButton) summaryButton.hidden=true;
     if (summaryCancel) summaryCancel.hidden=true;
     comparison=null;
+    approval=null;
     summary=null;
     try {
       const response=await request(url(services ? {comparison:'1'} : {}),{signal:controller.signal});
@@ -252,6 +255,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         throw new Error(data?.error?.message || (matchedView ? 'Не удалось открыть сверку.' : 'Не удалось открыть список документов.'));
       }
       const item=data.document??data;
+      approval=item.approval??null;
       party.textContent=item.partyName??'';
       party.hidden=!party.textContent;
       for (const file of item.previews??[]) {
@@ -292,10 +296,16 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         ratePost.className=comparison.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
         footer.hidden=false;
       }
+      if (approve && approval?.revision) {
+        approve.hidden=false;
+        footer.hidden=false;
+      }
       const registerNotice=item.needsRegister && !comparison?.messages?.includes('Нужен реестр.');
       status.textContent=registerNotice ? 'Нужен реестр.' : (!item.needsRegister && files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : '');
+      if (approval?.approved) status.textContent=[status.textContent,'Счёт передан в работу.'].filter(Boolean).join(' ');
+      if (approval?.hidden) status.textContent=[status.textContent,'Верните счёт в сводку перед передачей.'].filter(Boolean).join(' ');
       if (item.bundleUrl) {
         bundle.href=item.bundleUrl;
         bundle.hidden=false;
@@ -395,6 +405,39 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       close.disabled=false;
       ratePost.disabled=false;
       if (dialog.open && document.activeElement===document.body) (ratePost.hidden ? close : ratePost).focus();
+    }
+  });
+  if (approve) on(approve,'click',async ()=>{
+    if (posting || !approval?.revision) return;
+    posting=true;
+    approve.disabled=true;
+    close.disabled=true;
+    if (summaryButton) summaryButton.disabled=true;
+    if (summaryCancel) summaryCancel.disabled=true;
+    try {
+      const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
+        'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
+        body:JSON.stringify({action:'approve',document:Number(opener.dataset.diadocInvoiceDocument),revision:approval.revision})});
+      const data=await response.json().catch(()=>null);
+      if (!response.ok || !data?.saved) {
+        if (response.status===409) await load();
+        throw new Error(data?.error?.message || 'Не удалось передать счёт в работу.');
+      }
+      approval=null;
+      approve.hidden=true;
+      status.textContent=[status.textContent,'Счёт передан в работу.'].filter(Boolean).join(' ');
+      if (archive.hidden && bundle.hidden && (!summaryButton || summaryButton.hidden)) footer.hidden=true;
+      window.PlanexNotifications?.show({tone:'success',message:'Счёт передан в работу.'});
+    } catch (error) {
+      window.PlanexNotifications?.show({tone:'danger',message:error instanceof TypeError
+        ? 'Не удалось передать счёт в работу.' : error.message});
+    } finally {
+      posting=false;
+      approve.disabled=false;
+      close.disabled=false;
+      if (summaryButton) summaryButton.disabled=false;
+      if (summaryCancel) summaryCancel.disabled=false;
+      if (dialog.open) (approve.hidden ? close : approve).focus();
     }
   });
   on(dialog,'cancel',event=>{
