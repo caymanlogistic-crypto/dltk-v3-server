@@ -4,12 +4,13 @@
 
   const tabs = {
     summary: 'Сводка', activity: 'Работа в ЛК',
+    'diadoc-discrepancies': 'Согласовано с разночтениями',
     clients: 'Клиенты', carriers: 'Перевозчики', terminals: 'Терминалы', managers: 'Менеджеры', logists: 'Логисты',
     'logist-transfers': 'Кто за кого работает',
     exceptions: 'Исключения по марже', 'expense-attempts': 'Подбор ставки', receivables: 'Дебиторка и лимиты'
   };
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
-  const headerReports = ['receivables','exceptions','expense-attempts','activity'];
+  const headerReports = ['receivables','exceptions','diadoc-discrepancies','expense-attempts','activity'];
   const manualReceivableStatus = 'РАБОТА ЗАБЛОКИРОВАНА';
   const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
   const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
@@ -19,6 +20,8 @@
   const freightLoadingSummaryWeights = {
     'Загрузка':165,'Рейсов':72,[freightLoadingSummaryGroup]:151,'Остальные':94,'Доход':77,'Расход':77,'Маржа':77
   };
+  const diadocReviewWidths = [140,161,96,164,72,65,112,144,89,89,85,127];
+  const diadocReviewMinimums = [136,126,93,115,65,62,101,124,83,85,83,113];
   const columnWeights = {
     'Рейс':9,'Рейсов':10,'Клиентов':11,'Рейсы':10,'Сдано':10,'Операций':8,'Доля, %':14,
     'С расч.':11,'Без расч.':13,'Расчёт ТО':13,'Готово':10,'Без пары':13,'Маржа, %':14,
@@ -267,18 +270,19 @@
         const columns = el('colgroup');
         const orderable = Boolean(detail.columnOrder);
         const moveColumns = orderable && page.dataset.analyticsPersonalLayout==='1';
+        const diadocReviews = report==='diadoc-discrepancies';
         const columnKeys = detail.columnOrder?.columns;
         const part = appendix ?? (detail.activeTripView ? 'trip-'+detail.activeTripView
           : location==='main' ? 'main'
           : ['activityHourDay','secondary','primary','loadingDay','activityDate'].find(key=>params.has(key))??'detail');
-        if (moveColumns) {
+        if (moveColumns || diadocReviews) {
           table.dataset.analyticsColumnOrder = '';
-          table.style.setProperty('--analytics-column-count',String(columnKeys.length));
+          table.style.setProperty('--analytics-column-count',String(detail.headers.length));
         }
         const freightLoadingSummary = detail.headers.includes(freightLoadingSummaryGroup);
         const weightsByLabel = detail.headers.includes('Рейс')
           ? {...columnWeights,'Клиент':13,'Перевозчик':15} : columnWeights;
-        const weights = detail.headers.map((label,index) => freightLoadingSummary
+        const weights = diadocReviews ? diadocReviewWidths : detail.headers.map((label,index) => freightLoadingSummary
           ? freightLoadingSummaryWeights[label]??12
           : index===0 && label==='Загрузка' ? 32 : weightsByLabel[label]??12);
         const totalWeight = weights.reduce((sum,weight) => sum+weight,0);
@@ -314,7 +318,8 @@
         if (detail.headers.length) {
           table.append(head);
           detachLayout.push(attachColumns({scope:layoutScope(report,part),wrap,columns:[...columns.children],
-            headers:[...header.children],keys:detail.columnKeys,weights,editable:widthScope!=='readonly'}));
+            headers:[...header.children],keys:detail.columnKeys,weights,editable:widthScope!=='readonly',
+            ...(diadocReviews ? {minimumTableWidth:1220,minimumColumnWidths:diadocReviewMinimums} : {})}));
         }
         function renderRow(row, isFooter = false) {
           const tr = el('tr');

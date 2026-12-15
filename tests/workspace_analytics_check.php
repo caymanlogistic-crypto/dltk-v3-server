@@ -481,4 +481,18 @@ if (workspace_analytics_activity_page_groups($groups,0,2)!==[['title'=>'Отде
     workspace_analytics_activity_page_groups($groups,2,2)!==[['title'=>'Отдел','count'=>1,'footer'=>['Итого',100]]]) {
     throw new RuntimeException('A department subtotal must follow its final employee across pages');
 }
-echo "Owner analytics coverage, original status and margin rule passed\n";
+$diadocFixture=require __DIR__.'/fixtures/diadoc_analytics_decisions.php';
+$diadocDecisions=$diadocFixture(new DateTimeImmutable('2026-12-15',workspace_activity_moscow()));
+$diadocWeek=workspace_analytics_diadoc_reviews([$diadocDecisions[1],$diadocDecisions[0]],'2026-12-15');
+$diadocRows=$diadocWeek['rows'];
+if ($diadocWeek['footer'][0]!=='Итого · счетов: 2 · строк: 4' ||
+    array_column($diadocRows,2)!==['Терминал','Перевозчик','Перевозчик','Перевозчик'] ||
+    array_column($diadocRows,4)!==['УЧ-43','УЧ-42','УЧ-42','УЧ-42'] ||
+    array_column($diadocRows,5)!==['№ 103','№ 101','№ 102','№ 102'] ||
+    array_column(array_column($diadocRows,7),'text')!==['Хранение','Итого по реестру','Перевозка','Простой'] ||
+    array_column($diadocRows,10)!==['+0,03 ₽','-300 ₽','+503 ₽','-503 ₽'] ||
+    $diadocRows[1][0]!==['text'=>'15.12.2026 00:05','today'=>true] || $diadocRows[0][11]!==null ||
+    workspace_analytics_diadoc_reviews([],'2026-12-15')['rows']!==[]) {
+    throw new RuntimeException('Diadoc report must prefer a nonzero registry total, preserve offsetting services and exclude internal lines');
+}
+echo "Owner analytics coverage, original status, margin rule and Diadoc approvals passed\n";

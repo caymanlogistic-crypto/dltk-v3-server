@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/../src/WorkspaceDiadocRateAccess.php';
 $marginCatalogId = vitrine_analytics_margin_catalog($boundCatalogMenu);
 $canCreateTicket = workspace_tickets_can_create();
 ?>
@@ -19,12 +20,13 @@ $canCreateTicket = workspace_tickets_can_create();
   <?php endif; ?>
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2')) ?>"></script>
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>" data-await-page></script>
-  <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=feedback-tickets','vitrine.js?v=topbar-opens-right&audit-v1=1',
+  <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=invoice-overlay-8',
+      ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=13'] : []),'vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
       ...(function_exists('diagnostics_enabled') && diagnostics_enabled() ? ['vitrine-diagnostics.js?v=coverage-1'] : []),
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=8','vitrine-slot.js?v=receivables-decimal-limit',
-      'workspace-analytics.js?v=analytics-directions&header-reports=2&summary-client-split=5&day-label=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&diagnostics=1&unload-points=1&analytics-access=2&exception-carrier=1&all-analytics-column-order=1&receivables=23','workspace.js?v=analytics-route=1&diagnostics=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'workspace-analytics.js?v=analytics-directions&header-reports=4&summary-client-split=5&day-label=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&diagnostics=1&unload-points=1&analytics-access=2&exception-carrier=1&all-analytics-column-order=1&receivables=23','workspace.js?v=analytics-route=1&diagnostics=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
   <?php if ($canCreateTicket): ?>

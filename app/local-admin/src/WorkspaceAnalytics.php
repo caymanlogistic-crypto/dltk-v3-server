@@ -5,6 +5,7 @@ require_once __DIR__.'/WorkspaceMarginRules.php';
 require_once __DIR__.'/WorkspaceVitrine.php';
 require_once __DIR__.'/WorkspaceTableRowActions.php';
 require_once __DIR__.'/WorkspaceAnalyticsExpenseAttempts.php';
+require_once __DIR__.'/WorkspaceAnalyticsDiadocReviews.php';
 
 const WORKSPACE_ANALYTICS_REPORTS = [
     'summary'=>'Сводка',
@@ -13,6 +14,7 @@ const WORKSPACE_ANALYTICS_REPORTS = [
     'carriers'=>'Перевозчики', 'managers'=>'Менеджеры', 'logists'=>'Логисты',
     'logist-transfers'=>'Кто за кого работает', 'terminals'=>'Терминалы',
     'receivables'=>'Дебиторка и лимиты',
+    'diadoc-discrepancies'=>'Согласовано с разночтениями',
     'invoices'=>'Сверка счетов', 'incomplete'=>'Неполный расчёт', 'operations'=>'Операции', 'trip'=>'Рейс',
     'exceptions'=>'Исключения по марже', 'expense-attempts'=>'Подбор ставки',
 ];
@@ -1367,6 +1369,10 @@ function workspace_analytics_report(array $query): array {
     $scoped=$access!==null;
     $accessReport=$selected==='trip' ? (workspace_analytics_selection($query,'sourceReport')??'') : $selected;
     workspace_analytics_require_tab($access,$direction,$accessReport);
+    $showDiadocReviews=!$terminal && !$scoped && workspace_analytics_diadoc_workflow_available();
+    if ($selected==='diadoc-discrepancies' && !$showDiadocReviews) {
+        throw new ApiError('analytics_report','Отчёт не найден.',404);
+    }
     $terminalReports=['summary','clients','terminals','managers','trip'];
     $terminalStorage=$selected==='operations' && ($query['filter']??null)==='storage';
     if ($terminal && ($requestsTransfers || (!$terminalStorage && !in_array($selected,$terminalReports,true)))) {
@@ -1385,6 +1391,8 @@ function workspace_analytics_report(array $query): array {
     [$start,$end]=workspace_analytics_week($day);
     $from=$start->format('Y-m-d');
     $to=$end->format('Y-m-d');
+    $diadocReviews=$showDiadocReviews
+        ? workspace_analytics_diadoc_workflow_rows($from,$to,$selected==='diadoc-discrepancies') : null;
     $loadingDay=$query['loadingDay']??null;
     if ($loadingDay!==null && (workspace_margin_calendar_date($loadingDay)!==$loadingDay || $loadingDay<$from || $loadingDay>$to)) {
         throw new ApiError('analytics_loading_day','Выберите день загрузки в пределах недели.',422);
@@ -1439,6 +1447,7 @@ function workspace_analytics_report(array $query): array {
     $choices=[...WORKSPACE_ANALYTICS_REPORTS];
     unset($choices['trip']);
     if (!$canSeeTransfers) unset($choices['logist-transfers']);
+    if ($diadocReviews===null) unset($choices['diadoc-discrepancies']);
     if (!$canSeeExpenseAttempts) unset($choices['expense-attempts']);
     if ($terminal) $choices=array_intersect_key($choices,array_flip([...$terminalReports,'activity','receivables']));
     else unset($choices['terminals']);
@@ -1457,6 +1466,11 @@ function workspace_analytics_report(array $query): array {
             : workspace_analytics_rate($totals['margin'],$totals['income'])],
         'exceptions'=>[count($exceptions),$gaps ? 'До порога '.workspace_analytics_money(array_sum($gaps)) : null],
     ];
+    if ($diadocReviews!==null) {
+        $cards['diadoc-discrepancies']=[count($diadocReviews),null];
+        $todayCounts['diadoc-discrepancies']=count(array_filter($diadocReviews,static fn(array $review): bool=>
+            workspace_analytics_event_time($review['approved_at'])->format('Y-m-d')===$today));
+    }
     $activity=null;
     if ($scoped || !workspace_activity_can_report()) {
         unset($choices['activity']);
@@ -1527,6 +1541,7 @@ function workspace_analytics_report(array $query): array {
             'incomplete'=>workspace_analytics_trip_table('Рейсы с неполным расчётом',$incomplete,'incomplete'),
             'operations'=>workspace_analytics_operations($terminal ? $trips : $weekTrips,$filter??'upcoming',$terminal),
             'exceptions'=>workspace_analytics_exception_table($exceptions,$today),
+            'diadoc-discrepancies'=>workspace_analytics_diadoc_reviews($diadocReviews,$today),
             'expense-attempts'=>workspace_analytics_expense_attempts($table,$weekTrips,$primary,$today),
             'activity'=>$activity['detail'],
             'carriers'=>workspace_analytics_carriers($trips,$primary),

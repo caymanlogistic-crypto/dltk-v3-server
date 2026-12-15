@@ -1,0 +1,96 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceCatalog.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTableRowActions.php';
+
+$folder=sys_get_temp_dir().'/dltk-workflow-'.bin2hex(random_bytes(6));
+if (!mkdir($folder,0700)) throw new RuntimeException('Cannot create workflow test directory');
+$config=$folder.'/runtime.ini';
+$box=str_repeat('a',32);
+$message=str_repeat('b',32);
+$invoiceId=str_repeat('c',32);
+$registerId=str_repeat('d',32);
+$signatureId=str_repeat('e',32);
+$paths=[];
+try {
+    file_put_contents($config,"[workspace]\nAPP_URL=\"http://127.0.0.1:53271\"\nWS_URL=\"ws://127.0.0.1:53272\"\n"
+        ."DB_NAME=\"workflow_test\"\nDB_USER=\"workflow_test\"\nDB_PASSWORD=\"\"\nPRIVATE_DIR=\""
+        .str_replace('\\','/',$folder)."\"\n");
+    putenv('DLTK_CONFIG_FILE='.$config);
+    $writeArchive=static function(string $digit,string $registerContent,bool $signed) use (
+        $box,$message,$invoiceId,$registerId,$signatureId,&$paths
+    ): array {
+        $version=str_repeat($digit,64);
+        $path=diadoc_archive_path($box,$message,$version);
+        if (!is_dir(dirname($path))) mkdir(dirname($path),0700,true);
+        $paths[]=$path;
+        $source=[
+            ['EntityId'=>$invoiceId,'EntityType'=>'Attachment'],
+            ['EntityId'=>$registerId,'EntityType'=>'Attachment','ParentEntityId'=>$invoiceId],
+        ];
+        if ($signed) $source[]=['EntityId'=>$signatureId,'EntityType'=>'Signature','ParentEntityId'=>$invoiceId];
+        $zip=new ZipArchive();
+        if ($zip->open($path,ZipArchive::CREATE)!==true) throw new RuntimeException('Cannot create test ZIP');
+        $zip->addFromString('diadoc-message.json',wjson(['Entities'=>$source]));
+        $zip->addFromString('001-invoice.pdf','%PDF-original invoice');
+        $zip->addFromString('002-register.xlsx',$registerContent);
+        if ($signed) $zip->addFromString('003-signature.sig','test signature');
+        if (!$zip->close()) throw new RuntimeException('Cannot save test ZIP');
+        return ['box_id'=>$box,'message_id'=>$message,'entity_id'=>$invoiceId,'archive_version'=>$version,
+            'content_entities'=>[$invoiceId,$registerId]];
+    };
+    $unsigned=$writeArchive('1','original register',false);
+    $signed=$writeArchive('2','original register',true);
+    $replaced=$writeArchive('3','replaced register',true);
+    $original=diadoc_invoice_workflow_content_hash($unsigned);
+    if ($original===null || $original!==diadoc_invoice_workflow_content_hash($signed)) {
+        throw new RuntimeException('A signature must preserve the identity of the source invoice and register');
+    }
+    if ($original===diadoc_invoice_workflow_content_hash($replaced)) {
+        throw new RuntimeException('A changed register must invalidate the source package');
+    }
+    $item=['id'=>1,'sellerInn'=>'7712345678'];
+    $comparison=['lines'=>[['trip'=>9,'incomingMinor'=>500,'baseMinor'=>400,'differenceMinor'=>100]]];
+    $rates=[9=>['record'=>['id'=>90,'archived'=>0,'updated_at'=>'2026-12-15 12:00:00',
+        'values_json'=>wjson(['H'=>'TSTU1234567'])]]];
+    $snapshot=diadoc_invoice_workflow_snapshot($item,$comparison,$rates);
+    if ($snapshot['lines'][0]['recordId']!==90 || ($snapshot['lines'][0]['container']??null)!=='TSTU1234567') {
+        throw new RuntimeException('The report must receive the container from the pinned trip in the invoice snapshot');
+    }
+    $legacy=$snapshot;
+    unset($legacy['lines'][0]['container']);
+    $row=['id'=>1,'approved_at'=>'2026-12-15 12:00:00','approved_revision'=>str_repeat('f',64)];
+    $record=['state'=>'accepted','comparison'=>wjson($legacy),
+        'comparison_revision'=>diadoc_invoice_workflow_comparison_revision($row,$rates)];
+    if (!diadoc_invoice_workflow_can_post($record,$row,$item,$comparison,$rates)) {
+        throw new RuntimeException('Adding the display value must not invalidate previously accepted snapshots');
+    }
+    $record['comparison']=wjson($snapshot);
+    $rates[9]['record']['updated_at']='2026-12-16 12:00:00';
+    $rates[9]['record']['values_json']=wjson(['H'=>'TSTU1234567','G'=>'08:00']);
+    if (!diadoc_invoice_workflow_can_post($record,$row,$item,$comparison,$rates)) {
+        throw new RuntimeException('Unchanged financial evidence must still be usable after the trip row was edited');
+    }
+    $changed=$comparison;
+    $changed['lines'][0]['baseMinor']=450;
+    if (diadoc_invoice_workflow_can_post($record,$row,$item,$changed,$rates)) {
+        throw new RuntimeException('Editing the trip amount must require a new check before posting');
+    }
+    $rates[9]['record']['values_json']=wjson(['H'=>'ABCU1234567']);
+    if (diadoc_invoice_workflow_can_post($record,$row,$item,$comparison,$rates)) {
+        throw new RuntimeException('Replacing the container must require a new check before posting');
+    }
+    echo "Invoice workflow package identity: unsigned, signed and replaced register passed.\n";
+} finally {
+    foreach ($paths as $path) unlink($path);
+    if ($paths) {
+        $leaf=dirname($paths[0]);
+        rmdir($leaf);
+        rmdir(dirname($leaf));
+        rmdir(dirname($leaf,2));
+    }
+    unlink($config);
+    rmdir($folder);
+}

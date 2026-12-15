@@ -74,24 +74,28 @@
     return stack;
   }
 
-  function present(entry) {
+  function present(entry,large,dedupeKey,options) {
     const host = container();
-    const duplicate = Array.from(host.children).some(toast =>
-      toast.classList.contains(`is-${entry.tone}`) &&
-      toast.querySelector('.toast-title')?.textContent === entry.title &&
-      toast.querySelector('.toast-desc')?.textContent === entry.message
+    const duplicate = Array.from(host.children).some(toast => dedupeKey
+      ? toast.dataset.notificationKey === dedupeKey
+      : toast.classList.contains(`is-${entry.tone}`) &&
+        toast.querySelector('.toast-title')?.textContent === entry.title &&
+        toast.querySelector('.toast-desc')?.textContent === entry.message
     );
     if (duplicate) return;
-    if (entry.tone === 'danger') window.dispatchEvent(new Event('planex:notification-error'));
+    const technicalError = entry.tone === 'danger' && !options.workItem;
+    if (technicalError) window.dispatchEvent(new Event('planex:notification-error'));
 
     const toast = document.createElement('div');
-    toast.className = `toast toast--system is-${entry.tone}`;
-    toast.setAttribute('role', entry.tone === 'danger' ? 'alert' : 'status');
+    toast.className = `toast toast--system is-${entry.tone}${large ? ' toast--system-large' : ''}`;
+    if (options.workItem) toast.classList.add('toast--work-item');
+    if (dedupeKey) toast.dataset.notificationKey = dedupeKey;
+    toast.setAttribute('role', technicalError ? 'alert' : 'status');
 
     const icon = document.createElement('span');
     icon.className = 'toast-icon';
     icon.setAttribute('aria-hidden', 'true');
-    const graphic = drawIcon(iconData[labels[entry.tone].icon]);
+    const graphic = drawIcon(iconData[options.workItem ? 'alert-triangle' : labels[entry.tone].icon]);
     graphic.setAttribute('aria-hidden', 'true');
     graphic.setAttribute('focusable', 'false');
     icon.append(graphic);
@@ -103,21 +107,37 @@
     title.textContent = entry.title;
     const description = document.createElement('div');
     description.className = 'toast-desc';
-    description.textContent = entry.message;
+    description.append(options.content ?? entry.message);
     content.append(title, description);
 
     const close = document.createElement('button');
     close.type = 'button';
-    close.className = 'toast-close';
+    close.className = options.closeLabel ? 'btn btn-secondary' : 'toast-close';
+    close.dataset.planexClose = '';
     close.setAttribute('aria-label', 'Закрыть уведомление');
-    close.textContent = '×';
-    toast.append(icon, content, close);
+    close.textContent = options.closeLabel || '×';
+    let actionLink;
+    if (options.action || options.closeLabel) {
+      const actions = document.createElement('div');
+      actions.className = 'vitrine-catalog-actions toast-actions';
+      if (options.action) {
+        actionLink = document.createElement('a');
+        actionLink.className = 'btn btn-primary';
+        actionLink.href = options.action.href;
+        actionLink.textContent = options.action.label;
+        actions.append(actionLink);
+      }
+      if (options.closeLabel) actions.append(close);
+      content.append(actions);
+    }
+    toast.append(icon, content);
+    if (!options.closeLabel) toast.append(close);
     host.prepend(toast);
 
     const opener = document.activeElement;
     const clock = () => window.performance?.now() ?? Date.now();
     const paused = new Set();
-    let closed = false, removing = false, timer = null, exitTimer = null;
+    let closed = false, removing = false, timer = null, exitTimer = null, closing = false;
     let remaining = 10000, deadline = 0;
     const hasFocus = () => !!document.activeElement && toast.contains(document.activeElement);
     function startTimer() {
@@ -159,9 +179,10 @@
       if (manual || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         closed = true; toast.remove();
         if (restoreFocus) {
-          const target = neighbor?.querySelector('.toast-close');
-          if (target?.isConnected) target.focus();
-          else if (opener?.isConnected && opener !== document.body) opener.focus();
+          const target = neighbor?.querySelector('[data-planex-close]');
+          if (target?.isConnected) target.focus({preventScroll: true});
+          else if (opener?.isConnected && opener !== document.body) opener.focus({preventScroll: true});
+          if (document.activeElement===document.body) options.focusFallback?.()?.focus({preventScroll: true});
         }
         return;
       }
@@ -172,14 +193,47 @@
         closed = true; toast.remove();
       }, 180);
     }
-    toast.addEventListener('pointerenter', () => pause('hover'));
-    toast.addEventListener('pointerleave', () => resume('hover'));
-    toast.addEventListener('focusin', () => pause('focus'));
-    toast.addEventListener('focusout', event => {
-      if (!event.relatedTarget || !toast.contains(event.relatedTarget)) resume('focus');
+    const dismissThen = options.action?.dismissThen;
+    const dismissingLink = dismissThen ? actionLink : null;
+    async function dismissManually(afterDismiss) {
+      if (closed || closing) return;
+      closing = true;
+      close.setAttribute('aria-disabled', 'true');
+      dismissingLink?.setAttribute('aria-disabled', 'true');
+      try {
+        if (options.onDismiss) await options.onDismiss();
+        dismiss(true);
+        afterDismiss?.();
+      } catch {
+        // The owner handles failed dismissal and can leave the notification visible.
+      } finally {
+        closing = false;
+        close.removeAttribute('aria-disabled');
+        dismissingLink?.removeAttribute('aria-disabled');
+      }
+    }
+    close.addEventListener('click', () => void dismissManually());
+    dismissingLink?.addEventListener('click', event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      void dismissManually(dismissThen);
     });
-    close.addEventListener('click', () => dismiss(true));
-    startTimer();
+    if (!options.persistent) {
+      toast.addEventListener('pointerenter', () => pause('hover'));
+      toast.addEventListener('pointerleave', () => resume('hover'));
+      toast.addEventListener('focusin', () => pause('focus'));
+      toast.addEventListener('focusout', event => {
+        if (!event.relatedTarget || !toast.contains(event.relatedTarget)) resume('focus');
+      });
+      startTimer();
+    }
+    return {
+      setContent(content, href) {
+        description.replaceChildren(content);
+        if (actionLink && href) actionLink.href = href;
+      },
+      close() { dismiss(true); }
+    };
   }
 
   window.PlanexNotifications = Object.freeze({
@@ -187,12 +241,14 @@
       if (callback !== null && typeof callback !== 'function') throw new TypeError('A notification text resolver must be a function or null');
       templateResolver = callback;
     },
-    show({tone = 'success', title, message, eventKey, variables} = {}) {
+    show({tone = 'success', title, message, eventKey, variables, large = false, dedupeKey,
+      content, action, closeLabel, persistent = false, onDismiss, focusFallback, workItem = false} = {}) {
       if (!Object.hasOwn(labels, tone)) throw new TypeError('Unknown notification tone');
       const body = String(message ?? '').trim();
       if (!body) return;
       const original = {tone, title: String(title ?? labels[tone].title), message: body};
-      present(resolveText(original, eventKey, variables));
+      return present(resolveText(original, eventKey, variables),large,dedupeKey,
+        {content,action,closeLabel,persistent,onDismiss,focusFallback,workItem});
     }
   });
 })();

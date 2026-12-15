@@ -10,9 +10,19 @@ function diadoc_rate_tab_allowed(string $bucket): bool {
     return in_array($bucket,['carriers','terminals'],true) && workspace_role_matrix_can('diadoc.rates.'.$bucket);
 }
 
+function diadoc_invoice_require_registry(): void {
+    if (!diadoc_rate_full_archive_allowed()) {
+        throw new ApiError('forbidden','Реестр Диадока доступен суперадминистратору.',403);
+    }
+}
+
+function diadoc_invoice_inbox_available(): bool {
+    return !diadoc_rate_full_archive_allowed() && (diadoc_rate_tab_allowed('carriers') || diadoc_rate_tab_allowed('terminals'));
+}
+
 function diadoc_rate_require_tab(string $bucket): void {
     if (!diadoc_rate_tab_allowed($bucket)) throw new ApiError('forbidden','Эта вкладка счетов недоступна.',403);
-    if ($bucket==='unclassified') return;
+    if (in_array($bucket,['unclassified','sent','archive'],true)) return;
     $table=workspace_table('vyvoz');
     workspace_require('table',(string)$table['id'],'view',$table['id']);
     $partyField=$bucket==='terminals' ? 'E' : 'S';
@@ -31,6 +41,12 @@ function diadoc_rate_carrier_scope(array $table): ?array {
         static fn($user): bool=>(int)$user===$actor);
 }
 
+function diadoc_rate_senior_carrier_inbox(string $bucket): bool {
+    if ($bucket!=='carriers') return false;
+    $roles=workspace_current_role_codes();
+    return in_array('directory_senior_logist',$roles,true) && !in_array('superadmin',$roles,true);
+}
+
 function diadoc_rate_carrier_allowed(?string $inn,array $directory,?array $scope): bool {
     if ($scope===null) return true;
     $ids=$directory[1][$inn]??[];
@@ -41,4 +57,11 @@ function diadoc_rate_override_allowed(string $bucket): bool {
     $role=$bucket==='carriers' ? 'directory_senior_logist' : 'directory_senior_manager';
     return in_array($role,workspace_current_role_codes(),true)
         && workspace_role_matrix_can('diadoc.rates.'.$bucket);
+}
+
+function diadoc_invoice_workflow_worker_allowed(string $bucket): bool {
+    if (diadoc_rate_full_archive_allowed()) return false;
+    if ($bucket==='terminals') return diadoc_rate_override_allowed($bucket);
+    return $bucket==='carriers' && diadoc_rate_tab_allowed($bucket)
+        && (bool)array_intersect(['logist','directory_senior_logist'],workspace_current_role_codes());
 }
