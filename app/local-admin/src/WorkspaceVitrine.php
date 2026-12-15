@@ -401,7 +401,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         }
     }
     foreach ($blockedGeneric as $field=>$_) $readOnly[$field]='Нет доступа к справочнику.';
-    if ($t['slug']===WORKSPACE_INTERNATIONAL_REQUESTS) foreach (['F','C','U','V'] as $field) {
+    if ($t['slug']===WORKSPACE_INTERNATIONAL_REQUESTS) foreach (WORKSPACE_INTERNATIONAL_REQUEST_DERIVED_FIELDS as $field) {
         $readOnly[$field]='Заполняется автоматически.';
     }
     $catalog=$projecting && !isset($filterColumns['A']) ? ['statuses'=>[],'palette'=>[]] :
@@ -420,7 +420,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         ($calculateProjection || $analyticsClientLink!==null ? ['B'=>true] : [])) : $links;
     [$boundChoices,$boundCatalogs,$entriesByName]=$projecting && !$optionLinks ? [[],[],[]] : vitrine_catalog_options($t,$optionLinks);
     if (!$projecting && !empty($t['internationalRegisters'])) {
-        foreach (array_intersect(['D','W','T'],array_keys($visibleFields)) as $field) {
+        foreach (array_intersect(['C','D','W','T'],array_keys($visibleFields)) as $field) {
             $options=workspace_international_inline_choices($t,$field,$boundChoices);
             if ($options!==null) $boundChoices[$field]=$options;
         }
@@ -1024,8 +1024,8 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             require_once __DIR__.'/WorkspaceInternationalRegisters.php';
             if (!$body['reset'] && $value!==workspace_string($values[$key]??'')) {
                 $value=workspace_international_register_value($t['slug'],$key,$value);
-                if ($value!=='' && empty($body['legacyCatalogPaste']) &&
-                    ($key==='D' || ($t['slug']===WORKSPACE_INTERNATIONAL_REQUESTS && $key==='T')) &&
+                if ($value!=='' && (empty($body['legacyCatalogPaste']) || workspace_international_request_staff_field($t['slug'],$key)) &&
+                    workspace_international_restricted_choice($t['slug'],$key) &&
                     !in_array($value,workspace_international_inline_choices($t,$key),true)) {
                     throw new ApiError('invalid_reference','Выберите значение из списка.');
                 }

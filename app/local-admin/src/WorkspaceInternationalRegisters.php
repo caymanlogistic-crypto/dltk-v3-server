@@ -16,11 +16,39 @@ function workspace_international_employee_choices(): array {
 }
 
 function workspace_international_inline_choices(array $table,string $field,?array $boundChoices=null): ?array {
+    if (workspace_international_request_staff_field($table['slug'],$field)) {
+        return workspace_international_request_staff_choices($field);
+    }
     if ($field==='D') return workspace_international_employee_choices();
     if ($table['slug']===WORKSPACE_INTERNATIONAL_TABLE && $field==='W') return WORKSPACE_INTERNATIONAL_PICKUP_CHOICES;
     if ($table['slug']!==WORKSPACE_INTERNATIONAL_REQUESTS || $field!=='T') return null;
     $boundChoices??=vitrine_catalog_options($table,[])[0];
     return array_values(array_unique(array_merge($boundChoices['R']??[],$boundChoices['S']??[])));
+}
+
+function workspace_international_request_staff_field(string $slug,string $field): bool {
+    return $slug===WORKSPACE_INTERNATIONAL_REQUESTS && in_array($field,['C','D'],true);
+}
+
+function workspace_international_request_staff_choices(string $field): array {
+    static $active;
+    if ($active===null) {
+        $active=[];
+        foreach (workspace_employee_records(active:true) as $employee) {
+            if ($employee['accessPaused'] ||
+                !array_intersect(workspace_international_role_codes(),array_column($employee['roles'],'code'))) continue;
+            $active[mb_strtolower($employee['login'])]=true;
+        }
+    }
+    $staff=match ($field) {
+        'C'=>['y.isaenkova@dltkmsk.ru'=>'Юлия И.'],
+        'D'=>['logist7@deltransmsk.ru'=>'Полина Л.','manager5@deltransmsk.ru'=>'Никита П.'],
+    };
+    return array_values(array_intersect_key($staff,$active));
+}
+
+function workspace_international_restricted_choice(string $slug,string $field): bool {
+    return $field==='D' || ($slug===WORKSPACE_INTERNATIONAL_REQUESTS && in_array($field,['C','T'],true));
 }
 
 function workspace_international_register_columns(string $view): array {
@@ -70,7 +98,6 @@ function workspace_international_new_request(array $table,array $values): array 
         ON DUPLICATE KEY UPDATE value=VALUES(value)',[$sequenceKey,wjson($next)]));
     $values['F']=sprintf('MP%05d',$next);
     $values['B']=workspace_trip_today()->format('d.m.Y');
-    $values['C']=workspace_current_user()['name'];
     $created=wquery("SELECT e.name FROM catalog_entries e JOIN catalog_bindings b ON b.catalog_id=e.catalog_id
         WHERE b.table_id=? AND b.field_key='A' AND e.normalized=? AND e.active=1",[$table['id'],'создан'])->fetchColumn();
     if ($created!==false) $values['A']=$created;

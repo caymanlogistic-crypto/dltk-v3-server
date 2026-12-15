@@ -482,9 +482,10 @@ function vitrine_validate_paste(array $body, array $data, array $target, ?array 
         require_once __DIR__.'/WorkspaceInternationalRegisters.php';
         $value=workspace_international_register_value($data['table']['slug'],$column,$value);
         if ($data['table']['slug']===WORKSPACE_INTERNATIONAL_TABLE && $column==='W') return [];
-        if ($value!=='' && ($column==='D' || ($data['table']['slug']===WORKSPACE_INTERNATIONAL_REQUESTS && $column==='T')) &&
+        if ($value!=='' && workspace_international_restricted_choice($data['table']['slug'],$column) &&
             !in_array($value,$target['choices'][$column]??[],true)) {
-            if ($sourceRow!==null && ($source['table']??null)===$data['table']['slug'] &&
+            if (!workspace_international_request_staff_field($data['table']['slug'],$column) &&
+                $sourceRow!==null && ($source['table']??null)===$data['table']['slug'] &&
                 vitrine_verified_table_copy($data['table'],$column,$value,$source,[$sourceRow])!==null &&
                 vitrine_trip_copy_row_visible($data['table'],$sourceRow)) {
                 return ['legacyCatalogPaste'=>true];
