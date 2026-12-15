@@ -561,7 +561,55 @@ function workspace_analytics_dimension_missing(string $column): string {
     };
 }
 
-function workspace_analytics_business_table(string $report,array $trips,?string $primary,?string $secondary,bool $terminal=false): array {
+function workspace_analytics_hair_manager_client(array $table,array $trips,string $primary): ?string {
+    $pair=['густ инесса','левина яна'];
+    $managers=array_map('vitrine_catalog_key',explode(',',$primary));
+    sort($managers,SORT_STRING);
+    if (!$trips || $managers!==$pair ||
+        !workspace_can('field','B','view',$table['id']) || !workspace_can('field','AL','view',$table['id'])) return null;
+    if (!workspace_catalog_directory_available('clients') || !($catalog=workspace_client_grid_catalog()) ||
+        !workspace_can('catalog',(string)$catalog['id'],'view',$table['id'])) return null;
+
+    $client=wquery("SELECT id,name FROM catalog_entries
+        WHERE catalog_id=? AND normalized=? AND active=TRUE",[$catalog['id'],'хаир'])->fetch();
+    if (!$client || vitrine_catalog_key($client['name'])!=='хаир' ||
+        workspace_row_deleted('catalog_deleted_client_',(int)$client['id'])) return null;
+
+    $visibleClients=[];
+    foreach ($trips as $trip) {
+        $id=(int)($trip['marginClientId']??0);
+        if ($id===(int)$client['id'] || vitrine_catalog_key($trip['values']['B']??'')==='хаир') return null;
+        if ($id>0) $visibleClients[$id]=true;
+    }
+    if (!$visibleClients) return null;
+
+    $clientIds=[(int)$client['id'],...array_keys($visibleClients)];
+    $links=workspace_client_account_managers_enabled()
+        ? workspace_client_account_manager_links((int)$catalog['id'],$clientIds)
+        : workspace_client_manager_links((int)$catalog['id'],$clientIds);
+    $assigned=[];
+    $target=[];
+    foreach ($links as $link) {
+        $id=(int)$link['manager_id'];
+        if ((int)$link['client_id']===(int)$client['id']) {
+            $key=vitrine_catalog_key($link['name']);
+            if (in_array($key,$pair,true)) $target[$key][]=$id;
+        } else {
+            $assigned[(int)$link['client_id']][]=$id;
+        }
+    }
+    if (count($target)!==2 || count($target[$pair[0]])!==1 || count($target[$pair[1]])!==1) return null;
+    $expected=[$target[$pair[0]][0],$target[$pair[1]][0]];
+    sort($expected,SORT_NUMERIC);
+    foreach ($assigned as $ids) {
+        sort($ids,SORT_NUMERIC);
+        if ($ids===$expected) return $client['name'];
+    }
+    return null;
+}
+
+function workspace_analytics_business_table(string $report,array $trips,?string $primary,?string $secondary,
+    bool $terminal=false,?array $sourceTable=null): array {
     [$dimension,$child,$heading,$childHeading]=match($report) {
         'clients'=>['B',null,'Клиент',null],
         'managers'=>['AL','B','Менеджер','Клиент'],
@@ -594,6 +642,11 @@ function workspace_analytics_business_table(string $report,array $trips,?string 
         $query=$primary===null ? ['primary'=>$name] : ['primary'=>$primary,'secondary'=>$name];
         $rows[]=[workspace_analytics_drill($name==='' ? workspace_analytics_dimension_missing($groupColumn) : $name,$query),
             ...workspace_analytics_business_metrics($group,$mode)];
+    }
+    if ($sourceTable!==null && $report==='managers' && !$terminal && $primary!==null &&
+        ($client=workspace_analytics_hair_manager_client($sourceTable,$trips,$primary))!==null) {
+        $zero=workspace_analytics_money(0);
+        $rows[]=[workspace_analytics_drill($client,['primary'=>$primary,'secondary'=>$client]),0,0,$zero,$zero,$zero,null];
     }
     $note=$terminal ? WORKSPACE_ANALYTICS_TERMINAL_NOTE
         : match($report) {
@@ -1368,7 +1421,7 @@ function workspace_analytics_report(array $query): array {
             'expense-attempts'=>workspace_analytics_expense_attempts($table,$weekTrips,$primary,$today),
             'activity'=>$activity['detail'],
             'carriers'=>workspace_analytics_carriers($trips,$primary),
-            default=>workspace_analytics_business_table($selected,$trips,$primary,$secondary,$terminal),
+            default=>workspace_analytics_business_table($selected,$trips,$primary,$secondary,$terminal,$table),
         };
     }
     if ($canSeeExpenseAttempts) {
