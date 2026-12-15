@@ -343,8 +343,9 @@ function workspace_trip_services_days(array $row,array $access,array $visible): 
     if ($canSeeBefore) $days['BC']='';
     if ($canSeeAfter) $days['BE']='';
     if (!$days) return [];
-    $closed=workspace_trip_storage_date($row['values']['BA']??null);
-    $released=workspace_trip_storage_date($row['values']['BB']??null);
+    $values=$row['values'];
+    if (!isset($visible['AZ'])) unset($values['AZ']);
+    [$closed,$released]=workspace_trip_storage_window_dates($values);
     if ($closed===null || $released===null || $closed>$released) return $days;
     $departed=$canSeeAfter ? workspace_trip_storage_date($row['values']['BD']??null) : null;
     if ($departed!==null && $departed<$released) $departed=null;
