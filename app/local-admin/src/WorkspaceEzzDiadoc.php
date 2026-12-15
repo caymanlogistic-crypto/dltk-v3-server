@@ -311,7 +311,7 @@ function workspace_ezz_diadoc_observe(array $table,int $id): void {
     workspace_transaction(static function() use ($table,$id,$document,$message,$attachment,$response,$reply,$epd): void {
         $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
         $current=workspace_ezz_document($id,true);
-        if (!$trip || !$current || $current['revision']!==$document['revision'] || $current['pending_json']!==null) return;
+        if (empty($trip['mayManage']) || !$current || $current['revision']!==$document['revision'] || $current['pending_json']!==null) return;
         $provider=$current;
         $provider['message_id']=$message['MessageId'];
         $provider['entity_id']=$provider['title_id']=$attachment['EntityId'];

@@ -100,24 +100,16 @@ function workspace_ezz_fixture_stale_version(): never {
 function workspace_ezz_fixture_transition(array $table,int $id,string $required,string $next,string $reason,
     int $expectedRevision,string $expectedMessageId): array {
     return workspace_transaction(static function() use ($table,$id,$required,$next,$reason,$expectedRevision,$expectedMessageId): array {
-        $trip=null;
-        if ($next==='sent') {
-            $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
-            if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
-            workspace_ezz_require_unissued($id);
-        }
+        $trip=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true,true)[$id]??null);
+        if ($next==='sent') workspace_ezz_require_unissued($id);
         $fixtureReply=$next==='accepted' ? workspace_client_catalog_metadata('ezz_fixture_replies')[$id]??null : null;
-        if (is_string($fixtureReply)) {
-            $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
-            if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
-        }
         $document=workspace_ezz_document($id,true);
         $message=$document ? workspace_ezz_fixture_message($document['operation_id'],true) : null;
         if (!$message || $message['state']!==$required || (int)$message['revision']!==$expectedRevision
             || $message['message_id']!==$expectedMessageId) {
             workspace_ezz_fixture_stale_version();
         }
-        if ($trip!==null && $next==='sent') {
+        if ($next==='sent') {
             $restriction=workspace_ezz_restriction($trip);
             if ($restriction!=='') throw new ApiError('ezz_changed',$restriction,409);
             $sources=workspace_ezz_source_snapshot($table,$trip);
@@ -161,8 +153,7 @@ function workspace_ezz_fixture_endpoint(string $method): never {
     workspace_role_matrix_require('trip.ezz.prepare');
     $input=$method==='POST' ? wbody() : $_GET;
     $id=filter_var($input['recordId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    $trip=$id ? (workspace_ezz_trips($table,[$id],true)[$id]??null) : null;
-    if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
+    workspace_ezz_require_manageable($id ? (workspace_ezz_trips($table,[$id],true)[$id]??null) : null);
     workspace_ezz_require_unissued($id);
     if ($method==='POST') {
         $next=$input['action']??'';
