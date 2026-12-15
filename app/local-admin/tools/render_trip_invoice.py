@@ -19,6 +19,7 @@ LINE_STEP = 10.92
 ROW_PADDING = 1.68
 TOTAL_HEIGHT = 12.84
 ITEM_EDGES = (33.6, 48.48, 193.2, 228.12, 258, 322.8, 387.72, 432.6, 497.4, 562.2)
+MONEY_COLUMNS = (4, 5, 7, 8)
 HEADER_TEXT = (
     (35.64, "№", None),
     (71.04, "Наименование работ,", (108.96, "услуг")),
@@ -162,38 +163,43 @@ def cell(canvas, column, y, value, *, right=False):
         canvas.drawCentredString((left + end) / 2, PAGE_HEIGHT - y, str(value))
 
 
-def item_part(canvas, top, number, item, lines, first):
-    baseline = top + 9.24
-    for index, line in enumerate(lines):
-        label(canvas, 50.28, baseline + index * LINE_STEP, line)
-    if first:
-        rate = "Без НДС" if item["vatRate"] == "none" else f"{item['vatRate']}%"
-        cell(canvas, 0, baseline, number)
-        cell(canvas, 2, baseline, item["unit"])
-        cell(canvas, 3, baseline, item["quantity"].replace(".", ","))
-        cell(canvas, 4, baseline, money(item["price"]), right=True)
-        cell(canvas, 5, baseline, money(item["net"]), right=True)
-        cell(canvas, 6, baseline, rate)
-        cell(canvas, 7, baseline, money(item["vat"]), right=True)
-        cell(canvas, 8, baseline, money(item["net"] + item["vat"]), right=True)
-    bottom = top + ROW_PADDING + len(lines) * LINE_STEP
+def item_cells(number, item):
+    rate = "Без НДС" if item["vatRate"] == "none" else f"{item['vatRate']}%"
+    values = (number, item["text"], item["unit"], item["quantity"].replace(".", ","),
+              money(item["price"]), money(item["net"]), rate, money(item["vat"]),
+              money(item["net"] + item["vat"]))
+    return [
+        fit_lines(value, ITEM_EDGES[column + 1] - ITEM_EDGES[column] - (4.9 if column in MONEY_COLUMNS else 3.6))
+        for column, value in enumerate(values)
+    ]
+
+
+def item_part(canvas, top, cells, start, count):
+    for column, lines in enumerate(cells):
+        for index, value in enumerate(lines[start:start + count]):
+            baseline = top + 9.24 + index * LINE_STEP
+            if column == 1:
+                label(canvas, 50.28, baseline, value)
+            else:
+                cell(canvas, column, baseline, value, right=column in MONEY_COLUMNS)
+    bottom = top + ROW_PADDING + count * LINE_STEP
     grid_row(canvas, top, bottom, ITEM_EDGES)
     return bottom
 
-
-def invoice_footer(canvas, invoice, top, training):
+def invoice_footer(canvas, invoice, top, training, totals, words):
     y = top + 9.24
     label(canvas, 35.4, y, "ИТОГО:")
-    cell(canvas, 5, y, money(invoice["net"]), right=True)
     cell(canvas, 6, y, "X")
-    cell(canvas, 7, y, money(sum(invoice["taxes"].values())), right=True)
-    cell(canvas, 8, y, money(invoice["gross"]), right=True)
-    bottom = top + TOTAL_HEIGHT
+    for column, lines in totals.items():
+        for index, value in enumerate(lines):
+            cell(canvas, column, y + index * LINE_STEP, value, right=True)
+    bottom = top + TOTAL_HEIGHT + (max(map(len, totals.values())) - 1) * LINE_STEP
     grid_row(canvas, top, bottom, (ITEM_EDGES[0], *ITEM_EDGES[5:]))
     label(canvas, 35.4, bottom + 19.2,
           f"Всего наименований {len(invoice['lines'])}, на сумму {money(invoice['gross'])} руб.")
-    words = num2words(Decimal(invoice["gross"]) / 100, lang="ru", to="currency", currency="RUB", cents=False)
-    label(canvas, 35.64, bottom + 31.92, words.replace(", ", " ").capitalize(), BOLD)
+    for index, line in enumerate(words):
+        label(canvas, 35.64, bottom + 31.92 + index * LINE_STEP, line, BOLD)
+    bottom += (len(words) - 1) * LINE_STEP
     if not training:
         label(canvas, 34.92, bottom + 54.48, "Директор", BOLD)
         label(canvas, 156.48, bottom + 80.16, invoice["director"])
@@ -202,7 +208,6 @@ def invoice_footer(canvas, invoice, top, training):
         label(canvas, 155.76, bottom + 127.92, invoice["accountant"])
         rule(canvas, 33.24, bottom + 130.44, 123, bottom + 130.44)
         label(canvas, 240.6, bottom + 144, "М.П.")
-
 
 def page_setup(canvas, training):
     canvas.setLineWidth(0.71)
@@ -224,31 +229,40 @@ def render(invoice, output):
     y = table_header(canvas, invoice_heading(canvas, invoice, title, training))
     continuation_top = 40
     continuation_body = continuation_top + 25.68
+    amounts = {5: invoice["net"], 7: sum(invoice["taxes"].values()), 8: invoice["gross"]}
+    totals = {
+        column: fit_lines(money(amount), ITEM_EDGES[column + 1] - ITEM_EDGES[column] - 4.9)
+        for column, amount in amounts.items()
+    }
+    words = num2words(Decimal(invoice["gross"]) / 100, lang="ru", to="currency", currency="RUB", cents=False)
+    words = fit_lines(words.replace(", ", " ").capitalize(), 526, BOLD)
     footer_space = TOTAL_HEIGHT + (37 if training else 148)
+    footer_space += (max(map(len, totals.values())) + len(words) - 2) * LINE_STEP
 
     for number, item in enumerate(invoice["lines"], start=1):
-        lines = fit_lines(item["text"], ITEM_EDGES[2] - 50.28 - 1.8)
+        cells = item_cells(number, item)
+        total_lines = max(map(len, cells))
         is_last = number == len(invoice["lines"])
         reserve = footer_space if is_last else 0
-        first = True
-        while lines:
+        start = 0
+        while start < total_lines:
+            remaining = total_lines - start
             capacity = line_capacity(y)
-            if len(lines) <= line_capacity(y, reserve):
-                take = len(lines)
-            elif (capacity <= 0 or len(lines) <= line_capacity(continuation_body, reserve)
-                  or (is_last and len(lines) == 1)):
+            if remaining <= line_capacity(y, reserve):
+                take = remaining
+            elif (capacity <= 0 or remaining <= line_capacity(continuation_body, reserve)
+                  or (is_last and remaining == 1)):
                 canvas.showPage()
                 page_setup(canvas, training)
                 y = table_header(canvas, continuation_top)
                 continue
             else:
                 # The last item always keeps a part with the totals and signatures.
-                take = min(capacity, len(lines) - int(is_last))
-            y = item_part(canvas, y, number, item, lines[:take], first)
-            lines = lines[take:]
-            first = False
+                take = min(capacity, remaining - int(is_last))
+            y = item_part(canvas, y, cells, start, take)
+            start += take
 
-    invoice_footer(canvas, invoice, y, training)
+    invoice_footer(canvas, invoice, y, training, totals, words)
     canvas.save()
 
 
