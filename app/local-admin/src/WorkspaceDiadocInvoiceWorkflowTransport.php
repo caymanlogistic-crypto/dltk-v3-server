@@ -3,9 +3,15 @@ declare(strict_types=1);
 
 require_once __DIR__.'/IntegrationDiadoc.php';
 
-function diadoc_invoice_workflow_remote_inspect(array $row,?array $config=null,?callable $request=null): array {
+const DIADOC_INVOICE_RECEIPT_TASK_LABEL='dltk-receipt';
+
+function diadoc_invoice_workflow_remote_inspect(
+    array $row,?array $config=null,?callable $request=null,bool $readDocumentFallback=true
+): array {
     $config??=runtime_config();
     $result=['state'=>'disabled','signed'=>false,'receiptSigned'=>false,'receiptConfirmed'=>false,
+        'receiptOnly'=>false,'receiptActionAvailable'=>false,'receiptModeUnconfirmed'=>false,'canRequestAccounting'=>false,
+        'accountingSigned'=>false,'completionKind'=>null,
         'internallyApproved'=>false,'rejected'=>false,'revoked'=>false,'revocationRequested'=>false,
         'signatureRequestPending'=>false,'requestedForTarget'=>false,'documentUrl'=>'https://diadoc.kontur.ru/',
         'actions'=>[],'evidence'=>[],'message'=>'Обмен поручениями по счетам Диадока отключён.'];
@@ -32,6 +38,11 @@ function diadoc_invoice_workflow_remote_inspect(array $row,?array $config=null,?
     $actions=$actionResponse['Actions']??[];
     if (!is_array($actions)) throw new IntegrationServiceError('response','Диадок не вернул доступные действия документа.');
     $result['actions']=array_values(array_filter(array_column($actions,'Type'),'is_string'));
+    foreach ($actions as $action) {
+        if (($action['Type']??null)==='ConfirmReceiptOfTitle' && ($action['Payload']['ConfirmReceiptOfTitle']['TitleIndex']??null)===0) {
+            $result['receiptActionAvailable']=true;
+        }
+    }
     $result['evidence']['matchedDocument']=$document;
     $resolution=$flow['Resolution']??[];
     $revision=$resolution['ResolutionStatus']??null;
@@ -46,8 +57,13 @@ function diadoc_invoice_workflow_remote_inspect(array $row,?array $config=null,?
     $result['evidence']['revocationStatus']=$revocationStatus;
     $result['evidence']['lastEventId']=integration_diadoc_id($remote['LastEvent']['EventId']??null);
 
+    $firstTitleReceipt=[];
+    $hasPrimaryResponse=false;
+    $noPrimaryResponse=false;
     foreach ($flow['Titles'] as $title) {
-        if (($title['TitleIndex']??null)>0 && diadoc_invoice_workflow_remote_own_participant($title['Author']??[],$document)) {
+        $titleIndex=$title['TitleIndex']??null;
+        if ($titleIndex>0 && diadoc_invoice_workflow_remote_own_participant($title['Author']??[],$document)) {
+            $hasPrimaryResponse=true;
             $author=$title['AuthorSigning']??[];
             if (($author['Status']??null)==='TitleAuthorStatusSigned' && ($author['IsFinished']??false)===true) {
                 diadoc_invoice_workflow_remote_record_signature($result,$author['Title']['Signature']??[],$document);
@@ -56,31 +72,83 @@ function diadoc_invoice_workflow_remote_inspect(array $row,?array $config=null,?
         foreach ($title['ParticipantDocflows']??[] as $participant) {
             if (!diadoc_invoice_workflow_remote_own_participant($participant['Participant']??[],$document)) continue;
             $response=$participant['Response']??[];
+            $responseStatus=$response['Status']??null;
+            if ($titleIndex===0) {
+                $firstTitleReceipt=$participant['Receipt']??[];
+                $noPrimaryResponse=$responseStatus==='TitleParticipantResponseStatusNotAcceptable';
+            }
+            if (in_array($responseStatus,['TitleParticipantResponseStatusWaiting','TitleParticipantResponseStatusVerifying',
+                'TitleParticipantResponseStatusSigned','TitleParticipantResponseStatusSignatureRejected',
+                'TitleParticipantResponseStatusInvalidSignature'],true)) $hasPrimaryResponse=true;
             if (($response['IsFinished']??false)===true) {
-                if (($response['Status']??null)==='TitleParticipantResponseStatusSigned') {
+                if ($responseStatus==='TitleParticipantResponseStatusSigned') {
                     diadoc_invoice_workflow_remote_record_signature($result,$response['Signature']??[],$document);
                 }
-                if (($response['Status']??null)==='TitleParticipantResponseStatusSignatureRejected') $result['rejected']=true;
-            }
-            $receipt=$participant['Receipt']??[];
-            if (($receipt['Status']??null)==='Finished' && ($receipt['IsFinished']??false)===true) {
-                $result['receiptConfirmed']=true;
-                $signature=$receipt['ReceiptAttachment']['Signature']??[];
-                if (diadoc_invoice_workflow_remote_signature_id($signature,$document)!==null) $result['receiptSigned']=true;
+                if ($responseStatus==='TitleParticipantResponseStatusSignatureRejected') $result['rejected']=true;
             }
         }
     }
     $target=diadoc_invoice_workflow_remote_target($config);
-    if (isset($result['evidence']['signatureId']) && $target!==[]) {
-        $result['signed']=diadoc_invoice_workflow_remote_signer_matches($result,$document,$target,$request);
+    if ($result['signed'] && $target!==[]) {
+        $result['signed']=diadoc_invoice_workflow_remote_signer_matches($result['evidence']['signatureId'],
+            $result['evidence']['signerDepartmentId'],$document,$target,$request);
     }
-    $result['requestedForTarget']=diadoc_invoice_workflow_remote_request_matches($resolution,$target);
+    $receiptStatus=$firstTitleReceipt['Status']??null;
+    $isBillWithoutPrimary=in_array($row['document_type']??null,['ProformaInvoice','XmlProformaInvoice'],true);
+    $receiptApplicable=in_array($receiptStatus,['HaveToCreateReceipt','WaitingForReceipt','Finished'],true) || $result['receiptActionAvailable'];
+    if ($receiptApplicable && !$hasPrimaryResponse && !$noPrimaryResponse && !$isBillWithoutPrimary
+        && !in_array('RequestPrimarySignature',$result['actions'],true)) {
+        // Some nonformalized documents omit the response node if no recipient signature was requested.
+        if ($readDocumentFallback) {
+            $status=$request('/V3/GetDocument',$document+['injectEntityContent'=>'false'],null);
+            $noPrimaryResponse=integration_diadoc_id($status['MessageId']??null)===integration_diadoc_id($document['messageId'])
+                && integration_diadoc_id($status['EntityId']??null)===integration_diadoc_id($document['entityId'])
+                && ($status['RecipientResponseStatus']??null)==='RecipientResponseStatusNotAcceptable';
+        } else {
+            $result['receiptModeUnconfirmed']=true;
+        }
+    }
+    $result['receiptOnly']=$receiptApplicable && !$hasPrimaryResponse && ($noPrimaryResponse || $isBillWithoutPrimary);
+    $result['receiptConfirmed']=$receiptStatus==='Finished' && ($firstTitleReceipt['IsFinished']??false)===true;
+    $result['evidence']['receiptStatus']=$receiptStatus;
+    if ($result['receiptConfirmed']) {
+        $result['evidence']['receiptSentAtTicks']=$firstTitleReceipt['SentAt']['Ticks']??null;
+        $signature=$firstTitleReceipt['ReceiptAttachment']['Signature']??[];
+        $id=diadoc_invoice_workflow_remote_signature_id($signature,$document);
+        if ($id!==null) {
+            $department=integration_diadoc_id($signature['SignerDepartmentId']??null);
+            $result['evidence']['receiptSignatureId']=$id;
+            $result['evidence']['receiptSignerDepartmentId']=$department;
+            $result['receiptSigned']=$target!==[] && diadoc_invoice_workflow_remote_signer_matches(
+                $id,$department,$document,$target,$request,true);
+        }
+    }
+    $result['accountingSigned']=$target!==[] && ($result['signed'] || ($result['receiptOnly'] && $result['receiptSigned']));
+    $result['completionKind']=match (true) {
+        !$result['accountingSigned']=>null,
+        $result['signed']=>'document_signature',
+        default=>'receipt_signature',
+    };
+    $requestId=diadoc_invoice_workflow_remote_target_request_id($resolution,$target,$result['receiptOnly']);
+    $result['requestedForTarget']=$requestId!==null;
+    if ($requestId!==null) $result['evidence']['requestId']=$requestId;
+    $resolutionPending=($resolution['IsFinished']??null)===false;
+    $result['canRequestAccounting']=$target!==[] && !$result['requestedForTarget'] && !$result['accountingSigned']
+        && !$result['revoked'] && !$result['rejected'] && !$result['revocationRequested']
+        && ($result['receiptOnly']
+            ? (!$resolutionPending && !$result['receiptConfirmed'] && $result['receiptActionAvailable']
+                && in_array('RequestApprovement',$result['actions'],true))
+            : (!$result['signatureRequestPending'] && !isset($result['evidence']['signatureId'])
+                && in_array('RequestPrimarySignature',$result['actions'],true)));
     [$result['state'],$result['message']]=match (true) {
         $result['revoked']=>['revoked','Диадок подтвердил аннулирование.'],
         $result['rejected']=>['rejected','Диадок подтвердил отказ в подписи.'],
         $result['revocationRequested']=>['revocation_requested','В Диадоке ожидается ответ на предложение об аннулировании.'],
         $result['signed']=>['signed','Диадок подтвердил подпись получателя.'],
-        $result['requestedForTarget']=>['requested','В Диадоке ожидается подпись настроенного получателя.'],
+        $result['accountingSigned']=>['receipt_signed','Диадок подтвердил подпись бухгалтерии под извещением о получении.'],
+        $result['requestedForTarget']=>['requested',$result['receiptOnly']
+            ? 'В Диадоке передано поручение бухгалтерии подписать извещение о получении.'
+            : 'В Диадоке ожидается подпись настроенного получателя.'],
         default=>['ready','Диадок подтвердил состояние входящего документа.'],
     };
     return $result;
@@ -104,8 +172,8 @@ function diadoc_invoice_workflow_remote_prepare(
     $result=($inspection['evidence']['matchedDocument']??null)===$document
         ? $inspection : diadoc_invoice_workflow_remote_inspect($row,$config,$request);
     if ($result['state']==='disabled' || $result['revoked'] || ($action==='reject' && $result['rejected'])
-        || ($action==='sign' && ($result['signed'] || $result['rejected'] || $result['revocationRequested']))) {
-        return $result+['outcome'=>$result['state']==='signed' ? 'already_signed' : $result['state']];
+        || ($action==='sign' && ($result['accountingSigned'] || $result['rejected'] || $result['revocationRequested']))) {
+        return $result+['outcome'=>in_array($result['state'],['signed','receipt_signed'],true) ? 'already_signed' : $result['state']];
     }
     if (mb_strlen($reason)>($action==='sign' ? 500 : 5000)) {
         $result['state']='reason_invalid';
@@ -138,7 +206,37 @@ function diadoc_invoice_workflow_remote_prepare(
         $result['message']='Укажите в настройках Диадока одного получателя запроса: сотрудника или подразделение бухгалтерии.';
         return $result+['outcome'=>'unsupported'];
     }
-    if ($result['requestedForTarget']) return $result+['outcome'=>'requested'];
+    if ($result['requestedForTarget'] && (!$result['receiptOnly'] || !$result['receiptConfirmed'])) {
+        if ($result['receiptOnly']) $result['completionKind']='receipt_signature';
+        return $result+['outcome'=>'requested'];
+    }
+    if ($result['receiptOnly']) {
+        $result['accountingTarget']=$target;
+        $result['completionKind']='receipt_signature';
+        if ($result['receiptConfirmed']) {
+            $result['state']='receipt_unverified';
+            $result['message']='Диадок подтвердил получение, но подпись настроенной бухгалтерии под извещением не подтверждена.';
+            return $result+['outcome'=>'unsupported'];
+        }
+        if ($result['canRequestAccounting']) {
+            $instruction='Подпишите извещение о получении в карточке входящего документа Диадока.';
+            $comment=$reason==='' ? $instruction : $instruction.' '.$reason;
+            if (mb_strlen($comment)>500) {
+                $result['state']='reason_invalid';
+                $result['message']='Комментарий к поручению бухгалтерии вместе с указанием подписать извещение должен быть не длиннее 500 символов.';
+                return $result+['outcome'=>'reason_invalid'];
+            }
+            return diadoc_invoice_workflow_remote_send($result,$document,$target,$operationKey,$comment,$request,true);
+        }
+        if ($result['receiptActionAvailable'] || ($result['evidence']['receiptStatus']??null)==='HaveToCreateReceipt') {
+            $result['state']='receipt_manual_required';
+            $result['message']='Бухгалтерии нужно открыть счёт в Диадоке и подписать извещение о получении. Ожидается подтверждение этой подписи.';
+            return $result+['outcome'=>'receipt_manual_required'];
+        }
+        $result['state']='action_unavailable';
+        $result['message']='Диадок пока не показывает доступное действие для подписания извещения о получении.';
+        return $result+['outcome'=>'unsupported'];
+    }
     if ($result['signatureRequestPending'] || isset($result['evidence']['signatureId'])) {
         $result['state']='action_unavailable';
         $result['message']='В Диадоке уже есть запрос или подпись. Проверьте получателя или подписанта перед повторной передачей.';
@@ -152,21 +250,30 @@ function diadoc_invoice_workflow_remote_prepare(
         return $result+['outcome'=>'manual_required'];
     }
 
-    $requestBody=['InitialDocumentId'=>$document['entityId'],'Type'=>'SignatureRequest']+$target;
+    return diadoc_invoice_workflow_remote_send($result,$document,$target,$operationKey,$reason,$request);
+}
+
+function diadoc_invoice_workflow_remote_send(
+    array $result,array $document,array $target,string $operationKey,string $reason,callable $request,bool $receipt=false
+): array {
+    $type=$receipt ? 'ApprovementRequest' : 'SignatureRequest';
+    $requestBody=['InitialDocumentId'=>$document['entityId'],'Type'=>$type]+$target;
     if ($reason!=='') $requestBody['Comment']=$reason;
+    if ($receipt) $requestBody['Labels']=[DIADOC_INVOICE_RECEIPT_TASK_LABEL];
     $operationId=diadoc_invoice_workflow_remote_guid(substr(hash('sha256',json_encode(
-        ['diadoc-invoice-sign',$operationKey,$document,$target],JSON_THROW_ON_ERROR)),0,32));
+        [$receipt ? 'diadoc-invoice-receipt' : 'diadoc-invoice-sign',$operationKey,$document,$target],JSON_THROW_ON_ERROR)),0,32));
     $patch=$request('/V4/PostMessagePatch',['operationId'=>$operationId],[
         'BoxId'=>$document['boxId'],'MessageId'=>$document['messageId'],'ResolutionRequests'=>[$requestBody],
     ]);
-    $requestId=diadoc_invoice_workflow_remote_patch_request_id($patch,$document,$target);
+    $requestId=diadoc_invoice_workflow_remote_patch_request_id($patch,$document,$target,$receipt);
     if ($requestId===null) {
         throw new IntegrationServiceError('response','Диадок не подтвердил заявку на подпись. Повторите ту же операцию.');
     }
     $result['state']='requested';
     $result['evidence']['requestId']=$requestId;
     $result['operationId']=$operationId;
-    $result['message']='Диадок принял запрос бухгалтерии на подпись.';
+    $result['message']=$receipt ? 'Диадок принял поручение бухгалтерии подписать извещение о получении.'
+        : 'Диадок принял запрос бухгалтерии на подпись.';
     return $result+['outcome'=>'requested'];
 }
 
@@ -216,36 +323,54 @@ function diadoc_invoice_workflow_remote_record_signature(array &$result,array $s
     $result['evidence']['signerDepartmentId']=integration_diadoc_id($signature['SignerDepartmentId']??null);
 }
 
-function diadoc_invoice_workflow_remote_signer_matches(array $result,array $document,array $target,callable $request): bool {
+function diadoc_invoice_workflow_remote_signer_matches(
+    string $signatureId,?string $departmentId,array $document,array $target,callable $request,bool $receipt=false
+): bool {
     if (isset($target['TargetDepartmentId'])) {
-        return $result['evidence']['signerDepartmentId']===integration_diadoc_id($target['TargetDepartmentId']);
+        return $departmentId===integration_diadoc_id($target['TargetDepartmentId']);
     }
     $history=$request('/GetDocumentHistory',$document,null);
     $user=integration_diadoc_id($target['TargetUserId']);
     foreach ($history['Items']??[] as $event) {
-        if (($event['Type']??null)==='Signed' && integration_diadoc_id($event['Author']['UserId']??null)===$user
-            && diadoc_invoice_workflow_remote_signature_id($event['Payload']['Signed']['Signature']??[],$document)===$result['evidence']['signatureId']) return true;
+        if (($event['Type']??null)!==($receipt ? 'ReceiptSent' : 'Signed')
+            || integration_diadoc_id($event['Author']['UserId']??null)!==$user) continue;
+        $signature=$receipt ? ($event['Payload']['ReceiptSent']['Receipt']['Signature']??[])
+            : ($event['Payload']['Signed']['Signature']??[]);
+        if (diadoc_invoice_workflow_remote_signature_id($signature,$document)===$signatureId) return true;
     }
     return false;
 }
 
-function diadoc_invoice_workflow_remote_request_matches(array $resolution,array $target): bool {
-    if (!$target || ($resolution['IsFinished']??null)!==false || ($resolution['ResolutionStatus']??null)!=='PrimarySignatureRequested') return false;
+function diadoc_invoice_workflow_remote_target_request_id(array $resolution,array $target,bool $receipt): ?string {
+    if (!$target) return null;
+    $status=$resolution['ResolutionStatus']??null;
     $current=integration_diadoc_id($resolution['CurrentResolutionEntityId']??null);
-    if ($current===null) return false;
+    if ($current===null) return null;
+    if ($receipt && $status==='Approved' && ($resolution['IsFinished']??null)===true) {
+        foreach ($resolution['ResolutionEntities']['Resolutions']??[] as $decision) {
+            if (integration_diadoc_id($decision['Entity']['EntityId']??null)!==$current) continue;
+            $current=integration_diadoc_id($decision['ResolutionRequestId']??null);
+            break;
+        }
+    } elseif ($status!==($receipt ? 'ApprovementRequested' : 'PrimarySignatureRequested')
+        || ($resolution['IsFinished']??null)!==false) return null;
+    if ($current===null) return null;
     foreach ($resolution['ResolutionEntities']['Requests']??[] as $item) {
-        if (($item['RequestType']??null)!=='SignatureRequest' || integration_diadoc_id($item['Entity']['EntityId']??null)!==$current) continue;
-        return diadoc_invoice_workflow_remote_same_target($item['Target']??[],$target);
+        if (($item['RequestType']??null)!==($receipt ? 'ApprovementRequest' : 'SignatureRequest')
+            || integration_diadoc_id($item['Entity']['EntityId']??null)!==$current
+            || ($receipt && !in_array(DIADOC_INVOICE_RECEIPT_TASK_LABEL,$item['Entity']['Labels']??[],true))) continue;
+        return diadoc_invoice_workflow_remote_same_target($item['Target']??[],$target) ? $current : null;
     }
-    return false;
+    return null;
 }
 
-function diadoc_invoice_workflow_remote_patch_request_id(array $patch,array $document,array $target): ?string {
+function diadoc_invoice_workflow_remote_patch_request_id(array $patch,array $document,array $target,bool $receipt): ?string {
     if (integration_diadoc_id($patch['MessageId']??null)!==integration_diadoc_id($document['messageId'])) return null;
     foreach ($patch['Entities']??[] as $entity) {
         $info=$entity['ResolutionRequestInfo']??[];
-        if (($info['RequestType']??null)==='SignatureRequest'
+        if (($info['RequestType']??null)===($receipt ? 'ApprovementRequest' : 'SignatureRequest')
             && integration_diadoc_id($entity['ParentEntityId']??null)===integration_diadoc_id($document['entityId'])
+            && (!$receipt || in_array(DIADOC_INVOICE_RECEIPT_TASK_LABEL,$entity['Labels']??[],true))
             && diadoc_invoice_workflow_remote_same_target($info['Target']??[],$target)) {
             return integration_diadoc_id($entity['EntityId']??null);
         }

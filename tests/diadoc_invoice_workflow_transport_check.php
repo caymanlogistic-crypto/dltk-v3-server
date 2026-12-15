@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceWorkflowTransport.php';
+require_once __DIR__.'/../tools/diadoc-invoice-workflow-preflight.php';
 
 function check_workflow_transport(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -31,16 +32,19 @@ $actions=['RequestPrimarySignature','RejectParticipantTitleSigning','RequestRevo
 $calls=[];
 $invalidPatch=false;
 $history=[];
+$initialDocument=[];
 $request=static function(string $path,array $parameters,?array $body) use (&$calls,&$remote,&$actions,&$history,&$invalidPatch,
-    $box,$message,$entity,$requestId,$department): array {
+    &$initialDocument,$box,$message,$entity,$requestId,$department): array {
     $calls[]=[$path,$parameters,$body];
     return match ($path) {
         '/V5/GetDocflows'=>['Documents'=>[$remote]],
-        '/GetDocumentActions'=>['Actions'=>array_map(static fn(string $type): array=>['Type'=>$type],$actions)],
+        '/GetDocumentActions'=>['Actions'=>array_map(static fn(mixed $action): array=>is_array($action) ? $action : ['Type'=>$action],$actions)],
         '/GetDocumentHistory'=>['Items'=>$history],
+        '/V3/GetDocument'=>$initialDocument,
         '/V4/PostMessagePatch'=>['MessageId'=>$message,'Entities'=>[[
             'EntityId'=>$requestId,'ParentEntityId'=>$invalidPatch ? $box : $entity,
-            'ResolutionRequestInfo'=>['RequestType'=>'SignatureRequest','Target'=>['DepartmentId'=>$department]],
+            'Labels'=>$body['ResolutionRequests'][0]['Labels']??[],
+            'ResolutionRequestInfo'=>['RequestType'=>$body['ResolutionRequests'][0]['Type'],'Target'=>['DepartmentId'=>$department]],
         ]]],
         default=>throw new RuntimeException('Unexpected fixture request: '.$path),
     };
@@ -129,12 +133,125 @@ $remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Response']=['Status'=
 $remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Receipt']=['Status'=>'Finished','IsFinished'=>true,
     'UniversalMessage'=>['IsFinished'=>true]];
 $remote['Docflow']['Resolution']=['ResolutionStatus'=>'Approved','IsFinished'=>true];
-$actions=['ConfirmReceiptOfTitle'];
+$confirmReceipt=['Type'=>'ConfirmReceiptOfTitle','Payload'=>['ConfirmReceiptOfTitle'=>['TitleIndex'=>0]]];
+$actions=[$confirmReceipt];
 $current=diadoc_invoice_workflow_remote_prepare($row,'sign',null,'operation-6',$config,$request);
-check_workflow_transport($current['outcome']==='manual_required' && !$current['signed'] && !$current['receiptSigned']
+check_workflow_transport($current['outcome']==='unsupported' && $current['state']==='receipt_unverified'
+    && $current['receiptOnly'] && !$current['signed'] && !$current['receiptSigned'] && !$current['accountingSigned']
     && $current['receiptConfirmed'] && $current['internallyApproved'],'Universal receipt and internal approval do not prove a signature');
 $remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Receipt']['ReceiptAttachment']=['Signature'=>$primary];
 $current=diadoc_invoice_workflow_remote_inspect($row,$config,$request);
-check_workflow_transport($current['receiptSigned'] && !$current['signed'],'A verified legacy receipt is reported separately from the invoice signature');
+check_workflow_transport($current['receiptSigned'] && $current['accountingSigned'] && !$current['signed']
+    && $current['completionKind']==='receipt_signature' && $current['state']==='receipt_signed',
+    'A verified receipt signed by the accounting department qualifies independently of the invoice signature');
+$receipt=&$remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Receipt'];
+$receipt['ReceiptAttachment']['Signature']['SignerDepartmentId']=$supplier;
+check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$config,$request)['receiptSigned'],
+    'A finished receipt with a signature from a different department does not qualify');
+$receipt['ReceiptAttachment']['Signature']=$primary;
+$receipt['ReceiptAttachment']['Signature']['SignerBoxId']=$supplier;
+check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$config,$request)['receiptSigned'],
+    'A signature from a different box does not qualify');
+$receipt['ReceiptAttachment']['Signature']=$primary;
+$receipt['ReceiptAttachment']['Signature']['IsValid']=false;
+check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$config,$request)['receiptSigned'],
+    'An invalid signature does not qualify');
+$receipt['ReceiptAttachment']['Signature']=$primary;
+$history=[['Type'=>'ReceiptSent','Author'=>['UserId'=>$supplier],'Payload'=>['ReceiptSent'=>['Receipt'=>['Signature'=>$primary]]]]];
+check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request)['receiptSigned'],
+    'The exact receipt signature by a different user does not match the designated accountant');
+$history[0]['Author']['UserId']=$user;
+$history[0]['Payload']['ReceiptSent']['Receipt']['Signature']['Cms']['EntityId']=$supplier;
+check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request)['receiptSigned'],
+    'A different receipt sent by the accountant does not prove the signature of this receipt');
+$history[0]['Payload']['ReceiptSent']['Receipt']['Signature']=$primary;
+check_workflow_transport(diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request)['accountingSigned'],
+    'A matching ReceiptSent event links the exact CMS ID to the designated accountant');
+$remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Response']=['Status'=>'TitleParticipantResponseStatusWaiting','IsFinished'=>false];
+$bilateral=diadoc_invoice_workflow_remote_inspect($row,$config,$request);
+check_workflow_transport($bilateral['receiptSigned'] && !$bilateral['receiptOnly'] && !$bilateral['accountingSigned'],
+    'A signed receipt does not replace a required response signature');
+
+$remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Response']=['Status'=>'TitleParticipantResponseStatusNotAcceptable','IsFinished'=>true];
+$receipt=['Status'=>'HaveToCreateReceipt','IsFinished'=>false];
+unset($receipt);
+$calls=[];
+$manual=diadoc_invoice_workflow_remote_prepare($row,'sign',null,'receipt-1',$config,$request);
+check_workflow_transport($manual['outcome']==='receipt_manual_required' && !$manual['canRequestAccounting']
+    && $manual['completionKind']==='receipt_signature' && $manual['accountingTarget']===['TargetDepartmentId'=>$department]
+    && count($calls)===2,'A receipt action without approval permission is handed off manually');
+$actions=[$confirmReceipt,'RequestApprovement'];
+$firstTask=diadoc_invoice_workflow_remote_prepare($row,'sign',null,'receipt-1',$config,$request);
+$retryTask=diadoc_invoice_workflow_remote_prepare($row,'sign',null,'receipt-1',$config,$request);
+$receiptPosts=array_values(array_filter($calls,static fn(array $call): bool=>$call[0]==='/V4/PostMessagePatch'));
+check_workflow_transport($firstTask['outcome']==='requested' && $firstTask['canRequestAccounting']
+    && $firstTask['completionKind']==='receipt_signature' && !$firstTask['accountingSigned']
+    && count($receiptPosts)===2 && $receiptPosts[0]===$receiptPosts[1]
+    && $firstTask['operationId']===$retryTask['operationId']
+    && $receiptPosts[0][2]['ResolutionRequests'][0]['Type']==='ApprovementRequest'
+    && $receiptPosts[0][2]['ResolutionRequests'][0]['Labels']===[DIADOC_INVOICE_RECEIPT_TASK_LABEL]
+    && str_contains($receiptPosts[0][2]['ResolutionRequests'][0]['Comment'],'Подпишите извещение'),
+    'The internal receipt task is addressed, idempotent and contains neither a primary signature request nor a receipt submission');
+$calls=[];
+$remote['Docflow']['Resolution']=['ResolutionStatus'=>'ApprovementRequested','IsFinished'=>false,'CurrentResolutionEntityId'=>$requestId,
+    'ResolutionEntities'=>['Requests'=>[['Entity'=>['EntityId'=>$requestId,'Labels'=>[DIADOC_INVOICE_RECEIPT_TASK_LABEL]],
+        'RequestType'=>'ApprovementRequest','Target'=>['DepartmentId'=>$department]]]]];
+$existing=diadoc_invoice_workflow_remote_prepare($row,'sign',null,'receipt-1',$config,$request);
+check_workflow_transport($existing['outcome']==='requested' && $existing['requestedForTarget'] && count($calls)===2 && !$existing['accountingSigned'],
+    'An active marked accounting task is recognised without another write');
+$remote['Docflow']['Resolution']['ResolutionStatus']='Approved';
+$remote['Docflow']['Resolution']['IsFinished']=true;
+$remote['Docflow']['Resolution']['CurrentResolutionEntityId']=$supplier;
+$remote['Docflow']['Resolution']['ResolutionEntities']['Resolutions']=[['Entity'=>['EntityId'=>$supplier],'ResolutionRequestId'=>$requestId]];
+$approved=diadoc_invoice_workflow_remote_prepare($row,'sign',null,'receipt-1',$config,$request);
+check_workflow_transport($approved['outcome']==='requested' && $approved['internallyApproved'] && !$approved['accountingSigned'] && count($calls)===4,
+    'Completing internal approval is auditable but does not replace the required receipt signature');
+$remote['Docflow']['Resolution']['ResolutionStatus']='ApprovementRequested';
+$remote['Docflow']['Resolution']['IsFinished']=false;
+$remote['Docflow']['Resolution']['CurrentResolutionEntityId']=$requestId;
+$remote['Docflow']['Resolution']['ResolutionEntities']['Requests'][0]['Entity']['Labels']=[];
+$unrelated=diadoc_invoice_workflow_remote_prepare($row,'sign',null,'receipt-1',$config,$request);
+check_workflow_transport($unrelated['outcome']==='receipt_manual_required' && !$unrelated['requestedForTarget'] && count($calls)===6,
+    'Another internal approval is not reported as the receipt task and is not overwritten');
+$actions=[['Type'=>'ConfirmReceiptOfTitle','Payload'=>['ConfirmReceiptOfTitle'=>['TitleIndex'=>1]]],'RequestApprovement'];
+$remote['Docflow']['Resolution']=[];
+$otherTitle=diadoc_invoice_workflow_remote_prepare($row,'sign',null,'receipt-1',$config,$request);
+check_workflow_transport($otherTitle['outcome']==='receipt_manual_required' && !$otherTitle['canRequestAccounting'],
+    'A receipt action for a different title does not allow an automated handoff');
+$row['document_type']='Nonformalized';
+$remote['DocumentInfo']['FullVersion']['TypeNamedId']='Nonformalized';
+unset($remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Response']);
+$initialDocument=$identity+['RecipientResponseStatus'=>'RecipientResponseStatusNotAcceptable'];
+$generic=diadoc_invoice_workflow_remote_inspect($row,$config,$request);
+check_workflow_transport($generic['receiptOnly'] && $calls[array_key_last($calls)][0]==='/V3/GetDocument',
+    'The documented recipient response field identifies nonformalized documents without a response node');
+
+$calls=[];
+$reader=diadoc_invoice_workflow_preflight_reader('synthetic-token',static function(string $token,string $path,array $parameters,?array $body) use ($request): array {
+    check_workflow_transport($token==='synthetic-token','The read-only wrapper uses the injected cached token');
+    return $request($path,$parameters,$body);
+});
+foreach ([['/V4/PostMessagePatch',[]],['/V3/GetDocument',null],['/GetDocumentActions',[]],['/V5/GetDocflows',null]] as [$path,$body]) {
+    try {
+        $reader($path,[],$body);
+        throw new RuntimeException('Request unexpectedly allowed in preflight: '.$path);
+    } catch (LogicException) {}
+}
+check_workflow_transport(!$calls,'No denied preflight request reaches the transport');
+$preflight=diadoc_invoice_workflow_preflight([$row],$config,$reader);
+check_workflow_transport($preflight===['ready'=>false,'documents'=>[['item'=>1,'receiptOnly'=>false,'ready'=>false,'status'=>'receipt_mode_unconfirmed']]]
+    && array_column($calls,0)===['/V5/GetDocflows','/GetDocumentActions'],
+    'Ambiguous receipt mode remains unresolved under the preflight allowlist');
+$row['document_type']='XmlProformaInvoice';
+$remote['DocumentInfo']['FullVersion']['TypeNamedId']='XmlProformaInvoice';
+$actions=[$confirmReceipt,'RequestApprovement'];
+$calls=[];
+$preflight=diadoc_invoice_workflow_preflight([$row],$config,$reader);
+check_workflow_transport($preflight===['ready'=>true,'documents'=>[['item'=>1,'receiptOnly'=>true,'ready'=>true,'status'=>'can_request_accounting']]]
+    && array_column($calls,0)===['/V5/GetDocflows','/GetDocumentActions'],
+    'A ready packet reports only the slot and decision and never posts a request');
+check_workflow_transport(diadoc_invoice_workflow_preflight_documents(['documents'=>[$row]])===[$row]
+    && diadoc_invoice_workflow_preflight_documents(['documents'=>[$row,$row]])===[],
+    'The manifest must contain unique valid source documents');
 
 echo "Diadoc invoice workflow transport tests passed.\n";
