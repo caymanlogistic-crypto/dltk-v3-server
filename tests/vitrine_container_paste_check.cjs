@@ -211,9 +211,12 @@ async function checkTerminalServicesPasteDispatch() {
 async function checkTerminalServicesRetry() {
   const editor=read('vitrine-editor.js');
   const handler=editor.slice(editor.indexOf('  const terminalServicesAttempts='),editor.indexOf('  async function pasteText('));
-  const requests=[],notices=[],updates=[],responses=[];
+  const requests=[],notices=[],updates=[],responses=[],selected=[];
+  const search={};
+  const document={activeElement:search};
   let nextRequest=0;
   const pasteTerminalServices=vm.runInNewContext(handler+'\npasteTerminalServices',{
+    document,select:cell=>selected.push(cell),
     pendingCells:new WeakSet(),csrf:'testing',crypto:{randomUUID:()=>`request-${++nextRequest}`},
     window:{
       VitrineGridScope:{url:path=>path},
@@ -230,7 +233,8 @@ async function checkTerminalServicesRetry() {
   });
   const source={row:1,version:'a'.repeat(64)};
   const target=(row,version)=>({dataset:{row:String(row)},querySelector:()=>({dataset:{tripServicesCopyVersion:version}}),
-    setAttribute:()=>{},removeAttribute:()=>{}});
+    isConnected:true,setAttribute:()=>{},removeAttribute:()=>{},
+    focus(options){assert.equal(options.preventScroll,true);document.activeElement=this;}});
   const initial='b'.repeat(64), refreshed='c'.repeat(64);
   const patch={row:2,column:'BK',value:'21 106',revision:1};
   responses.push(
@@ -238,11 +242,18 @@ async function checkTerminalServicesRetry() {
     ()=>({ok:true,status:200,json:async()=>({cells:[patch]})}),
     ()=>({ok:false,status:409,json:async()=>({error:{code:'revision_conflict',message:'Рейс изменился.'}})}),
     ()=>({ok:false,status:502,json:async()=>({})}),
-    ()=>({ok:true,status:200,json:async()=>({cells:[]})}),
+    ()=>({ok:true,status:200,json:async()=>{
+      document.activeElement=search;
+      return {cells:[]};
+    }}),
     ()=>({ok:false,status:403,json:async()=>({error:{code:'forbidden',message:'Нет доступа.'}})}),
   );
   await pasteTerminalServices(target(2,initial),source);
-  await pasteTerminalServices(target(2,refreshed),source);
+  assert.equal(document.activeElement,search);
+  const retryTarget=target(2,refreshed);
+  await pasteTerminalServices(retryTarget,source);
+  assert.equal(document.activeElement,retryTarget);
+  assert.deepEqual(selected,[retryTarget]);
   assert.deepEqual(requests[0],requests[1]);
   assert.equal(requests[1].version,initial);
   assert.deepEqual(updates,[patch,[2,'BL'],'pasted','undo']);
@@ -256,15 +267,33 @@ async function checkTerminalServicesRetry() {
   await pasteTerminalServices(target(3,initial),source);
   assert.notEqual(requests[4].requestId,requests[3].requestId);
   assert.notEqual(requests[5].requestId,requests[0].requestId);
+  assert.equal(document.activeElement,search);
+  assert.deepEqual(selected,[retryTarget]);
   assert.ok(notices[0][0].includes('Повторите вставку в ту же ячейку'));
   assert.deepEqual(notices[2],['Рейс изменился.','revision_conflict']);
   assert.deepEqual(notices.at(-1),['Нет доступа.','forbidden']);
 }
 
 function checkTerminalServicesViewUpdates() {
+  const undo=read('vitrine-undo.js');
+  const restoreTerminalFocus=undo.slice(undo.indexOf('      const focus = table'),undo.indexOf('      const restoration = values'));
+  for (const [table,row,column,columns,kept] of [
+    ['vyvoz',32751,'BL',['BA','BB','BD','BK'],true],
+    ['vyvoz',32751,'BL',['BL'],true],
+    ['vyvoz',32752,'BL',['BL'],false],
+    ['vyvoz',32751,'BA',['BA','BB'],false],
+    ['international',32751,'BL',['BL'],false],
+  ]) {
+    const origin={dataset:{row:'32751',column}};
+    assert.equal(vm.runInNewContext(restoreTerminalFocus+'\nfocus',{
+      table,origin,result:{restoredCells:[{row,columns}]},
+    }),kept ? origin : null);
+  }
+
   const rows=read('vitrine-rows.js');
   const filterCode=rows.slice(rows.indexOf('  const terminalCalculationColumns='),rows.indexOf('  let rowsReloadGeneration='));
   const focusCode=rows.slice(rows.indexOf('        const restoredFocus='),rows.indexOf('        await render();',rows.indexOf('        const restoredFocus=')));
+  const offsetCode=rows.slice(rows.indexOf('    const displayTop='),rows.indexOf('    const visible=',rows.indexOf('    const displayTop=')));
   const terminalColumns='BA BB BC BD BE BF BG BH BI BJ BK BL BV CJ CK CL CM CN CO CP CQ CR CS CT DC DD DE DN DO'.split(' ');
   const condition={mode:'equals',value:'3 782'};
   for (const column of terminalColumns) {
@@ -281,17 +310,36 @@ function checkTerminalServicesViewUpdates() {
     });
   }
   const focus={dataset:{row:'32751'}};
+  const view={query:'QABL97000018',tripFilter:'all',noTripFilter:'all',columnFilters:'{}',onlyDepotTrips:()=>false,
+    hadRows:true,preserveViewport:false,preserveLiveWindow:false,physicalViewport:{top:0},viewportTop:()=>640,
+    viewport:{top:640},viewportPlan:null,dateMoves:null,scopedRefresh:false,selectionChanged:false};
   for (const [present,focused,top] of [[true,true,0],[false,true,640],[true,false,640]]) {
     const plan=vm.runInNewContext(focusCode.replace('continue;','throw new Error("Unexpected reuse");')+'\nviewportPlan',{
-      pendingRestoration:{focus},document:{activeElement:focused ? focus : {}},
-      positions:new Map(present ? [['32751',0]] : []),hadRows:true,ids:present ? [32751] : [],
-      preserveViewport:false,preserveLiveWindow:false,searchChanged:false,filterChanged:false,
-      physicalViewport:{top:0},viewportTop:()=>640,viewport:{top:640},viewportPlan:null,
-      dateMoves:null,scopedRefresh:false,selectionChanged:false,
+      ...view,pendingRestoration:{focus},document:{activeElement:focused ? focus : {}},
+      positions:new Map(present ? [['32751',0]] : []),ids:present ? [32751] : [],
     });
     assert.equal(plan.top,top);
     assert.equal(plan.keepFocus,present && focused);
   }
+
+  const tabB={...view,pendingRestoration:{targets:new Map([['32709',{}]]),fallbackFocus:focus},document:{activeElement:{}},
+    positions:new Map([['32718',0]]),ids:[32718],structureChanged:false};
+  const viewportAfterUndo=vm.runInNewContext(focusCode.replace('continue;','throw new Error("Unexpected reuse");')+'\nviewportPlan',tabB);
+  assert.equal(viewportAfterUndo.top,0,'Undo in A keeps the visible row in B');
+  assert.equal(viewportAfterUndo.keepFocus,true);
+  assert.equal(viewportAfterUndo.fallbackFocus,focus);
+  assert.equal(viewportAfterUndo.clampViewport,true);
+
+  const filteredResult={...tabB,structureChanged:true,positions:new Map([['32709',0]]),ids:[32709],
+    columnFilters:'{"D":{"mode":"equals","value":"QA112"}}'};
+  const afterFilterChange=vm.runInNewContext(focusCode.replace('continue;','throw new Error("Unexpected reuse");')+'\nviewportPlan',filteredResult);
+  assert.equal(afterFilterChange.top,640,'Changes in membership still use the normal viewport anchor');
+  assert.equal(afterFilterChange.keepFocus,false);
+  assert.equal(afterFilterChange.fallbackFocus,null);
+  const shown=vm.runInNewContext(offsetCode+'\ndisplayTop',{
+    plan:afterFilterChange,length:3,unitOffset:length=>length*24,viewportHeight:200,scroll:{scrollTop:640},
+  });
+  assert.equal(shown,0,'Undo mounts a short filtered result at its actual viewport');
 }
 
 async function checkSeries() {

@@ -768,6 +768,7 @@
       if (typeof result.value !== 'string' || !Number.isInteger(result.revision) || typeof result.baseHash !== 'string') throw new Error('Неполный ответ сервера. Обновите страницу.');
       return result;
     });
+    window.VitrineRows?.trackCellWrite(requestId,save.then(()=>true,()=>false));
     if (isTripGrid) {
       window.VitrineRows?.trackRowWrite(requestId,save.then(
         result=>Boolean(result.createdRow || result.removedRow || result.tripTransitChanged
@@ -1042,7 +1043,7 @@
       if (editor.dropoff) {
         const focusField=error.code==='invalid_dropoff_date' ? editor.dropoff.dateField : editor.field;
         focusField.focus({preventScroll:true});
-      } else if (!isTripGrid || cell.dataset.column==='Y' || error.code==='expense_income_required'
+      } else if (!isTripGrid || cell.dataset.column==='Y' || error.code==='expense_income_required' || error.code==='revision_conflict'
           || editor.slotDayField?.checked || editor.tripLogistRevision!==undefined
           || ['decimal-weight','cargo-weights','cargo-value'].includes(cell.dataset.compactInput) || window.VitrineTripDelivered?.cancelled(error)) {
         (editor.expenseVat?.amountField() ?? (editor.globalRule?.checked ? editor.globalRule : editor.field)).focus({preventScroll:true});
@@ -2345,6 +2346,7 @@
   const terminalServicesAttempts=new Map();
   async function pasteTerminalServices(target,source) {
     if (window.VitrineTripDelivered?.blocked(target)) return;
+    const focusOrigin=document.activeElement;
     const row=Number(target.dataset.row);
     const previous=terminalServicesAttempts.get(row);
     if (previous?.pending || pendingCells.has(target)) { report('Дождитесь сохранения ячейки.'); return; }
@@ -2372,6 +2374,11 @@
       for (const patch of result.cells) window.VitrineRows?.patch(patch);
       window.VitrineRows?.refreshTripStorage(row,'BL');
       window.VitrineRange?.pasted();
+      const mountedTarget=window.VitrineRows?.resolveCell?.(target)??target;
+      if (mountedTarget.isConnected && mountedTarget!==focusOrigin && document.activeElement===focusOrigin) {
+        select(mountedTarget);
+        mountedTarget.focus({preventScroll:true});
+      }
       await window.VitrineClipboardHistory?.refreshAfterWrite();
       report('Расчёт ТО перенесён.','success');
     } catch (error) {
