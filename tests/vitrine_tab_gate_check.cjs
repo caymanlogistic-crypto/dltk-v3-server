@@ -7,51 +7,19 @@ const assets = name => fs.readFileSync(path.join(__dirname, '../app/local-admin/
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const key = 'a'.repeat(64);
 
-function lockManager(beforeRelease = () => {}) {
+function lockManager() {
   const held = new Set();
-  const pending = new Map();
   return {
     held,
     async request(name, options, callback) {
+      assert.equal(name, 'dltk-vitrine-margin-rules:' + key);
       assert.equal(options.mode, 'exclusive');
-      if (options.signal?.aborted) throw options.signal.reason;
-      if (held.has(name)) {
-        if (options.ifAvailable) return callback(null);
-        assert.ok(options.signal);
-        await new Promise((resolve, reject) => {
-          const waiting = pending.get(name) || [];
-          pending.set(name, waiting);
-          const ready = () => {
-            options.signal.removeEventListener('abort',cancel);
-            resolve();
-          };
-          const cancel = () => {
-            waiting.splice(waiting.indexOf(ready),1);
-            reject(options.signal.reason);
-          };
-          waiting.push(ready);
-          options.signal.addEventListener('abort',cancel,{once:true});
-        });
-        return this.request(name, options, callback);
-      }
+      assert.equal(options.ifAvailable, true);
+      if (held.has(name)) return callback(null);
       held.add(name);
       try { return await callback({name}); }
-      finally {
-        await beforeRelease(name);
-        held.delete(name);
-        pending.get(name)?.shift()?.();
-      }
+      finally { held.delete(name); }
     }
-  };
-}
-
-function tabStorage(copy) {
-  const items = new Map(copy);
-  return {
-    setItem:(name,value) => items.set(name,value),
-    getItem:name => items.get(name) ?? null,
-    removeItem:name => items.delete(name),
-    clone:() => tabStorage(items),
   };
 }
 
@@ -115,26 +83,22 @@ function page(locks, settings = {}) {
     }}
   });
   let sessionListener;
-  const timers = new Map();
   const window = events({isSecureContext:!settings.insecure,
     frameElement:settings.frame ? {closest:selector => {
       if (selector.includes('data-analytics-margin-catalog')) return settings.analyticsDialog?.() ? {} : null;
       return settings.realFrame ? {} : null;
-    }} : null,
-    sessionStorage:settings.storage ?? tabStorage(),
-    navigation:{activation:settings.activation ?? null},
-    setTimeout(callback) { const id = Symbol(); timers.set(id,callback); return id; },
-    clearTimeout(id) { timers.delete(id); }});
+    }} : null});
+  state.readySignals=0;
+  window.addEventListener('vitrine-tab-ready',()=>state.readySignals++);
   window.parent = settings.frame || window;
   if (settings.pageTransition) window.VitrinePageNavigation = {
     awaiting:() => true, reveal:() => {}, waitFor:() => {}, ready:() => {},
   };
   if (settings.initialLive) window.WorkspaceLive = {stop:() => state.stopped++};
   const context = {
-    window, document, navigator:{locks}, URL, AbortController,
-    Event:class { constructor(type) { this.type = type; } },
+    window, document, navigator:{locks}, URL, Event:class {constructor(type) { this.type=type; }},
     location:{href:settings.legacy ? 'https://example.test/dltk-v3/workspace?section=catalogs'
-      : 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH' + (settings.login ? '&from=login' : ''),
+      : 'https://example.test/dltk-v3/vitrine?table=vyvoz&q=SYNTH',
     reload:() => state.reloads++, replace:url => { state.replacement = url.toString(); }},
     performance:{mark(name) {
       if (settings.failedStart) throw new Error('startup failed');
@@ -153,7 +117,6 @@ function page(locks, settings = {}) {
   };
   vm.runInNewContext(assets('vitrine-tab-gate.js'), context);
   return {state, window, shell, heading, retry, message, skip, panel, chrome,
-    expireWait:() => { for (const callback of timers.values()) callback(); },
     receiveSessionChange:() => sessionListener()};
 }
 
@@ -178,14 +141,14 @@ async function checkAnalyticsCatalogLock() {
   assert.equal(editor.window.VitrineTabGate.active(),true);
   assert.equal(editor.window.VitrineTabGate.usesParentLive(),false);
   assert.equal(editor.state.requests,1);
-  assert.deepEqual([...locks.held].sort(),['dltk-vitrine-margin-rules:' + key,'dltk-vitrine:' + key]);
+  assert.deepEqual([...locks.held],['dltk-vitrine-margin-rules:' + key]);
 
   const secondWorkspace = page(locks);
   const secondEditor = page(locks,dialog);
   await flush();
-  assert.match(secondWorkspace.heading.textContent,/Витрина уже открыта/);
+  assert.equal(secondWorkspace.shell.inert,false);
   assert.match(secondEditor.heading.textContent,/Редактор минимальной маржи уже открыт/);
-  assert.equal(secondWorkspace.state.requests,0);
+  assert.equal(secondWorkspace.state.requests,1);
   assert.equal(secondEditor.state.requests,0);
 
   open = false;
@@ -193,7 +156,7 @@ async function checkAnalyticsCatalogLock() {
   editor.window.emit('pagehide');
   await flush();
   assert.equal(owner.window.VitrineTabGate.active(),true);
-  assert.deepEqual([...locks.held],['dltk-vitrine:' + key]);
+  assert.equal(secondWorkspace.window.VitrineTabGate.active(),true);
   owner.window.emit('pagehide');
   await flush();
   assert.equal(locks.held.size,0);
@@ -210,8 +173,8 @@ async function checkPassiveChrome() {
   const duplicate = page(manager,{pageTransition:true});
   await flush();
   assert.equal(duplicate.chrome.has('data-vitrine-tab-checking'),false);
-  assert.equal(duplicate.message.hidden,false);
-  assert.deepEqual([duplicate.shell.hidden,duplicate.shell.inert,duplicate.state.requests],[true,true,0]);
+  assert.equal(duplicate.message.hidden,true);
+  assert.deepEqual([duplicate.shell.hidden,duplicate.shell.inert,duplicate.state.requests],[false,false,1]);
   accept({status:204});
   await flush();
   assert.equal(owner.chrome.has('data-vitrine-tab-checking'),false);
@@ -227,100 +190,90 @@ async function checkPassiveChrome() {
   stale.window.emit('pagehide');
 }
 
-async function checkHandoff() {
-  const activation = (from,to) => ({from:from ? {id:from} : null,entry:{id:to}});
-  for (const [legacy, reload] of [[false,false],[true,false],[true,true]]) {
-    let release;
-    const delay = new Promise(resolve => { release = resolve; });
-    const manager = lockManager(() => delay);
-    const storage = tabStorage();
-    const source = page(manager,{legacy,storage});
+async function checkParallelWorkspaces() {
+  for (const legacy of [false, true]) {
+    // Both routes work without Web Locks, including another document from a navigation.
+    const first = page(undefined,{legacy,insecure:true});
+    const second = page(undefined,{legacy:!legacy,insecure:true});
+    const reloaded = page(undefined,{legacy,insecure:true});
     await flush();
-    const swap = activation('origin',reload ? 'origin' : 'destination');
-    source.window.emit('pageswap',{activation:swap});
-    for (const foreignActivation of [activation(null,swap.entry.id),activation('origin','foreign')]) {
-      const foreign = page(manager,{legacy:!legacy,login:true,storage:storage.clone(),activation:foreignActivation});
-      await flush();
-      assert.match(foreign.heading.textContent,/другой вкладке/);
-      assert.equal(foreign.state.requests,0);
+    for (const tab of [first,second,reloaded]) {
+      assert.equal(tab.shell.inert,false);
+      assert.equal(tab.message.hidden,true);
+      assert.equal(tab.state.requests,1);
+      assert.equal(tab.state.readySignals,1);
     }
-    const target = page(manager,{legacy:reload ? legacy : !legacy,storage,activation:swap});
+
+    first.window.emit('pagehide');
+    first.window.emit('pageshow',{persisted:true});
+    assert.equal(first.state.reloads,1);
+    assert.equal(first.window.VitrineTabGate.active(),false);
+    assert.equal(second.window.VitrineTabGate.active(),true);
+    assert.equal(reloaded.window.VitrineTabGate.active(),true);
+
+    // Logout in a sibling tab invalidates every surviving document.
+    for (const tab of [second,reloaded]) {
+      tab.state.status=401;
+      tab.receiveSessionChange();
+    }
     await flush();
-    assert.equal(target.message.hidden,true);
-    assert.equal(target.shell.hidden,true);
-    assert.equal(target.state.requests,0);
-    const duplicate = page(manager,{legacy:!legacy});
-    await flush();
-    assert.match(duplicate.heading.textContent,/другой вкладке/);
-    assert.equal(duplicate.state.requests,0);
-    source.window.emit('pagehide');
-    await flush(); // The old document's promise resolved; the manager has not released its lock.
-    assert.equal(target.message.hidden,true);
-    assert.equal(target.state.requests,0);
-    release();
-    await flush();
-    assert.equal(target.shell.inert,false);
-    assert.equal(target.state.requests,1);
-    assert.equal(target.message.hidden,true);
-    duplicate.window.emit('pagehide');
-    assert.equal(duplicate.message.hidden,true);
-    duplicate.window.emit('pageshow',{persisted:true});
-    assert.equal(duplicate.state.reloads,1);
-    assert.equal(duplicate.state.requests,0);
-    target.window.emit('pagehide');
-    await flush();
-    const retried = page(manager,{legacy:!legacy});
-    await flush();
-    assert.equal(retried.shell.inert,false);
+    for (const tab of [second,reloaded]) {
+      assert.equal(tab.shell.inert,true);
+      assert.match(tab.state.replacement,/tabIssue=session-changed$/);
+    }
   }
+}
 
-  const occupied = lockManager();
-  const owner = page(occupied);
+async function checkSiblingCellChanges() {
+  const rowsSource=assets('vitrine-rows.js');
+  const writeFunctions=rowsSource.slice(rowsSource.indexOf('  function trackWrite('),rowsSource.indexOf('  function refreshAfterRowChange('));
+  const localCellWrites=new Map();
+  const {trackWrite,refreshAfterCellChange}=vm.runInNewContext(writeFunctions+
+    '\n({trackWrite,refreshAfterCellChange});',{localCellWrites,setTimeout:()=>0});
+  const patches=[];
+  const filters=[];
+  const dates=[];
+  const draft={dataset:{row:'21',column:'E'}};
+  let editingCell=draft;
+  const window=events({
+    VitrineGrid:{editingCell:()=>editingCell,editing:()=>Boolean(editingCell)},
+    VitrineRows:{
+      patch:data=>patches.push(data),
+      refreshTripStorage:()=>{},
+      refreshAfterCellChange,
+      refreshActiveColumnFilters:options=>filters.push(options.pickupChanged),
+      refreshTripDates:cell=>dates.push(cell.dataset.row),
+    }
+  });
+  const document={
+    body:{dataset:{workspaceTable:'international',workspaceUser:'7'}},
+    querySelector:()=>null,
+    getElementById:id=>id==='vitrine-trip-date-groups' ? {dataset:{dateColumn:'F'}} : null,
+  };
+  vm.runInNewContext(assets('workspace-grid.js'),{window,document});
+  const change=(requestId,column,row=21)=>window.emit('workspace:event',{
+    detail:{event:'cell.changed',data:{requestId,tableSlug:'international',row,column,actorId:7,revision:1}}
+  });
+  let finishWrite;
+  trackWrite(localCellWrites,'own',new Promise(resolve=>{finishWrite=resolve;}));
+  change('own','D');
+  change('sibling','E');
+  assert.deepEqual(filters,[true]);
+  assert.deepEqual(patches.map(patch=>patch.requestId),['own']);
+  finishWrite(true);
   await flush();
-  const signingIn = page(occupied,{login:true});
-  await flush();
-  assert.match(signingIn.heading.textContent,/другой вкладке/);
-  assert.equal(signingIn.state.requests,0);
-  const storage = owner.window.sessionStorage;
-  const swap = activation('origin','destination');
-  owner.window.emit('pageswap',{activation:swap});
-  const timedOut = page(occupied,{storage:storage.clone(),activation:swap});
-  assert.equal(timedOut.message.hidden,true);
-  timedOut.expireWait();
-  await flush();
-  assert.match(timedOut.heading.textContent,/другой вкладке/);
-  assert.equal(timedOut.state.requests,0);
-  const abandoned = page(occupied,{storage,activation:swap});
-  abandoned.window.emit('pagehide');
-  owner.window.emit('pagehide');
-  await flush();
-  assert.equal(abandoned.state.requests,0);
-  const firstLogin = page(occupied,{login:true});
-  await flush();
-  assert.equal(firstLogin.shell.inert,false);
-  firstLogin.window.emit('pagehide');
-  await flush();
+  assert.deepEqual(filters,[true]);
 
-  const historyLocks = lockManager();
-  const historyStorage = tabStorage();
-  const old = page(historyLocks,{storage:historyStorage});
-  old.window.emit('pagehide');
+  editingCell=null;
+  window.emit('vitrine-editor-closed');
+  assert.deepEqual(patches.map(patch=>patch.requestId),['own','sibling']);
+  change('sibling-date','F');
+  assert.deepEqual(dates,[21]);
+
+  trackWrite(localCellWrites,'lost-response',Promise.resolve(false));
+  change('lost-response','D');
   await flush();
-  const outgoing = page(historyLocks,{legacy:true,storage:historyStorage});
-  await flush();
-  const back = activation('legacy','modern');
-  outgoing.window.emit('pageswap',{activation:back});
-  old.window.navigation.activation = back;
-  old.window.emit('pageshow',{persisted:true});
-  const reload = activation('modern','modern');
-  old.window.emit('pageswap',{activation:reload});
-  const reloaded = page(historyLocks,{storage:historyStorage,activation:reload});
-  assert.equal(old.state.reloads,1);
-  assert.equal(reloaded.message.hidden,true);
-  assert.equal(reloaded.state.requests,0);
-  outgoing.window.emit('pagehide');
-  await flush();
-  assert.equal(reloaded.shell.inert,false);
+  assert.deepEqual(filters,[true,false]);
 }
 
 function live(settings = {}) {
@@ -418,6 +371,7 @@ async function checkPendingGrid(retire, pause = false) {
   const draft = buildRow(-1);
   const laterTrip = buildRow(942);
   const context = {
+    document:{activeElement:body,body},
     scope:{get inactive(){return state.paused;}},
     window:{dispatchEvent() {}, VitrineTabGate:{active:() => state.active}},
     CustomEvent:class {},
@@ -453,7 +407,8 @@ async function checkPendingGrid(retire, pause = false) {
 }
 
 async function check() {
-  await checkHandoff();
+  await checkParallelWorkspaces();
+  await checkSiblingCellChanges();
   await checkPassiveChrome();
   const locks = lockManager();
   const primary = page(locks);
@@ -466,8 +421,7 @@ async function check() {
   assert.deepEqual(primary.state.marks, ['vitrine-tab-acquired', 'vitrine-tab-ready']);
   assert.equal(interactiveOnReady,true);
   assert.equal(primary.shell.inert, false);
-  assert.match(duplicate.heading.textContent, /другой вкладке/);
-  assert.deepEqual([duplicate.shell.hidden, duplicate.state.loaded.length, duplicate.state.requests], [true,0,0]);
+  assert.deepEqual([duplicate.shell.hidden, duplicate.state.loaded.length, duplicate.state.requests], [false,2,1]);
   assert.equal(otherAccount.shell.inert, false);
 
   const embedded = page(locks, {frame:primary.window, realFrame:true, embedded:true});
@@ -478,7 +432,9 @@ async function check() {
   assert.equal(embedded.window.VitrineTabGate.usesParentLive(), true);
   assert.equal(embedded.shell.inert, false);
   assert.equal(embedded.state.requests, 0);
-  for (const inactive of [detached, foreignFrame, changedFrame]) assert.equal(inactive.state.loaded.length, 0);
+  assert.equal(detached.shell.inert,false);
+  assert.equal(detached.state.requests,1);
+  for (const inactive of [foreignFrame, changedFrame]) assert.equal(inactive.state.loaded.length, 0);
 
   let stopped = 0;
   primary.window.WorkspaceLive = {stop:() => stopped++};
@@ -486,9 +442,7 @@ async function check() {
   await flush();
   assert.equal(stopped, 1);
   assert.equal(embedded.window.VitrineTabGate.active(), false);
-  assert.equal(duplicate.state.loaded.length, 0);
-  duplicate.retry.emit('click', {preventDefault() {}});
-  assert.equal(duplicate.state.reloads, 1);
+  assert.equal(duplicate.window.VitrineTabGate.active(),true);
   primary.window.emit('pageshow', {persisted:true});
   assert.equal(primary.state.reloads, 1);
   assert.equal(primary.shell.hidden, true);
@@ -505,27 +459,8 @@ async function check() {
   assert.deepEqual([renewed.state.removed, renewed.state.closed, renewed.state.stopped], [1,1,1]);
   assert.equal(renewed.panel.inert, true);
   assert.equal(renewed.panel.hidden, true);
-  assert.equal(locks.held.has('dltk-vitrine:' + key), true);
   renewed.window.emit('pagehide');
   await flush();
-  assert.equal(locks.held.has('dltk-vitrine:' + key), false);
-
-  for (const legacy of [false, true]) {
-    const shared = lockManager();
-    const first = page(shared, {legacy});
-    const second = page(shared, {legacy:!legacy});
-    await flush();
-    assert.equal(first.shell.inert, false);
-    assert.equal(second.state.loaded.length, 0);
-    assert.match(second.heading.textContent, /другой вкладке/);
-    first.window.emit('pagehide');
-    await flush();
-    second.retry.emit('click', {preventDefault() {}});
-    const retried = page(shared, {legacy:!legacy});
-    await flush();
-    assert.equal(second.state.reloads, 1);
-    assert.equal(retried.shell.inert, false);
-  }
 
   const badAssets = page(locks, {failedAsset:'/assets/editor.js', pendingAsset:'/assets/workspace-live.js', initialLive:true});
   await flush();
@@ -533,18 +468,15 @@ async function check() {
   assert.equal(badAssets.state.stopped, 1);
   assert.equal(badAssets.shell.inert, true);
   assert.match(badAssets.state.replacement, /tabIssue=startup-failed$/);
-  assert.equal(locks.held.has('dltk-vitrine:' + key), true);
   const duringRetirement = page(locks, {legacy:true});
   await flush();
-  assert.equal(duringRetirement.state.loaded.length, 0);
-  assert.match(duringRetirement.heading.textContent, /другой вкладке/);
+  assert.equal(duringRetirement.shell.inert,false);
   let editorShortcut = false;
   badAssets.window.addEventListener('keydown', () => { editorShortcut = true; });
   badAssets.window.emit('keydown', {stopImmediatePropagation() {this.stopped = true;}});
   assert.equal(editorShortcut, false);
   badAssets.window.emit('pagehide');
   await flush();
-  assert.equal(locks.held.has('dltk-vitrine:' + key), false);
   const afterRetirement = page(locks, {legacy:true});
   await flush();
   assert.equal(afterRetirement.shell.inert, false);
@@ -555,10 +487,8 @@ async function check() {
   await flush();
   assert.match(failedStart.heading.textContent, /загрузить/);
   assert.deepEqual(failedStart.state.loaded, []);
-  assert.equal(locks.held.has('dltk-vitrine:' + key), true);
   failedStart.window.emit('pagehide');
   await flush();
-  assert.equal(locks.held.has('dltk-vitrine:' + key), false);
 
   const coalesced = page(lockManager(), {initialLive:true});
   await flush();
@@ -575,8 +505,9 @@ async function check() {
   assert.match(coalesced.state.replacement, /tabIssue=session-changed$/);
   assert.equal(coalesced.state.stopped, 1);
 
-  for (const disabled of [page(undefined), page(locks,{insecure:true}),
-    page({request:() => Promise.reject(new Error('denied'))}), page(locks,{key:''})]) {
+  const marginSettings = {frame:{},analyticsFrame:true,embedded:true,analyticsDialog:()=>true};
+  for (const disabled of [page(undefined,marginSettings), page(locks,{...marginSettings,insecure:true}),
+    page({request:() => Promise.reject(new Error('denied'))},marginSettings), page(locks,{key:''})]) {
     await flush();
     assert.equal(disabled.shell.hidden, true);
     assert.deepEqual(disabled.state.loaded, []);
@@ -589,16 +520,15 @@ async function check() {
   assert.equal(race.shell.inert, true);
   race.window.emit('pagehide');
   await flush();
-  assert.equal(locks.held.has('dltk-vitrine:' + key), false);
   const next = page(locks);
   await flush();
   assert.equal(next.shell.inert, false);
   next.window.emit('pagehide');
   await flush();
   let grant;
-  const obsolete = page({request:(_, options, callback) => { grant = callback; return Promise.resolve(); }});
+  const obsolete = page({request:(_, options, callback) => { grant = callback; return Promise.resolve(); }},marginSettings);
   obsolete.window.emit('pagehide');
-  await grant({name:'dltk-vitrine:' + key});
+  await grant({name:'dltk-vitrine-margin-rules:' + key});
   assert.deepEqual(obsolete.state.loaded, []);
 
   let ticket;

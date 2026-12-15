@@ -202,9 +202,19 @@ function workspace_trip_services_copy(array $body): array {
             !==workspace_trip_service_copy_context($target,$terminalCatalog,$clientCatalog)) {
             throw new ApiError('terminal_copy_context','Для переноса должны совпадать клиент, терминал, тип контейнера и режим ГТД/ВТТ.',422);
         }
+        $submittedDates=[];
+        foreach (array_keys(WORKSPACE_TRIP_STORAGE_DATES) as $column) {
+            $sourceDate=trim(workspace_string($source['values'][$column]??''));
+            if ($sourceDate!=='' && trim(workspace_string($target['values'][$column]??''))==='') {
+                $submittedDates[$column]=$sourceDate;
+            }
+        }
+        $dates=workspace_trip_services_date_changes($submittedDates,$target['values'],$access);
+        $quotedTarget=$target;
+        $quotedTarget['values']=array_replace($target['values'],$dates);
         $profile=workspace_trip_services_client_profile($source,$clientCatalog)??[];
-        if (($source['values']['BB']??'')!==($target['values']['BB']??'')) {
-            $rates=workspace_trip_services_rates($target,$table,$access)['rates']??[];
+        if (($source['values']['BB']??'')!==($quotedTarget['values']['BB']??'')) {
+            $rates=workspace_trip_services_rates($quotedTarget,$table,$access)['rates']??[];
             foreach ($services as $id=>$item) {
                 if (!isset($item['from']) || !empty($item['modified']['base'])) continue;
                 $quote=$rates[workspace_trip_service_code($id)]??[];
@@ -214,8 +224,8 @@ function workspace_trip_services_copy(array $body): array {
                 }
             }
         }
-        workspace_trip_services_copy_check($table,$columns,$access,$source,$target,$terminalCatalog,$profile);
-        $result=workspace_trip_services_persist($table,$records[$number],$target,$access,$services,[],
+        workspace_trip_services_copy_check($table,$columns,$access,$source,$quotedTarget,$terminalCatalog,$profile);
+        $result=workspace_trip_services_persist($table,$records[$number],$target,$access,$services,$dates,
             $overrides,$commission,$clientPrices,$user,$request);
         wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user['id'],$request,wjson($result)]);
         return $result;
