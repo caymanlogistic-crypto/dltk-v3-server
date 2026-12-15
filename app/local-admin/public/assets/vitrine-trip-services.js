@@ -223,7 +223,9 @@
     const totals=new Map();
     for (const scope of ['terminal','client']) {
       const available=Boolean(context.storage?.[scope]);
-      totals.set(scope,{days:available ? 0 : null,amount:available ? 0n : null});
+      const stored=scope==='terminal' && Number.isSafeInteger(context.storage?.storedTerminalAmount)
+        ? BigInt(context.storage.storedTerminalAmount) : null;
+      totals.set(scope,{days:available ? 0 : null,amount:available ? 0n : stored});
     }
     for (const group of context.storageGroups.values()) {
       let days=0, amount=0n;
@@ -331,9 +333,15 @@
       line.hidden=!storage.showTotals || (scope==='client' && !storage.clientVisible);
       const client=scope==='client';
       const totalValue=line.querySelector('strong');
-      totalValue.textContent=complete && amount!==null && (!client || commissionComplete)
-        ? money(sum+amount+(client ? discountDelta+commission : 0n))+'\u00a0₽' : '—';
-      totalValue.toggleAttribute('data-service-discount',!client && complete && amount!==null && discounted);
+      const savedStorage=!client && Number.isSafeInteger(storage.storedTerminalAmount);
+      if (savedStorage) {
+        totalValue.textContent=Number.isSafeInteger(storage.storedTerminalTotal)
+          ? money(BigInt(storage.storedTerminalTotal))+'\u00a0₽' : '—';
+      } else {
+        totalValue.textContent=complete && amount!==null && (!client || commissionComplete)
+          ? money(sum+amount+(client ? discountDelta+commission : 0n))+'\u00a0₽' : '—';
+      }
+      totalValue.toggleAttribute('data-service-discount',!savedStorage && !client && complete && amount!==null && discounted);
     }
   }
 

@@ -297,7 +297,7 @@ function workspace_trip_services_version(array $row,array $services): string {
 }
 
 function workspace_trip_services_row(int $number,bool $archive): array {
-    $data=vitrine_data([$number],$archive);
+    $data=vitrine_data([$number],$archive,includeStoredStorageAmount:true);
     $row=$data['rows'][0]??null;
     if ($row===null || $row['rowIndex']!==$number) throw new ApiError('not_found','Рейс не найден.',404);
     $access=workspace_trip_services_access($data['table'],$archive);
@@ -343,8 +343,10 @@ function workspace_trip_services_days(array $row,array $access,array $visible): 
     if ($canSeeBefore) $days['BC']='';
     if ($canSeeAfter) $days['BE']='';
     if (!$days) return [];
-    $closed=workspace_trip_storage_date($row['values']['BA']??null);
-    $released=workspace_trip_storage_date($row['values']['BB']??null);
+    $values=$row['values'];
+    if (!isset($visible['AZ'])) unset($values['AZ']);
+    [$closed,$released,$directArrival]=workspace_trip_storage_window_dates($values);
+    if ($directArrival && workspace_trip_amount_minor($row['tripStoredStorageAmount']??null)!==null) return $days;
     if ($closed===null || $released===null || $closed>$released) return $days;
     $departed=$canSeeAfter ? workspace_trip_storage_date($row['values']['BD']??null) : null;
     if ($departed!==null && $departed<$released) $departed=null;
@@ -529,14 +531,18 @@ function workspace_trip_services_storage_quote(array $row,array $table,array $co
         }
     }
     $storage=workspace_trip_storage_result($row['values'],$row['references'],$catalog,true,true,$clientFreeDays,
-        clientSvhFreeDays:$clientSvhFreeDays);
+        clientSvhFreeDays:$clientSvhFreeDays,storedStorageAmount:$row['tripStoredStorageAmount']??'');
+    $showTotals=!array_diff(WORKSPACE_TRIP_SERVICE_FIELDS,array_keys($visible));
     return [
         'terminal'=>$storage['breakdown']??null,
+        'storedTerminalAmount'=>$storage['storedTerminalAmount']??null,
+        'storedTerminalTotal'=>$showTotals && isset($storage['storedTerminalAmount'])
+            ? workspace_trip_amount_minor($row['values']['BL']??null) : null,
         'clientVisible'=>$clientVisible,
         'client'=>$storage['clientBreakdown']??null,
         'editable'=>['terminal'=>$edit,'client'=>$edit && $clientVisible],
         'overrides'=>(object)$visibleOverrides,
-        'showTotals'=>!array_diff(WORKSPACE_TRIP_SERVICE_FIELDS,array_keys($visible)),
+        'showTotals'=>$showTotals,
         'message'=>isset($storage['breakdown']) ? '' : $storage['label'],
         'clientMessage'=>$storage['clientMessage']??$clientMessage,
     ];
