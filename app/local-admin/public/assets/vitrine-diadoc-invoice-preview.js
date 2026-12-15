@@ -11,7 +11,8 @@ const diadocTripLabel=result=>({
 const diadocTripSummary=result=>[...new Set([diadocTripNumber(result),diadocTripLabel(result)].filter(Boolean))].join(' · ');
 
 window.VitrineDiadocTransferChoice=(row,item)=>{
-  if (!item.transferRevision) return row;
+  const revision=item.transferRevision ?? item.recallRevision;
+  if (!revision) return row;
   const header=row.firstElementChild;
   const label=document.createElement('label');
   label.className='vitrine-billing-row-number';
@@ -19,7 +20,8 @@ window.VitrineDiadocTransferChoice=(row,item)=>{
   checkbox.type='checkbox';
   checkbox.className='ui-checkbox';
   checkbox.dataset.diadocTransfer=String(item.id);
-  checkbox.dataset.revision=item.transferRevision;
+  checkbox.dataset.revision=revision;
+  if (item.recallRevision) checkbox.dataset.bucket=item.bucket;
   checkbox.dataset.invoiceLabel=[item.title || item.number || 'Счёт без номера',item.partyName].filter(Boolean).join(' · ');
   checkbox.setAttribute('aria-label','Выбрать счёт '+checkbox.dataset.invoiceLabel);
   const number=document.createElement('span');
@@ -508,6 +510,10 @@ window.VitrineViewLifecycle?.register(scope=>{
   if (!dialog) return;
   const root=dialog.closest('[data-endpoint]');
   const open=root.querySelector('[data-diadoc-batch-open]');
+  const action=dialog.dataset.diadocBatch;
+  const recall=action==='recall-approval-batch';
+  const actionLabel=open.textContent.trim();
+  const failure=recall ? 'Не удалось вернуть счета с работы. Повторите попытку.' : 'Не удалось передать счета. Повторите попытку.';
   const cancel=dialog.querySelector('[data-diadoc-batch-cancel]');
   const form=dialog.querySelector('form');
   const confirm=form.querySelector('button[type="submit"]');
@@ -525,7 +531,7 @@ window.VitrineViewLifecycle?.register(scope=>{
       if (available.get(id)?.dataset.revision!==choice.revision) choices.delete(id);
     }
     for (const [id,input] of available) input.checked=choices.has(id);
-    open.textContent=choices.size ? `Передать в работу (${choices.size})` : 'Передать в работу';
+    open.textContent=choices.size ? `${actionLabel} (${choices.size})` : actionLabel;
     open.disabled=choices.size===0;
   }
   scope.observe(new MutationObserver(syncChoices)).observe(body,{childList:true});
@@ -533,7 +539,7 @@ window.VitrineViewLifecycle?.register(scope=>{
     const input=event.target;
     if (!input.matches('[data-diadoc-transfer]')) return;
     const id=Number(input.dataset.diadocTransfer);
-    if (input.checked) choices.set(id,{revision:input.dataset.revision,label:input.dataset.invoiceLabel});
+    if (input.checked) choices.set(id,{revision:input.dataset.revision,label:input.dataset.invoiceLabel,bucket:input.dataset.bucket});
     else choices.delete(id);
     syncChoices();
   });
@@ -550,12 +556,16 @@ window.VitrineViewLifecycle?.register(scope=>{
   });
   scope.on(cancel,'click',()=>dialog.close());
   scope.on(dialog,'cancel',event=>{if (saving) event.preventDefault();});
-  scope.on(dialog,'close',()=>{
+  scope.on(dialog,'close',async ()=>{
+    const activeTab=root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
+    (open.disabled ? activeTab : open)?.focus();
     if (reloadAfterClose) {
       reloadAfterClose=false;
-      root.dispatchEvent(new CustomEvent('diadoc-approval-changed',{detail:{result:null}}));
+      const detail={result:null};
+      root.dispatchEvent(new CustomEvent('diadoc-approval-changed',{detail}));
+      await detail.result;
+      if (document.activeElement===document.body) activeTab?.focus();
     }
-    (open.disabled ? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]') : open)?.focus();
   });
   scope.on(form,'submit',async event=>{
     event.preventDefault();
@@ -564,25 +574,27 @@ window.VitrineViewLifecycle?.register(scope=>{
     cancel.disabled=true;
     confirm.disabled=true;
     errorText.hidden=true;
-    const selected=[...choices].map(([document,{revision}])=>({document,revision}));
+    const selected=[...choices].map(([document,{revision,bucket}])=>({document,revision,bucket}));
     try {
       const response=await scope.request(root.dataset.endpoint,{method:'POST',
         headers:{'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content,'Content-Type':'application/json'},
-        body:JSON.stringify({action:'approve-batch',documents:selected})});
+        body:JSON.stringify({action,documents:selected})});
       const data=await response.json().catch(()=>null);
       if (!response.ok || !data?.saved) {
         reloadAfterClose=response.status===409;
         const label=choices.get(data?.error?.details?.document)?.label;
-        throw new Error([label,data?.error?.message || 'Не удалось передать счета. Повторите попытку.'].filter(Boolean).join(' · '));
+        throw new Error([label,data?.error?.message || failure].filter(Boolean).join(' · '));
       }
       choices.clear();
       syncChoices();
       reloadAfterClose=true;
       dialog.close();
-      window.PlanexNotifications.show({tone:'success',
-        message:selected.length===1 ? 'Счёт передан в работу.' : `Передано в работу счетов: ${selected.length}.`});
+      const message=recall
+        ? (selected.length===1 ? 'Счёт возвращён с работы.' : `Возвращено с работы счетов: ${selected.length}.`)
+        : (selected.length===1 ? 'Счёт передан в работу.' : `Передано в работу счетов: ${selected.length}.`);
+      window.PlanexNotifications.show({tone:'success',message});
     } catch (error) {
-      errorText.textContent=error instanceof TypeError ? 'Не удалось передать счета. Повторите попытку.' : error.message;
+      errorText.textContent=error instanceof TypeError ? failure : error.message;
       errorText.hidden=false;
       window.PlanexNotifications.show({tone:'danger',message:errorText.textContent});
     } finally {

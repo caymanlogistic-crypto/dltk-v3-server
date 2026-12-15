@@ -227,7 +227,7 @@
         }
         if (decisionDialog) cells.push(decisionCell(item));
         const entry=row(index,cells);
-        return item.transferRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
+        return item.transferRevision || item.recallRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }
       return row(index,[documentLink,date(item.date),item.carrier,item.type,proposals(item.lines),recognition(item)]);
     });

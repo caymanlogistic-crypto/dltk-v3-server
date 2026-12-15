@@ -365,10 +365,19 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
         }
     } while (count($rows)===$chunk);
     if ($byCarrier) [$selected,$nextBefore]=diadoc_invoice_catalog_carrier_page($selected,$before);
-    $documents=$overview
-        ? array_map(static fn(array $entry): array=>diadoc_invoice_catalog_item($entry[0],$entry[1],$entry[2])
-            +['bucket'=>$entry[4],'bucketLabel'=>DIADOC_INVOICE_CONNECTION_TABS[$entry[4]],'hidden'=>$entry[5]],$selected)
-        : diadoc_invoice_catalog_list_documents($selected,$bucket,$directories,$registry && !$showHidden && $bucket!=='unclassified');
+    if ($overview) {
+        $allowRecall=$sent && $registry && diadoc_invoice_recall_enabled();
+        $receipts=$allowRecall ? diadoc_rate_receipts(array_column(array_column($selected,0),'id')) : [];
+        $documents=array_map(static function(array $entry) use ($allowRecall,$receipts): array {
+            [$row,$inn,$name,,$category,$hidden]=$entry;
+            $item=diadoc_invoice_catalog_item($row,$inn,$name)
+                +['bucket'=>$category,'bucketLabel'=>DIADOC_INVOICE_CONNECTION_TABS[$category],'hidden'=>$hidden];
+            if ($allowRecall && !isset($receipts[$item['id']])) $item['recallRevision']=diadoc_invoice_recall_revision($row);
+            return $item;
+        },$selected);
+    } else {
+        $documents=diadoc_invoice_catalog_list_documents($selected,$bucket,$directories,$registry && !$showHidden && $bucket!=='unclassified');
+    }
     return ['documents'=>$documents,
         'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'sentCount'=>$sentCount,'hasHidden'=>$hasHidden];
 }
@@ -439,8 +448,15 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     diadoc_rate_require_tab($bucket);
     $method=$_SERVER['REQUEST_METHOD']??'';
     if (in_array($bucket,DIADOC_INVOICE_OVERVIEW_TABS,true)) {
+        if ($bucket==='sent' && $method==='POST') {
+            $body=wbody();
+            if (($body['action']??null)==='recall-approval-batch') {
+                diadoc_invoice_approval_set($bucket,$body);
+                json_response(['saved'=>true]);
+            }
+        }
         if ($method!=='GET') {
-            header('Allow: GET');
+            header($bucket==='sent' && diadoc_invoice_recall_enabled() ? 'Allow: GET, POST' : 'Allow: GET');
             throw new ApiError('method_not_allowed','Список доступен для просмотра.',405);
         }
         json_response(diadoc_invoice_catalog_list($bucket,$_GET,diadoc_invoice_catalog_directories()));
@@ -451,12 +467,8 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     }
     if ($method==='POST') {
         $body=wbody();
-        if (in_array($body['action']??null,['approve','approve-batch'],true)) {
+        if (in_array($body['action']??null,['approve','approve-batch','recall-approval'],true)) {
             diadoc_invoice_approval_set($bucket,$body);
-            json_response(['saved'=>true]);
-        }
-        if (($body['action']??null)==='recall-approval') {
-            diadoc_invoice_approval_recall($bucket,$body);
             json_response(['saved'=>true]);
         }
         if (($body['action']??null)==='summary-visibility') {

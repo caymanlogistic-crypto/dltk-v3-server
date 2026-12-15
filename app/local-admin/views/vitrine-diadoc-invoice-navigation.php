@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../src/WorkspaceDiadocInvoiceApproval.php';
+
 $invoiceTabs=array_filter(DIADOC_INVOICE_CONNECTION_TABS,'diadoc_rate_tab_allowed',ARRAY_FILTER_USE_KEY);
 $firstInvoiceTab=array_key_first($invoiceTabs);
 $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
@@ -8,6 +10,9 @@ $summaryHidden=$categoryTab && ($_GET['hidden']??null)==='1';
 $workingInbox=!empty($diadocInvoiceInbox);
 $invoicePage=$workingInbox ? '/incoming-invoices' : '/diadoc-invoices';
 $batchTransfer=$categoryTab && !$connectionDetail && !$summaryHidden && diadoc_rate_full_archive_allowed();
+$batchRecall=$diadocInvoiceTab==='sent' && diadoc_rate_full_archive_allowed() && diadoc_invoice_recall_enabled();
+$batchAction=$batchRecall ? 'recall-approval-batch' : ($batchTransfer ? 'approve-batch' : null);
+$batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать в работу';
 ?>
 <?php if ($workingInbox): ?>
 <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Виды и настройки Автовывоза">
@@ -41,17 +46,17 @@ $batchTransfer=$categoryTab && !$connectionDetail && !$summaryHidden && diadoc_r
       </span>
     <?php endforeach; ?>
   </nav>
-  <?php if ($batchTransfer): ?>
+  <?php if ($batchAction!==null): ?>
   <div class="vitrine-grid-tools">
-    <button class="btn btn-primary" type="button" data-diadoc-batch-open aria-haspopup="dialog" disabled>Передать в работу</button>
+    <button class="btn btn-primary" type="button" data-diadoc-batch-open aria-haspopup="dialog" disabled><?= $escape($batchLabel) ?></button>
   </div>
   <?php endif; ?>
 </section>
-<?php if ($batchTransfer): ?>
-<dialog class="vitrine-status-dialog" data-diadoc-batch aria-labelledby="diadoc-batch-title">
+<?php if ($batchAction!==null): ?>
+<dialog class="vitrine-status-dialog" data-diadoc-batch="<?= $escape($batchAction) ?>" aria-labelledby="diadoc-batch-title">
   <form>
     <header class="modal-head">
-      <h2 class="modal-title" id="diadoc-batch-title">Передать счета в работу?</h2>
+      <h2 class="modal-title" id="diadoc-batch-title"><?= $batchRecall ? 'Вернуть счета с работы?' : 'Передать счета в работу?' ?></h2>
     </header>
     <div class="modal-body vitrine-status-body">
       <ul data-diadoc-batch-documents></ul>
@@ -59,7 +64,7 @@ $batchTransfer=$categoryTab && !$connectionDetail && !$summaryHidden && diadoc_r
     </div>
     <footer class="modal-foot"><div class="modal-foot-actions">
       <button class="btn btn-secondary" type="button" data-diadoc-batch-cancel autofocus>Отмена</button>
-      <button class="btn btn-primary" type="submit">Передать в работу</button>
+      <button class="btn btn-primary" type="submit"><?= $escape($batchLabel) ?></button>
     </div></footer>
   </form>
 </dialog>
