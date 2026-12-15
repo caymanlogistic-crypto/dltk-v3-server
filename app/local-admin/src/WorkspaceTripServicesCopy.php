@@ -45,9 +45,9 @@ function workspace_trip_service_copy_storage_basis(?array $breakdown): ?array {
     },$breakdown['segments']);
 }
 
-function workspace_trip_service_copy_days(array $row,array $access,array $columns,array $terminalStorage): array {
+function workspace_trip_service_copy_days(array $row,array $table,array $access,array $columns,array $terminalStorage): array {
     return [
-        workspace_trip_services_days($row,$access,array_column($columns,null,'letter')),
+        workspace_trip_services_days($row,$table,$access,$columns),
         [$terminalStorage['BC']??'',$terminalStorage['BE']??''],
     ];
 }
@@ -81,8 +81,8 @@ function workspace_trip_services_copy_check(
         clientFreeDays:workspace_trip_storage_client_free_days($profile),overrides:$manualStorage,
         clientSvhFreeDays:workspace_trip_storage_client_free_days($profile,WORKSPACE_CLIENT_SVH_FREE_DAYS),
         storedStorageAmount:$target['tripStoredStorageAmount']??'');
-    $sourceDays=workspace_trip_service_copy_days($source,$access,$columns,$source['values']);
-    $candidateDays=workspace_trip_service_copy_days($target,$access,$columns,$calculation['days']??[]);
+    $sourceDays=workspace_trip_service_copy_days($source,$table,$access,$columns,$source['values']);
+    $candidateDays=workspace_trip_service_copy_days($target,$table,$access,$columns,$calculation['days']??[]);
     if ($sourceDays!==$candidateDays || workspace_trip_amount_minor($source['values']['BF']??null)
         !==workspace_trip_amount_minor($calculation['value'])) {
         throw new ApiError('terminal_copy_storage','У рейсов различаются дни или сумма хранения. Перенос отменён.',422);

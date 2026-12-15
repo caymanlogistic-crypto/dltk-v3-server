@@ -55,11 +55,38 @@ storage_check(array_map(static fn(array $part): array=>[
 ],'Rates, phase ordinals and edition days');
 
 $result=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,'ВТТ');
-storage_check($result['total'],140000,'Same-day release starts terminal storage');
-storage_check(array_column($result['segments'],'firstDay'),[1,2],'Edition change after release keeps the day number');
+storage_check($result['total'],70000,'Same-day release starts terminal storage on the following day');
+storage_check(array_column($result['segments'],'firstDay'),[1,2],'New edition applies from the first storage day');
+$ticketRows=static fn()=>[
+    ...storage_rows($before,2,[[3,null,3782]]),
+    ...storage_rows($after,2,[[3,null,3782]]),
+];
+$lyubertsy=workspace_terminal_storage_calculate('2026-12-09','2026-12-09','2026-12-11',40,[$first],$ticketRows);
+storage_check(array_map(static fn(array $part): array=>[$part['stage'],$part['from'],$part['through'],
+    $part['days'],$part['amount']],$lyubertsy['segments']),
+    [[$after,'2026-12-10','2026-12-11',2,0]],'Ticket 104: two free days after a same-day release');
+$orekhovo=workspace_terminal_storage_calculate('2026-12-09','2026-12-09','2026-12-11',40,[$first],$ticketRows,
+    includeReleaseOnSameDay:true);
+storage_check(array_column($orekhovo['segments'],'from'),['2026-12-09','2026-12-11'],
+    'Orekhovo-Zuyevo retains same-day start');
+storage_check($orekhovo['total'],378200,'Orekhovo-Zuyevo retains the paid third day');
+$separate=workspace_terminal_storage_calculate('2026-12-09','2026-12-10','2026-12-12',40,[$first],$ticketRows,
+    includeReleaseOnSameDay:true);
+storage_check(array_map(static fn(array $part): array=>[$part['stage'],$part['from'],$part['through']],$separate['segments']),
+    [[$before,'2026-12-09','2026-12-10'],[$after,'2026-12-11','2026-12-12']],
+    'Separate closing and release dates never count release in both periods');
+$sameDayDeparture=workspace_terminal_storage_calculate('2026-12-09','2026-12-09','2026-12-09',40,[$first],
+    static fn()=>throw new RuntimeException('Unexpected tariff lookup'));
+storage_check($sameDayDeparture,['total'=>0,'segments'=>[]],'A trip departing on its release day has no storage');
+$catalog=['names'=>['орехово-зуево (д)'=>104,'орехово-зуево'=>105,'тлц люберцы (д)'=>106],
+    'ids'=>[104=>104,105=>104,106=>106]];
+storage_check(workspace_trip_storage_tariff_terminal([],['E'=>['catalogId'=>12,'id'=>105]],12,$catalog),104,
+    'A linked unsuffixed catalog entry uses the tariff owner');
+storage_check(workspace_trip_storage_includes_release_day($catalog,104),true,'The linked terminal family keeps its exception');
+storage_check(workspace_trip_storage_includes_release_day($catalog,106),false,'The exception stays within the terminal family');
 $sameEdition=static fn()=>storage_rows('after_clearance',2,[[3,3,300],[4,null,450]]);
-$terminal=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first],$sameEdition);
-$customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first],$sameEdition,clientFreeDays:0);
+$terminal=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-07',40,[$first],$sameEdition);
+$customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-07',40,[$first],$sameEdition,clientFreeDays:0);
 storage_check([$terminal['total'],$customer['total'],array_sum(array_column($customer['segments'],'days'))],
     [30000,90000,3],'Three actual days, one day payable, three days billable');
 $storageQuote=['terminal'=>$terminal,'client'=>$customer,'editable'=>['terminal'=>true,'client'=>true]];
@@ -174,9 +201,9 @@ try {
 } catch (ApiError $error) {
     storage_check($error->publicCode,'forbidden','Terminal access does not allow a client amendment');
 }
-$customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-07',40,[$first],$sameEdition,clientFreeDays:3);
+$customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-08',40,[$first],$sameEdition,clientFreeDays:3);
 storage_check($customer['total'],45000,'A longer client allowance keeps the ordinal of the fourth day');
-$customer=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,'ВТТ',0);
+$customer=workspace_terminal_storage_calculate('2026-11-03','2026-11-03','2026-11-06',40,[$first,$next],$rowsAt,'ВТТ',0);
 storage_check($customer['total'],170000,'During an edition change use the first paid rate of each day’s edition');
 storage_check(workspace_client_validate_requisites(['F'=>'00']),['F'=>'0'],'An explicit free-day count of zero is retained');
 storage_check(workspace_client_validate_requisites(['F'=>'']),['F'=>''],'Unset customer terms stay unset');
@@ -189,10 +216,10 @@ foreach (['-1','1.5','два'] as $input) {
     }
 }
 $result=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,'ГТД');
-storage_check($result['total'],199800,'Apply the chosen mode instead of the other tariff block');
+storage_check($result['total'],99900,'Apply the chosen mode instead of the other tariff block');
 $defaultMode=workspace_trip_tariff_mode('');
 $result=workspace_terminal_storage_calculate('2026-11-04','2026-11-04','2026-11-06',40,[$first,$next],$rowsAt,$defaultMode);
-storage_check($result['total'],140000,'Blank trip mode applies VTT');
+storage_check($result['total'],70000,'Blank trip mode applies VTT');
 storage_check(workspace_trip_tariff_mode('гтд'),'ГТД','Explicit mode overrides trip default');
 storage_check(workspace_trip_tariff_mode('ПНС'),'','An unknown value is not a blank trip mode');
 storage_check(workspace_trip_storage_mode(''),'','Mode validation still permits a blank cell');
@@ -227,7 +254,7 @@ storage_check($result['segments'],[],'No SVH days when closing and release share
 foreach ([
     ['2026-09-31','2026-11-05','2026-11-07',40,'storage_date'],
     ['2026-11-06','2026-11-07','2026-11-05',40,'storage_date_order'],
-    ['2026-11-02','2026-11-02','2026-11-02',45,'storage_norm'],
+    ['2026-11-02','2026-11-02','2026-11-03',45,'storage_norm'],
     ['2026-11-02','2026-11-04','2026-11-05',40,'storage_norm'],
 ] as [$closed,$released,$departed,$size,$expected]) {
     try {
@@ -265,13 +292,14 @@ foreach (['ВТТ',''] as $tripMode) {
         [null,'2026-12-09',false],'VTT with a blank closing date still needs closing');
 }
 $directCharge=workspace_terminal_storage_calculate($directClosed,$directReleased,'2026-12-12',40,[$first],
-    static fn()=>storage_rows($after,3,[[4,null,3700]],'ГТД'),'ГТД');
+    static fn()=>storage_rows($after,3,[[4,null,3700]],'ГТД'),'ГТД',includeReleaseOnSameDay:$directMode);
 storage_check(array_map(static fn(array $segment): array=>[$segment['stage'],$segment['from'],$segment['amount']],
     $directCharge['segments']),[[$after,'2026-12-09',0],[$after,'2026-12-12',370000]],
     'Use the actual GTD tariff and include arrival in its free interval');
-$visibleStorageFields=array_fill_keys(['AZ','BA','BB','BC','BD','BE'],[]);
+$visibleStorageFields=[];
+foreach (['AZ','BA','BB','BC','BD','BE'] as $letter) $visibleStorageFields[$letter]=['letter'=>$letter];
 $storageDateAccess=['BA'=>true,'BB'=>true,'BD'=>true];
-storage_check(workspace_trip_services_days(['values'=>$directArrival],$storageDateAccess,$visibleStorageFields),
+storage_check(workspace_trip_services_days(['values'=>$directArrival],[],$storageDateAccess,$visibleStorageFields),
     ['BC'=>'0','BE'=>'4'],'Service pop-up shows the same actual days as the GTD storage calculation');
 foreach (['12 345','0'] as $savedAmount) {
     $savedStorage=$directArrival+['BF'=>$savedAmount];
@@ -282,10 +310,10 @@ foreach (['12 345','0'] as $savedAmount) {
     storage_check(workspace_trip_storage_result($directArrival+['BF'=>'8 000'],[],12,true,true,storedStorageAmount:$savedAmount),
         $savedResult,'Prefer the saved amount to a projected amount in the dialog');
     storage_check(workspace_trip_services_days(['values'=>$savedStorage,'tripStoredStorageAmount'=>$savedAmount],
-        $storageDateAccess,$visibleStorageFields),['BC'=>'','BE'=>''],'Historical GTD amount does not show estimated actual days');
+        [],$storageDateAccess,$visibleStorageFields),['BC'=>'','BE'=>''],'Historical GTD amount does not show estimated actual days');
 }
 unset($visibleStorageFields['AZ']);
-storage_check(workspace_trip_services_days(['values'=>$directArrival],$storageDateAccess,$visibleStorageFields),
+storage_check(workspace_trip_services_days(['values'=>$directArrival],[],$storageDateAccess,$visibleStorageFields),
     ['BC'=>'','BE'=>''],'A hidden customs mode does not affect the service pop-up dates');
 $svhColumns=workspace_trip_calculation_columns(12,[...WORKSPACE_TRIP_SVH_INPUTS,'BC','BE','BF']);
 storage_check($svhColumns['BC']['field'],implode(' ',WORKSPACE_TRIP_SVH_INPUTS),'SVH is available without access to departure');
@@ -564,9 +592,10 @@ storage_check(array_column(workspace_trip_services_date_fields($dateRow,$storage
     [false,true,false],'Only the current revision saved from the popup is marked');
 storage_check(array_keys(workspace_trip_services_date_fields($dateRow,['BA'=>false,'BD'=>false])),
     ['BA','BD'],'Date marks respect field visibility for read-only users');
-storage_check(workspace_trip_services_days(['values'=>$existingDates],$storageAccess,['BC'=>[],'BE'=>[]]),
+$storageDayColumns=[['letter'=>'BC'],['letter'=>'BE']];
+storage_check(workspace_trip_services_days(['values'=>$existingDates],[],$storageAccess,$storageDayColumns),
     ['BC'=>'4','BE'=>'1'],'The form displays actual calendar time including free days');
-storage_check(workspace_trip_services_days(['values'=>$existingDates],['BA'=>true,'BB'=>true],['BC'=>[],'BE'=>[]]),
+storage_check(workspace_trip_services_days(['values'=>$existingDates],[],['BA'=>true,'BB'=>true],$storageDayColumns),
     ['BC'=>'4'],'The form only discloses days that can be read from visible dates');
 storage_check(workspace_trip_services_date_changes(['BA'=>'041126','BB'=>'','BD'=>'10.11.26'],$existingDates,$storageAccess),
     ['BA'=>'04.11.26','BB'=>''],'Normalize edits and preserve optional dates');

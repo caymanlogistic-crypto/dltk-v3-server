@@ -4198,6 +4198,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   margin-inline-start:auto;
 }
 .vitrine-trip-services-dialog .vitrine-services-footer-actions .btn { min-block-size:30px; }
+.vitrine .vitrine-trip-services-dialog .vitrine-services-footer-actions .btn:focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
 #trip-client-billing-dialog [data-billing-result-actions] {
   margin-inline-start:0;
   flex-wrap:wrap;
@@ -4791,6 +4795,16 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   border-top-right-radius:0; border-bottom-right-radius:0;
 }
 .vitrine .vitrine-ticket-tab[hidden] { display:none; }
+.vitrine [data-vitrine-tab-workspace] { --vitrine-ticket-rail-width:40px; }
+.vitrine [data-vitrine-tab-workspace]:has(> .vitrine-ticket-tab:not([hidden])) >
+  #workspace .vitrine-table-card:has(> .vitrine-table-scroll thead th[data-trip-services-column]:not([hidden])) {
+  grid-template-columns:minmax(0,1fr) var(--vitrine-ticket-rail-width);
+}
+.vitrine [data-vitrine-tab-workspace]:has(> #workspace .vitrine-table-scroll thead th[data-trip-services-column]:not([hidden])) >
+  .vitrine-ticket-tab:not([hidden]) {
+  box-sizing:border-box;
+  max-width:var(--vitrine-ticket-rail-width);
+}
 .vitrine .ws-ticket-count {
   display:grid; place-items:center; min-inline-size:19px; min-block-size:19px; padding-inline:2px;
   border-radius:999px; writing-mode:horizontal-tb; font-size:11px; font-weight:700;

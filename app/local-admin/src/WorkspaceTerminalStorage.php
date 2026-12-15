@@ -5,13 +5,15 @@ require_once __DIR__.'/WorkspaceTerminalTariffs.php';
 
 const TERMINAL_STORAGE_MODES = ['ГТД','ВТТ'];
 
-function workspace_terminal_storage_periods(string $closed,string $released,?string $departed): array {
+function workspace_terminal_storage_periods(
+    string $closed,string $released,?string $departed,bool $includeReleaseOnSameDay=false
+): array {
     $firstDay=new DateTimeImmutable($closed,new DateTimeZone('UTC'));
     $releaseDay=new DateTimeImmutable($released,new DateTimeZone('UTC'));
     $periods=[];
     if ($closed<$released) $periods['before_clearance']=[$firstDay,$releaseDay];
     if ($departed!==null) {
-        $terminalStart=$closed===$released ? $releaseDay : $releaseDay->modify('+1 day');
+        $terminalStart=$includeReleaseOnSameDay && $closed===$released ? $releaseDay : $releaseDay->modify('+1 day');
         $lastDay=new DateTimeImmutable($departed,new DateTimeZone('UTC'));
         if ($terminalStart<=$lastDay) $periods['after_clearance']=[$terminalStart,$lastDay];
     }
@@ -77,7 +79,7 @@ function workspace_terminal_storage_tiers(
 
 function workspace_terminal_storage_calculate(
     string $closed,string $released,?string $departed,int $size,array $editionDates,callable $rowsAt,
-    string $mode='',?int $clientFreeDays=null,?int $clientSvhFreeDays=null
+    string $mode='',?int $clientFreeDays=null,?int $clientSvhFreeDays=null,bool $includeReleaseOnSameDay=false
 ): array {
     if (workspace_terminal_tariff_date($closed)===null || workspace_terminal_tariff_date($released)===null
         || ($departed!==null && workspace_terminal_tariff_date($departed)===null)) {
@@ -89,7 +91,7 @@ function workspace_terminal_storage_calculate(
     if (!in_array($size,TERMINAL_TARIFF_SIZES,true)) throw new ApiError('storage_size','Выберите размер контейнера.');
 
     $day=static fn(string $date): DateTimeImmutable=>new DateTimeImmutable($date,new DateTimeZone('UTC'));
-    $stages=workspace_terminal_storage_periods($closed,$released,$departed);
+    $stages=workspace_terminal_storage_periods($closed,$released,$departed,$includeReleaseOnSameDay);
 
     sort($editionDates,SORT_STRING);
     $rowsByEdition=$segments=[];
