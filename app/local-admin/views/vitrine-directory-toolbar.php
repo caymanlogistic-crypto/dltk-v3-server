@@ -9,6 +9,7 @@ $visibilityLabel = $staffDirectory ? 'Все сотрудники' : ($directory
 $visibilityAria = $staffDirectory ? 'Фильтр сотрудников' : ($directory === 'clients' ? 'Фильтр клиентов' : 'Фильтр записей');
 $searchPlaceholder = match ($directory) {
     'clients'=>'Клиент или менеджер',
+    'contracts'=>'Контрагент, ИНН или договор',
     'employees'=>'ФИО, логин или роль',
     'integrations'=>'Интеграция или результат проверки',
     'crone'=>'Задание или результат запуска',
@@ -53,7 +54,7 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     <?php if ($archive): ?><input type="hidden" name="archive" value="1"><?php endif; ?>
     <?php if (!empty($catalogGrid['showAll'])): ?><input type="hidden" name="archive" value="all"><?php endif; ?>
     <?php if (!empty($catalogGrid['clientFilter'])): ?><input type="hidden" name="client" value="<?= (int)$catalogGrid['clientFilter']['id'] ?>"><?php endif; ?>
-    <?php if (!$systemDirectoryRoute) require __DIR__.'/vitrine-archive-filter.php'; ?>
+    <?php if (!$templateGrid && !$systemDirectoryRoute && $directory!=='contracts') require __DIR__.'/vitrine-archive-filter.php'; ?>
     <?php if (!empty($catalogGrid['partyRoles'])): ?>
     <div class="vitrine-directory-visibility" data-party-role="<?= $escape($catalogGrid['partyRole']) ?>"
          data-party-roles="<?= $escape(wjson($catalogGrid['partyRoles'])) ?>"></div>

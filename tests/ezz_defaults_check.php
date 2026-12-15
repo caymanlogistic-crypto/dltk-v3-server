@@ -1,12 +1,17 @@
 <?php
 declare(strict_types=1);
 
-require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzArchive.php';
-require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzDraft.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceEzz.php';
 
 function ezz_defaults_assert(bool $passed,string $message): void {
     if (!$passed) throw new RuntimeException($message);
 }
+
+ezz_defaults_assert(workspace_ezz_preview_allowed(true,false)
+    && !workspace_ezz_preview_allowed(false,false)
+    && !workspace_ezz_preview_allowed(true,true)
+    && !workspace_ezz_preview_allowed(false,true),
+    'Preview on an accessible trip requires preparation rights and an offline transport.');
 
 $cargo=['cargoPackaging'=>'CN','cargoName'=>'Комплектующие для лифтов','cargoGross'=>'20000'];
 $defaults=workspace_ezz_vehicle_defaults($cargo,workspace_container_type_dimensions('40')['volume']);
