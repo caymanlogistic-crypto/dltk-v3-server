@@ -289,6 +289,12 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         element.textContent=text || '';
         element.hidden=!text;
       }
+      if (workflow?.needsRecheck) {
+        retry.textContent='Обновить сверку';
+        retry.hidden=false;
+      } else if (retry.textContent==='Обновить сверку') {
+        retry.hidden=true;
+      }
     }
     for (const button of workflowButtons) {
       const operation=button.dataset.diadocWorkflowAction;
@@ -318,6 +324,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     const matchedView=opener.hasAttribute('data-diadoc-invoice-matched');
     status.textContent=matchedView ? '' : 'Загружаем документы…';
     retry.hidden=true;
+    retry.textContent='Повторить загрузку';
     footer.hidden=true;
     archive.hidden=true;
     archive.removeAttribute('href');
@@ -633,9 +640,15 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   on(dialog,'cancel',event=>{
     if (posting) event.preventDefault();
   });
-  on(retry,'click',()=>{
+  on(retry,'click',async ()=>{
+    const recheck=invoiceWorkflow?.needsRecheck;
+    if (recheck && rateError) rateError.hidden=true;
     close.focus();
-    void load();
+    await load();
+    if (recheck && dialog.open && document.activeElement===close) {
+      if (!retry.hidden) retry.focus();
+      else if (ratePost && !ratePost.hidden) ratePost.focus();
+    }
   });
   on(dialog,'close',async ()=>{
     if (dialog.open) return;

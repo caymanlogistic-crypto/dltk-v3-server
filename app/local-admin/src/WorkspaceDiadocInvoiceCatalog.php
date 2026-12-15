@@ -569,7 +569,12 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         if ($row['approved_bucket']!==null && diadoc_invoice_workflow_storage_ready()
             && diadoc_invoice_approval_current($row,$bucket,$inn)) {
             $item['workflow']=diadoc_invoice_workflow_view($row,$comparison,$workflow,diadoc_invoice_workflow_documents($row,$item));
-            $comparison['canPost']=$comparison['canPost'] && diadoc_invoice_workflow_can_post($workflow,$row,$item,$comparison,$rates);
+            $canPostAccepted=diadoc_invoice_workflow_can_post($workflow,$row,$item,$comparison,$rates);
+            if (!$saved && $item['workflow']['state']==='accepted' && !$canPostAccepted) {
+                $item['workflow']['needsRecheck']=true;
+                $item['workflow']['blockReason']='Сверка изменилась после согласования. Проверьте суммы и рейсы ниже. После исправления данных обновите сверку. Разнести счёт можно, когда данные совпадут с согласованным расчётом.';
+            }
+            $comparison['canPost']=$comparison['canPost'] && $canPostAccepted;
         }
         unset($comparison['identity']);
         if (diadoc_rate_full_archive_allowed()) {

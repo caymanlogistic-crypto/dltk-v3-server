@@ -26,21 +26,20 @@ function diadoc_invoice_workflow_locks_transfer(?array $record): bool {
 }
 
 function diadoc_invoice_workflow_can_post(?array $record,array $row,array $item,array $comparison,array $rates): bool {
-    if (($record['state']??null)!=='accepted' || $record['comparison_revision']!==diadoc_invoice_workflow_comparison_revision($row,$rates)) {
-        return false;
-    }
+    if (($record['state']??null)!=='accepted') return false;
     $snapshot=json_decode($record['comparison']??'null',true);
     if (!is_array($snapshot)) return false;
-    return diadoc_invoice_workflow_order_snapshot($snapshot)
-        ===diadoc_invoice_workflow_order_snapshot(diadoc_invoice_workflow_snapshot($item,$comparison,$rates));
+    $sameTrips=$record['comparison_revision']===diadoc_invoice_workflow_comparison_revision($row,$rates);
+    return diadoc_invoice_workflow_order_snapshot($snapshot,$sameTrips)
+        ===diadoc_invoice_workflow_order_snapshot(diadoc_invoice_workflow_snapshot($item,$comparison,$rates),$sameTrips);
 }
 
-function diadoc_invoice_workflow_order_snapshot(array $snapshot): array {
+function diadoc_invoice_workflow_order_snapshot(array $snapshot,bool $sameTrips): array {
     foreach (['lines','registryTripTotals'] as $group) {
         if (!isset($snapshot[$group])) continue;
         foreach ($snapshot[$group] as &$line) {
             // The pinned trip revision covers the container. Older snapshots may lack its display value.
-            unset($line['container']);
+            if ($sameTrips) unset($line['container']);
             ksort($line,SORT_STRING);
         }
         unset($line);

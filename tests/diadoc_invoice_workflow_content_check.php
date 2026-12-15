@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceCatalog.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTableRowActions.php';
 
 $folder=sys_get_temp_dir().'/dltk-workflow-'.bin2hex(random_bytes(6));
 if (!mkdir($folder,0700)) throw new RuntimeException('Cannot create workflow test directory');
@@ -52,15 +53,34 @@ try {
     }
     $item=['id'=>1,'sellerInn'=>'7712345678'];
     $comparison=['lines'=>[['trip'=>9,'incomingMinor'=>500,'baseMinor'=>400,'differenceMinor'=>100]]];
-    $rates=[9=>['record'=>['id'=>90,'values_json'=>wjson(['H'=>'TSTU1234567'])]]];
+    $rates=[9=>['record'=>['id'=>90,'archived'=>0,'updated_at'=>'2026-12-15 12:00:00',
+        'values_json'=>wjson(['H'=>'TSTU1234567'])]]];
     $snapshot=diadoc_invoice_workflow_snapshot($item,$comparison,$rates);
     if ($snapshot['lines'][0]['recordId']!==90 || ($snapshot['lines'][0]['container']??null)!=='TSTU1234567') {
         throw new RuntimeException('The report must receive the container from the pinned trip in the invoice snapshot');
     }
     $legacy=$snapshot;
     unset($legacy['lines'][0]['container']);
-    if (diadoc_invoice_workflow_order_snapshot($legacy)!==diadoc_invoice_workflow_order_snapshot($snapshot)) {
+    $row=['id'=>1,'approved_at'=>'2026-12-15 12:00:00','approved_revision'=>str_repeat('f',64)];
+    $record=['state'=>'accepted','comparison'=>wjson($legacy),
+        'comparison_revision'=>diadoc_invoice_workflow_comparison_revision($row,$rates)];
+    if (!diadoc_invoice_workflow_can_post($record,$row,$item,$comparison,$rates)) {
         throw new RuntimeException('Adding the display value must not invalidate previously accepted snapshots');
+    }
+    $record['comparison']=wjson($snapshot);
+    $rates[9]['record']['updated_at']='2026-12-16 12:00:00';
+    $rates[9]['record']['values_json']=wjson(['H'=>'TSTU1234567','G'=>'08:00']);
+    if (!diadoc_invoice_workflow_can_post($record,$row,$item,$comparison,$rates)) {
+        throw new RuntimeException('Unchanged financial evidence must still be usable after the trip row was edited');
+    }
+    $changed=$comparison;
+    $changed['lines'][0]['baseMinor']=450;
+    if (diadoc_invoice_workflow_can_post($record,$row,$item,$changed,$rates)) {
+        throw new RuntimeException('Editing the trip amount must require a new check before posting');
+    }
+    $rates[9]['record']['values_json']=wjson(['H'=>'ABCU1234567']);
+    if (diadoc_invoice_workflow_can_post($record,$row,$item,$comparison,$rates)) {
+        throw new RuntimeException('Replacing the container must require a new check before posting');
     }
     echo "Invoice workflow package identity: unsigned, signed and replaced register passed.\n";
 } finally {
