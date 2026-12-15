@@ -223,6 +223,16 @@ function workspace_ezz_endpoint(string $method): never {
     $saved=$pendingRemote ? workspace_ezz_version($document['pending_json'])
         : ($reviewDraft ?? ($document ? workspace_ezz_document_version($document) : null));
     $fields=$saved['data']??$sources['data'];
+    $contractChoices=$showSources ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data']) : [];
+    $selectedSources=$saved['source']['selections']??[];
+    if (!$saved && empty($fields['contractNumber']) && empty($fields['contractDate'])) {
+        foreach ($contractChoices as $choice) {
+            if (!$choice['preferred'] || !workspace_ezz_contract_covers($choice,$fields['date'])) continue;
+            $fields=array_replace($fields,$choice['fields']);
+            $selectedSources['contractNumber']=['id'=>$choice['id'],'keys'=>WORKSPACE_EZZ_CARRIER_CONTRACT];
+            break;
+        }
+    }
     $errors=workspace_ezz_validate($fields);
     $stamp=$sources['stamp']??null;
     $changes=$canEdit && $saved ? workspace_ezz_saved_source_changes($saved,$stamp) : [];
@@ -234,7 +244,6 @@ function workspace_ezz_endpoint(string $method): never {
         && !$changes && ($state!=='draft' || !$errors) && $canPrepare
         ? workspace_ezz_provider_url($document) : null;
     $label=$pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика'));
-    $selectedSources=$saved['source']['selections']??[];
     if (!$saved && $sources['defaultPlace']) {
         $selectedSources['cargoLength']=['id'=>$sources['defaultPlace']['id'],'keys'=>WORKSPACE_EZZ_PLACE_DIMENSIONS];
     }
@@ -247,8 +256,7 @@ function workspace_ezz_endpoint(string $method): never {
         'draftSourceStamp'=>$canEdit && $saved ? $saved['source'] : null,'sourceReview'=>$review,
         'sourceData'=>$showSources ? $sources['data'] : null,
         'sourceFields'=>$canEdit ? workspace_ezz_field_definitions($sources['data']) : [],
-        'contractChoices'=>$showSources && in_array('superadmin',workspace_current_role_codes(),true)
-            ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data']) : [],
+        'contractChoices'=>$contractChoices,
         'selectedSources'=>$showSources ? (object)$selectedSources : (object)[],
         'containerPlaceChoices'=>$showSources ? $sources['containerPlaces'] : [],
         'sourceNotes'=>(object)$notes,
@@ -341,7 +349,8 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             && $payload['carrierInn']!==$initial['carrierInn']) {
             $errors['carrierBox']='Ящик из архива принадлежит другому ИНН. Укажите ящик перевозчика.';
         }
-        [$selections,$sourceErrors]=workspace_ezz_source_selections($table,$current,$sources,$payload,$input['selectedSources']??null);
+        [$selections,$sourceErrors]=workspace_ezz_source_selections($table,$current,$sources,$payload,$input['selectedSources']??null,$remember);
+        if ($remember) $wanted['source']['contractChoice']=$remember;
         $errors=$sourceErrors+$errors;
         if ($selections) $wanted['source']['selections']=$selections;
         if ($changes) $errors=workspace_ezz_review_errors($payload,$formVersion,$sources,$changes,$input['verifiedFields']??null)+$errors;

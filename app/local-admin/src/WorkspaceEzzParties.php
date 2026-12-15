@@ -5,7 +5,7 @@ require_once __DIR__.'/WorkspaceFleetPhones.php';
 
 function workspace_ezz_onec_phone(string $resource,string $inn,string $kpp): string {
     if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn) || (strlen($inn)===10 && $kpp==='')) return '';
-    $parties=workspace_ezz_onec_parties($resource,$inn,$kpp);
+    $parties=workspace_contract_parties($resource,$inn,$kpp);
     if (count($parties)!==1) return '';
     $phones=[];
     foreach (reset($parties)['КонтактнаяИнформация']??[] as $contact) {

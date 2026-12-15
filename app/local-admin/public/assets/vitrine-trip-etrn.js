@@ -173,6 +173,7 @@
   function render(state, result) {
     state.result = result;
     state.inputs = new Map();
+    state.contractSelection = state.contractPicker = null;
     state.progress = [];
     state.partyNames = new Map();
     const date = result.date?.split('-').reverse().join('.');
@@ -364,6 +365,19 @@
 
   function updateProgress(state) {
     const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
+    if (state.contractPicker) {
+      const current = value('forwarder')==='Да' && ['customerInn','customerKpp','consignorInn','waybillDate']
+        .every(name=>value(name)===(state.result.fields[name]?.value ?? ''));
+      if (current!==state.contractPicker.active) {
+        const {picker,options} = state.contractPicker;
+        state.contractPicker.active = current;
+        picker.replaceOptions(current ? options : []);
+        if (!current && state.contractSelection) {
+          picker.field.value = '';
+          state.contractSelection = null;
+        }
+      }
+    }
     for (const [role,element] of state.partyNames) element.title = element.textContent = value(role);
     const customer = value('forwarder')==='Да' || Boolean(value('customer') || value('customerInn'));
     const trailer = Boolean(value('trailer'));
@@ -420,6 +434,23 @@
       control = picker.element;
       value = () => picker.resolveValue() ?? '';
       set = next => picker.replaceOptions(options,next);
+    } else if (name==='customerContract' && state.result.contractChoices?.length && !field.readOnly) {
+      const choices = state.result.contractChoices.map(({id,label})=>({value:id,label}));
+      const preferred = !state.result.phase && !field.value && state.result.fields.forwarder?.value==='Да'
+        ? state.result.contractChoices.find(choice=>choice.preferred) : null;
+      const picker = window.VitrineSelect.create(choices,preferred?.id ?? '',{
+        searchable:true,showLabels:true,floating:true,
+        onSelect(id) { state.contractSelection = {id,chosen:true}; }
+      });
+      state.contractPicker = {picker,options:choices,active:true};
+      if (preferred) state.contractSelection = {id:preferred.id,chosen:false};
+      input = picker.field;
+      input.maxLength = 1000;
+      if (!preferred) input.value = field.value;
+      input.addEventListener('input',()=>{ state.contractSelection = null; });
+      control = picker.element;
+      value = () => input.value;
+      set = next => { input.value = next; state.contractSelection = null; };
     } else {
       input = node('input',null,'field-input');
       input.type = ['loadingPlan','loadingArrival','loadingDeparture'].includes(name) ? 'datetime-local'
@@ -618,7 +649,8 @@
     try {
       const {record,revision,sourceRevision} = state.result;
       const intent = state.result.canRetry ? 'recover' : 'save';
-      const result = await getResult(state,{record,revision,sourceRevision,intent,fields:updates});
+      const result = await getResult(state,{record,revision,sourceRevision,intent,fields:updates,
+        contractSelection:state.contractSelection});
       if (active!==state) return;
       state.changedFields = null;
       state.oldEdits = null;

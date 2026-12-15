@@ -960,14 +960,67 @@
     }
     const header=baseTemplate ? [] : [['contract','Договор','contracts']];
     header.push(['seller','Поставщик','organizations'],['currency','Валюта','currencies']);
+    const refs=snapshot.references;
+    const info=refs.contractInfo ?? {};
+    const pickers={};
+    const itemsFor=resource=>{
+      if (resource!=='contracts' || !refs.contractInfo) return refs[resource];
+      return Object.fromEntries(Object.entries(refs.contracts).filter(([id])=>
+        !details.seller || info[id]?.seller===details.seller).map(([id,label])=>{
+          const {seller,currency}=info[id];
+          return [id,[label,!details.seller && refs.organizations[seller],refs.currencies[currency]].filter(Boolean).join(' · ')];
+        }));
+    };
+    const refresh=field=>{
+      const resource=header.find(([key])=>key===field)[2];
+      const options=Object.entries(itemsFor(resource)).map(([value,label])=>({value,label}));
+      pickers[field].replaceOptions([{value:'',label:'Не выбрано'},...options],details[field] || '');
+    };
+    const applyPreference=()=>{
+      if (!details.seller || details.contract) return;
+      const match=Object.entries(info).find(([,option])=>option.preferred && option.seller===details.seller
+        && (!option.currency || !details.currency || option.currency===details.currency));
+      if (!match) return;
+      details.contract=match[0];
+      if (match[1].currency) details.currency=match[1].currency;
+    };
+    if (!baseTemplate && refs.contractInfo) {
+      if (!info[details.contract] || (details.seller && info[details.contract].seller!==details.seller)) details.contract='';
+      applyPreference();
+    }
     for (const [field,label,resource] of header) {
-      const picker=makePicker(label,snapshot.references[resource],details[field],value=>{details[field]=value;onChange();});
+      const picker=makePicker(label,itemsFor(resource),details[field] || '',value=>{
+        details[field]=value;
+        if (!baseTemplate && refs.contractInfo) {
+          const contract=info[details.contract];
+          if (field==='contract') {
+            details.contractChosen=Boolean(contract);
+            if (contract) {
+              details.seller=contract.seller;
+              if (contract.currency) details.currency=contract.currency;
+              refresh('seller');
+              refresh('currency');
+            }
+          } else {
+            if (contract && (contract.seller!==details.seller || (contract.currency && contract.currency!==details.currency))) {
+              details.contract='';
+              details.contractChosen=false;
+            }
+            applyPreference();
+            refresh('contract');
+            refresh('currency');
+          }
+        }
+        onChange();
+      });
+      pickers[field]=picker;
       container.append(namedField(label,picker.element));
     }
   }
 
   function applyBuyer(details,buyer,defaults) {
     details.buyer=buyer;
+    details.contractChosen=false;
     details.contract=buyer ? defaults.contract || '' : '';
     details.seller=defaults.seller || details.seller;
     details.currency=defaults.currency || details.currency;

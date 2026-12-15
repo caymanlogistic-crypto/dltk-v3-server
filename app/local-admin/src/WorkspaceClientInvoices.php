@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceOnecPages.php';
+require_once __DIR__.'/WorkspaceContracts.php';
 require_once __DIR__.'/WorkspaceClientInvoiceSources.php';
 
 const CLIENT_INVOICE_BASE_HISTORY_START='2026-11-01';
@@ -262,17 +263,10 @@ function client_invoice_references(?string $buyer,array $history): array {
 
 function client_invoice_references_for_contexts(array $contexts): array {
     if (!$contexts) return [];
-    $byContext=$historyRefs=$buyers=[];
-    foreach ($contexts as $id=>$context) {
-        $byContext[$id]=[];
+    $buyers=[];
+    foreach ($contexts as $context) {
         if ($context['buyer']!==null) $buyers[$context['buyer']]=true;
-        foreach ($context['history'] as $record) {
-            $ref=onec_data_guid(client_invoice_json($record)['ДоговорКонтрагента_Key']??null);
-            if ($ref===null) continue;
-            $byContext[$id][$ref]=$historyRefs[$ref]=true;
-        }
     }
-    $historyLabels=onec_data_catalog_labels(['contracts'=>$historyRefs])['contracts']??[];
     $issuer=['organizations'=>[],'currencies'=>[]];
     foreach (array_keys($issuer) as $resource) {
         foreach (wquery('SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1',[$resource]) as $row) {
@@ -282,28 +276,67 @@ function client_invoice_references_for_contexts(array $contexts): array {
             }
         }
     }
-    $owned=[];
+    $owned=$info=[];
     if ($buyers) {
+        $defaults=workspace_contract_defaults();
+        $day=date('Y-m-d');
         $keys=array_keys($buyers);
         $slots=implode(',',array_fill(0,count($keys),'?'));
         $owner="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Owner_Key'))";
         $counterparty="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент_Key\"'))";
-        foreach (wquery("SELECT ref_key,payload,$owner AS owner_key,$counterparty AS counterparty_key
-            FROM onec_data_records WHERE resource='contracts' AND source_present=1
-            AND ($owner IN ($slots) OR $counterparty IN ($slots))", [...$keys,...$keys]) as $row) {
+        foreach (wquery("SELECT payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
+            AND ($owner IN ($slots) OR $counterparty IN ($slots)) ORDER BY record_date DESC,ref_key", [...$keys,...$keys]) as $row) {
             $p=client_invoice_json($row);
-            if (!empty($p['DeletionMark']) || !empty($p['IsFolder'])) continue;
-            foreach ([$row['owner_key'],$row['counterparty_key']] as $buyer) {
-                if (isset($buyers[$buyer])) $owned[$buyer][$row['ref_key']]=$p['Description']??'';
-            }
+            $choice=workspace_contract_identity($p);
+            if (!$choice || !isset($buyers[$choice['party']],$issuer['organizations'][$choice['org']])
+                || $choice['kind']!==WORKSPACE_CONTRACT_CUSTOMER || !empty($p['IsFolder'])
+                || workspace_contract_status($p,$day)!=='Действует') continue;
+            $buyer=$choice['party'];
+            $ref=$choice['ref'];
+            $currency=onec_data_guid($p['ВалютаВзаиморасчетов_Key']??$p['Валюта_Key']??null);
+            if ($currency && !isset($issuer['currencies'][$currency])) continue;
+            $key=workspace_contract_key($buyer,$choice['org'],$choice['kind']);
+            $owned[$buyer][$ref]=trim($p['Description']??'') ?: ($p['Номер']??'');
+            $info[$buyer][$ref]=['seller'=>$choice['org'],'currency'=>$currency,'preferred'=>($defaults[$key]??null)===$ref];
         }
     }
     $result=[];
     foreach ($contexts as $id=>$context) {
-        $contracts=array_replace(array_intersect_key($historyLabels,$byContext[$id]),$owned[$context['buyer']]??[]);
-        $result[$id]=['contracts'=>$contracts]+$issuer;
+        $buyer=$context['buyer']??'';
+        $result[$id]=['contracts'=>$owned[$buyer]??[],'contractInfo'=>$info[$buyer]??[]]+$issuer;
     }
     return $result;
+}
+
+function client_invoice_apply_contract(array $details,array $refs): array {
+    $seller=$details['seller']??'';
+    $currency=$details['currency']??'';
+    $available=array_filter($refs['contractInfo'],static fn(array $info): bool=>
+        ($seller==='' || $info['seller']===$seller) && ($currency==='' || !$info['currency'] || $info['currency']===$currency));
+    $eligible=array_filter($available,static fn(array $info): bool=>$info['preferred']);
+    if (count($eligible)===1 && ($seller!=='' || count(array_unique(array_column($available,'seller')))===1)) {
+        $ref=array_key_first($eligible);
+        $details['contract']=$ref;
+        $details['seller']=$eligible[$ref]['seller'];
+        if ($eligible[$ref]['currency']) $details['currency']=$eligible[$ref]['currency'];
+    } elseif (!isset($available[$details['contract']??''])) {
+        $details['contract']='';
+    }
+    return $details;
+}
+
+function client_invoice_remember_contract(array $details,array $input): void {
+    if (($input['contractChosen']??false)!==true || empty($details['contract'])) return;
+    workspace_role_matrix_require('catalog.contracts');
+    $row=workspace_contract_load($details['contract']);
+    $choice=$row ? workspace_contract_identity($row) : null;
+    $currency=onec_data_guid($row['ВалютаВзаиморасчетов_Key']??$row['Валюта_Key']??null);
+    if (!$choice || $choice['kind']!==WORKSPACE_CONTRACT_CUSTOMER || $choice['party']!==$details['buyer']
+        || $choice['org']!==$details['seller'] || ($currency && $currency!==$details['currency'])
+        || workspace_contract_status($row,date('Y-m-d'))!=='Действует') {
+        throw new ApiError('invalid_invoice','Выберите действующий договор для покупателя, поставщика и валюты счёта.',422);
+    }
+    workspace_contract_remember($choice);
 }
 
 function client_invoice_products(?array $ids=null,string $search=''): array {
@@ -662,15 +695,14 @@ function client_invoice_queue_contexts(array $clients): array {
         }
     }
     unset($context);
-    if (isset($base['lines'])) {
-        foreach (client_invoice_references_for_contexts($contexts) as $id=>$references) {
-            $contexts[$id]['references']=$references;
-        }
+    foreach (client_invoice_references_for_contexts($contexts) as $id=>$references) {
+        $contexts[$id]['references']=$references;
     }
     return $contexts;
 }
 
-function client_invoice_state(array $client,mixed $requestedBuyer=null,bool $tripBilling=false,?array $queue=null): array {
+function client_invoice_state(array $client,mixed $requestedBuyer=null,bool $tripBilling=false,?array $queue=null,
+    bool $applyPreferred=false): array {
     $id=$client['id'];
     $row=$queue['row']??client_invoice_template($id);
     $revision=(int)$row['revision'];
@@ -702,6 +734,13 @@ function client_invoice_state(array $client,mixed $requestedBuyer=null,bool $tri
         $initial['lines']=$base['lines'];
         foreach (['seller'=>'organizations','currency'=>'currencies'] as $field=>$resource) {
             if (isset($references[$resource][$base[$field]??''])) $initial[$field]=$base[$field];
+        }
+    }
+    if ($id!==0 && $buyer!==null) {
+        $defaults=client_invoice_apply_contract($defaults,$references);
+        $initial=client_invoice_apply_contract($initial,$references);
+        if ($applyPreferred && $individual && $buyer===($template['buyer']??null)) {
+            $template=client_invoice_apply_contract($template,$references);
         }
     }
     $invoiceLines=$individual ? client_invoice_ordered_lines(
@@ -824,7 +863,7 @@ function client_invoice_api(string $method): never {
             json_response(['products'=>(object)($search==='' && ($input['browse']??null)!=='1'
                 ? [] : client_invoice_products(null,$search))]);
         }
-        $state=client_invoice_state($client,$input['buyer']??null,tripBilling:$billingRead);
+        $state=client_invoice_state($client,$input['buyer']??null,tripBilling:$billingRead,applyPreferred:$billingRead);
         if (($input['billingSource']??null)==='1') {
             $ids=array_values(array_unique(array_column($state['invoiceLines'],'product')));
             $state['billingProducts']=(object)client_invoice_products($ids);
@@ -877,7 +916,9 @@ function client_invoice_save_billing_requisites(array $client,int $revision,arra
     }
     $details['lines']??=$state['templateKind']==='history' ? $state['invoiceLines'] : [];
     $details=client_invoice_validate_billing_requisites($client,$details,(array)$state['buyers'],$refs);
-    return ['revision'=>client_invoice_store_template($client,$revision,$details)];
+    $next=client_invoice_store_template($client,$revision,$details);
+    client_invoice_remember_contract($details,$input);
+    return ['revision'=>$next];
 }
 
 function client_invoice_save_billing_service(array $client,array $input): array {
@@ -923,5 +964,6 @@ function client_invoice_save_template(array $client,int $revision,array $input):
     $lineOrder=$client['id']!==0 && array_key_exists('lineOrder',$input)
         ? client_invoice_line_order($input['lineOrder']) : null;
     client_invoice_store_template($client,$revision,$details,lineOrder:$lineOrder);
+    if ($client['id']!==0) client_invoice_remember_contract($details,$input);
     return ['state'=>client_invoice_state($client)];
 }

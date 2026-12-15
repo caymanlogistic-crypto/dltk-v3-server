@@ -101,6 +101,7 @@ function workspace_role_matrix_rows(): array {
                 'catalog.margin'=>['Минимальная маржа',null],
                 'catalog.carrier-register-template'=>['Шаблон реестра рейсов для перевозчика',null],
                 'accounting.templates.view'=>['Шаблоны счетов',$billing],
+                'catalog.contracts'=>['Договоры',$all],
             ],
             'Контрагенты'=>[
                 'catalog.clients'=>['Клиенты',null],

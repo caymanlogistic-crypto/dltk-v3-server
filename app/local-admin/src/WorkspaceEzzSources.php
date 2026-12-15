@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceOnecSync.php';
+require_once __DIR__.'/WorkspaceContracts.php';
 require_once __DIR__.'/WorkspaceContainerTypeRules.php';
 
 function workspace_ezz_date_valid(string $value): bool {
@@ -9,20 +10,6 @@ function workspace_ezz_date_valid(string $value): bool {
         && checkdate((int)substr($value,5,2),(int)substr($value,8,2),(int)substr($value,0,4));
 }
 
-function workspace_ezz_onec_parties(string $resource,string $inn,string $kpp=''): array {
-    $rows=wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1
-        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))=?",[$resource,$inn])->fetchAll();
-    $matches=[];
-    foreach ($rows as $row) {
-        $party=json_decode($row['payload'],true);
-        if (!is_array($party) || !empty($party['DeletionMark']) || !empty($party['IsFolder'])
-            || !empty($party['ВАрхиве']) || !empty($party['dv_Заблокирован'])
-            || ($kpp!=='' && trim((string)($party['КПП']??''))!==$kpp)) continue;
-        $reference=onec_data_guid($row['ref_key']);
-        if ($reference!==null) $matches[$reference]=$party;
-    }
-    return $matches;
-}
 
 function workspace_ezz_onec_contract_option(array $contract,string $organization): ?array {
     if (($contract['ВидДоговора']??null)!=='СПоставщиком' || !empty($contract['DeletionMark'])
@@ -42,7 +29,8 @@ function workspace_ezz_onec_contract_option(array $contract,string $organization
     return ['label'=>$label,'expires'=>$end,'fields'=>['contractNumber'=>$number,'contractDate'=>$date]];
 }
 
-function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fields): array {
+function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fields,?array &$identities=null): array {
+    if (!workspace_role_matrix_can('catalog.contracts')) return [];
     $carrierId=(int)($trip['carrier_id']??0);
     $catalogId=vitrine_catalog_links($table)['S']['id']??null;
     $carrierInn=$fields['carrierInn']??'';
@@ -51,11 +39,12 @@ function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fie
         || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$carrierInn)
         || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$shipperInn)) return [];
     $kpp=strlen($carrierInn)===10 ? workspace_carrier_entry_details($carrierId)['kpp'] : '';
-    $suppliers=workspace_ezz_onec_parties('counterparties',$carrierInn,$kpp);
-    $organizations=workspace_ezz_onec_parties('organizations',$shipperInn);
+    $suppliers=workspace_contract_parties('counterparties',$carrierInn,$kpp);
+    $organizations=workspace_contract_parties('organizations',$shipperInn);
     if (count($suppliers)!==1 || count($organizations)!==1) return [];
     $supplier=array_key_first($suppliers);
     $organization=array_key_first($organizations);
+    $preferred=workspace_contract_preferred($supplier,$organization,WORKSPACE_CONTRACT_CARRIER);
     $rows=wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Owner_Key'))=? ORDER BY ref_key",[$supplier])->fetchAll();
     $options=[];
@@ -64,7 +53,12 @@ function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fie
         if (!is_array($contract)) continue;
         $option=workspace_ezz_onec_contract_option($contract,$organization);
         if ($option!==null && ($reference=onec_data_guid($row['ref_key']))!==null) {
-            $options[wjson([$option['fields'],$option['expires']])]??=['id'=>hash('sha256',$reference)]+$option;
+            $token=hash('sha256',$reference);
+            $identities[$token]=workspace_contract_identity($contract);
+            $index=wjson([$option['fields'],$option['expires']]);
+            if (!isset($options[$index]) || $preferred===$reference) {
+                $options[$index]=['id'=>$token,'preferred'=>$preferred===$reference]+$option;
+            }
         }
     }
     uasort($options,static fn(array $a,array $b): int=>
@@ -123,7 +117,7 @@ function workspace_ezz_contract_covers(array $option,string $date): bool {
         && ($option['expires']==='' || $option['expires']>=$date);
 }
 
-function workspace_ezz_source_selections(array $table,array $trip,array $sources,array $payload,mixed $submitted): array {
+function workspace_ezz_source_selections(array $table,array $trip,array $sources,array $payload,mixed $submitted,?array &$remember=null): array {
     $selected=[];
     $errors=[];
     if (!is_array($submitted)) return [$selected,$errors];
@@ -134,7 +128,7 @@ function workspace_ezz_source_selections(array $table,array $trip,array $sources
         $keys=is_array($choice) ? ($choice['keys']??null) : null;
         if (!is_string($id) || !is_array($keys) || $keys===[]) continue;
         $contract=$name==='contractNumber';
-        $options=$contract ? workspace_ezz_onec_contract_choices($table,$trip,$initial) : $sources['containerPlaces'];
+        $options=$contract ? workspace_ezz_onec_contract_choices($table,$trip,$initial,$identities) : $sources['containerPlaces'];
         $option=array_column($options,null,'id')[$id]??null;
         $valid=$option && ($contract
             ? ($payload['shipperInn']===$initial['shipperInn'] && $payload['carrierInn']===$initial['carrierInn']
@@ -154,6 +148,9 @@ function workspace_ezz_source_selections(array $table,array $trip,array $sources
             continue;
         }
         $selected[$name]=['id'=>$id,'keys'=>array_values(array_unique($matched))];
+        if ($contract && ($choice['chosen']??false)===true && !array_diff(WORKSPACE_EZZ_CARRIER_CONTRACT,$matched)) {
+            $remember=$identities[$id]??null;
+        }
     }
     return [$selected,$errors];
 }
