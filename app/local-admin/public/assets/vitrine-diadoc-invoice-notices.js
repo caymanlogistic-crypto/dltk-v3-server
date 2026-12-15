@@ -49,7 +49,7 @@
       popup.setContent(content);
     } else {
       popup=window.PlanexNotifications.show({tone:'info',large:true,persistent:true,
-        title:'Входящие счета',message:count.textContent,content,closeLabel:'Закрыть уведомление',
+        title:'Входящие счета',message:count.textContent,content,closeLabel:'Закрыть',
         action:{label:'Перейти к проверке',href:inboxUrl},onDismiss:closeAnnouncements,
         focusFallback:noticeFocusTarget});
     }

@@ -3148,6 +3148,28 @@ input,select,textarea,button{font-family:var(--font)}
 .toast--system-large .toast-desc{font-size:14px}
 .toast--system-large .toast-invoice-list{list-style:none;padding:0;margin:6px 0;max-height:42vh;overflow:auto}
 .toast--system-large .toast-actions{margin-top:8px;gap:8px 14px}
+.toast.toast--system.is-info .toast-actions{
+  --toast-action-primary:oklch(from var(--status-toast-ink) .43 c h);
+  --toast-action-secondary:oklch(from var(--status-toast-ink) .90 min(c,.07) h);
+}
+.toast.toast--system.is-info .toast-actions > .btn{
+  border-color:var(--toast-action-primary);box-shadow:none;text-decoration:none;text-shadow:none;
+}
+.toast.toast--system.is-info .toast-actions > .btn-primary{
+  background:var(--toast-action-primary);color:var(--p-inverse);
+}
+.toast.toast--system.is-info .toast-actions > .btn-secondary{
+  background:var(--toast-action-secondary);color:var(--toast-action-primary);
+}
+.toast.toast--system.is-info .toast-actions > .btn-primary:hover{
+  background:oklch(from var(--toast-action-primary) calc(l + .035) c h);
+}
+.toast.toast--system.is-info .toast-actions > .btn-secondary:hover{
+  background:oklch(from var(--toast-action-secondary) calc(l - .035) c h);
+}
+.toast.toast--system.is-info .toast-actions > .btn:focus-visible{
+  outline:2px solid var(--status-toast-ink) !important;outline-offset:2px;
+}
 .vitrine-inbox-count-new{color:var(--p-success);font-weight:700}
 .registry-ui-data tbody tr.registry-ui-save-flash--neutral>td,.registry-ui-data tbody tr.registry-ui-save-flash--neutral:hover>td{background:color-mix(in srgb,var(--p-muted) 18%,var(--p-surface))}
 .cs-room-picker{min-width:0;flex:1}

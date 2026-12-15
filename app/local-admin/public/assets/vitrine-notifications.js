@@ -119,7 +119,7 @@
       actions.className = 'vitrine-catalog-actions toast-actions';
       if (options.action) {
         const link = document.createElement('a');
-        link.className = 'vitrine-cell-link';
+        link.className = 'btn btn-primary';
         link.href = options.action.href;
         link.textContent = options.action.label;
         actions.append(link);
