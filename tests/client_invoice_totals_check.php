@@ -5,6 +5,24 @@ require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/VitrineClipboard.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripBilling.php';
 
+$acts = [
+    ['15.12.2026', true],
+    [' 29.02.2028 ', true],
+    ['29.02.2026', false],
+    ['31.04.2026', false],
+    ['01.01.1999', false],
+    ['15.12.26', false],
+    ['2026-12-15', false],
+    ['15122026', false],
+    ['Да', false],
+    ['', false],
+];
+foreach ($acts as [$value, $expected]) {
+    if (trip_billing_has_act_date($value)!==$expected) {
+        throw new RuntimeException('Unexpected billing eligibility for the stored AQ value: '.$value);
+    }
+}
+
 if (client_invoice_service_unit(null)!=='усл.' || client_invoice_service_unit(' ')!=='усл.'
     || client_invoice_service_unit('шт')!=='шт' || client_invoice_service_unit('ч','БП-00004671')!=='ч'
     || client_invoice_service_unit('','БП-00004671')!=='' || client_invoice_service_unit(null,'БП-00004812')!=='') {
