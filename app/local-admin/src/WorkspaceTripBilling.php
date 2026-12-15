@@ -800,7 +800,7 @@ function trip_billing_require_server_act(array $table,array $client,array $detai
     if ($terminal) return;
 
     $numbers=array_map('intval',array_column($records,'row_num'));
-    $projection=vitrine_data($numbers,false,['AQ'=>true],$table,false,true)['rows'];
+    $projection=vitrine_data($numbers,false,null,$table,includeViewOptions:false)['rows'];
     $dated=array_filter($projection,static fn(array $row): bool=>trip_billing_has_act_date((string)($row['values']['AQ']??'')));
     if (array_diff($ids,array_column($dated,'recordId'))) {
         throw new ApiError('billing_act_required',$message,409);
