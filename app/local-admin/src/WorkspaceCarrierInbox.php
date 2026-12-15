@@ -230,6 +230,9 @@ function carrier_inbox_xml(string $bytes,?callable $tripReader=null): array {
         foreach ($xpath->query('.//@* | .//text()',$line) as $item) $values[]=$item->nodeValue;
         $facts['lines']=[...$facts['lines'],...$tripReader(implode(' ',$values))];
     }
+    foreach ($xpath->query('//*[local-name()="СодСч"]//*[local-name()="СведТовЦенПок"]/@НаимТов') as $label) {
+        array_push($facts['lines'],...$tripReader($label->nodeValue));
+    }
     return $facts;
 }
 

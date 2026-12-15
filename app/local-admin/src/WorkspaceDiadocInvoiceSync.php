@@ -89,20 +89,25 @@ function diadoc_invoice_connection_run(bool $drain=false,bool $offline=false,boo
             } while ($drain && $registers['processed']>0);
             $checks[]=['resource'=>"Отдельные реестры: связано $linked, на проверку $review",'outcome'=>'ok','updated'=>$checked];
 
-            $readings=$pairs=$currencies=0;
+            $readings=$pairs=$currencies=$readingErrors=0;
             do {
                 $reading=diadoc_invoice_trip_reading_batch();
                 $readings+=$reading['processed'];
                 $pairs+=$reading['pairs'];
                 $currencies+=$reading['currencyChecked'];
+                $readingErrors+=$reading['errors'];
             } while ($drain && $reading['processed']+$reading['currencyChecked']>0);
             $checks[]=['resource'=>"Даты перевозки и контейнеры: распознано пар $pairs",'outcome'=>'ok','updated'=>$readings];
             $checks[]=['resource'=>'Проверка валюты оригиналов','outcome'=>'ok','updated'=>$currencies];
-            if (!$offline && (runtime_config()['DIADOC_INVOICE_WORKFLOW_ENABLED']??null)==='1') {
+            if ($readingErrors>0) {
+                $outcome='unavailable';
+                $checks[]=['resource'=>'Ошибки при чтении счетов','outcome'=>$outcome,'updated'=>$readingErrors];
+            } elseif (!$offline && (runtime_config()['DIADOC_INVOICE_WORKFLOW_ENABLED']??null)==='1') {
                 $checks[]=['resource'=>'Согласование и подпись входящих счетов','outcome'=>'ok',
                     'updated'=>diadoc_invoice_workflow_sync()];
             }
         } catch (Throwable $error) {
+            if (!$error instanceof IntegrationServiceError) diadoc_invoice_trip_log_failure($error);
             $outcome=$error instanceof IntegrationServiceError ? $error->kind : 'unavailable';
             $checks[]=['resource'=>'Синхронизация счетов','outcome'=>$outcome,
                 'http'=>$error instanceof IntegrationServiceError ? $error->httpStatus : null];
