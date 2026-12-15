@@ -100,7 +100,7 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
     $ids=$options['ids']??[];
     $terminal=($options['group']??null)==='terminal';
     $where='r.table_id=? AND r.archived=0';
-    if (trip_billing_server_demo_enabled() && empty($options['keepIssued'])) {
+    if ($terminal && trip_billing_server_demo_enabled() && empty($options['keepIssued'])) {
         $where.=" AND LOWER(TRIM(JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.AQ'))))='да'";
     }
     $catalog=(int)workspace_client_grid_catalog()['id'];
@@ -544,10 +544,10 @@ function trip_billing_revision(array $record,array $input): void {
 
 function trip_billing_build(array $table,array $client,array $ids,array $edits,?array $previous,?string $requestedGroup=null): array {
     trip_billing_require_source_access($table);
-    $records=trip_billing_records($table,$client,['ids'=>$ids,'lock'=>true]);
-    if (count($records)!==count($ids)) throw new ApiError('not_found','В отборе есть недоступный рейс или рейс другого клиента.',404);
     $prior=$previous ? trip_billing_details($previous) : [];
     $group=$previous ? ($prior['billingGroup']??null) : $requestedGroup;
+    $records=trip_billing_records($table,$client,['ids'=>$ids,'lock'=>true,'group'=>$group]);
+    if (count($records)!==count($ids)) throw new ApiError('not_found','В отборе есть недоступный рейс или рейс другого клиента.',404);
     [$rows,$template]=trip_billing_rows($table,$client,$records,$previous ? (int)$previous['id'] : null,$group,previous:$previous);
     if (count($rows)!==count($ids)) throw new ApiError('not_found','Не удалось получить расчёт всех выбранных рейсов.',404);
     $sources=[];
@@ -787,6 +787,26 @@ function trip_billing_dispatch(array $table,array $client,int $id,string $provid
     },true);
 }
 
+function trip_billing_require_server_act(array $table,array $client,array $details): void {
+    $ids=array_values(array_unique(array_map('intval',array_column($details['tripSources']??[],'record'))));
+    $group=$details['billingGroup']??null;
+    $terminal=$group==='terminal';
+    $message=$terminal ? 'Для записи в 1С подтвердите «Акт Пор = Да» во всех рейсах счёта.'
+        : 'Для записи в 1С укажите действительную дату в столбце «Акт Пор» во всех рейсах счёта.';
+    $records=$ids ? trip_billing_records($table,$client,['ids'=>$ids,'group'=>$group]) : [];
+    if (!$records || count($records)!==count($ids)) {
+        throw new ApiError('billing_act_required',$message,409);
+    }
+    if ($terminal) return;
+
+    $numbers=array_map('intval',array_column($records,'row_num'));
+    $projection=vitrine_data($numbers,false,['AQ'=>true],$table,false,true)['rows'];
+    $dated=array_filter($projection,static fn(array $row): bool=>trip_billing_has_act_date((string)($row['values']['AQ']??'')));
+    if (array_diff($ids,array_column($dated,'recordId'))) {
+        throw new ApiError('billing_act_required',$message,409);
+    }
+}
+
 function trip_billing_demo_dispatch(array $table,array $client,int $id,string $provider,string $token,?string $pdf): array {
     [$record,$payload,$lookup,$reconfirm,$box]=workspace_transaction(static function() use ($table,$client,$id,$provider,$token,$pdf): array {
         if ($provider==='onec') wquery('SELECT id FROM catalog_entries WHERE id=? FOR UPDATE',[$client['id']]);
@@ -825,13 +845,8 @@ function trip_billing_demo_dispatch(array $table,array $client,int $id,string $p
     },true);
     if ($reconfirm) return [$record,true];
 
-    $beforeCreate=trip_billing_server_demo_enabled() ? static function () use ($table,$client,$record): void {
-        $sources=trip_billing_details($record)['tripSources']??[];
-        $ids=array_values(array_unique(array_map('intval',array_column($sources,'record'))));
-        if (!$ids || count(trip_billing_records($table,$client,['ids'=>$ids]))!==count($ids)) {
-            throw new ApiError('billing_act_required','Для записи в 1С подтвердите «Акт Пор = Да» во всех рейсах счёта.',409);
-        }
-    } : null;
+    $beforeCreate=trip_billing_server_demo_enabled()
+        ? static fn()=>trip_billing_require_server_act($table,$client,trip_billing_details($record)) : null;
     $result=$provider==='onec'
         ? trip_billing_demo_onec($payload,$lookup,$beforeCreate)
         : trip_billing_demo_diadoc($record['onec_id'],$record['onec_number'],$pdf,$lookup,$box);
