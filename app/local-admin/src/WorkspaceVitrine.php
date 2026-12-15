@@ -176,14 +176,16 @@ function vitrine_pickup_terminal_filter_values(array $table,array $wanted,bool $
 }
 
 function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $filterColumns=null,?array $table=null,
-    bool $includeViewOptions=true,bool $includeTerminalItems=false,bool $includeAnalyticsContext=false,bool $fullArchive=false): array {
+    bool $includeViewOptions=true,bool $includeTerminalItems=false,bool $includeAnalyticsContext=false,bool $fullArchive=false,
+    bool $includeStoredStorageAmount=false): array {
     return workspace_with_access_snapshot(static fn(): array=>
         vitrine_project_data($requestedRows,$archive,$filterColumns,$table,$includeViewOptions,$includeTerminalItems,
-            $includeAnalyticsContext,$fullArchive));
+            $includeAnalyticsContext,$fullArchive,$includeStoredStorageAmount));
 }
 
 function vitrine_project_data(?array $requestedRows,bool $archive,?array $filterColumns,?array $table,
-    bool $includeViewOptions,bool $includeTerminalItems=false,bool $includeAnalyticsContext=false,bool $fullArchive=false): array {
+    bool $includeViewOptions,bool $includeTerminalItems=false,bool $includeAnalyticsContext=false,bool $fullArchive=false,
+    bool $includeStoredStorageAmount=false): array {
     $t=$table??workspace_table();
     if ($archive || ($_GET['archive']??null)==='all') workspace_require_table_archive($t['slug']);
     $columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
@@ -685,6 +687,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             if ($date!==null) $values[$key]=vitrine_compact_display($date,'date');
         }
         $storage=null;
+        $storedStorageAmount=$includeStoredStorageAmount && isset($visibleFields['BF']) ? workspace_string($values['BF']??'') : '';
         $clientProfile=[];
         if ($storageCatalog!==null) {
             $rowReferences=$refs[(int)$r['id']]??[];
@@ -887,6 +890,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         }
         if ($storageOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripStorageOverrides']=$storageOverrides;
         if ($serviceDateEdits) $rows[array_key_last($rows)]['tripServiceDateEdits']=$serviceDateEdits;
+        if ($storedStorageAmount!=='') $rows[array_key_last($rows)]['tripStoredStorageAmount']=$storedStorageAmount;
         $derivedLabels=[];
         foreach ($calculated as $field=>$column) {
             if ($column['field']!=='') {

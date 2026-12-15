@@ -297,7 +297,7 @@ function workspace_trip_services_version(array $row,array $services): string {
 }
 
 function workspace_trip_services_row(int $number,bool $archive): array {
-    $data=vitrine_data([$number],$archive);
+    $data=vitrine_data([$number],$archive,includeStoredStorageAmount:true);
     $row=$data['rows'][0]??null;
     if ($row===null || $row['rowIndex']!==$number) throw new ApiError('not_found','Рейс не найден.',404);
     $access=workspace_trip_services_access($data['table'],$archive);
@@ -345,7 +345,8 @@ function workspace_trip_services_days(array $row,array $access,array $visible): 
     if (!$days) return [];
     $values=$row['values'];
     if (!isset($visible['AZ'])) unset($values['AZ']);
-    [$closed,$released]=workspace_trip_storage_window_dates($values);
+    [$closed,$released,$directArrival]=workspace_trip_storage_window_dates($values);
+    if ($directArrival && workspace_trip_amount_minor($row['tripStoredStorageAmount']??null)!==null) return $days;
     if ($closed===null || $released===null || $closed>$released) return $days;
     $departed=$canSeeAfter ? workspace_trip_storage_date($row['values']['BD']??null) : null;
     if ($departed!==null && $departed<$released) $departed=null;
@@ -530,7 +531,7 @@ function workspace_trip_services_storage_quote(array $row,array $table,array $co
         }
     }
     $storage=workspace_trip_storage_result($row['values'],$row['references'],$catalog,true,true,$clientFreeDays,
-        clientSvhFreeDays:$clientSvhFreeDays);
+        clientSvhFreeDays:$clientSvhFreeDays,storedStorageAmount:$row['tripStoredStorageAmount']??'');
     return [
         'terminal'=>$storage['breakdown']??null,
         'clientVisible'=>$clientVisible,
