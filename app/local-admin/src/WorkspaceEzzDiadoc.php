@@ -126,8 +126,11 @@ function workspace_ezz_diadoc_save(array $table,int $id,string $operation,int $e
     }
 }
 
-function workspace_ezz_diadoc_discard_pending(int $id,int $expected,array $wanted,string $reviewKind): void {
-    workspace_transaction(static function() use ($id,$expected,$wanted,$reviewKind): void {
+function workspace_ezz_diadoc_discard_pending(int $id,int $expected,array $wanted,string $reviewKind,?array $beforeDispatchTable=null): void {
+    workspace_transaction(static function() use ($id,$expected,$wanted,$reviewKind,$beforeDispatchTable): void {
+        if ($beforeDispatchTable!==null) {
+            workspace_ezz_require_manageable(workspace_ezz_trips($beforeDispatchTable,[$id],true,true)[$id]??null);
+        }
         $document=workspace_ezz_document($id,true);
         if ($document && (int)$document['revision']===$expected
             && workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) {
@@ -161,7 +164,7 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
                 workspace_ezz_diadoc_xml($data),2_000_000);
         }
     } catch (IntegrationServiceError $error) {
-        if (!$wasAttempted) workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected');
+        if (!$wasAttempted) workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected',$table);
         throw new ApiError('ezz_diadoc','Контур не сформировал титул. '.$error->getMessage(),502);
     }
     $start=workspace_transaction(static function() use ($table,$id,$expected,$wanted,$xml): bool {
