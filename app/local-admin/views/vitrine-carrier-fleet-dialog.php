@@ -2,10 +2,16 @@
 <dialog class="vitrine-editor vitrine-client-relations-dialog" id="carrier-fleet-dialog" data-catalog-id="<?= (int)$catalogGrid['id'] ?>" aria-labelledby="carrier-fleet-title">
   <h2 class="vitrine-editor-title" id="carrier-fleet-title">Транспорт перевозчика</h2>
   <section data-carrier-fleet-list>
+    <input class="field-input vitrine-editor-field" type="search" maxlength="160" autocomplete="off"
+           data-carrier-fleet-search aria-label="Поиск по технике" placeholder="Госномер, марка или тип">
     <div class="vitrine-client-relations-scroll">
       <table class="vitrine-client-relations-table" aria-label="Транспорт перевозчика">
         <thead><tr><th scope="col" aria-label="Действия"></th><th scope="col">Госномер</th><th scope="col">Марка</th><th scope="col">Тип</th></tr></thead>
-        <tbody data-carrier-fleet-rows></tbody>
+        <tbody data-carrier-fleet-rows>
+          <tr data-carrier-fleet-empty hidden><td colspan="4" class="vitrine-client-relations-empty">
+            <span role="status"></span>
+          </td></tr>
+        </tbody>
       </table>
     </div>
     <div class="vitrine-editor-actions">
