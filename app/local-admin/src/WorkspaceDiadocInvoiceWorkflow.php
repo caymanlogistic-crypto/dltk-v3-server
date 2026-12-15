@@ -239,10 +239,15 @@ function diadoc_invoice_workflow_view(array $row,array $comparison,?array $recor
         $reason='Верните счёт в сводку перед согласованием.';
         $actions=[];
     }
-    if ($state==='operation_failed' && $reason===null) {
-        $reason=wquery("SELECT last_error FROM diadoc_invoice_workflow_operations
-            WHERE workflow_id=? AND state='failed'",[$record['id']])->fetchColumn()
-            ?: 'Диадок не подтвердил операцию. Проверьте комплект и повторите действие.';
+    if ($state==='operation_failed') {
+        $operation=wquery("SELECT last_error,result FROM diadoc_invoice_workflow_operations
+            WHERE workflow_id=? AND state='failed' ORDER BY id DESC LIMIT 1",[$record['id']])->fetch();
+        $outcomes=array_column(json_decode($operation['result']??'[]',true)??[],'outcome');
+        if (in_array('request_inactive',$outcomes,true)) {
+            $actions=[];
+            $reason=$operation['last_error'];
+        }
+        $reason??=$operation['last_error']??'Диадок не подтвердил операцию. Проверьте комплект и повторите действие.';
     }
     if ($reason===null && in_array($state,['prepare_pending','reject_pending','approved'],true)) {
         $reason=wquery("SELECT last_error FROM diadoc_invoice_workflow_operations
