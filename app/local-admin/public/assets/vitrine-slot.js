@@ -132,7 +132,7 @@
     const key=value.toUpperCase().replace(/[\s-]/g,'');
     const groups=key.match(/^([0-9]{2})([0-9]{2})([0-9]{6})$/)
       ?? key.match(/^(\p{L}{2})([0-9]{7})$/u);
-    return groups ? groups.slice(1).join(' ') : /^[0-9]{9}$/.test(key) ? key : value;
+    return groups ? groups.slice(1).join(' ') : /^(?:[0-9]{9}|\p{L}[0-9]{8})$/u.test(key) ? key : value;
   }
 
   function bindPassportNumber(field) {

@@ -342,7 +342,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($filterColumns || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-column-filters.js?v=filter-layer-field&view-mount=2&async-window=1')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=counterparty-invoice-columns&decimal-weight=2&time-range=1&cargo-weights=1&driver-documents=2&two-day-slot=1&round-trip-margin=1&cargo-value-decimals=1'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-slot.js?v=counterparty-invoice-columns&decimal-weight=2&time-range=1&cargo-weights=1&driver-documents=3&two-day-slot=1&round-trip-margin=1&cargo-value-decimals=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-time-picker.js?v=load-time-range&two-day-slot=1')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-calendar.js?v=slot-date-window-removed&full-year-grid=1&driver-documents=2&two-day-slot=1')) ?>"></script>
   <?php if ($isAvtovyvoz): ?>
