@@ -452,7 +452,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     if ($terminal!=='' && $terminalCatalog && workspace_can('catalog',(string)$terminalCatalog,'view',$table['id'])) {
         $entry=(int)($references['E']??wquery('SELECT id FROM catalog_entries WHERE catalog_id=? AND active=1 AND normalized=?',
             [$terminalCatalog,vitrine_catalog_key($terminal)])->fetchColumn());
-        $details=workspace_client_catalog_metadata('catalog_details_'.$terminalCatalog);
+        $details=workspace_terminal_directory_details((int)$terminalCatalog,$entry);
         $requisites=workspace_terminal_requisite_values($details,$entry);
         $address=trim((string)($requisites['E']??''));
         $addresses=array_unique(array_filter(array_map(static fn(array $item): string=>trim((string)($item['values'][1]??'')),
