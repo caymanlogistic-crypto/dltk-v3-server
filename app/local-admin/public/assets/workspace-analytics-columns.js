@@ -8,20 +8,20 @@
   const encodeShare=(width,available)=>minimumWidth+Math.round(width*layoutUnits/available);
   const decodeShare=units=>Number.isFinite(units) ? (units-minimumWidth)/layoutUnits : null;
 
-  function distribute(available,weights,requested,minimum,fitControls) {
+  function distribute(available,weights,requested,minimums,fitControls) {
     if (!requested.some(Number.isFinite)) {
       const proportions=weights.map(weight=>weight/sum(weights));
-      if (!fitControls || proportions.every(share=>share*available>=minimum)) return proportions;
+      if (!fitControls || proportions.every((share,index)=>share*available>=minimums[index])) return proportions;
     }
-    const remaining=available-minimum*weights.length;
-    const preferred=requested.map(width=>Number.isFinite(width) ? Math.max(0,width-minimum) : 0);
+    const remaining=available-sum(minimums);
+    const preferred=requested.map((width,index)=>Number.isFinite(width) ? Math.max(0,width-minimums[index]) : 0);
     const preferredTotal=sum(preferred);
     const fixed=Math.min(remaining,preferredTotal);
     const fixedScale=preferredTotal ? fixed/preferredTotal : 0;
     const automatic=weights.map((weight,index)=>Number.isFinite(requested[index]) ? 0 : weight);
     const extraWeights=automatic.some(Boolean) ? automatic : weights;
     const extraTotal=sum(extraWeights);
-    return weights.map((_,index)=>(minimum+preferred[index]*fixedScale+(remaining-fixed)*extraWeights[index]/extraTotal)/available);
+    return weights.map((_,index)=>(minimums[index]+preferred[index]*fixedScale+(remaining-fixed)*extraWeights[index]/extraTotal)/available);
   }
 
   function create(api,error) {
@@ -334,11 +334,13 @@
       };
     }
 
-    function attachColumns({scope,wrap,columns,headers,keys=headers.map((_,index)=>'c'+index),weights,editable}) {
+    function attachColumns({scope,wrap,columns,headers,keys=headers.map((_,index)=>'c'+index),weights,editable,minimumTableWidth=0,minimumColumnWidths=[]}) {
       const state=layout(scope);
-      const availableWidth=()=>Math.max(wrap.clientWidth,wrap.querySelector('table')?.clientWidth??0);
-      const min=()=>Math.min(minimumWidth,Math.floor(availableWidth()/headers.length));
-      const max=()=>Math.min(maximumWidth,Math.max(min(),availableWidth()-min()*(headers.length-1)));
+      const availableWidth=()=>minimumTableWidth ? Math.max(wrap.clientWidth,minimumTableWidth)
+        : Math.max(wrap.clientWidth,wrap.querySelector('table')?.clientWidth??0);
+      const min=index=>minimumColumnWidths[index] || Math.min(minimumWidth,Math.floor(availableWidth()/headers.length));
+      const minimums=()=>headers.map((_,index)=>min(index));
+      const max=index=>Math.min(maximumWidth,Math.max(min(index),availableWidth()-sum(minimums())+min(index)));
       const grips=[];
       let preview=null;
       function paint() {
@@ -349,16 +351,20 @@
           const share=decodeShare(state.read(key));
           return share===null ? null : share*available;
         });
-        const shares=distribute(available,weights,requested,min(),wrap.querySelector('[data-analytics-column-order]')!==null);
-        columns.forEach((column,index)=>column.style.setProperty('--analytics-column-width',100*shares[index]+'%'));
+        const fitControls=minimumColumnWidths.some(Boolean) || wrap.querySelector('[data-analytics-column-order]')!==null;
+        const shares=distribute(available,weights,requested,minimums(),fitControls);
+        columns.forEach((column,index)=>{
+          const width=minimumTableWidth ? `${available*shares[index]}px` : `${100*shares[index]}%`;
+          column.style.setProperty('--analytics-column-width',width);
+        });
         grips.forEach(grip=>grip.update());
       }
       if (editable) headers.forEach((header,index)=>{
         grips.push(window.VitrineColumnResize.attach(header,{
           label:header.querySelector('.vitrine-column-label')?.textContent.trim() || header.title,
           read:()=>header.getBoundingClientRect().width,
-          minimum:min,
-          maximum:max,
+          minimum:()=>min(index),
+          maximum:()=>max(index),
           preview:width=>{
             preview=width===null ? null : {index,width};
             paint();
