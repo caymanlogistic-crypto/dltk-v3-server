@@ -34,6 +34,12 @@ function diadoc_invoice_workflow_preflight_documents(array $packet): array {
 }
 
 function diadoc_invoice_workflow_preflight(array $documents,array $config,callable $reader): array {
+    $messages=array_unique(array_map(static function(array $document): string {
+        $identity=diadoc_invoice_workflow_remote_document($document);
+        return $identity['boxId'].'/'.$identity['messageId'];
+    },$documents));
+    if (count($messages)>1) return ['ready'=>false,'documents'=>[],'status'=>'manual_cross_message'];
+
     // Inspection is permitted before the outgoing workflow is enabled. The reader always enforces the allowlist.
     $config['DIADOC_INVOICE_WORKFLOW_ENABLED']='1';
     $results=[];
@@ -57,7 +63,13 @@ function diadoc_invoice_workflow_preflight(array $documents,array $config,callab
         };
         $results[]=['item'=>$index+1,'receiptOnly'=>$snapshot['receiptOnly'],'ready'=>$ready,'status'=>$status];
     }
-    return ['ready'=>(bool)$results && !in_array(false,array_column($results,'ready'),true),'documents'=>$results];
+    $result=['ready'=>(bool)$results && !in_array(false,array_column($results,'ready'),true),'documents'=>$results];
+    $statuses=array_column($results,'status');
+    if (in_array('request_exists',$statuses,true) && in_array('can_request_accounting',$statuses,true)) {
+        $result['ready']=false;
+        $result['status']='manual_partial_handoff';
+    }
+    return $result;
 }
 
 function diadoc_invoice_workflow_preflight_main(array $argv): int {

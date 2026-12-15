@@ -43,104 +43,110 @@ function diadoc_invoice_workflow_sync_current(array $operation,array $payload,bo
 
 function diadoc_invoice_workflow_sync_result(array $operation,array $payload,array $config,?callable $request): array {
     $documents=$payload['documents'];
-    $results=[];
-    $isPrepare=$operation['operation']==='prepare';
     $inspections=array_map(static fn(array $document): array=>
         diadoc_invoice_workflow_remote_inspect($document,$config,$request),$documents);
-    $previous=json_decode($operation['result']??'[]',true)??[];
-    if ($isPrepare && $operation['workflow_state']!=='approved') {
-        foreach ($inspections as $index=>$inspection) {
-            $signed=$inspection['accountingSigned']??$inspection['signed'];
-            if (!$inspection['requestedForTarget'] && !$signed
-                && in_array($previous[$index]['outcome']??null,['requested','request_unconfirmed'],true)) {
-                $previous[$index]=diadoc_invoice_workflow_sync_inactive_request($inspection);
-                return $previous;
-            }
-            if ($inspection['rejected'] || $inspection['revoked'] || $inspection['revocationRequested']
-                || (!empty($inspection['receiptOnly']) && $inspection['receiptConfirmed'] && !$signed)) {
-                $previous[$index]=['outcome'=>'unsupported','message'=>$inspection['message']??'Проверьте состояние документа в Диадоке.'];
-                return $previous;
-            }
-            if ($inspection['requestedForTarget'] || $signed) {
-                continue;
-            }
-            if ($inspection['signatureRequestPending']) {
-                $previous[$index]=['outcome'=>'unsupported','message'=>'Статус одного из документов комплекта изменился в Диадоке.'];
-                return $previous;
-            }
-            if (!($inspection['canRequestAccounting']??in_array('RequestPrimarySignature',$inspection['actions'],true))) {
-                if (!empty($inspection['receiptOnly']) && empty($inspection['receiptConfirmed'])) {
-                    $previous[$index]=['outcome'=>'receipt_manual_required','message'=>'Бухгалтерии требуется подписать извещение в Диадоке.',
-                        'documentUrl'=>$inspection['documentUrl']];
-                    return $previous;
+    if ($operation['operation']==='prepare') {
+        return $operation['workflow_state']==='approved'
+            ? array_map(static function(array $inspection): array {
+                if ($inspection['revoked'] || $inspection['rejected']) {
+                    return ['outcome'=>$inspection['revoked'] ? 'revoked' : 'rejected','evidence'=>$inspection['evidence']];
                 }
-                $previous[$index]=['outcome'=>'unsupported','message'=>'Для одного из документов комплекта Диадок не предложил подпись или извещение. Комплект требует ручной проверки бухгалтерии.',
-                    'documentUrl'=>$inspection['documentUrl']];
-                return $previous;
-            }
-        }
+                return diadoc_invoice_workflow_sync_accounting_proof($inspection)
+                    ?? diadoc_invoice_workflow_sync_inactive_request($inspection);
+            },$inspections)
+            : diadoc_invoice_workflow_sync_prepare($operation,$payload,$inspections,$config,$request);
     }
+
+    $results=[];
     foreach ($documents as $index=>$document) {
         $inspection=$inspections[$index];
-        if ($isPrepare && $operation['workflow_state']==='approved') {
-            $outcome=match (true) {
-                !empty($inspection['revoked'])=>'revoked',
-                !empty($inspection['rejected'])=>'rejected',
-                !empty($inspection['accountingSigned']??$inspection['signed'])=>'signed',
-                !empty($inspection['requestedForTarget'])=>'awaiting_signature',
-                default=>'request_inactive',
-            };
-            $results[]=$outcome==='request_inactive' ? diadoc_invoice_workflow_sync_inactive_request($inspection)
-                : ['outcome'=>$outcome,'evidence'=>$inspection['evidence']??[]];
+        if ($inspection['revoked'] || $inspection['rejected']) {
+            $results[]=['outcome'=>$inspection['revoked'] ? 'revoked' : 'rejected','evidence'=>$inspection['evidence']];
             continue;
         }
-        if ($isPrepare) {
-            if ($inspection['accountingSigned']??$inspection['signed']) {
-                $results[]=['outcome'=>'signed','evidence'=>$inspection['evidence']??[],
-                    'completionKind'=>$inspection['completionKind']??null];
-                continue;
-            }
-            $action='sign';
-        } elseif (!empty($inspection['revoked']) || !empty($inspection['rejected'])) {
-            $results[]=['outcome'=>!empty($inspection['revoked']) ? 'revoked' : 'rejected',
-                'evidence'=>$inspection['evidence']??[]];
-            continue;
-        } else {
-            $action=in_array('RejectParticipantTitleSigning',$inspection['actions']??[],true) ? 'reject' : 'revoke';
-        }
-        if (!diadoc_invoice_workflow_sync_current($operation,$payload,true)) {
-            throw new IntegrationServiceError('invoice_revision','Комплект или расходы по рейсам изменились. Нужно проверить счёт.');
-        }
-        if ($isPrepare && !$inspection['requestedForTarget']) {
-            $receipt=!empty($inspection['receiptOnly']);
-            if (($previous[$index]['outcome']??null)==='sending' && $previous[$index]['receipt']!==$receipt) {
-                $previous[$index]=diadoc_invoice_workflow_sync_inactive_request($inspection);
-                return $previous;
-            }
-            $previous[$index]=['outcome'=>'sending','receipt'=>$receipt];
-            diadoc_invoice_workflow_sync_record_progress($operation,$previous);
-        }
-        $result=diadoc_invoice_workflow_remote_prepare($document,$action,$payload['reason']??null,
+        $action=in_array('RejectParticipantTitleSigning',$inspection['actions'],true) ? 'reject' : 'revoke';
+        $results[]=diadoc_invoice_workflow_remote_prepare($document,$action,$payload['reason']??null,
             $operation['idempotency_key'],$config,$request,$inspection);
-        if ($isPrepare && $result['outcome']==='requested' && !$inspection['requestedForTarget']) {
-            $previous[$index]=$result;
-            $previous[$index]['outcome']='request_unconfirmed';
-            $previous[$index]['message']='Диадок принял запрос. Ожидается подтверждение активного поручения адресату.';
-            diadoc_invoice_workflow_sync_record_progress($operation,$previous);
-            $fresh=diadoc_invoice_workflow_remote_inspect($document,$config,$request);
-            $result=match (true) {
-                $fresh['revoked'] || $fresh['rejected'] || $fresh['revocationRequested'] =>
-                    diadoc_invoice_workflow_sync_inactive_request($fresh),
-                !empty($fresh['accountingSigned']??$fresh['signed']) =>
-                    ['outcome'=>'signed','evidence'=>$fresh['evidence']??[],'completionKind'=>$fresh['completionKind']??null],
-                !empty($fresh['requestedForTarget']) => $result,
-                default => $previous[$index],
-            };
+    }
+    return $results;
+}
+
+function diadoc_invoice_workflow_sync_accounting_proof(array $inspection): ?array {
+    if ($inspection['rejected'] || $inspection['revoked'] || $inspection['revocationRequested']) return null;
+    if ($inspection['accountingSigned']) {
+        return ['outcome'=>'signed','evidence'=>$inspection['evidence'],'completionKind'=>$inspection['completionKind']];
+    }
+    if ($inspection['requestedForTarget'] && (!$inspection['receiptOnly'] || !$inspection['receiptConfirmed'])) {
+        return ['outcome'=>'requested','evidence'=>$inspection['evidence']];
+    }
+    return null;
+}
+
+function diadoc_invoice_workflow_sync_prepare(array $operation,array $payload,array $inspections,array $config,?callable $request): array {
+    $proofs=array_map('diadoc_invoice_workflow_sync_accounting_proof',$inspections);
+    $resolved=array_filter($proofs);
+    if (count($resolved)===count($inspections)) return $resolved;
+    $previous=json_decode($operation['result']??'[]',true)??[];
+    foreach ($inspections as $index=>$inspection) {
+        if ($proofs[$index]===null && in_array($previous[$index]['outcome']??null,['requested','request_unconfirmed'],true)) {
+            $previous[$index]=diadoc_invoice_workflow_sync_inactive_request($inspection);
+            return $previous;
         }
-        $results[]=$result;
-        $previous[$index]=$result;
-        diadoc_invoice_workflow_sync_record_progress($operation,$previous);
-        if (in_array($result['outcome'],['request_unconfirmed','request_inactive'],true)) return $previous;
+    }
+    if ($resolved && isset($payload['dispatch'])) {
+        $resolved[]=['outcome'=>'request_inactive','message'=>'Диадок подтвердил поручение только по части комплекта. Проверьте все документы в Диадоке.'];
+        return $resolved;
+    }
+
+    $documents=$payload['documents'];
+    $entities=array_map('diadoc_invoice_workflow_remote_document',$documents);
+    $messages=array_unique(array_map(static fn(array $entity): string=>$entity['boxId'].'/'.$entity['messageId'],$entities));
+    if (count($messages)!==1 || $resolved) {
+        $message=$resolved ? 'Часть комплекта уже обрабатывается в Диадоке. Проверьте комплект целиком.'
+            : 'Документы комплекта находятся в разных сообщениях. Бухгалтерии требуется обработать комплект в Диадоке.';
+        return [['outcome'=>'manual_required','message'=>$message]];
+    }
+
+    $entries=[];
+    $dispatch=[];
+    foreach ($inspections as $index=>$inspection) {
+        if (!$inspection['canRequestAccounting']) {
+            if (isset($payload['dispatch'])) {
+                return [diadoc_invoice_workflow_sync_inactive_request($inspection)];
+            }
+            if ($inspection['receiptOnly'] && !$inspection['receiptConfirmed'] && !$inspection['signatureRequestPending']) {
+                return [['outcome'=>'receipt_manual_required','message'=>'Бухгалтерии требуется подписать извещение в Диадоке.']];
+            }
+            return [['outcome'=>'unsupported','message'=>'Для одного из документов комплекта Диадок не предложил подпись или извещение. Проверьте состояние всего комплекта в Диадоке.']];
+        }
+        $receipt=$inspection['receiptOnly'];
+        $dispatch[$index]=$receipt;
+        $entries[$index]=['document'=>$entities[$index],'inspection'=>$inspection,'receipt'=>$receipt,
+            'comment'=>$receipt ? 'Подпишите извещение о получении в карточке входящего документа Диадока.' : ''];
+    }
+    if (isset($payload['dispatch']) && $payload['dispatch']!==$dispatch) {
+        return [['outcome'=>'request_inactive','message'=>'Доступные действия Диадока изменились после отправки комплекта. Проверьте документы в Диадоке.']];
+    }
+    if (!diadoc_invoice_workflow_sync_current($operation,$payload,true)) {
+        throw new IntegrationServiceError('invoice_revision','Комплект или расходы по рейсам изменились. Нужно проверить счёт.');
+    }
+    $payload['dispatch']=$dispatch;
+    diadoc_invoice_workflow_sync_record_progress($operation,array_fill_keys(array_keys($entries),['outcome'=>'sending']),$payload);
+    $request??=diadoc_invoice_workflow_remote_requester();
+    $results=diadoc_invoice_workflow_remote_send_packet($entries,$payload['accountingTarget'],$operation['idempotency_key'],$request);
+    foreach ($results as &$result) {
+        $result['outcome']='request_unconfirmed';
+        $result['message']='Диадок принял запрос. Ожидается подтверждение активных поручений по всему комплекту.';
+    }
+    unset($result);
+    diadoc_invoice_workflow_sync_record_progress($operation,$results);
+    foreach ($documents as $index=>$document) {
+        $fresh=diadoc_invoice_workflow_remote_inspect($document,$config,$request);
+        if ($fresh['rejected'] || $fresh['revoked'] || $fresh['revocationRequested']) {
+            $results[$index]=diadoc_invoice_workflow_sync_inactive_request($fresh);
+        } else {
+            $results[$index]=diadoc_invoice_workflow_sync_accounting_proof($fresh)??$results[$index];
+        }
     }
     return $results;
 }
@@ -150,11 +156,11 @@ function diadoc_invoice_workflow_sync_inactive_request(array $inspection): array
         'message'=>'Диадок больше не показывает активное поручение этому получателю. Проверьте карточку и адресата в Диадоке.'];
 }
 
-function diadoc_invoice_workflow_sync_record_progress(array $operation,array $results): void {
+function diadoc_invoice_workflow_sync_record_progress(array $operation,array $results,?array $payload=null): void {
     $changed=wquery('UPDATE diadoc_invoice_workflow_operations
-        SET result=?,lease_until=TIMESTAMPADD(MINUTE,5,UTC_TIMESTAMP(6))
+        SET result=?,payload=COALESCE(?,payload),lease_until=TIMESTAMPADD(MINUTE,5,UTC_TIMESTAMP(6))
         WHERE id=? AND lease_token=? AND lease_until>UTC_TIMESTAMP(6)',
-        [wjson($results),$operation['id'],$operation['lease_token']])->rowCount();
+        [wjson($results),$payload===null ? null : wjson($payload),$operation['id'],$operation['lease_token']])->rowCount();
     if (!$changed) throw new IntegrationServiceError('invoice_lease','Счёт уже проверяет другой обработчик.');
 }
 
@@ -254,7 +260,7 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
         } catch (IntegrationServiceError $error) {
             $stored=wquery('SELECT result FROM diadoc_invoice_workflow_operations WHERE id=?',[$operation['id']])->fetchColumn();
             $previous=json_decode(is_string($stored) ? $stored : '[]',true)??[];
-            $blocked=$error->kind==='invoice_revision';
+            $blocked=in_array($error->kind,['invoice_revision','invoice_packet'],true);
             $next=$blocked ? 'failed' : ($operation['workflow_state']==='approved' ? 'confirmed' : 'awaiting_diadoc');
             diadoc_invoice_workflow_sync_finish($operation,$next,$blocked ? 'operation_failed' : null,
                 $previous,300,mb_substr($error->getMessage(),0,1000));

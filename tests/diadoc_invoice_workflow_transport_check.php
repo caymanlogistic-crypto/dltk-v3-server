@@ -258,6 +258,11 @@ check_workflow_transport($preflight===['ready'=>true,'documents'=>[['item'=>1,'r
 check_workflow_transport(diadoc_invoice_workflow_preflight_documents(['documents'=>[$row]])===[$row]
     && diadoc_invoice_workflow_preflight_documents(['documents'=>[$row,$row]])===[],
     'The manifest must contain unique valid source documents');
+$otherMessage=array_replace($row,['message_id'=>$supplier]);
+$requestCount=count($calls);
+check_workflow_transport(diadoc_invoice_workflow_preflight([$row,$otherMessage],$config,$reader)
+    ===['ready'=>false,'documents'=>[],'status'=>'manual_cross_message'] && count($calls)===$requestCount,
+    'Preflight must not clear a package that cannot be sent in one patch');
 
 $registerEntity='99999999-9999-9999-9999-999999999999';
 $registerRequestId='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
