@@ -216,6 +216,7 @@
   async function moveHistory(direction) {
     if (saving || pendingCopy || historyAfterWrite || editorBusy()) return;
     const origin=document.activeElement;
+    const fallbackFocus=origin===buttons[direction] ? document.querySelector('.vitrine-table td.is-current-cell') : null;
     saving = true;
     let cancelled=false;
     let acknowledgedEvent;
@@ -262,7 +263,7 @@
       const focus = table==='vyvoz' && origin?.dataset.column==='BL' &&
         result.restoredCells?.some(cell=>String(cell.row)===origin.dataset.row) ? origin : null;
       const restoration = values ? {values,targets:table ? result.restoredCells : undefined,
-        slots:table==='vyvoz' ? result.restoredSlots?.map(target=>target.draft) : undefined,focus} : null;
+        slots:table==='vyvoz' ? result.restoredSlots?.map(target=>target.draft) : undefined,focus,fallbackFocus} : null;
       const change = {...result,actorId:document.body.dataset.workspaceUser,restoration};
       if (editorBusy()) {
         notice(messages[direction].success,'success');

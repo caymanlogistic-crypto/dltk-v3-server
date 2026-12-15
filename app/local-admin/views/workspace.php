@@ -56,7 +56,7 @@ $sectionTitle=match ($workspaceSection) {
 <?php endif; ?>
 <?php if ($showUndo): ?>
 <script data-src="<?= $asset('vitrine-trip-delivered.js?v=trip-order-structured&view-mount=2&carrier-only=1') ?>"></script>
-<script data-src="<?= $asset('vitrine-undo.js?v=undo-redo&delivered-trip-lock=1&undo-scopes=2') ?>"></script>
+<script data-src="<?= $asset('vitrine-undo.js?v=undo-redo&delivered-trip-lock=1&undo-scopes=2&parallel-workspaces=2') ?>"></script>
 </template>
 <?php endif; ?>
 </head>
