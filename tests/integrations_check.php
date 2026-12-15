@@ -349,7 +349,7 @@ try {
             parse_str(parse_url($url,PHP_URL_QUERY),$parameters);
             return ['api_version'=>1,'schema_version'=>1,'report_id'=>'monthly-rent-invoices',
                 'parameters'=>$parameters,'data'=>[
-                    'currency'=>'RUB','as_of'=>'2026-12-13','rows'=>[],'months'=>[],'issues'=>[],
+                    'currency'=>'RUB','amount_basis'=>'net','as_of'=>'2026-12-13','rows'=>[],'months'=>[],'issues'=>[],
                     'coverage'=>['invoices'=>null,'bank'=>null],
                     'totals'=>['distinct_invoice_count'=>0,'issued_amount'=>'0.00','paid_amount'=>'0.00',
                         'erp_without_bank_amount'=>'0.00','waiting_amount'=>'0.00','overdue_amount'=>'0.00',
@@ -364,7 +364,7 @@ try {
     verify($ipCheck['outcome']==='ok' && count($ipCheck['checks'])===3
         && array_slice($calls,0,3)===[$ipUrl,$ipUrl.'/vacant-areas',$ipUrl.'/variable-expenses-part-one?month=2026-11']
         && str_starts_with($calls[3],$ipUrl.'/monthly-rent-invoices?from=2026-10&to=')
-        && str_ends_with($calls[array_key_last($calls)],'&to='.$rentEnd),
+        && str_ends_with($calls[array_key_last($calls)],'&to='.$rentEnd.'&amount_basis=net'),
         'IP checks the catalogue once and all report scopes');
     $singleScope=static function(string $service,string $url,?array $payload,array $headers) use ($transport,$ipUrl): array {
         $result=$transport($service,$url,$payload,$headers);

@@ -98,8 +98,9 @@ $rentMonth=['service_month'=>'2026-11','issued_count'=>1,'issued_before_month_co
     'settled_count'=>0,'waiting_count'=>0,'overdue_count'=>1,'review_count'=>0,'difference'=>'0.00',...$rentAmounts];
 $rentRow=[...$rentAmounts,'service_month'=>'2026-11','invoice_id'=>'demo-1','invoice_number'=>'ТЕСТ-1',
     'invoice_date'=>'2026-10-28','contract_number'=>'Т-12','tenant'=>'Учебный арендатор','paid_amount'=>null,
-    'balance'=>null,'due_date'=>null,'status'=>'review','issued_before_month'=>true];
-$rentData=['currency'=>'RUB','as_of'=>'2026-12-13','months'=>[$rentMonth],'rows'=>[$rentRow],
+    'balance'=>null,'due_date'=>null,'status'=>'review','issued_before_month'=>true,
+    'amounts_with_vat'=>array_replace($rentAmounts,['issued_amount'=>'210.00','paid_amount'=>null,'balance'=>null])];
+$rentData=['currency'=>'RUB','amount_basis'=>'net','as_of'=>'2026-12-13','months'=>[$rentMonth],'rows'=>[$rentRow],
     'totals'=>['distinct_invoice_count'=>1,'difference'=>'0.00',...$rentAmounts],
     'coverage'=>['invoices'=>null,'bank'=>['first_date'=>'2026-09-15','last_date'=>'2026-12-13','finished_at'=>null]],
     'issues'=>[['service_months'=>[],'invoice_number'=>'ТЕСТ-2','tenant'=>null,'reason'=>'Не указан договор','included'=>false]]];
@@ -118,7 +119,7 @@ $rentSource=static function(string $suffix='') use (&$rentCalls,$rent,$rentCatal
 $rentReport=workspace_ip_reports_page(['report'=>$rent],$rentSource);
 $legacy=workspace_ip_reports_page(['report'=>$rent,'month'=>'2026-12','from'=>'2026-09','to'=>'2027-01'],$rentSource);
 $end=max('2026-10',(new DateTimeImmutable('first day of next month',new DateTimeZone('Europe/Moscow')))->format('Y-m'));
-if ($end<='2028-09' && $rentCalls!==array_fill(0,2,'/'.$rent.'?from=2026-10&to='.$end)) {
+if ($end<='2028-09' && $rentCalls!==array_fill(0,2,'/'.$rent.'?from=2026-10&to='.$end.'&amount_basis=net')) {
     throw new RuntimeException('Monthly rent must load all months directly even from an old filtered URL');
 }
 if ($rentReport!==$legacy || $rentReport['data']['rows'][0]['paid_amount']!==null) {
@@ -126,12 +127,27 @@ if ($rentReport!==$legacy || $rentReport['data']['rows'][0]['paid_amount']!==nul
 }
 $rentCalls=[];
 $combined=workspace_ip_rent_all_months($rentSource,new DateTimeImmutable('2028-09-10 12:00:00+03:00'));
-if ($rentCalls!==['/'.$rent.'?from=2026-10&to=2028-09','/'.$rent.'?from=2028-10&to=2028-10']
+if ($rentCalls!==['/'.$rent.'?from=2026-10&to=2028-09&amount_basis=net','/'.$rent.'?from=2028-10&to=2028-10&amount_basis=net']
     || $combined['totals']['issued_amount']!=='400.00' || $combined['totals']['distinct_invoice_count']!==1
     || array_column($combined['months'],'service_month')!==['2026-10','2028-10'] || array_column($combined['issues'],'included')!==[true]) {
     throw new RuntimeException('Monthly rent must merge consecutive API windows without counting an invoice or issue twice');
 }
-foreach ([['months'=>[$rentMonth,$rentMonth]],['rows'=>[['service_month'=>'2026-09']+$rentRow]],
+$missingVatRent=static function(string $suffix='') use ($rentSource): array {
+    $response=$rentSource($suffix);
+    if (str_contains($suffix,'from=2028-10')) {
+        $missing=array_fill_keys(WORKSPACE_IP_RENT_AMOUNTS,null);
+        $response['data']['rows'][0]=array_replace($response['data']['rows'][0],$missing,['balance'=>null]);
+        $response['data']['months'][0]=array_replace($response['data']['months'][0],$missing,['difference'=>null]);
+        $response['data']['totals']=array_replace($response['data']['totals'],$missing,['difference'=>null]);
+    }
+    return $response;
+};
+$missingVat=workspace_ip_rent_all_months($missingVatRent,new DateTimeImmutable('2028-09-10 12:00:00+03:00'));
+if ($missingVat['totals']['issued_amount']!==null || $missingVat['totals']['difference']!==null
+    || $missingVat['months'][0]['issued_amount']!=='200.00' || $missingVat['months'][1]['issued_amount']!==null) {
+    throw new RuntimeException('An unconfirmed VAT amount must not appear as zero or a partial period total');
+}
+foreach ([['amount_basis'=>'gross'],['months'=>[$rentMonth,$rentMonth]],['rows'=>[['service_month'=>'2026-09']+$rentRow]],
     ['coverage'=>['bank'=>'invalid','invoices'=>null]],['issues'=>[['included'=>true,'reason'=>[]]]]] as $invalidRentData) {
     try {
         workspace_ip_reports_page(['report'=>$rent],static function(string $suffix='') use ($rentSource,$invalidRentData): array {
