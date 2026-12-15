@@ -47,15 +47,23 @@ if (array_keys($menuRows)!==['trip.row-menu.history','trip.row-menu.archive','tr
 }
 $international=[WORKSPACE_INTERNATIONAL_SENIOR_MANAGER];
 $senior=['directory_senior_manager'];
-foreach (['trip.billing.view','trip.billing.prepare','trip.billing.issue'] as $permission) {
-    if (!workspace_role_matrix_effective($permission,['superadmin'],[])) {
-        throw new RuntimeException('Superadmin must retain access to trip billing.');
-    }
+$tripDocuments=['trip.etrn','trip.etrn.prepare','trip.ezz','trip.ezz.prepare'];
+foreach ($tripDocuments as $permission) {
+    if (!workspace_role_matrix_can($permission)) throw new RuntimeException('Manager cannot use '.$permission);
     foreach (array_keys(workspace_role_matrix_roles()) as $role) {
-        if ($role!=='superadmin' && workspace_role_matrix_effective($permission,[$role],[$permission=>[$role=>true]])) {
-            throw new RuntimeException('Trip billing visibility cannot be granted to '.$role);
+        if (!workspace_role_matrix_effective($permission,[$role],[])
+            || workspace_role_matrix_effective($permission,[$role],[$permission=>[$role=>false]])) {
+            throw new RuntimeException('Unexpected trip document default or override for '.$role.' / '.$permission);
         }
     }
+    foreach ([...workspace_international_role_codes(),'external'] as $role) {
+        if (workspace_role_matrix_effective($permission,[$role],[])) {
+            throw new RuntimeException('Trip documents must stay within the Vitrine role matrix.');
+        }
+    }
+}
+foreach (['trip.carrier-invoices','trip.terminal-invoices.view','integrations.view','roles.edit'] as $permission) {
+    if (workspace_role_matrix_can($permission)) throw new RuntimeException('Unexpected manager access to '.$permission);
 }
 foreach (workspace_international_role_codes() as $role) {
     foreach (['trip.archive','trip.restore','trip.row-menu.archive','trip.row-menu.restore'] as $permission) {
@@ -65,10 +73,18 @@ foreach (workspace_international_role_codes() as $role) {
     }
 }
 $templateView='accounting.templates.view';
-foreach (workspace_role_matrix_roles() as $role=>$label) {
-    $expected=in_array($role,[...WORKSPACE_ROLE_MATRIX_SENIOR,'superadmin'],true);
-    if (workspace_role_matrix_effective($templateView,[$role],[])!==$expected) {
-        throw new RuntimeException('Unexpected invoice template visibility for '.$role);
+$matrix=workspace_role_matrix_rows();
+if (!isset($matrix['menu']['Справочники'][$templateView],$matrix['actions']['Справочники']['accounting.templates.edit'])
+    || isset($matrix['menu']['Бухгалтерия'])) {
+    throw new RuntimeException('Invoice template permissions belong to the directory menu and actions.');
+}
+foreach ([$templateView,'accounting.templates.edit','trip.billing.view','trip.billing.prepare','trip.billing.issue'] as $permission) {
+    foreach ([...array_keys(workspace_role_matrix_roles()),...workspace_international_role_codes(),'external'] as $role) {
+        $expected=in_array($role,['manager','directory_senior_manager','directory_senior_logist','superadmin'],true);
+        if (workspace_role_matrix_effective($permission,[$role],[])!==$expected
+            || workspace_role_matrix_effective($permission,[$role],[$permission=>[$role=>false]])) {
+            throw new RuntimeException('Unexpected billing access for '.$role.' / '.$permission);
+        }
     }
 }
 if (workspace_role_matrix_effective($templateView,$international,[])

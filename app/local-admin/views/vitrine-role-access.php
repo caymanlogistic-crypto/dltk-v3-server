@@ -30,7 +30,7 @@ $roleMatrixSections=['menu'=>'Меню','actions'=>'Права'];
       <tr><th scope="row"><?= $escape($definition[0]) ?><?php if (isset($definition[2])): ?><small><?= $escape($definition[2]) ?></small><?php endif; ?></th>
         <?php foreach ($roleMatrixRoles as $role=>$roleName):
             $checked=workspace_role_matrix_value($permission,$role,$roleMatrix['overrides'])?'true':'false';
-            $fixed=$permission==='account.logout' || workspace_role_matrix_billing_locked($permission,$role);
+            $fixed=$permission==='account.logout';
         ?>
         <td><button type="button" class="vitrine-role-access-check" role="checkbox" aria-checked="<?= $checked ?>"
           aria-label="<?= $escape($definition[0].' · '.$roleName) ?>" data-role="<?= $escape($role) ?>"

@@ -593,7 +593,7 @@
     }
     if (source?.isConnected && !source.disabled) source.focus();
     else if (source === prepare && chosen.size) prepare.focus();
-    else (grid.querySelector('[data-billing-open="' + state.id + '"]') || picker.field).focus({preventScroll:true});
+    else (grid.querySelector('[data-billing-open="' + state.id + '"]') || search).focus({preventScroll:true});
     if (refreshRequired) applySearch();
     else scheduleFilteredSearch?.();
   });
@@ -752,7 +752,7 @@
       if (activeRow) {
         const row = grid.querySelector('[data-trip-billing-row="' + activeRow + '"]');
         const target = activeBill && row?.querySelector('[data-billing-open="' + activeBill + '"]')
-          || row?.querySelector('[data-billing-select],[data-billing-open]') || picker.field;
+          || row?.querySelector('[data-billing-select],[data-billing-open]') || search;
         target.focus({preventScroll:true});
       }
     } catch (error) {
@@ -786,18 +786,6 @@
       applySearch();
     });
   }
-  const nativeClient = filter.querySelector('select[name="billingClient"]');
-  const clientOptions = [...nativeClient.options].map(option=>({value:option.value,label:option.textContent}));
-  const picker = window.VitrineSelect.create(clientOptions,nativeClient.value,{
-    searchable:true, showLabels:true, floating:true, onSelect:value=>{
-      nativeClient.value = value;
-      search.value = '';
-      HTMLFormElement.prototype.submit.call(filter);
-    }
-  });
-  picker.field.setAttribute('aria-label','Клиент');
-  nativeClient.hidden = true;
-  nativeClient.after(picker.element);
   let repairedRow;
   try {
     repairedRow=sessionStorage.getItem('vitrine-billing-repair-row');
@@ -805,7 +793,7 @@
   } catch {}
   if (repairedRow) {
     const row=grid.querySelector(`[data-trip-billing-row="${CSS.escape(repairedRow)}"]`);
-    const target=row?.querySelector('[data-billing-repair],[data-billing-readiness] a,[data-billing-select]')||picker.field;
+    const target=row?.querySelector('[data-billing-repair],[data-billing-readiness] a,[data-billing-select]')||search;
     const restoreRepair=()=>target.focus();
     if (grid.closest('[data-vitrine-tab-workspace]')?.inert) {
       window.addEventListener('vitrine-tab-ready',restoreRepair,{once:true});

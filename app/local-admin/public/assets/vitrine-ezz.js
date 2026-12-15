@@ -180,7 +180,7 @@
       // An existing AJ value belongs to the trip even when choosing its container subtype.
       if (anchor === 'cargoLength' && valueOf('cargoPlaces') === option.fields.cargoPlaces
         && !control.selectedSources[anchor]?.values.cargoPlaces) delete values.cargoPlaces;
-      control.selectedSources[anchor] = {id:option.id,values};
+      control.selectedSources[anchor] = {id:option.id,values,chosen:true};
       write(option.fields);
     }});
     const wrapper = document.createElement('div');
@@ -308,7 +308,7 @@
     if (editableFields) {
       const value = key => String(fields.get(key)?.read() ?? '').trim();
       appendSourcePicker(dialog,'contractNumber','Договор перевозки из 1С',model.contractChoices,
-        () => ['shipperInn','carrierInn'].every(key => value(key) === model.sourceData?.[key]),
+        () => ['shipperInn','shipperBox','carrierInn'].every(key => value(key) === model.sourceData?.[key]),
         option => option.fields.contractDate <= value('date') && (!option.expires || option.expires >= value('date')));
       appendSourcePicker(dialog,'cargoLength','Грузовое место по маркировке контейнера',model.containerPlaceChoices,
         () => ['', '1'].includes(value('cargoPlaces')) && value('cargoPackaging') === 'CN');
@@ -332,8 +332,8 @@
   function render(dialog, model, reviewed = false) {
     const control = controls.get(dialog);
     control.model = model;
-    control.selectedSources = Object.fromEntries(Object.entries(model.selectedSources ?? {}).map(([name,{id,keys}]) =>
-      [name,{id,values:Object.fromEntries(keys.map(key => [key,fieldValue(model.data,key)]))}]));
+    control.selectedSources = Object.fromEntries(Object.entries(model.selectedSources ?? {}).map(([name,{id,keys,chosen}]) =>
+      [name,{id,chosen,values:Object.fromEntries(keys.map(key => [key,fieldValue(model.data,key)]))}]));
     control.sourceStamp = !reviewed && model.sourceReview ? model.draftSourceStamp ?? {revision:{},points:[]} : model.sourceStamp;
     control.sourceChanges = !reviewed ? model.sourceReview?.changes : null;
     control.reviewToken = reviewed ? model.sourceReview?.token : null;
@@ -479,7 +479,7 @@
 
   function selectedSources(control) {
     return Object.fromEntries(Object.entries(control.selectedSources)
-      .map(([name,{id,values}]) => [name,{id,keys:Object.keys(values)}]));
+      .map(([name,{id,values,chosen}]) => [name,{id,chosen,keys:Object.keys(values)}]));
   }
 
   async function save(dialog) {

@@ -106,8 +106,11 @@ function workspace_trip_etrn_diadoc_find_prior(callable $request,array $doc,arra
 
 function workspace_trip_etrn_diadoc_bind(array $doc,array $input,array $link): void {
     unset($input['diadocContent'],$input['diadocXml']);
-    wquery("UPDATE trip_etrn_drafts SET phase='linked',diadoc_message_id=?,diadoc_entity_id=?,document_input=?,revision=revision+1
-        WHERE record_id=? AND operation_id=? AND phase='pending'",[$link['message'],$link['entity'],wjson($input),$doc['record_id'],$doc['operation_id']]);
+    workspace_transaction(static function() use ($doc,$input,$link): void {
+        $update=wquery("UPDATE trip_etrn_drafts SET phase='linked',diadoc_message_id=?,diadoc_entity_id=?,document_input=?,revision=revision+1
+            WHERE record_id=? AND operation_id=? AND phase='pending'",[$link['message'],$link['entity'],wjson($input),$doc['record_id'],$doc['operation_id']]);
+        if ($update->rowCount() && isset($input['contractChoice'])) workspace_contract_remember($input['contractChoice']);
+    });
 }
 
 function workspace_trip_etrn_observer_operator(array $observer): string {

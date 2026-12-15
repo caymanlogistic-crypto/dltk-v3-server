@@ -124,7 +124,7 @@
           <a class="nav-sub-item<?= $managerCurrent ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/vitrine?catalog=entries&id='.$managerCatalog)) ?>"<?= $managerCurrent ? ' aria-current="page"' : '' ?>>Сотрудники</a>
           <?php endif; ?>
           <?php foreach ($boundCatalogMenu as $item):
-            $current=$currentCatalogId===(int)$item['id'];
+            $current=$item['current']??($currentCatalogId===(int)$item['id']);
             if ($analyticsView && $item['kind']==='margin-rules'):
               if (($marginCatalogId??null)===(int)$item['id']):
           ?>
