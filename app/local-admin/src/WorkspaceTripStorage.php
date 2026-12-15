@@ -99,7 +99,9 @@ function workspace_trip_storage_result(
     [$closed,$released,$directArrival]=workspace_trip_storage_window_dates($values);
     if ($directArrival && $fullAccess) {
         $legacy=$storedStorageAmount??$legacy;
-        if (workspace_trip_amount_minor($legacy)!==null) return ['value'=>$legacy,'label'=>'Сумма из исходной таблицы.'];
+        $storedTerminalAmount=workspace_trip_amount_minor($legacy);
+        if ($storedTerminalAmount!==null) return ['value'=>$legacy,'storedTerminalAmount'=>$storedTerminalAmount,
+            'label'=>'Сумма хранения из исходной таблицы. Разбивка по дням недоступна.'];
     }
     $required=$directArrival ? ['E','I','BB'] : ['E','I','BA','BB'];
     foreach ($required as $key) {

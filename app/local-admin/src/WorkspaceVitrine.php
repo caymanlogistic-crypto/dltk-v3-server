@@ -887,6 +887,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if (!$terminalFieldsBlocked && $clientTotal!==null) $rows[array_key_last($rows)]['tripServicesClientTotal']=$clientTotal;
         if (!$terminalFieldsBlocked && $pendingClientProcessing!==null) {
             $rows[array_key_last($rows)]['tripServicesPendingClientProcessing']=workspace_trip_amount_label($pendingClientProcessing);
+            $rows[array_key_last($rows)]['tripServicesStoragePendingNote']=isset($storage['storedTerminalAmount'])
+                ? 'Клиенту показана только обработка' : 'Хранение ещё не рассчитано';
         }
         if ($storageOverrides && $servicesAccess) $rows[array_key_last($rows)]['tripStorageOverrides']=$storageOverrides;
         if ($serviceDateEdits) $rows[array_key_last($rows)]['tripServiceDateEdits']=$serviceDateEdits;

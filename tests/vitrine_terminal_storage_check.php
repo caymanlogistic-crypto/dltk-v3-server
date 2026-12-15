@@ -275,10 +275,12 @@ storage_check(workspace_trip_services_days(['values'=>$directArrival],$storageDa
     ['BC'=>'0','BE'=>'4'],'Service pop-up shows the same actual days as the GTD storage calculation');
 foreach (['12 345','0'] as $savedAmount) {
     $savedStorage=$directArrival+['BF'=>$savedAmount];
+    $savedResult=['value'=>$savedAmount,'storedTerminalAmount'=>workspace_trip_amount_minor($savedAmount),
+        'label'=>'Сумма хранения из исходной таблицы. Разбивка по дням недоступна.'];
     storage_check(workspace_trip_storage_result($savedStorage,[],12,true,true),
-        ['value'=>$savedAmount,'label'=>'Сумма из исходной таблицы.'],'Preserve a saved direct GTD amount in the grid');
+        $savedResult,'Preserve a saved direct GTD amount in the grid and expose it separately from calculated storage');
     storage_check(workspace_trip_storage_result($directArrival+['BF'=>'8 000'],[],12,true,true,storedStorageAmount:$savedAmount),
-        ['value'=>$savedAmount,'label'=>'Сумма из исходной таблицы.'],'Prefer the saved amount to a projected amount in the dialog');
+        $savedResult,'Prefer the saved amount to a projected amount in the dialog');
     storage_check(workspace_trip_services_days(['values'=>$savedStorage,'tripStoredStorageAmount'=>$savedAmount],
         $storageDateAccess,$visibleStorageFields),['BC'=>'','BE'=>''],'Historical GTD amount does not show estimated actual days');
 }
