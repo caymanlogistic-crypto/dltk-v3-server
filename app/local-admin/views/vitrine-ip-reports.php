@@ -4,7 +4,7 @@ $ipSelected=$ipReport['report']??(is_string($_GET['report']??null) ? $_GET['repo
 $ipCalculation=($_GET['view']??null)==='calculation';
 $ipWidthScope=($_GET['layoutScope']??null)==='system' && workspace_role_matrix_can('display.defaults')
     ? 'system' : (workspace_role_matrix_can('display.personal') ? 'personal' : 'readonly');
-$ipRentViews=['summary'=>'Сводка','invoices'=>'Счета','reconciliation'=>'Сверка'];
+$ipRentViews=['summary'=>'Сводка','invoices'=>'Счета'];
 $ipRentView='summary';
 if ($ipSelected==='monthly-rent-invoices') {
     if ($ipReport===null) $preferences=workspace_preferences($currentTable);

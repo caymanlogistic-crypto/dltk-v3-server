@@ -26,7 +26,7 @@ if ($ipRentView==='summary'):
       $months,range(1,8),['Итого',$totals['distinct_invoice_count'],...$amountCells($totals),$money($totals['difference'])],
       alertAmounts:$monthWarnings,layoutPart:'months',alertTotalAmount:workspace_trip_amount_minor($totals['overdue_amount'])>0 ? 6 : null); ?>
   <p class="analytics-note">В итоге указано число уникальных счетов за период.
-    <?php if ($totals['issued_amount']===null): ?>Прочерк в итогах означает, что по части счетов из «Сверки» не подтверждён НДС.<?php endif; ?></p>
+    <?php if ($totals['issued_amount']===null): ?>Прочерк в итогах означает, что по части счетов не подтверждён НДС.<?php endif; ?></p>
 </section>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Счета по статусам, шт.</h2></header>
@@ -34,7 +34,7 @@ if ($ipRentView==='summary'):
       $statusRows,range(1,6),layoutPart:'statuses'); ?>
   <p class="analytics-note">Архив счетов <?= $escape($coverageLabel($ipData['coverage']['invoices'])) ?> · Выписка 1С <?= $escape($coverageLabel($ipData['coverage']['bank'])) ?></p>
 </section>
-<?php elseif ($ipRentView==='invoices'):
+<?php else:
     $statuses=['settled'=>'Погашен','waiting'=>'Ждёт оплаты','overdue'=>'Просрочен','review'=>'На сверке'];
     $invoices=[];
     $invoiceWarnings=$withVatRows=[];
@@ -52,20 +52,5 @@ if ($ipRentView==='summary'):
       'Срок оплаты','Статус','До месяца услуг'],$invoices,range(5,10),alertAmounts:$invoiceWarnings,layoutPart:'invoices',secondaryAmounts:$withVatRows,
       minimumTableWidth:1474,minimumColumnWidths:[80,70,96,50,83,147,147,137,101,120,131,96,68,50]); ?>
   <p class="analytics-note">Суммы за месяц услуг. Прочерк означает, что значение не подтверждено.</p>
-</section>
-<?php else: ?>
-<section class="analytics-list">
-  <header class="analytics-report-heading"><h2>Сверка счетов и оплат</h2></header>
-  <?php if ($ipData['issues']): ?>
-  <?php
-    $issues=array_map(static fn(array $row): array=>[
-        $row['service_months'] ? implode(', ',array_map($monthLabel,$row['service_months'])) : null,
-        $row['invoice_number']??null,$row['tenant']??null,$row['included'] ? 'В сводке' : 'Вне сводки',$row['reason'],
-    ],$ipData['issues']);
-    $renderIpTable('Сверка счетов и оплат',['Месяц услуг','Счёт 1С','Арендатор','Учёт в сводке','Что проверить'],
-        $issues,layoutPart:'review'); ?>
-  <?php else: ?>
-  <p class="analytics-note">За выбранный период замечаний нет.</p>
-  <?php endif; ?>
 </section>
 <?php endif; ?>
