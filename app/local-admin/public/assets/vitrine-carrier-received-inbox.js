@@ -172,7 +172,7 @@
     if (reading.dateField) result.title=reading.dateField;
     return result;
   }
-  function renderList(data) {
+  function renderList(data,{live=false}={}) {
     if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
     if (sentCount && sentCount.textContent!==` (${data.sentCount})`) sentCount.textContent=` (${data.sentCount})`;
     const tbody=root.querySelector('[data-register-list-rows]');
@@ -247,7 +247,7 @@
     if (/^#carrier-inbox-document-\d+$/.test(location.hash) && document.activeElement===document.body) {
       const returnTarget=document.getElementById(location.hash.slice(1)) ?? find('search')?.elements.q
         ?? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
-      returnTarget?.focus();
+      returnTarget?.focus({preventScroll:live});
     }
   }
   function renderDetail(item) {
@@ -299,7 +299,7 @@
       const response=await fetchPage(url(root.dataset.endpoint,query),renderLive ? {cache:'no-store'} : options);
       const data=await response.json();
       if (!response.ok) throw new Error(data.error?.message||'Не удалось открыть входящие документы.');
-      if (renderLive) return renderLive(()=>{renderList(data);status('');});
+      if (renderLive) return renderLive(()=>{renderList(data,{live:true});status('');});
       if (data.document) {
         renderDetail(data.document);
         if (!recognize && document.activeElement===document.body) find('title').focus();

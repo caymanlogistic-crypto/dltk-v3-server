@@ -317,7 +317,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership&audit-v1=1&opening-steps=1')) ?>"></script><?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?carrier-columns=1&kontur-tabs=1&diadoc-tabs=1&onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&trip-client-billing=1&invoice-template-layout=2&database-dump-group=1&etrn-columns=1&ezz-filter-scope=1')) ?>"></script>
-  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=invoice-wide-7'),ENT_QUOTES,'UTF-8') ?>"></script>
+  <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=invoice-overlay-8'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (diadoc_invoice_inbox_available()): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-notices.js?v=13')) ?>"></script>
   <?php endif; ?>
@@ -396,7 +396,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=30')) ?>"></script>
   <?php endif; ?>
   <?php if ($carrierRegisterView && workspace_carrier_register_tab()==='incoming'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=34')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=35')) ?>"></script>
   <?php elseif ($carrierRegisterView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=carrier-invoices-18&shared-amounts=1')) ?>"></script>
   <?php endif; ?>

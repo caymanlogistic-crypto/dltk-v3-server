@@ -180,9 +180,9 @@
         closed = true; toast.remove();
         if (restoreFocus) {
           const target = neighbor?.querySelector('[data-planex-close]');
-          if (target?.isConnected) target.focus();
-          else if (opener?.isConnected && opener !== document.body) opener.focus();
-          if (document.activeElement===document.body) options.focusFallback?.()?.focus();
+          if (target?.isConnected) target.focus({preventScroll: true});
+          else if (opener?.isConnected && opener !== document.body) opener.focus({preventScroll: true});
+          if (document.activeElement===document.body) options.focusFallback?.()?.focus({preventScroll: true});
         }
         return;
       }

@@ -15,7 +15,7 @@ $path = static fn(string $value): string => $escape(app_url_path($value));
   <link rel="stylesheet" href="<?= $path('/assets/vitrine.css?v=unload-client-menu-position') ?>">
   <script src="<?= $path('/assets/vitrine-page-navigation.js?v=international-position') ?>"></script>
   <script defer src="<?= $path('/assets/workspace-paths.js') ?>"></script>
-  <script defer src="<?= $path('/assets/vitrine-notifications.js?v=deduplicate-notices') ?>"></script>
+  <script defer src="<?= $path('/assets/vitrine-notifications.js?v=invoice-overlay-8') ?>"></script>
   <script defer src="<?= $path('/assets/vitrine-clipboard-menu.js?v=trip-row-actions') ?>"></script>
   <script defer src="<?= $path('/assets/workspace-auth.js?v=document-navigation&international-position=1') ?>"></script>
   <script src="<?= $path('/assets/vitrine-theme.js') ?>"></script>
