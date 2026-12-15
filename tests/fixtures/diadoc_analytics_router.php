@@ -17,8 +17,7 @@ require_once $app.'/src/WorkspaceAnalytics.php';
 try {
     secure_request();
     workspace_auth_route($path);
-    $fixture=require __DIR__.'/diadoc_analytics_decisions.php';
-    $data=workspace_analytics_report($_GET,static fn(): array=>$fixture(workspace_trip_today()));
+    $data=workspace_analytics_report($_GET,'workspace_analytics_diadoc_workflow_rows');
     if ($data['selected']==='diadoc-discrepancies') $data['detail']['note']='Учебные данные. '.$data['detail']['note'];
     header('Cache-Control: no-store');
     json_response($data);
