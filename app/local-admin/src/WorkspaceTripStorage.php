@@ -83,20 +83,37 @@ function workspace_trip_storage_date(mixed $value): ?string {
     return "20$year-$month-$day";
 }
 
+function workspace_trip_storage_window_dates(array $values): array {
+    $closed=$values['BA']??null;
+    $released=workspace_trip_storage_date($values['BB']??null);
+    $directArrival=trim(workspace_string($closed))===''
+        && workspace_trip_storage_mode(workspace_string($values['AZ']??''))==='ГТД';
+    return [$directArrival ? $released : workspace_trip_storage_date($closed),$released,$directArrival];
+}
+
 function workspace_trip_storage_result(
     array $values,array $references,int $catalogId,bool $fullAccess,bool $includeBreakdown=false,?int $clientFreeDays=null,
-    array $overrides=[],?int $clientSvhFreeDays=null
+    array $overrides=[],?int $clientSvhFreeDays=null,?string $storedStorageAmount=null
 ): array {
     $legacy=workspace_string($values['BF']??'');
-    $result=['value'=>$legacy,'label'=>'Укажите терминал, тип контейнера, закрытие и выпуск.'];
-    foreach (['E','I','BA','BB'] as $key) {
-        if (trim(workspace_string($values[$key]??''))==='') return $result;
+    [$closed,$released,$directArrival]=workspace_trip_storage_window_dates($values);
+    if ($directArrival && $fullAccess) {
+        $legacy=$storedStorageAmount??$legacy;
+        $storedTerminalAmount=workspace_trip_amount_minor($legacy);
+        if ($storedTerminalAmount!==null) return ['value'=>$legacy,'storedTerminalAmount'=>$storedTerminalAmount,
+            'label'=>'Сумма хранения из исходной таблицы. Разбивка по дням недоступна.'];
+    }
+    $required=$directArrival ? ['E','I','BB'] : ['E','I','BA','BB'];
+    foreach ($required as $key) {
+        if (trim(workspace_string($values[$key]??''))!=='') continue;
+        return ['value'=>$legacy,'label'=>$directArrival
+            ? 'Укажите терминал, тип контейнера и дату прибытия в поле «Выпуск».'
+            : 'Укажите терминал, тип контейнера, закрытие и выпуск.'];
     }
 
-    $closed=workspace_trip_storage_date($values['BA']);
-    $released=workspace_trip_storage_date($values['BB']);
     if ($closed===null || $released===null || $closed>$released) {
-        return ['value'=>$legacy,'label'=>'Проверьте даты закрытия и выпуска.'];
+        return ['value'=>$legacy,'label'=>$directArrival ? 'Проверьте дату прибытия в поле «Выпуск».'
+            : 'Проверьте даты закрытия и выпуска.'];
     }
     $departure=$fullAccess ? ($values['BD']??null) : null;
     $departed=workspace_trip_storage_date($departure);
