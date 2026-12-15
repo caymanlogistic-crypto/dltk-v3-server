@@ -285,7 +285,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         comparison.state!=='posted' && comparison.hasDifference);
       window.VitrineDiadocRenderTrips(trips,item.tripReading);
       window.VitrineDiadocRenderServices(services,item.serviceReading??item.tripReading,matched,comparison);
-      if (matchedView && summaryButton && item.summaryAction) {
+      if (summaryButton && item.summaryAction && (matchedView || item.summaryAction==='restore')) {
         summary={archiveVersion:item.archiveVersion,hidden:item.summaryAction==='hide'};
         summaryButton.textContent=summary.hidden ? 'Скрыть из сводки' : 'Вернуть в сводку';
         summaryButton.hidden=false;
