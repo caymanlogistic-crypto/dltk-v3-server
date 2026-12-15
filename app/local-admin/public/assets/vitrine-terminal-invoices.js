@@ -78,6 +78,7 @@
   if (root.hasAttribute('data-terminal-received')) {
     const connectionView=root.hasAttribute('data-diadoc-invoices');
     const pendingCount=root.querySelector('[data-diadoc-invoice-pending-count]');
+    const sentCount=root.querySelector('[data-diadoc-invoice-sent-count]');
     const summaryToggle=root.querySelector('[data-diadoc-summary-toggle]');
     const showHidden=connectionView && params.get('hidden')==='1';
     const packageLink=item=>link('Скачать комплект Диадока',endpoint({id:item.id,archive:'1',version:item.archiveVersion}));
@@ -237,6 +238,7 @@
         if (key!==request || q!==receivedSearch()) return;
         const applyRows=()=>{
           if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
+          if (sentCount && sentCount.textContent!==` (${data.sentCount})`) sentCount.textContent=` (${data.sentCount})`;
           if (summaryToggle) summaryToggle.hidden=!showHidden && !data.hasHidden;
           items=before ? [...items,...data.documents] : data.documents;
           nextBefore=data.nextBefore;

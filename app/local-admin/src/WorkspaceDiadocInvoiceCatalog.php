@@ -333,6 +333,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $hasHidden=false;
     $selected=[];
     $pending=0;
+    $sentCount=0;
     $registry=diadoc_rate_full_archive_allowed();
     $nextBefore=null;
     $cursor=PHP_INT_MAX;
@@ -344,13 +345,15 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $cursor=(int)$row['id'];
             [$party,$inn,$name,$state]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
             if ($registry && $party==='unclassified' && !$state['document'] && !$state['inn']) $pending++;
+            $approved=($registry || $party===$bucket) && diadoc_invoice_approval_current($row,$party,$inn);
+            if ($registry && $approved) $sentCount++;
             if ($overview ? $party==='unclassified' : $bucket!==$party) continue;
-            if ($sent && !diadoc_invoice_approval_current($row,$party,$inn)) continue;
-            if (!$registry && !diadoc_invoice_approval_current($row,$bucket,$inn)) continue;
+            if (($sent || !$registry) && !$approved) continue;
             if ($byCarrier && !diadoc_rate_carrier_allowed($inn,$directories[0],$scope)) continue;
             $isHidden=$row['archive_version']!==null
                 && ($hidden[DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$cursor]??null)===wjson($row['archive_version']);
             $hasHidden=$hasHidden || $isHidden;
+            if ($registry && !$overview && !$showHidden && $approved) continue;
             if ((!$sent && $showHidden!==$isHidden) || (!$byCarrier && ($cursor>=$before || $nextBefore!==null))) continue;
             $haystack=implode(' ',[$row['title'],$row['provider_title'],$row['document_number'],$name,$inn]);
             if ($search!=='' && !str_contains(diadoc_invoice_catalog_search($haystack),$search)) continue;
@@ -367,7 +370,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             +['bucket'=>$entry[4],'bucketLabel'=>DIADOC_INVOICE_CONNECTION_TABS[$entry[4]],'hidden'=>$entry[5]],$selected)
         : diadoc_invoice_catalog_list_documents($selected,$bucket,$directories,$registry && !$showHidden && $bucket!=='unclassified');
     return ['documents'=>$documents,
-        'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'hasHidden'=>$hasHidden];
+        'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'sentCount'=>$sentCount,'hasHidden'=>$hasHidden];
 }
 
 function diadoc_invoice_catalog_search(string $text): string {

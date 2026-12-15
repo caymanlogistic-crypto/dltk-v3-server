@@ -18,6 +18,7 @@
   const decisionDialog=root.querySelector('[data-diadoc-invoice-decision]');
   const decisionField=name=>decisionDialog?.querySelector('[data-decision-'+name+']');
   const pendingCount=root.querySelector('[data-diadoc-invoice-pending-count]');
+  const sentCount=root.querySelector('[data-diadoc-invoice-sent-count]');
   const summaryToggle=root.querySelector('[data-diadoc-summary-toggle]');
   let loading=false;
   let savingDecision=false;
@@ -173,6 +174,7 @@
   }
   function renderList(data) {
     if (pendingCount) pendingCount.textContent=` (${data.pendingCount})`;
+    if (sentCount && sentCount.textContent!==` (${data.sentCount})`) sentCount.textContent=` (${data.sentCount})`;
     const tbody=root.querySelector('[data-register-list-rows]');
     const rows=data.documents.map((item,index)=>{
       const title=item.number||item.title||'Документ №'+item.id;

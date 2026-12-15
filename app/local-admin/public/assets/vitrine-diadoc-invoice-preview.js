@@ -234,7 +234,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const close=dialog.querySelector('.modal-close');
   const request=scope?.request ?? window.fetch.bind(window);
   const on=scope?.on ?? ((target,type,listener)=>target.addEventListener(type,listener));
-  let opener, pending, comparison, approval, summary, posting=false, refreshTransferChoices=false;
+  const isReviewList=Boolean(root.querySelector('[data-diadoc-batch]'));
+  let opener, pending, comparison, approval, summary, posting=false, refreshTransferList=false;
 
   function url(parameters={}) {
     const target=new URL(root.dataset.endpoint,location.href);
@@ -454,11 +455,10 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         throw new Error(data?.error?.message || failure);
       }
       saved=true;
-      if (recall && root.dataset.inboxTab==='sent') {
+      if (isReviewList || recall) {
+        refreshTransferList=true;
         dialog.close();
-        root.dispatchEvent(new Event('diadoc-summary-changed'));
       } else {
-        refreshTransferChoices=Boolean(root.querySelector('[data-diadoc-batch]'));
         await load();
       }
       window.PlanexNotifications?.show({tone:'success',message:success});
@@ -490,8 +490,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       const target=opener?.isConnected ? opener : root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
       target?.focus();
     }
-    if (refreshTransferChoices) {
-      refreshTransferChoices=false;
+    if (refreshTransferList) {
+      refreshTransferList=false;
       const detail={result:null};
       root.dispatchEvent(new CustomEvent('diadoc-approval-changed',{detail}));
       await detail.result;

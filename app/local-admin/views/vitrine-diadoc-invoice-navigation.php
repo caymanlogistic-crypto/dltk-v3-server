@@ -33,7 +33,7 @@ $batchTransfer=$categoryTab && !$connectionDetail && !$summaryHidden && diadoc_r
       <?php if ($kind!==$firstInvoiceTab): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
       <span class="vitrine-catalog-actions">
         <a class="vitrine-tariff-back vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl($invoicePage.'?'.http_build_query(['tab'=>$kind]+$invoiceLayout))) ?>"<?= $diadocInvoiceTab===$kind ? ' aria-current="page"' : '' ?>>
-          <?php if ($diadocInvoiceTab===$kind): ?><strong><?php endif; ?><?= $escape($label) ?><?php if ($kind==='unclassified'): ?><span data-diadoc-invoice-pending-count></span><?php endif; ?><?php if ($diadocInvoiceTab===$kind): ?></strong><?php endif; ?>
+          <?php if ($diadocInvoiceTab===$kind): ?><strong><?php endif; ?><?= $escape($label) ?><?php if ($kind==='unclassified'): ?><span data-diadoc-invoice-pending-count></span><?php elseif ($kind==='sent'): ?><span data-diadoc-invoice-sent-count aria-live="polite"></span><?php endif; ?><?php if ($diadocInvoiceTab===$kind): ?></strong><?php endif; ?>
         </a>
         <?php if ($diadocInvoiceTab===$kind && !$connectionDetail): ?>
           <?php $settingsViewLabel=$label; require __DIR__.'/vitrine-grid-settings-button.php'; ?>
