@@ -320,7 +320,7 @@ function workspace_trip_invoice_field_allowed(string $column,string $action,int 
 }
 
 function workspace_trip_view_columns(array $columns,string $view,bool $includeAdditional=true): array {
-    if ($view==='ezz') return workspace_ezz_columns($columns);
+    if ($view==='ezz') return workspace_ezz_columns($columns,$includeAdditional);
     $byLetter=array_column($columns,null,'letter');
     if ($view==='etrn') {
         $ordered=[];
@@ -372,7 +372,7 @@ function workspace_trip_view_layout(array $grid,string $view): array {
     $grid['defaultHiddenColumns']=array_values(array_diff(
         array_column($grid['columns'],'letter'),WORKSPACE_TRIP_VIEW_COLUMNS[$view]
     ));
-    if ($view==='etrn') $grid['columnVisibilityVersion']=1;
+    if (in_array($view,['etrn','ezz'],true)) $grid['columnVisibilityVersion']=1;
     if ($view==='terminal-expenses') {
         $grid['columnOrderVersion']=2;
         $grid['columnOrderBlock']=WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER;
@@ -903,7 +903,7 @@ function workspace_api(string $path): never {
             }
             foreach (workspace_project_trip_api_columns($columns) as $column) {
                 if (workspace_vitrine_field_visible($column,$model['id'])) {
-                    $preferences['columns'][]=['letter'=>$column['letter'],'label'=>$column['label']];
+                    $preferences['columns'][]=array_intersect_key($column,array_fill_keys(['letter','label','displayLetter'],true));
                 }
             }
         }

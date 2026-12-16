@@ -133,6 +133,10 @@
       layoutOverrides=incoming.layoutOverrides||{};
     }
     const next=resolveLayout(activePreset());
+    if(currentTripView==='ezz' && state.hidden.some(letter=>!next.hidden.includes(letter))){
+      location.reload();
+      return;
+    }
     const groupingChanged=state.groupTripsByDate!==next.groupTripsByDate;
     if(JSON.stringify(state)!==JSON.stringify(next)||defaultsChanged){
       state=next;applyWidths(state.widths);applyLines();applyLayoutWidth();applyColumns();paintAll();
@@ -191,8 +195,8 @@
   const initialColumns = table.hasAttribute('data-original-columns');
   const originalOrder = initialColumns ? table.dataset.originalColumns.split(',').filter(letter=>headersByColumn.has(letter)) : [...headersByColumn.keys()];
   function displayLetterForHeader(header) {
-    const displayed=['international','international-requests'].includes(tableSlug)
-      ? header.querySelector('.vitrine-column-letter')?.textContent.trim() : '';
+    const displayed=header.dataset.displayLetter ?? (currentTripView==='ezz' || ['international','international-requests'].includes(tableSlug)
+      ? header.querySelector('.vitrine-column-letter')?.textContent.trim() : '');
     return displayed || header.dataset.column;
   }
   const columns = originalOrder.map(letter=>{
@@ -834,6 +838,33 @@
     const widthHint=editWidths ? ' Ширина указывается в пикселях. Пустое поле берёт ширину по умолчанию.' : '';
     body.replaceChildren(el('p','display-description',description+widthHint));
     const list=el('div','display-order-list'); list.setAttribute('role','list');
+    let search=null;
+    let noMatches=null;
+    const normalizeSearch=value=>value.trim().toLocaleLowerCase('ru').replaceAll('ё','е');
+    const matches=label=>!search || normalizeSearch(label).includes(normalizeSearch(search.value));
+    const filter=()=>{
+      let visible=0;
+      for (const row of list.children) {
+        row.hidden=!matches(row.querySelector('.display-column-name').textContent);
+        if (!row.hidden) visible++;
+      }
+      if (noMatches) noMatches.hidden=visible!==0;
+    };
+    if ((opener.dataset.displayTripSettings??currentTripView)==='ezz') {
+      search=el('input','field-input');
+      search.type='search';
+      search.autofocus=true;
+      search.placeholder='Поиск по названию столбцов';
+      search.setAttribute('aria-label',search.placeholder);
+      search.value=columnContext.search??'';
+      noMatches=el('p','display-description','Столбцы не найдены');
+      noMatches.setAttribute('role','status');
+      search.addEventListener('input',()=>{
+        columnContext.search=search.value;
+        filter();
+      });
+      body.append(search);
+    }
     function move(from,to,focusDirection) {
       if (to<0 || to>=draft.order.length || from===to) return;
       const letter=draft.order.splice(from,1)[0]; draft.order.splice(to,0,letter); renderOrder(letter,focusDirection);
@@ -889,6 +920,10 @@
       row.append(up,down);list.append(row);
     });
     body.append(list);
+    if (noMatches) {
+      body.append(noMatches);
+      filter();
+    }
     if(focusLetter){const row=list.querySelector('[data-letter="'+focusLetter+'"]');(row.querySelector('[data-direction="'+(focusDirection||'up')+'"]:not(:disabled)')||row.querySelector('button:not(:disabled)'))?.focus({preventScroll:true});row.scrollIntoView({block:'nearest'});}
   }
   function renderColors() {
@@ -1088,7 +1123,7 @@
       draft=copy(context.initial);
       dialog.removeAttribute('aria-busy');
       renderDisplay(options);
-      body.querySelector('.display-column-visible')?.focus({preventScroll:true});
+      body.querySelector('input[type="search"], .display-column-visible')?.focus({preventScroll:true});
     } catch(error) {
       if(columnContext!==context)return;
       close();

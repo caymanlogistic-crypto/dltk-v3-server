@@ -33,7 +33,7 @@ function vitrine_edit_row_ids(array $body): array {
     return array_values(array_unique($ids));
 }
 
-function vitrine_apply_trip_view(array $data): array {
+function vitrine_apply_trip_view(array $data,?array $ezzTrips=null): array {
     $data['table']=workspace_trip_view_grid($data['table']);
     if ($data['table']['slug']==='vyvoz') {
         $data['columns']=workspace_trip_view_columns($data['columns'],$data['table']['tripView']??'');
@@ -41,7 +41,7 @@ function vitrine_apply_trip_view(array $data): array {
             $data['columns']=array_values(array_filter($data['columns'],static fn(array $column): bool=>
                 workspace_vitrine_field_visible($column,$data['table']['id'])));
             $data=workspace_trip_etrn_rows($data);
-        } elseif (($data['table']['tripView']??null)==='ezz') $data=workspace_ezz_project_grid($data);
+        } elseif (($data['table']['tripView']??null)==='ezz') $data=workspace_ezz_project_grid($data,$ezzTrips);
     }
     return $data;
 }
@@ -208,8 +208,20 @@ function vitrine_rows_endpoint(): never {
 function vitrine_workspace_view_data(?array $ids,bool $archive,bool $includeViewOptions=true): array {
     $table=workspace_table();
     if (workspace_ezz_requested($table)) {
-        workspace_ezz_require($table,$archive);
-        if ($ids!==null) $ids=array_keys(workspace_ezz_trips($table,$ids));
+        return workspace_with_access_snapshot(static function () use ($table,$ids,$archive): array {
+            workspace_ezz_require($table,$archive);
+            $trips=$ids===null ? null : workspace_ezz_trips($table,$ids);
+            $grid=workspace_trip_view_layout($table,'ezz');
+            $preferences=workspace_preferences($grid);
+            $readable=array_filter($grid['columns'],static fn(array $column): bool=>
+                workspace_vitrine_field_visible($column,$grid['id']));
+            $visible=array_diff(array_column($readable,'letter'),$preferences['settings']['hidden']??[]);
+            $extra=array_diff($visible,WORKSPACE_EZZ_COLUMNS);
+            $data=vitrine_data($trips===null ? null : array_keys($trips),table:$table,includeViewOptions:false,
+                ezzOnly:!$extra,initialPreferences:$preferences);
+            $data['preferences']=$preferences;
+            return vitrine_apply_trip_view($data,$trips);
+        });
     }
     return vitrine_apply_trip_view(vitrine_data($ids,$archive,table:$table,includeViewOptions:$includeViewOptions));
 }
