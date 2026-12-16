@@ -178,6 +178,28 @@ function workspace_history_catalog_requisites(mixed $value): mixed {
     return $value;
 }
 
+function workspace_history_diadoc_posting_details_visible(array $event,mixed $before,mixed $after): bool {
+    $lines=$after['lines']??null;
+    if ($event['table_slug']!=='vyvoz' || !$event['table_id'] || $before!==null || !is_array($lines) || !$lines) return false;
+    $fields=[];
+    foreach ($lines as $line) {
+        $key=$line['key']??null;
+        $columns=match (true) {
+            $key==='transport'=>['CW','CX','Y'],
+            $key==='idle'=>['DL','DM'],
+            in_array($key,['BF',...WORKSPACE_TRIP_SERVICE_FIELDS],true)=>['DA','DB',$key],
+            default=>[],
+        };
+        if (!$columns) return false;
+        $fields+=array_fill_keys($columns,true);
+    }
+    foreach (array_keys($fields) as $field) {
+        if (!workspace_history_field_visible($event,$field) || (in_array($field,[...WORKSPACE_TRIP_INVOICE_COLUMNS,'Y'],true)
+            && !workspace_trip_invoice_field_allowed($field,'view',(int)$event['table_id']))) return false;
+    }
+    return true;
+}
+
 function workspace_history_event(array $r,bool $fleetDocuments,bool $perService=false): ?array {
     if($r['table_id']&&!workspace_can('table',(string)$r['table_id'],'view',(int)$r['table_id']))return null;
     if ($r['category']==='client_invoice' && in_array($r['action'],['save_trip_invoice_draft',
@@ -226,6 +248,15 @@ function workspace_history_event(array $r,bool $fleetDocuments,bool $perService=
     $before=workspace_history_catalog_requisites(json_decode($r['before_value']??'null',true));
     $after=workspace_history_catalog_requisites(json_decode($r['after_value']??'null',true));
     if (!workspace_history_catalog_visible($r,$before,$after)) return null;
+    if ($r['category']==='diadoc-rate-posting' && $r['field_key']===null
+        && !workspace_history_diadoc_posting_details_visible($r,$before,$after)) {
+        // A summary is indivisible for a viewer who cannot read every corresponding field.
+        $summary=['result'=>'posted'];
+        if (is_int($after['document']??null) && $after['document']>0) $summary['document']=$after['document'];
+        if (($after['serviceActor']??null)==='diadoc-carrier-autopost') $summary['serviceActor']=$after['serviceActor'];
+        $before=null;
+        $after=$summary;
+    }
     if ($r['category']==='catalog-order' && is_array($after['_historySource']??null)
         && $r['column_label']==='Порядок строк справочника') {
         $after=$after['position'];

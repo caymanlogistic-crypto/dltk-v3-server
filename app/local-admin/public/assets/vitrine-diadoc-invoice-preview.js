@@ -9,6 +9,7 @@ const diadocTripLabel=result=>({
   carrier_mismatch:'ИНН перевозчика не совпадает',carrier_unverified:'ИНН перевозчика рейса не подтверждён',
 }[result?.state]??'');
 const diadocTripSummary=result=>[...new Set([diadocTripNumber(result),diadocTripLabel(result)].filter(Boolean))].join(' · ');
+const diadocPostingLabel='Разнесено';
 const diadocWorkflowStates={
   review:'На проверке',
   senior_review:'На согласовании',
@@ -26,11 +27,12 @@ const diadocWorkflowStates={
 window.VitrineDiadocWorkflowLabel=workflow=>Object.hasOwn(diadocWorkflowStates,workflow?.state)
   ? diadocWorkflowStates[workflow.state] : '';
 
-window.VitrineDiadocWorkflowDocument=(link,workflow)=>{
-  const label=workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
+window.VitrineDiadocWorkflowDocument=(link,workflow,posted=false)=>{
+  const label=posted ? diadocPostingLabel : workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
   if (!label) return link;
   const status=document.createElement('span');
   status.className='registry-ui-secondary';
+  status.dataset.diadocInvoiceWorkflowLabel='';
   status.textContent=label;
   const cell=document.createElement('span');
   cell.append(link,' · ',status);
@@ -366,6 +368,17 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     return target;
   }
 
+  function showCarrierPostingStatus(workflow) {
+    if (!root.matches('[data-carrier-received-inbox][data-inbox-tab="carriers"]')) return;
+    const label=workflow?.state==='accepted' ? diadocPostingLabel
+      : ['revoked','revoke_pending'].includes(workflow?.state) ? window.VitrineDiadocWorkflowLabel(workflow) : '';
+    if (!label) return;
+    const id=opener?.dataset.diadocInvoiceDocument;
+    const link=id && root.querySelector(`#${CSS.escape('carrier-inbox-document-'+id)}`);
+    const status=link?.parentElement.querySelector('[data-diadoc-invoice-workflow-label]');
+    if (status) status.textContent=label;
+  }
+
   async function load() {
     pending?.abort();
     const controller=new AbortController();
@@ -425,6 +438,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       files.hidden=!files.children.length;
       const matched=matchedView ? item.matchedServices : null;
       comparison=item.rateComparison??null;
+      if (comparison?.state==='posted') showCarrierPostingStatus(item.workflow);
       if (matchedView && comparison) window.VitrineDiadocMarkRateCheck(opener,comparison.fullyMatched,
         comparison.state!=='posted' && comparison.hasDifference);
       window.VitrineDiadocRenderTrips(trips,item.tripReading);
@@ -477,8 +491,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     }
     const focused=document.activeElement;
     event.detail.result=load().then(loaded=>{
-      if (dialog.open && !dialog.contains(document.activeElement)) {
-        const target=focused?.isConnected && !focused.hidden && dialog.contains(focused) ? focused : close;
+      if (dialog.open && (!dialog.contains(document.activeElement) || document.activeElement?.closest('[hidden]'))) {
+        const target=focused?.isConnected && !focused.closest('[hidden]') && dialog.contains(focused) ? focused : close;
         target.focus();
       }
       return loaded;
@@ -633,6 +647,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (opener.hasAttribute('data-diadoc-invoice-matched')) {
         window.VitrineDiadocMarkRateCheck(opener,comparison.fullyMatched,false);
       }
+      showCarrierPostingStatus(invoiceWorkflow);
       dialog.close();
       window.PlanexNotifications?.show({tone:'success',message:'Счёт разнесён.'});
     } catch (error) {
