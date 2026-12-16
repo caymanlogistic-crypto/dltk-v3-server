@@ -53,6 +53,22 @@ function diadoc_rate_trip_status(array $result,bool $dateConflict=false): ?strin
     };
 }
 
+function diadoc_rate_registry_aggregate_line(array $line): bool {
+    return ($line['label']??null)==='Итого за рейс по реестру' && ($line['source']??null)==='register'
+        && ($line['fields']??null)===[] && !empty($line['container']) && !empty($line['date'])
+        && is_int($line['amountMinor']??null) && $line['amountMinor']>0
+        && ($line['registerTripTotalMinor']??null)===$line['amountMinor'];
+}
+
+function diadoc_rate_registry_aggregate_proof(array $reading): bool {
+    $total=$reading['serviceInvoiceTotal']??null;
+    $services=$reading['services']??[];
+    // The checked flag records an attempt. Only the original invoice total proves the parsed registry sum.
+    return ($reading['source']??null)==='register' && !empty($reading['registerTotalChecked']) && empty($reading['missing'])
+        && is_int($total) && $total>0 && array_sum(array_column($services,'amountMinor'))===$total
+        && !array_filter($services,static fn(array $line): bool=>!is_int($line['amountMinor']??null) || $line['amountMinor']<0);
+}
+
 function diadoc_rate_registry_trip_totals(array $reading): array {
     $byTrip=[];
     foreach ($reading['services']??[] as $line) {
@@ -60,8 +76,17 @@ function diadoc_rate_registry_trip_totals(array $reading): array {
         $byTrip[$line['container'].'|'.$line['date']][]=$line;
     }
     $totals=[];
+    $aggregateProven=diadoc_rate_registry_aggregate_proof($reading);
     foreach ($byTrip as $key=>$lines) {
         $transport=array_values(array_filter($lines,static fn(array $line): bool=>($line['fields']??[])===['Y','CW','CX']));
+        $only=count($lines)===1 ? $lines[0] : [];
+        if (!$transport && $aggregateProven && diadoc_rate_registry_aggregate_line($only)) {
+            $result=$only['tripResult']??[];
+            $issue=diadoc_rate_trip_status($result,!empty($only['dateConflict']));
+            $totals[$key]=['container'=>$only['container'],'date'=>$only['date'],'trip'=>$issue===null ? ($result['row']??null) : null,
+                'incomingMinor'=>$only['amountMinor'],'issue'=>$issue,'needsBreakdown'=>true,'totalOnly'=>true];
+            continue;
+        }
         if (count($transport)!==1) continue;
         $base=$transport[0];
         $explicit=$base['registerTripTotalMinor']??null;
@@ -147,6 +172,15 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,
         || array_sum(array_column($positions,'amountMinor'))!==$total || array_sum(array_column($services,'amountMinor'))!==$total) {
         $messages['amount']='Итог услуг не подтверждён.';
     }
+    $registryTotals=$terminal ? [] : diadoc_rate_registry_trip_totals($reading);
+    if (!$terminal && ($reading['source']??null)==='register' && array_filter($services,'diadoc_rate_registry_aggregate_line')) {
+        if (!diadoc_rate_registry_aggregate_proof($reading)) $messages['amount']='Итог услуг не подтверждён.';
+        $rubles=array_key_exists('rate_currency',$row) ? $currency===true
+            : ($currency!==false && !empty($row['archive_version']) && diadoc_rate_preview_currency($row,false)===true);
+        if ($messages || !$rubles) {
+            $registryTotals=array_values(array_filter($registryTotals,static fn(array $total): bool=>empty($total['totalOnly'])));
+        }
+    }
     $groups=[];
     foreach ($positions as $position) {
         $fields=$position['fields']??[];
@@ -181,7 +215,7 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,
         unset($line['serviceLabels']);
     }
     unset($line);
-    $input=['groups'=>array_values($groups),'registryTripTotals'=>$terminal ? [] : diadoc_rate_registry_trip_totals($reading),
+    $input=['groups'=>array_values($groups),'registryTripTotals'=>$registryTotals,
         'messages'=>array_values($messages),'reference'=>$reference,
         'identity'=>$reference!==null && $inn!==null ? hash('sha256',wjson([$inn,$reference])) : null,
         'total'=>$total];
@@ -195,9 +229,16 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,
 function diadoc_rate_trip_state(array $table,array $inputs,bool $terminal): array {
     $numbers=[];
     $supplementTrips=[];
-    foreach ($inputs as $input) foreach ($input['groups'] as $line) {
-        if ($line['issue']===null || !empty($line['compareOnly'])) $numbers[$line['trip']]=true;
-        if ($line['issue']===null && isset($line['supplement'])) $supplementTrips[$line['trip']]=true;
+    foreach ($inputs as $input) {
+        foreach ($input['groups'] as $line) {
+            if ($line['issue']===null || !empty($line['compareOnly'])) $numbers[$line['trip']]=true;
+            if ($line['issue']===null && isset($line['supplement'])) $supplementTrips[$line['trip']]=true;
+        }
+        foreach ($input['registryTripTotals']??[] as $total) {
+            if (!empty($total['totalOnly']) && $total['issue']===null && !empty($total['trip'])) {
+                $numbers[$total['trip']]=$supplementTrips[$total['trip']]=true;
+            }
+        }
     }
     if (!$numbers) return [];
     $actualFields=$terminal ? ['DA','DB'] : ['CW','CX','DL','DM'];
@@ -270,7 +311,29 @@ function diadoc_rate_terminal_written(array $claims): array {
     return [implode(' / ',$numbers),array_sum(array_column($services,'amount'))];
 }
 
-function diadoc_rate_compare_registry_totals(array $totals,array $lines,array $rows,array $table): array {
+function diadoc_rate_aggregate_trip_base(array $row,string $sellerInn): array {
+    $base=workspace_trip_amount_minor($row['values']['Y']??null);
+    if ($base===null || $base<0) return [null,'Нет стоимости в базе'];
+    $carrierIdle=$row['carrierIdle']??[];
+    $legacy=$row['legacy']??[];
+    $idle=$carrierIdle['amountMinor']??null;
+    $overweight=$legacy['overweightPlanMinor']??null;
+    $knownSupplements=($idle??0)+($overweight??0);
+    $actualAmount=$row['actual']['DM']??'';
+    $unexplainedAmount=$actualAmount!=='' && !in_array(workspace_trip_amount_minor($actualAmount),[0,$knownSupplements],true);
+    $actualSupplement=($row['actual']['DL']??'')!=='' || ($row['actual']['DM']??'')!==''
+        || isset($row['claims']['idle']) || !empty($legacy['idle']);
+    if (($carrierIdle['carrierInn']??null)!==$sellerInn || ($overweight!==null
+        && ($legacy['overweightCarrierId']??null)!==($carrierIdle['carrierId']??null))
+        || (($legacy['idlePlan']??0)>0 && $legacy['idlePlan']!==$knownSupplements)
+        || $unexplainedAmount
+        || ($actualSupplement && $idle===null && $overweight===null)) {
+        return [null,'Расходы по рейсу требуют сверки'];
+    }
+    return [$base+$knownSupplements,null];
+}
+
+function diadoc_rate_compare_registry_totals(array $totals,array $lines,array $rows,array $table,?string $sellerInn=null): array {
     $expected=[];
     $byTrip=[];
     foreach ($lines as $line) {
@@ -294,6 +357,15 @@ function diadoc_rate_compare_registry_totals(array $totals,array $lines,array $r
         if ($total['issue']!==null && (empty($transport['compareOnly']) || $total['issue']!==$transport['issue'])) continue;
         if (($byTrip[$trip]??0)>1) {
             $total['issue']??='Несколько строк реестра относятся к одному рейсу';
+            continue;
+        }
+        if (!empty($total['totalOnly'])) {
+            if ($sellerInn===null || !terminal_invoice_visible($table,'Y') || !terminal_invoice_visible($table,'DM')) {
+                $total['issue']='Нет стоимости в базе';
+                continue;
+            }
+            [$total['baseMinor'],$total['issue']]=diadoc_rate_aggregate_trip_base($rows[$trip]??[],$sellerInn);
+            if ($total['baseMinor']!==null) $total['differenceMinor']=$total['incomingMinor']-$total['baseMinor'];
             continue;
         }
         $supplements=$expected[$trip]['supplements']??[];
@@ -403,9 +475,9 @@ function diadoc_rate_comparison(array $item,array $input,array $rows,array $tabl
     unset($line);
     if (!diadoc_rate_storage_ready()) $messages[]='Разнесение пока недоступно.';
     $eligible=array_values(array_filter($lines,static fn(array $line): bool=>!$line['old']));
-    $registryTripTotals=diadoc_rate_compare_registry_totals($input['registryTripTotals']??[],$lines,$rows,$table);
+    $registryTripTotals=diadoc_rate_compare_registry_totals($input['registryTripTotals']??[],$lines,$rows,$table,$item['sellerInn']);
     $registryIssues=array_filter($registryTripTotals,static fn(array $total): bool=>
-        $total['trip']!==null && $total['issue']!==null);
+        $total['trip']!==null && ($total['issue']!==null || !empty($total['totalOnly'])));
     $different=$different || (bool)array_filter(array_column($registryTripTotals,'differenceMinor'));
     $blocked=(bool)($messages || !$eligible || array_filter(array_column($eligible,'issue')) || $registryIssues);
     $state=$blocked ? 'review' : ($different ? 'different' : 'matched');
@@ -419,7 +491,7 @@ function diadoc_rate_comparison(array $item,array $input,array $rows,array $tabl
 function diadoc_rate_notification_lines(array $preview): array {
     $totals=[];
     foreach ($preview['registryTripTotals']??[] as $total) {
-        if ($total['differenceMinor']) $totals[$total['trip']]=$total+['service'=>'Итого за рейс по реестру'];
+        if ($total['differenceMinor'] && empty($total['totalOnly'])) $totals[$total['trip']]=$total+['service'=>'Итого за рейс по реестру'];
     }
     return [...$totals,...array_filter($preview['lines'],static fn(array $line): bool=>
         $line['differenceMinor'] && !isset($totals[$line['trip']]))];

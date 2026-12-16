@@ -332,11 +332,21 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
     $inputs=[];
     $receipts=$bucket==='unclassified' ? [] : diadoc_rate_receipts(array_keys($readings));
     foreach ($documents as &$document) {
-        $reading=$readings[$document['id']]??null;
+        $id=$document['id'];
+        $reading=$readings[$id]??null;
         if ($reading===null) continue;
         $evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$document['sellerInn']]??[]);
-        if (!isset($receipts[$document['id']])) {
-            $inputs[$document['id']]=diadoc_rate_input($document,$originals[$document['id']],$evidence,$terminal,$forDiscrepancies);
+        if (!isset($receipts[$id])) {
+            $row=$originals[$id];
+            $input=diadoc_rate_input($document,$row,$evidence,$terminal,$forDiscrepancies);
+            // A total-only register needs the same duplicate check as the card before any amounts can be compared.
+            if ($bucket==='carriers' && array_filter($input['registryTripTotals'],static fn(array $total): bool=>
+                !empty($total['totalOnly']) && $total['trip']!==null)
+                && diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories)) {
+                $input=diadoc_rate_input($document,['rate_currency'=>true,'rate_duplicate'=>true]+$row,
+                    $evidence,$terminal,$forDiscrepancies);
+            }
+            $inputs[$id]=$input;
         }
         $summary=diadoc_invoice_trip_matched_services($evidence);
         $document['newServiceCount']=$summary['serviceCount'];
@@ -398,6 +408,8 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             $document['rateState']=$comparison['state'];
             $document['rateDifference']=$comparison['hasDifference'];
             $document['rateFullyMatched']=$fullyMatched;
+            if ($bucket==='carriers' && array_filter($comparison['registryTripTotals']??[],static fn(array $total): bool=>
+                !empty($total['totalOnly']) && is_int($total['differenceMinor']))) $document['registryTotalsCompared']=true;
         }
         unset($document);
     }

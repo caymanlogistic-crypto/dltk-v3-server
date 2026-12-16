@@ -160,7 +160,7 @@ function diadoc_invoice_trip_evidence(array $reading,bool $terminal,array $trips
         if ($day===null && $stated!==null) $reading[$group][$index]['date']=$stated;
         $reading[$group][$index]['tripResult']=$resolve($line['container']??null,$day??$stated,$line['dateTo']??null);
     }
-    return $reading;
+    return $terminal ? $reading : diadoc_carrier_empty_return_rates($reading);
 }
 
 function diadoc_invoice_service_recognized(array $line): bool {
@@ -445,7 +445,9 @@ function diadoc_invoice_trip_complete_register_positions(array $reading): bool {
 
 function diadoc_invoice_trip_check_register_total(array $invoice,array $reading,int $deadline): array {
     if (($reading['source']??null)!=='register' || !empty($reading['registerTotalChecked']) || hrtime(true)>=$deadline) return $reading;
-    if (!diadoc_rate_registry_trip_totals($reading) && !diadoc_invoice_trip_complete_register_positions($reading)) return $reading;
+    if (!array_filter($reading['services']??[],'diadoc_rate_registry_aggregate_line')
+        && !diadoc_rate_registry_trip_totals($reading)
+        && !diadoc_invoice_trip_complete_register_positions($reading)) return $reading;
     $file=diadoc_separate_register_original($invoice,DIADOC_PRESENTATION_WORKBOOK_BYTES);
     if ($file===null) return $reading;
     $original=diadoc_invoice_trip_file($file,false,$deadline);

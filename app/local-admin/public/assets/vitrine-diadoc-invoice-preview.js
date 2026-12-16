@@ -133,7 +133,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     return estimate;
   };
   const registryTotals=new Map((comparison?.registryTripTotals??[]).map(total=>[`${total.container}|${total.date}`,total]));
-  const viewRows=[...rateRows.map(rate=>({...rate,label:'Ставка с выездом за МКАД',type:'transport'})),...rows];
+  const viewRows=[...rateRows.map(rate=>({...rate,label:rate.label??'Ставка с выездом за МКАД',type:'transport'})),...rows];
   const rateKey=(entry,trip)=>{
     const letters=(entry.fields??[]).join('/');
     const group={'Y/CW/CX':'transport','DL/DM':'idle'}[letters]??entry.fields?.[0];
@@ -202,7 +202,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   }
   const registryRows=[...registryTotals.values()].map(total=>{
     const check=checkStatus(total,total.trip ? {state:'found'} : null,total.incomingMinor,true);
-    if (total.needsBreakdown) {
+    if (total.needsBreakdown && !total.totalOnly) {
       check[0]+=' · нужна разбивка доплат';
       if (total.issue!==oldPeriodLabel && reading.serviceReview!=='revoked') check[1]='Жёлтый';
     }
@@ -266,6 +266,9 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   else if (comparison?.state==='different' && !comparison.canPost) result='Расхождение может принять только старший.';
   const messages=(comparison?.messages??[]).map(text=>text==='Нужен реестр.' && registryTotals.size
     ? 'Нужен оригинал реестра.' : text);
+  if ([...registryTotals.values()].some(total=>total.totalOnly)) {
+    messages.push('В реестре только итог за рейс. Для разнесения нужна разбивка услуг.');
+  }
   message.textContent=[...messages,result].filter(Boolean).join(' ');
   message.hidden=!message.textContent;
   services.hidden=false;
