@@ -189,7 +189,7 @@ try {
             require_once __DIR__.'/src/WorkspaceDiadocRateAccess.php';
             if ($path==='/diadoc-invoices') diadoc_invoice_require_registry();
             elseif (!diadoc_invoice_inbox_available()) throw new ApiError('forbidden','Входящие счета недоступны.',403);
-            $bucket=$_GET['tab']??(diadoc_rate_tab_allowed('carriers') ? 'carriers' : 'terminals');
+            $bucket=$_GET['tab']??diadoc_rate_default_tab();
             diadoc_rate_require_tab(is_string($bucket) ? $bucket : '');
         }
         if ($path==='/accounting/invoice-templates') {
@@ -264,7 +264,7 @@ try {
         $inbox=$path==='/incoming-invoices';
         if ($path==='/diadoc-invoices') diadoc_invoice_require_registry();
         if ($inbox && !diadoc_invoice_inbox_available()) throw new ApiError('forbidden','Входящие счета недоступны.',403);
-        $bucket=$_GET['tab']??(diadoc_rate_tab_allowed('carriers') ? 'carriers' : 'terminals');
+        $bucket=$_GET['tab']??diadoc_rate_default_tab();
         if (!array_key_exists(is_string($bucket) ? $bucket : '',DIADOC_INVOICE_CONNECTION_TABS)) {
             throw new ApiError('not_found','Вкладка счетов Диадока не найдена.',404);
         }
