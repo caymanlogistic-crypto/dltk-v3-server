@@ -276,6 +276,7 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
             AND r.recognition_version BETWEEN ".DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION." AND ".DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION."
         LEFT JOIN diadoc_invoice_separate_registers s ON s.invoice_id=d.id
         WHERE r.is_invoice=1 AND r.seller_conflict=0 AND r.seller_inn IS NOT NULL AND m.pending=0
+            AND COALESCE(s.evidence->>'$.scope','')<>'verified_pdf'
             AND (r.register_flags & $resolved)=0
             AND ($separate OR $hasPackage)"
             ." AND ".diadoc_original_invoice_candidate_condition()."
@@ -322,11 +323,17 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
             $evidence['invoiceFingerprint']=$invoice['fingerprint'];
             $evidence['registerFingerprint']=$register['fingerprint'];
         }
-        wquery('INSERT INTO diadoc_invoice_separate_registers (invoice_id,invoice_archive_version,input_signature,seller_inn,
+        wquery("INSERT INTO diadoc_invoice_separate_registers (invoice_id,invoice_archive_version,input_signature,seller_inn,
             register_id,register_archive_version,archive_member,evidence,checked_at) VALUES (?,?,?,?,?,?,?,?,UTC_TIMESTAMP(6)) AS incoming
-            ON DUPLICATE KEY UPDATE invoice_archive_version=incoming.invoice_archive_version,input_signature=incoming.input_signature,
-                seller_inn=incoming.seller_inn,register_id=incoming.register_id,register_archive_version=incoming.register_archive_version,
-                archive_member=incoming.archive_member,evidence=incoming.evidence,checked_at=incoming.checked_at',
+            ON DUPLICATE KEY UPDATE
+                invoice_archive_version=IF(evidence->>'$.scope'='verified_pdf',invoice_archive_version,incoming.invoice_archive_version),
+                input_signature=IF(evidence->>'$.scope'='verified_pdf',input_signature,incoming.input_signature),
+                seller_inn=IF(evidence->>'$.scope'='verified_pdf',seller_inn,incoming.seller_inn),
+                register_id=IF(evidence->>'$.scope'='verified_pdf',register_id,incoming.register_id),
+                register_archive_version=IF(evidence->>'$.scope'='verified_pdf',register_archive_version,incoming.register_archive_version),
+                archive_member=IF(evidence->>'$.scope'='verified_pdf',archive_member,incoming.archive_member),
+                checked_at=IF(evidence->>'$.scope'='verified_pdf',checked_at,incoming.checked_at),
+                evidence=IF(evidence->>'$.scope'='verified_pdf',evidence,incoming.evidence)",
             [$invoice['id'],$invoice['archive_version'],$signature,$invoice['seller_inn'],$register['id']??null,
                 $register['archive_version']??null,$check['archiveMember']??null,wjson($evidence)]);
         $result['processed']++;
@@ -338,28 +345,44 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
     return $result;
 }
 
+function diadoc_verified_pdf_claims(array $invoiceIds): array {
+    if (!$invoiceIds) return [];
+    return array_fill_keys(wquery("SELECT invoice_id FROM diadoc_invoice_separate_registers
+        WHERE invoice_id IN (".implode(',',array_fill(0,count($invoiceIds),'?')).") AND evidence->>'$.scope'='verified_pdf'",
+        $invoiceIds)->fetchAll(PDO::FETCH_COLUMN),true);
+}
+
 function diadoc_separate_register_matches(array $requests): array {
     if (!$requests) return [];
     $sourcePartner=carrier_inbox_partner_expr('source');
     $registerPartner=carrier_inbox_partner_expr();
     return array_column(wquery("SELECT s.invoice_id,d.id,d.box_id,d.message_id,d.entity_id,s.register_archive_version AS archive_version,s.archive_member,
-            s.evidence->>'$.facts.totalMinor' AS verified_total
+            s.evidence->>'$.facts.totalMinor' AS verified_total,s.evidence->>'$.scope' AS register_scope
         FROM JSON_TABLE(?, '$[*]' COLUMNS (invoice_id BIGINT UNSIGNED PATH '$.id',
             invoice_version CHAR(64) PATH '$.version',seller_inn VARCHAR(12) PATH '$.inn')) AS q
         JOIN diadoc_invoice_separate_registers s ON s.invoice_id=q.invoice_id
             AND s.invoice_archive_version=CONVERT(q.invoice_version USING ascii) COLLATE ascii_bin
             AND s.seller_inn=CONVERT(q.seller_inn USING ascii) COLLATE ascii_bin
         JOIN diadoc_documents source ON source.id=s.invoice_id
+        JOIN diadoc_messages source_message ON source_message.box_id=source.box_id AND source_message.message_id=source.message_id
         JOIN diadoc_documents d ON d.id=s.register_id AND d.box_id=source.box_id AND $registerPartner=$sourcePartner
             AND ((d.message_id=source.message_id AND s.evidence->>'$.scope'='package')
                 OR (d.message_id<>source.message_id AND BINARY d.document_number=BINARY source.document_number
-                    AND COALESCE(s.evidence->>'$.scope','')<>'numbered_workbook')
+                    AND COALESCE(s.evidence->>'$.scope','') NOT IN ('numbered_workbook','verified_pdf'))
                 OR (d.message_id<>source.message_id AND d.document_number='' AND s.evidence->>'$.scope'='numbered_workbook'
                     AND s.evidence->>'$.invoiceFingerprint'=source.fingerprint AND s.evidence->>'$.registerFingerprint'=d.fingerprint
-                    AND COALESCE(d.payload->>'$.RevocationStatus','')<>'RevocationAccepted'))
+                    AND COALESCE(d.payload->>'$.RevocationStatus','')<>'RevocationAccepted')
+                OR (d.message_id<>source.message_id AND s.evidence->>'$.scope'='verified_pdf'
+                    AND s.evidence->>'$.invoiceFingerprint'=source.fingerprint AND s.evidence->>'$.registerFingerprint'=d.fingerprint
+                    AND s.invoice_archive_version=source_message.archive_version AND source_message.pending=0
+                    AND source.document_direction='Inbound'
+                    AND COALESCE(source.payload->>'$.RevocationStatus','') IN ('','RevocationStatusNone')
+                    AND COALESCE(d.payload->>'$.RevocationStatus','') IN ('','RevocationStatusNone')
+                    AND COALESCE(source.payload->>'$.IsDeleted','false') NOT IN ('true','1')
+                    AND COALESCE(d.payload->>'$.ParentEntityId','null') IN ('','null')))
         JOIN diadoc_messages m ON m.box_id=d.box_id AND m.message_id=d.message_id AND m.archive_version=s.register_archive_version
         WHERE d.document_direction='Inbound' AND d.document_type='Nonformalized'
-            AND (COALESCE(s.evidence->>'$.scope','')<>'numbered_workbook' OR m.pending=0)
+            AND (COALESCE(s.evidence->>'$.scope','') NOT IN ('numbered_workbook','verified_pdf') OR m.pending=0)
             AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
             AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')",
         [json_encode(array_values($requests),JSON_THROW_ON_ERROR)])->fetchAll(),null,'invoice_id');

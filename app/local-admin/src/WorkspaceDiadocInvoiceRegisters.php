@@ -340,7 +340,7 @@ function diadoc_invoice_register_lookup(array $invoice,?string $inn): ?array {
         'version'=>$invoice['archive_version']]+$reference;
 }
 
-function diadoc_invoice_register_matches(array $requests): array {
+function diadoc_invoice_indexed_register_matches(array $requests): array {
     if (!$requests) return [];
     $related=[];
     $rows=wquery("SELECT q.invoice_id,d.id,d.box_id,d.message_id,d.entity_id,r.archive_version,r.archive_member
@@ -362,15 +362,34 @@ function diadoc_invoice_register_matches(array $requests): array {
               AND d.message_id=CONVERT(q.message_id USING ascii) COLLATE ascii_bin))",
         [json_encode(array_values($requests),JSON_THROW_ON_ERROR)]);
     foreach ($rows as $row) $related[(int)$row['invoice_id']][]=$row;
-    $unmatched=array_filter($requests,static fn(array $request): bool=>!isset($related[$request['id']]));
-    foreach (diadoc_separate_register_matches($unmatched) as $id=>$row) $related[$id]=[$row];
+    return $related;
+}
+
+function diadoc_invoice_register_matches(array $requests): array {
+    if (!$requests) return [];
+    $claims=diadoc_verified_pdf_claims(array_column($requests,'id'));
+    $related=diadoc_invoice_indexed_register_matches($requests);
+    $unmatched=array_filter($requests,static fn(array $request): bool=>!isset($related[$request['id']]) || isset($claims[$request['id']]));
+    $separate=diadoc_separate_register_matches($unmatched);
+    foreach ($claims as $id=>$_) {
+        $verified=$separate[$id]??null;
+        if ($verified===null) {
+            unset($related[$id]);
+            continue;
+        }
+        $related[$id]=[$verified,...array_values(array_filter($related[$id]??[],static fn(array $candidate): bool=>
+            (int)$candidate['id']!==(int)$verified['id'] || $candidate['archive_version']!==$verified['archive_version']
+                || (int)$candidate['archive_member']!==(int)$verified['archive_member']))];
+        unset($separate[$id]);
+    }
+    foreach ($separate as $id=>$row) $related[$id]=[$row];
     return $related;
 }
 
 function diadoc_invoice_resolve_register(array $invoice,?string $inn): array {
     if (integration_diadoc_id($invoice['partner']??null)===null || $inn===null || $invoice['seller_conflict']) return [null,false];
     [$structured,$register,$ambiguous]=diadoc_invoice_package_register($invoice,$inn,diadoc_invoice_register_meta_total($invoice));
-    if ($structured) return [$register,$ambiguous];
+    if ($structured) return diadoc_verified_pdf_claims([(int)$invoice['id']]) ? [null,true] : [$register,$ambiguous];
     $query=diadoc_invoice_register_lookup($invoice,$inn);
     $rows=($query===null ? [] : diadoc_invoice_register_matches([$query]))[(int)$invoice['id']]??[];
     if (count($rows)!==1 || !($zip=diadoc_invoice_connection_open_archive($rows[0]))) return [null,count($rows)>1];
