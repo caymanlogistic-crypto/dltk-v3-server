@@ -67,8 +67,9 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
 function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false): string {
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
-    // The XML retry changes approval only when it produces different reading evidence.
-    $approvedParserVersion='IF(trips.parser_version='.DIADOC_INVOICE_XML_TRIP_READING_VERSION.','
+    // XML retries change approval only when they produce different reading evidence.
+    $approvedParserVersion='IF(trips.parser_version BETWEEN '.DIADOC_INVOICE_TRIP_READING_VERSION.' AND '
+        .DIADOC_INVOICE_XML_TRIP_READING_VERSION.','
         .DIADOC_INVOICE_TRIP_READING_VERSION.',trips.parser_version)';
     $approvalColumns=$approval ? ",a.bucket AS approved_bucket,a.seller_inn AS approved_inn,
         a.source_revision AS approved_revision,a.approved_at,a.notify_recipient,recall.value AS recall_generation,
@@ -198,11 +199,31 @@ function diadoc_invoice_catalog_terminal_service_summary(array $invoice,array $r
 
 function diadoc_invoice_catalog_reading(array $row,string $source,?array $saved,array $registers,?array $review,bool $terminal): array {
     $reading=diadoc_invoice_trip_display($row,$source,$saved)+diadoc_invoice_trip_date_hint($row);
-    $complete=diadoc_invoice_original_covers_services($reading);
+    $fromXml=($reading['amountSource']??null)==='xml';
+    $wrongXmlCurrency=!$terminal && ($fromXml || $row['document_type']==='XmlProformaInvoice')
+        && diadoc_rate_currency_metadata($row)===false;
+    $metadataTotal=$fromXml ? diadoc_invoice_register_meta_total($row) : null;
+    $unconfirmedXmlAmounts=$wrongXmlCurrency
+        || ($metadataTotal!==null && $metadataTotal!==($reading['serviceInvoiceTotal']??null));
+    $complete=!$unconfirmedXmlAmounts && diadoc_invoice_original_covers_services($reading);
     if ($source==='awaiting_register' && $complete) $review=null;
     $reading=diadoc_invoice_service_display($row,$registers,$reading,$review);
+    if ($unconfirmedXmlAmounts) {
+        $reading['services']=[];
+        unset($reading['serviceInvoiceTotal']);
+    }
     $reading['originalComplete']=$complete;
     return $terminal ? $reading : diadoc_carrier_rate_proposals($reading);
+}
+
+function diadoc_invoice_carrier_responsible(array $carrierIds,array $logistLabels): ?string {
+    $assigned=null;
+    foreach ($carrierIds as $carrierId) {
+        $label=$logistLabels[$carrierId]??'';
+        if ($label==='' || ($assigned!==null && $label!==$assigned)) return null;
+        $assigned=$label;
+    }
+    return $assigned;
 }
 
 function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,array $directories,bool $allowTransfer): array {
@@ -219,10 +240,18 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
     $serviceReviews=$bucket==='carriers' ? diadoc_invoice_service_reviews(array_column(array_column($selected,0),'id')) : [];
     $documents=$readings=$containers=$originals=[];
     $reviewInCard=$bucket!=='unclassified' && diadoc_rate_full_archive_allowed();
+    $logistLabels=null;
+    if ($selected && $bucket==='carriers' && $reviewInCard) {
+        $catalog=vitrine_catalog_links(workspace_table('vyvoz'))['S']['id']??null;
+        $logistLabels=$catalog===null ? [] : workspace_carrier_logist_values((int)$catalog);
+    }
     $terminal=$bucket==='terminals';
     $key=$bucket==='terminals' ? 'id' : 'document';
     foreach ($selected as [$row,$inn,$name,$state]) {
         $document=diadoc_invoice_catalog_item($row,$inn,$name);
+        if ($logistLabels!==null) {
+            $document['responsibleManager']=diadoc_invoice_carrier_responsible($directories[0][1][$inn]??[],$logistLabels);
+        }
         if ($bucket==='unclassified') $document['exclusion']=$state;
         $flags=(int)$row['register_flags'];
         $registers=$matches[$document['id']]??[];

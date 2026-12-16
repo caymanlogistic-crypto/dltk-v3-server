@@ -20,6 +20,7 @@ function workspace_carrier_registers_access(): array {
 
 function workspace_carrier_register_grid(array $table,?string $invoiceBucket=null): array {
     $tab=workspace_carrier_register_tab();
+    $showResponsible=$invoiceBucket==='carriers' && diadoc_rate_full_archive_allowed();
     $labels=match ($tab) {
         'incoming'=>['A'=>'Документ','B'=>'Дата в Диадоке','C'=>'Перевозчик','D'=>'Вид документа','E'=>'Возможный рейс','F'=>'Распознавание'],
         'invoices'=>['A'=>'Счёт','B'=>'Дата счёта','C'=>'Перевозчик','D'=>'Реестр','E'=>'Сумма','F'=>'Сверка','G'=>'Оплачено','H'=>'Остаток'],
@@ -36,6 +37,9 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
         if ($invoiceBucket==='carriers') {
             $labels['G']='Дата перевозки · контейнер';
             $labels['H']='Услуги по рейсам новой базы';
+            if ($showResponsible) {
+                $labels=array_slice($labels,0,3,true)+['I'=>'Ответственный менеджер']+array_slice($labels,3,null,true);
+            }
         }
     }
     $columns=[];
@@ -46,14 +50,16 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
         'directoryKey'=>$slug,'title'=>$invoiceBucket!==null && in_array($invoiceBucket,DIADOC_INVOICE_OVERVIEW_TABS,true)
             ? DIADOC_INVOICE_CONNECTION_TABS[$invoiceBucket]
             : match ($tab) {'incoming'=>'Полученные счета','invoices'=>'Счета перевозчиков','adjustments'=>'Согласованные превышения',default=>'Реестры перевозчиков'},
-        'columns'=>$columns]+($invoiceBucket==='carriers' ? ['columnOrderVersion'=>2,'columnOrderAfter'=>['G'=>['H']]] : []);
+        'columns'=>$columns]+($invoiceBucket==='carriers' ? ['columnOrderVersion'=>3,
+            'columnOrderAfter'=>['G'=>['H']]+($showResponsible ? ['C'=>['I']] : [])] : []);
 }
 
 function workspace_carrier_register_preferences(array $grid,?array $body=null): array {
     $preferences=workspace_preferences($grid,$body);
     if ($grid['slug']==='diadoc-invoice-carriers') {
         $widths=$preferences['layoutDefaults']['settings']['widths']??[];
-        $preferences['layoutDefaults']['settings']['widths']=$widths+['G'=>312,'H'=>228];
+        $preferences['layoutDefaults']['settings']['widths']=$widths+['G'=>312,'H'=>228]
+            +(in_array('I',array_column($grid['columns'],'letter'),true) ? ['I'=>208] : []);
     }
     return $preferences;
 }
