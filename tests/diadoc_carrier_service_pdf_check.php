@@ -216,6 +216,51 @@ $labelledWithPartial=$statedDate.', примечание 12 декабря';
 check_pdf_carrier_services(diadoc_carrier_invoice_position_date($labelledWithPartial)==='2026-12-10',
     'A full explicitly labelled date retains priority when an incomplete date appears later');
 
+$expedition='Транспортно-экспедиционные услуги Водитель. (Погрузка Терминал, 10.12.2026 - разгрузка Склад, 11.12.2026; Площадка, 11.12.2026), конт.:ABCD1234567';
+$expeditionService=diadoc_carrier_invoice_described_service($expedition,3500000);
+$expeditionReading=['state'=>'partial','pairs'=>[],'undated'=>['ABCD1234567'],'missing'=>0,
+    'services'=>[array_replace($expeditionService,['date'=>null])],'serviceInvoiceTotal'=>3500000];
+$expeditionView=diadoc_carrier_invoice_dated_route_reading($expeditionReading);
+check_pdf_carrier_services($expeditionService['date']==='2026-12-11' && $expeditionView['undated']===[]
+    && $expeditionView['pairs']===[['container'=>'ABCD1234567','date'=>'2026-12-11']]
+    && $expeditionView['services'][0]['fields']===['Y','CW','CX']
+    && diadoc_invoice_trip_evidence($expeditionView,false,['ABCD1234567'=>[$firstTrip]])['services'][0]['tripResult']['row']===329,
+    'A single complete expedition charge uses the common drop-off date and normal trip rate');
+foreach ([
+    str_replace('Площадка, 11.12.2026','Площадка, 12.12.2026',$expedition),
+    str_replace('Площадка, 11.12.2026','Площадка, 11.12',$expedition),
+    $expedition.', дата рейса 11.12',
+    $expedition.', подача 12/12',
+    $expedition.', дата подачи 12-12',
+] as $unclearExpedition) {
+    $candidate=$expeditionReading;
+    $candidate['services']=[diadoc_carrier_invoice_described_service($unclearExpedition,3500000)];
+    $view=diadoc_carrier_invoice_dated_route_reading($candidate);
+    check_pdf_carrier_services($view['state']==='partial' && $view['services'][0]['fields']===[]
+        && diadoc_invoice_trip_evidence($view,false,['ABCD1234567'=>[$firstTrip]])['services'][0]['tripResult']['state']==='date_review',
+        'Different or incomplete route dates do not use the invoice date or select an otherwise plausible trip');
+}
+foreach (['и доплата за простой',', в том числе погрузочно-разгрузочные работы',', включая платные дороги',
+    '; дополнительно погрузочно-разгрузочные работы'] as $supplement) {
+    $expeditionWithExtra=$expeditionReading;
+    $expeditionWithExtra['services']=[diadoc_carrier_invoice_described_service($expedition.' '.$supplement,3500000)];
+    check_pdf_carrier_services(diadoc_carrier_invoice_dated_route_reading($expeditionWithExtra)['services'][0]['fields']===[],
+        'A charge that also includes a supplement is not promoted to a single trip rate');
+}
+$labelledDropoff='Транспортные услуги по маршруту: Склад - терминал, дата выгрузки 11.12.2026, контейнер ABCD1234567';
+$dropoffReading=$expeditionReading;
+$dropoffReading['services']=[diadoc_carrier_invoice_described_service($labelledDropoff,3500000)];
+$dropoffView=diadoc_carrier_invoice_dated_route_reading($dropoffReading);
+check_pdf_carrier_services($dropoffView['pairs']===[['container'=>'ABCD1234567','date'=>'2026-12-11']]
+    && diadoc_invoice_trip_evidence($dropoffView,false,[])['services'][0]['tripResult']['state']==='not_found',
+    'An explicit drop-off date still requires evidence of the matching trip');
+$dropoffReading['services']=[diadoc_carrier_invoice_described_service(
+    str_replace('контейнер ABCD1234567','ТРН № ABCD1234567',$labelledDropoff),3500000)];
+$waybillDropoff=diadoc_carrier_invoice_dated_route_reading($dropoffReading);
+check_pdf_carrier_services(diadoc_invoice_trip_evidence($waybillDropoff,false,['ABCD1234567'=>[$firstTrip]])
+    ['services'][0]['tripResult']['state']==='date_review',
+    'A waybill number shaped like a container cannot assign a route matched only by that number');
+
 $rawVat=<<<'TEXT'
 №
 Товары (работы, услуги)
