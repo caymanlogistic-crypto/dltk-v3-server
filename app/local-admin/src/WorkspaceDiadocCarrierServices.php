@@ -318,9 +318,27 @@ function diadoc_carrier_invoice_dated_route_date(string $label,?bool &$ambiguous
         $ambiguous=true;
         return null;
     }
-    preg_match_all('/(?<!\d)(?<day>\d{1,2})\h+(?<written_month>[а-яё]+)\h+(?<year>\d{4})(?!\d)/iu',$route,$dates,PREG_SET_ORDER);
+    $writtenDate='/(?<![\p{L}\d])(?<day>\d{1,2})\h+(?<written_month>[а-яё]+)\b(?:\h+(?<year>\d{4})(?!\d))?/iu';
+    $streetName='/\b(?:улиц[аеуы]|ул|проспект[аеу]?|пр-т|переул(?:ок|ка|ке|ку)|пер|проезд[аеу]?)\.?\h*(?:имени\h+)?$/iu';
+    preg_match_all($writtenDate,$route,$dates,PREG_SET_ORDER|PREG_OFFSET_CAPTURE);
     foreach ($dates as $candidate) {
-        if (diadoc_invoice_reference_date($candidate+['numeric_month'=>''])!==null) {
+        $prefix=substr($route,0,$candidate[0][1]);
+        if (preg_match($streetName,$prefix)) continue;
+        // A leap year only verifies that the day and month exist. No year is inferred for the invoice.
+        $calendarDate=['day'=>$candidate['day'][0],'written_month'=>$candidate['written_month'][0],
+            'numeric_month'=>'','year'=>$candidate['year'][0]??'2000'];
+        if (diadoc_invoice_reference_date($calendarDate)!==null) {
+            $ambiguous=true;
+            return null;
+        }
+    }
+    $partialDate='/(?<![\p{L}\d.\/])(?<day>\d{1,2})[.\/](?<month>\d{1,2})(?![\d\/]|\.\d)(?=г\.|[^\p{L}]|$)'
+        .'(?!\h*(?:₽|руб\b|рублей\b|р\.|RUB\b))/iu';
+    $addressOrPrice='/\b(?:д(?:ом)?|стр(?:оение)?|корп(?:ус)?|кв|цена|сумма|ставка)\.?\h*[:№]?\h*$/iu';
+    preg_match_all($partialDate,$route,$dates,PREG_SET_ORDER|PREG_OFFSET_CAPTURE);
+    foreach ($dates as $candidate) {
+        $prefix=substr($route,0,$candidate[0][1]);
+        if (checkdate((int)$candidate['month'][0],(int)$candidate['day'][0],2000) && !preg_match($addressOrPrice,$prefix)) {
             $ambiguous=true;
             return null;
         }
@@ -338,7 +356,7 @@ function diadoc_carrier_invoice_dated_route_reading(array $reading): array {
     $service=$reading['services'][0]??[];
     $total=$reading['serviceInvoiceTotal']??null;
     $container=$service['container']??null;
-    if ($container===null || ($service['type']??null)!=='transport' || !empty($service['dateTo'])) return $reading;
+    if ($container===null || !empty($service['dateTo'])) return $reading;
     $label=$service['label']??'';
     $date=diadoc_carrier_invoice_dated_route_date($label,$ambiguous);
     if ($ambiguous && diadoc_carrier_invoice_position_date($label)===null) {
@@ -347,7 +365,8 @@ function diadoc_carrier_invoice_dated_route_reading(array $reading): array {
         $reading['state']='partial';
         return $reading;
     }
-    if ($date===null || ($service['date']??$date)!==$date || !is_int($total) || $total<=0 || $total!==($service['amountMinor']??null)) return $reading;
+    if ($date===null || ($service['type']??null)!=='transport' || ($service['date']??$date)!==$date
+        || !is_int($total) || $total<=0 || $total!==($service['amountMinor']??null)) return $reading;
     $pairs=[['container'=>$container,'date'=>$date]];
     if ((!empty($reading['pairs']) && $reading['pairs']!==$pairs) || array_diff($reading['undated']??[],[$container])) return $reading;
     $reading['services'][0]['date']=$date;

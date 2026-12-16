@@ -189,7 +189,12 @@ check_pdf_carrier_services(diadoc_carrier_invoice_dated_route_reading($conflicti
     'An existing service date is not overwritten');
 $firstTrip=['id'=>1,'row'=>329,'date'=>'2026-12-11','archived'=>false];
 $nearbyTrip=['id'=>2,'row'=>330,'date'=>'2026-12-12','archived'=>false];
-foreach (['12/12/26','12/12/2026','12-12-2026','2026-12-12','12.12.2026','12 декабря 2026 г.','11.12.2026г.'] as $otherDate) {
+foreach ([
+    '12/12/26','12/12/2026','12-12-2026','2026-12-12','12.12.2026','12 декабря 2026 г.','11.12.2026г.',
+    'дата перевозки 12 декабря','12 декабря (уточнить)','12.12 (уточнить)','12/12, уточнить','дата перевозки: 12.12',
+    'дата перевозки 12 декабря 26 г.','выгрузка с 12.12 по 13.12',
+    'дата погрузки: 12 ДЕКАБРЯ','дата рейса: 12.12/12/12','12.12г. (уточнить)',
+] as $otherDate) {
     $twoDates=str_replace('Московская область, деревня Кучино.','Московская область, деревня Кучино '.$otherDate.'.',$numberedRouteInvoice);
     $ambiguousRows=diadoc_carrier_invoice_services($twoDates);
     $ambiguousRoute=diadoc_carrier_invoice_dated_route_reading(array_replace($savedRoute,[
@@ -199,9 +204,17 @@ foreach (['12/12/26','12/12/2026','12-12-2026','2026-12-12','12.12.2026','12 д�
         $evidence=diadoc_invoice_trip_evidence($ambiguousRoute,false,['ABCD1234567'=>$candidates]);
         check_pdf_carrier_services($evidence['state']==='partial' && $evidence['pairs']===[] && empty($evidence['undatedResults'])
             && $evidence['services'][0]['date']===null && $evidence['services'][0]['tripResult']===['state'=>'date_review'],
-            'An additional date in the route never selects a trip, even when the invoice date has only one candidate');
+            'An additional date must not select a trip: '.$otherDate);
     }
 }
+$routeNumbers='Автоперевозка контейнера ABCD1234567 11.12.2026г. Терминал - склад 20, д. 12/11, строение 53, цена 12.12 ₽';
+foreach (['',', улица 12 декабря',', ул. 12 декабря',', проспект 12 декабря',', переулок имени 12 декабря'] as $street) {
+    check_pdf_carrier_services(diadoc_carrier_invoice_position_date($routeNumbers.$street)==='2026-12-11',
+        'An address number, a street name or a monetary amount does not compete with the date before the route');
+}
+$labelledWithPartial=$statedDate.', примечание 12 декабря';
+check_pdf_carrier_services(diadoc_carrier_invoice_position_date($labelledWithPartial)==='2026-12-10',
+    'A full explicitly labelled date retains priority when an incomplete date appears later');
 
 $rawVat=<<<'TEXT'
 №
