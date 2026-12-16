@@ -199,12 +199,16 @@ function diadoc_invoice_catalog_terminal_service_summary(array $invoice,array $r
 
 function diadoc_invoice_catalog_reading(array $row,string $source,?array $saved,array $registers,?array $review,bool $terminal): array {
     $reading=diadoc_invoice_trip_display($row,$source,$saved)+diadoc_invoice_trip_date_hint($row);
-    $wrongXmlCurrency=!$terminal && (($reading['amountSource']??null)==='xml' || $row['document_type']==='XmlProformaInvoice')
+    $fromXml=($reading['amountSource']??null)==='xml';
+    $wrongXmlCurrency=!$terminal && ($fromXml || $row['document_type']==='XmlProformaInvoice')
         && diadoc_rate_currency_metadata($row)===false;
-    $complete=!$wrongXmlCurrency && diadoc_invoice_original_covers_services($reading);
+    $metadataTotal=$fromXml ? diadoc_invoice_register_meta_total($row) : null;
+    $unconfirmedXmlAmounts=$wrongXmlCurrency
+        || ($metadataTotal!==null && $metadataTotal!==($reading['serviceInvoiceTotal']??null));
+    $complete=!$unconfirmedXmlAmounts && diadoc_invoice_original_covers_services($reading);
     if ($source==='awaiting_register' && $complete) $review=null;
     $reading=diadoc_invoice_service_display($row,$registers,$reading,$review);
-    if ($wrongXmlCurrency) {
+    if ($unconfirmedXmlAmounts) {
         $reading['services']=[];
         unset($reading['serviceInvoiceTotal']);
     }

@@ -67,13 +67,11 @@ check_invoice_connection(count($items)===2 && $items[0]['amountMinor']===11_122 
 foreach ([str_replace('118.22','118.23',$amountXml),str_replace('643','840',$amountXml),
     str_replace('СтТовУчНал="7"','СтТовУчНал="-"',$amountXml),
     str_replace('СтТовУчНал="7"','Total="7"',$amountXml)] as $unconfirmedXml) {
-    check_invoice_connection(diadoc_invoice_trip_xml_services($unconfirmedXml,null)===[],
+    check_invoice_connection(diadoc_invoice_trip_xml_services($unconfirmedXml)===[],
         'Unbalanced, non-ruble or incomplete XML does not create rate evidence');
 }
-check_invoice_connection(diadoc_invoice_trip_xml_services($amountXml,11_823)===[],
-    'Line amounts are not used when the XML total conflicts with Diadoc metadata');
 $unknownXml=str_replace('Автоперевозка контейнера ABCD1234567','123',$amountXml);
-$unknown=diadoc_invoice_trip_xml_services($unknownXml,11_822)[0];
+$unknown=diadoc_invoice_trip_xml_services($unknownXml)[0];
 check_invoice_connection($unknown['label']==='123' && $unknown['amountMinor']===11_122 && $unknown['fields']===[],
     'An unknown description preserves the stated amount for manual review');
 $invoiceCurrency=['archive_version'=>'a','document_type'=>'XmlProformaInvoice',
@@ -83,6 +81,14 @@ $savedAmounts=['invoice_archive_version'=>'a','source_key'=>'invoice',
 $conflicting=diadoc_invoice_catalog_reading($invoiceCurrency,'invoice',$savedAmounts,[],null,false);
 check_invoice_connection($conflicting['services']===[] && !isset($conflicting['serviceInvoiceTotal']) && $conflicting['pairs']!==[],
     'A saved XML reading keeps its trip evidence when a currency conflict blocks ruble comparisons');
+$invoiceTotal=array_replace($invoiceCurrency,['document_metadata'=>'[{"Key":"TotalSum","Value":"118.23"}]']);
+$conflicting=diadoc_invoice_catalog_reading($invoiceTotal,'invoice',$savedAmounts,[],null,false);
+check_invoice_connection(!$conflicting['originalComplete'] && $conflicting['services']===[] && $conflicting['pairs']!==[],
+    'A saved XML reading uses the current metadata total and keeps trip evidence when the amounts conflict');
+$reconciled=diadoc_invoice_catalog_reading(array_replace($invoiceTotal,['document_metadata'=>'[{"Key":"TotalSum","Value":"118.22"}]']),
+    'invoice',$savedAmounts,[],null,false);
+check_invoice_connection(count($reconciled['services'])===2 && $reconciled['serviceInvoiceTotal']===11_822,
+    'Corrected metadata restores XML amount evidence without waiting for another read of the archive');
 $legacyXml='<Файл><СведТов НаимТов="Перевозка контейнера ABCD1234567"/></Файл>';
 check_invoice_connection(diadoc_invoice_trip_file(['name'=>'invoice.xml','bytes'=>$legacyXml],
     false,hrtime(true)+1_000_000_000)['undated']===['ABCD1234567'],'The previous XML line format remains readable');

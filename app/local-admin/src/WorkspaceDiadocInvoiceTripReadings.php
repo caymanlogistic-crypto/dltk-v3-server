@@ -281,7 +281,7 @@ function diadoc_invoice_trip_text_lines(string $text,bool $register,bool $ocr): 
     return ['pairs'=>$pairs,'complete'=>!$ocr && $explicit,'missing'=>0,'undated'=>$identified];
 }
 
-function diadoc_invoice_trip_xml_services(string $bytes,?int $expectedTotal): array {
+function diadoc_invoice_trip_xml_services(string $bytes): array {
     if ($bytes==='' || strlen($bytes)>DIADOC_PRESENTATION_XML_BYTES) return [];
     $invoice=diadoc_invoice_presentation_xml($bytes);
     if ($invoice===null || $invoice->localName!=='СодСч' || diadoc_rate_currency_xml($invoice)!==true) return [];
@@ -289,7 +289,7 @@ function diadoc_invoice_trip_xml_services(string $bytes,?int $expectedTotal): ar
     $xpath=new DOMXPath($invoice->ownerDocument);
     $totals=$xpath->query('.//*[local-name()="ВсегоОпл"]/@СтТовУчНалВсего',$invoice);
     $total=$totals->length===1 ? diadoc_invoice_register_minor($totals->item(0)->nodeValue) : null;
-    if ($total===null || ($expectedTotal!==null && $expectedTotal!==$total)) return [];
+    if ($total===null) return [];
 
     $positions=$xpath->query('.//*[local-name()="СведТовЦенПок"]',$invoice);
     if ($positions->length>DIADOC_PRESENTATION_ROW_LIMIT) return [];
@@ -326,7 +326,7 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
         if ($bytes==='' || strlen($bytes)>DIADOC_PRESENTATION_XML_BYTES) return ['pairs'=>[],'complete'=>false,'missing'=>0];
         $lines=carrier_inbox_xml($bytes,'diadoc_invoice_trip_explicit_line',
             static fn(string $label): array=>diadoc_invoice_trip_explicit_line($label,true))['lines']??[];
-        $services=$register ? [] : diadoc_invoice_trip_xml_services($bytes,$expectedTotal);
+        $services=$register ? [] : diadoc_invoice_trip_xml_services($bytes);
         return ['pairs'=>diadoc_invoice_trip_pairs($lines),'complete'=>false,'missing'=>0,
             'undated'=>array_column(carrier_inbox_trip_lines($lines),'container'),
             'services'=>$services]+($services ? ['amountSource'=>'xml'] : []);
