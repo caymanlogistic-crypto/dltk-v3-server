@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
+require_once __DIR__.'/WorkspaceDiadocConfirmedCarrier.php';
 require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 require_once __DIR__.'/WorkspaceCarrierRegisters.php';
 require_once __DIR__.'/WorkspaceTerminalReceived.php';
@@ -167,6 +168,8 @@ function diadoc_invoice_catalog_party(array $row,array $directories,array &$boxe
         return ['carriers',$inn,implode(' / ',array_unique($names))];
     }
     if ($terminalNames) return ['terminals',$inn,implode(' / ',array_unique($terminalNames))];
+    $confirmed=$row['seller_inn']!==null ? diadoc_invoice_confirmed_carrier($row,$carriers,$terminals) : null;
+    if ($confirmed!==null) return ['carriers',null,$confirmed['name'],$confirmed['inn']];
     return ['unclassified',$inn,$row['sender_name'] ?: 'ИНН вне справочников'];
 }
 
@@ -183,9 +186,20 @@ function diadoc_invoice_catalog_item(array $row,?string $inn,string $name): arra
 }
 
 function diadoc_invoice_catalog_decision(array $row,array $directories,array &$boxes,array $exclusions): array {
-    [$party,$inn,$name]=diadoc_invoice_catalog_party($row,$directories,$boxes);
-    $state=diadoc_invoice_exclusion_state($exclusions,(int)$row['id'],$inn);
-    if ($state['document'] || $state['inn']) $party='unclassified';
+    $classification=diadoc_invoice_catalog_party($row,$directories,$boxes);
+    [$party,$inn,$name]=$classification;
+    $confirmedSenderInn=$classification[3]??null;
+    $exclusionInn=$confirmedSenderInn===null ? $inn : $row['seller_inn'];
+    $state=diadoc_invoice_exclusion_state($exclusions,(int)$row['id'],$exclusionInn);
+    if ($confirmedSenderInn!==null) {
+        $confirmedExcluded=diadoc_invoice_exclusion_state($exclusions,(int)$row['id'],$confirmedSenderInn)['inn'];
+        if (!$state['inn'] && $confirmedExcluded) $exclusionInn=$confirmedSenderInn;
+        $state['inn']=$state['inn'] || $confirmedExcluded;
+    }
+    if ($state['document'] || $state['inn']) {
+        $party='unclassified';
+        $inn=$exclusionInn;
+    }
     return [$party,$inn,$name,$state];
 }
 
@@ -488,12 +502,14 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $approved=$row['current_recognition'] && ($registry || $party===$bucket) && diadoc_invoice_approval_current($row,$party,$inn);
             if ($registry && $approved) $sentCount++;
             $mark=$row['archive_mark']??null;
-            $archivePending=$archiveTab && !$row['current_recognition'] && $mark!==null;
+            $matchesArchiveVersion=$row['archive_version']!==null && $mark===wjson($row['archive_version']);
+            $archivePending=$archiveTab && $mark!==null
+                && (!$row['current_recognition'] || ($party==='unclassified' && $matchesArchiveVersion));
             if ($overview ? ($party==='unclassified' && !$archivePending) : $bucket!==$party) continue;
             if (($sent || !$registry) && !$approved
                 && ($registry || !diadoc_invoice_workflow_can_view_revocation($row,$party,$inn,$workflows[$cursor]??null))) continue;
             if ($byCarrier && !diadoc_rate_carrier_allowed($inn,$directories[0],$scope)) continue;
-            $isHidden=$archivePending || ($row['archive_version']!==null && $mark===wjson($row['archive_version']));
+            $isHidden=$archivePending || $matchesArchiveVersion;
             $hasHidden=$hasHidden || $isHidden;
             if ($registry && !$overview && !$showHidden && $approved) continue;
             if ((!$sent && $showHidden!==$isHidden) || (!$byCarrier && ($cursor>=$before || $nextBefore!==null))) continue;

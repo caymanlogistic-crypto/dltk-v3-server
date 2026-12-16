@@ -17,7 +17,7 @@ function carrier_inbox_require(): void {
 function carrier_inbox_directory(): array {
     $entries=[];
     $byInn=[];
-    foreach (wquery("SELECT e.id,e.name,m.value FROM table_definitions t
+    foreach (wquery("SELECT e.id,e.name,e.active,m.value FROM table_definitions t
         JOIN catalog_bindings b ON b.table_id=t.id AND b.field_key='S'
         JOIN catalogs c ON c.id=b.catalog_id AND c.kind='carriers'
         JOIN catalog_entries e ON e.catalog_id=c.id
@@ -27,7 +27,8 @@ function carrier_inbox_directory(): array {
         $details=json_decode($row['value']??'{}',true,32,JSON_THROW_ON_ERROR);
         $inn=preg_replace('/\s+/u','',$details['B']??'');
         $inn=preg_match('/^(?:\d{10}|\d{12})$/D',$inn) ? $inn : null;
-        $entries[$id]=['name'=>$row['name'],'inn'=>$inn];
+        $entries[$id]=['name'=>$row['name'],'inn'=>$inn,'active'=>(bool)$row['active'],
+            'edoId'=>is_string($details['edoId']??null) ? $details['edoId'] : ''];
         if ($inn!==null) $byInn[$inn][]=$id;
     }
     return [$entries,$byInn];
