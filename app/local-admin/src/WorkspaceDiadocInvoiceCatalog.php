@@ -72,16 +72,16 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
     bool $visibility=false,bool $idsOnly=false): string {
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
-    // XML retries change approval only when they produce different reading evidence.
+    // Historical dating is read-only evidence and does not change approvals.
     $approvedParserVersion='IF(trips.parser_version BETWEEN '.DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.' AND '
-        .max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION).','
+        .max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,DIADOC_HISTORICAL_UPD_READING_VERSION).','
         .DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.',trips.parser_version)';
     $approvedIndexVersion='IF(r.recognition_version BETWEEN 8 AND 9,8,r.recognition_version)';
     $approvalColumns=$approval ? ",a.bucket AS approved_bucket,a.seller_inn AS approved_inn,
         a.source_revision AS approved_revision,a.approved_at,a.notify_recipient,recall.value AS recall_generation,
         COALESCE(services.evidence->>'$.status'='revoked',0) AS review_revoked,
         SHA2(JSON_ARRAY(m.archive_version,$approvedIndexVersion,r.seller_inn,r.invoice_title,r.register_flags,
-            trips.source_key,$approvedParserVersion,trips.reading,services.input_hash),256) AS recognition_revision" : '';
+            trips.source_key,$approvedParserVersion,JSON_REMOVE(trips.reading,'$.historicalUpd'),services.input_hash),256) AS recognition_revision" : '';
     $approvalJoins=$approval ? 'LEFT JOIN diadoc_invoice_approvals a ON a.document_id=d.id' : '';
     if ($approval && !$idsOnly) $approvalJoins.="
         LEFT JOIN workspace_meta recall ON recall.`key`=CONCAT('".DIADOC_INVOICE_RECALL_PREFIX."',d.id)
@@ -103,7 +103,7 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
         COALESCE(NULLIF(r.invoice_title,''),NULLIF(d.payload->>'$.Title','null'),'') AS title,
         NULLIF(d.payload->>'$.Title','null') AS provider_title,
         NULLIF(d.payload->>'$.CounteragentName','null') AS sender_name,
-        $partner AS partner,m.archive_version,r.seller_inn,r.seller_conflict,r.invoice_title,d.document_type,
+        $partner AS partner,m.archive_version,m.pending AS archive_pending,r.seller_inn,r.seller_conflict,r.invoice_title,d.document_type,
         (COALESCE(d.payload->>'$.RevocationStatus','')='RevocationAccepted') AS revoked,
         d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata,
         d.payload->'$.InitialDocumentIds' AS initial_documents,r.register_flags,$currentColumn AS current_recognition$archiveColumn$approvalColumns";

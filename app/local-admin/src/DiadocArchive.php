@@ -71,6 +71,10 @@ function diadoc_archive_publish(string $box,string $message,string $version,arra
     });
 }
 
+function diadoc_archive_content_version(array $source,array $fileDigests): string {
+    return hash('sha256',wjson($source).wjson($fileDigests));
+}
+
 function diadoc_archive_store(string $token,string $box,string $message,array $source): void {
     $entities=$source['Entities']??null;
     if (!is_array($entities)) throw new IntegrationServiceError('response','Диадок не вернул состав сообщения.',200);
@@ -99,7 +103,7 @@ function diadoc_archive_store(string $token,string $box,string $message,array $s
         unset($source['Entities'][$index]['Content']['Data']);
     }
     if (!$files) throw new IntegrationServiceError('response','Диадок не вернул файлы сообщения.',200);
-    $version=hash('sha256',wjson($source).wjson($fileDigests));
+    $version=diadoc_archive_content_version($source,$fileDigests);
     $path=diadoc_archive_path($box,$message,$version);
     if (!is_file($path)) {
         $dir=dirname($path);

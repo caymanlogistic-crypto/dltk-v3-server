@@ -36,7 +36,8 @@ function diadoc_rate_reference(array $row): ?array {
         if ($structured===null && !$printed) return null;
         $row['document_date']=$structured??reset($printed)['date'];
     }
-    return diadoc_invoice_document_reference($row);
+    $reference=diadoc_invoice_document_reference($row);
+    return $reference ?? diadoc_rate_terminal_series_reference($row,$printed);
 }
 
 function diadoc_rate_trip_status(array $result,bool $dateConflict=false): ?string {
