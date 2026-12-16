@@ -150,7 +150,7 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
     </header>
     <div class="modal-body vitrine-status-body">
       <p data-decision-document></p>
-      <span id="diadoc-invoice-decision-scope">Применить к</span>
+      <span id="diadoc-invoice-decision-scope" data-decision-scope-label>Применить к</span>
       <div data-decision-options></div>
       <p data-decision-description></p>
       <p data-decision-error role="alert" hidden></p>

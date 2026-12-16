@@ -49,7 +49,7 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
             throw new ApiError('forbidden','Скрывать и возвращать счета может старший сотрудник.',403);
         }
         $directories=diadoc_invoice_catalog_directories();
-        [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true);
+        [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true,manualAssignment:true);
         if ($row['archive_version']!==$version) {
             throw new ApiError('archive_changed','Архив обновился. Откройте счёт заново.',409);
         }
@@ -77,7 +77,7 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
 }
 
 function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,bool $archivedRead=false,
-    bool $visibility=false,bool $idsOnly=false): string {
+    bool $visibility=false,bool $idsOnly=false,bool $manualAssignment=false): string {
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     // Historical dating is read-only evidence and does not change approvals.
@@ -104,6 +104,9 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
     $archiveJoin=$archivedRead || $visibility ? "LEFT JOIN workspace_meta archive_mark
         ON archive_mark.`key`=CONCAT('".DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX."',d.id)" : '';
     $archiveColumn=$archiveJoin!=='' ? ',archive_mark.value AS archive_mark' : '';
+    $manualJoin=$manualAssignment && !$idsOnly ? "LEFT JOIN workspace_meta manual_carrier
+        ON manual_carrier.`key`=CONCAT('".DIADOC_INVOICE_MANUAL_CARRIER_PREFIX."',d.id)" : '';
+    $manualColumn=$manualJoin!=='' ? ',manual_carrier.value AS manual_carrier' : '';
     if ($archivedRead) $archiveColumn.=",COALESCE(($indexed AND r.retry_at IS NULL),0) AS recognition_finished";
     $archived=$archivedRead ? " AND (($current) OR archive_mark.`key` IS NOT NULL)" : '';
     $columns=$idsOnly ? 'd.id' : "d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,
@@ -114,7 +117,7 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
         $partner AS partner,m.archive_version,m.pending AS archive_pending,r.seller_inn,r.seller_conflict,r.invoice_title,d.document_type,
         (COALESCE(d.payload->>'$.RevocationStatus','')='RevocationAccepted') AS revoked,
         d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata,
-        d.payload->'$.InitialDocumentIds' AS initial_documents,r.register_flags,$currentColumn AS current_recognition$archiveColumn$approvalColumns";
+        d.payload->'$.InitialDocumentIds' AS initial_documents,r.register_flags,$currentColumn AS current_recognition$archiveColumn$approvalColumns$manualColumn";
     $select=$idsOnly ? 'SELECT DISTINCT' : 'SELECT';
     return "$select $columns
         FROM diadoc_documents d$index
@@ -122,6 +125,7 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
         $recognition
         $approvalJoins
         $archiveJoin
+        $manualJoin
         WHERE ".diadoc_original_invoice_candidate_condition().$archived;
 }
 
@@ -200,7 +204,73 @@ function diadoc_invoice_catalog_decision(array $row,array $directories,array &$b
         $party='unclassified';
         $inn=$exclusionInn;
     }
+    if ($party==='unclassified' && !$state['document'] && !$state['inn']) {
+        $carrierId=diadoc_invoice_catalog_manual_carrier($row,$directories[0][0],$exclusions);
+        if ($carrierId!==null) {
+            $party='carriers';
+            $inn=null;
+            $name=$directories[0][0][$carrierId]['name'];
+            $state['manualCarrierId']=$carrierId;
+        }
+    }
     return [$party,$inn,$name,$state];
+}
+
+function diadoc_invoice_catalog_manual_carrier(array $row,array $carriers,array $exclusions): ?int {
+    if (empty($row['manual_carrier']) || empty($row['archive_version'])) return null;
+    $assignment=json_decode($row['manual_carrier'],true,16);
+    $carrierId=$assignment['carrierId']??null;
+    if (!is_int($carrierId) || ($assignment['archiveVersion']??null)!==$row['archive_version']
+        || empty($carriers[$carrierId]['active'])) return null;
+    return diadoc_invoice_exclusion_state($exclusions,(int)$row['id'],$carriers[$carrierId]['inn'])['inn'] ? null : $carrierId;
+}
+
+function diadoc_invoice_catalog_matches_archive_version(array $row): bool {
+    return isset($row['archive_version']) && ($row['archive_mark']??null)===wjson($row['archive_version']);
+}
+
+function diadoc_invoice_catalog_assign_carrier(array $body): void {
+    $id=filter_var($body['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $carrierId=filter_var($body['carrierId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $version=$body['archiveVersion']??null;
+    if (!$id || !$carrierId || !is_string($version) || !preg_match('/^[a-f0-9]{64}$/D',$version)) {
+        throw new ApiError('invalid_decision','Откройте счёт заново и выберите перевозчика.',400);
+    }
+    workspace_transaction(static function() use ($id,$carrierId,$version): void {
+        workspace_current_role_codes(true);
+        diadoc_rate_require_tab('unclassified');
+        $row=wquery(diadoc_invoice_catalog_query(point:true,approval:true,visibility:true,manualAssignment:true)
+            .' AND d.id=? FOR UPDATE',[$id])->fetch();
+        if (!$row) throw new ApiError('not_found','Входящий счёт не найден.',404);
+        if ($row['archive_version']!==$version || !empty($row['archive_pending'])) {
+            throw new ApiError('archive_changed','Архив обновился. Откройте счёт заново.',409);
+        }
+        $archive=diadoc_invoice_connection_archive_path($row);
+        if ($row['revoked'] || $row['review_revoked'] || diadoc_invoice_catalog_matches_archive_version($row) || $row['approved_bucket']!==null
+            || $archive===null || !is_file($archive) || diadoc_rate_receipts([$id])
+            || diadoc_invoice_workflow_locks_transfer(diadoc_invoice_workflow_record($row,true))) {
+            throw new ApiError('invoice_category_changed','Счёт сейчас недоступен для переноса.',409);
+        }
+        $directories=diadoc_invoice_catalog_directories();
+        $carrier=$directories[0][0][$carrierId]??null;
+        $exclusions=diadoc_invoice_exclusions();
+        if (empty($carrier['active']) || diadoc_invoice_exclusion_state($exclusions,$id,$carrier['inn'])['inn']) {
+            throw new ApiError('carrier_unavailable','Перевозчик недоступен. Выберите другого.',409);
+        }
+        $boxes=[];
+        [$party, , , $state]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
+        if (($state['manualCarrierId']??null)===$carrierId) return;
+        if ($party!=='unclassified' || $state['document'] || $state['inn']) {
+            throw new ApiError('invoice_category_changed','Категория или решение по счёту изменилось. Обновите список.',409);
+        }
+        $key=DIADOC_INVOICE_MANUAL_CARRIER_PREFIX.$id;
+        $assignment=['archiveVersion'=>$version,'carrierId'=>$carrierId];
+        wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+            [$key,wjson($assignment)]);
+        workspace_audit(['label'=>'Счёт Диадока перенесён к перевозчикам','category'=>'diadoc-invoice-decision',
+            'before'=>['document'=>$id,'bucket'=>'unclassified'],
+            'after'=>['document'=>$id,'bucket'=>'carriers']+$assignment]);
+    },true);
 }
 
 function diadoc_invoice_catalog_update_decision(array $body,array $directories): void {
@@ -211,7 +281,7 @@ function diadoc_invoice_catalog_update_decision(array $body,array $directories):
         throw new ApiError('invalid_decision','Проверьте выбранное действие.',400);
     }
     workspace_transaction(static function() use ($body,$directories,$id,$scope,$excluded): void {
-        $row=wquery(diadoc_invoice_catalog_query(true).' AND d.id=?',[$id])->fetch();
+        $row=wquery(diadoc_invoice_catalog_query(point:true,manualAssignment:true).' AND d.id=? FOR UPDATE',[$id])->fetch();
         if (!$row) throw new ApiError('not_found','Входящий счёт не найден.',404);
         $boxes=[];
         [$party,$inn]=diadoc_invoice_catalog_decision($row,$directories,$boxes,diadoc_invoice_exclusions());
@@ -316,9 +386,15 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
     foreach ($selected as [$row,$inn,$name,$state]) {
         $document=diadoc_invoice_catalog_item($row,$inn,$name);
         if ($logistLabels!==null) {
-            $document['responsibleManager']=diadoc_invoice_carrier_responsible($directories[0][1][$inn]??[],$logistLabels);
+            $carrierIds=isset($state['manualCarrierId']) ? [$state['manualCarrierId']] : ($directories[0][1][$inn]??[]);
+            $document['responsibleManager']=diadoc_invoice_carrier_responsible($carrierIds,$logistLabels);
         }
-        if ($bucket==='unclassified') $document['exclusion']=$state;
+        if ($bucket==='unclassified') {
+            $document['exclusion']=$state;
+            $document['canAssignCarrier']=$document['archive'] && !$row['revoked'] && !$row['review_revoked']
+                && empty($row['archive_pending']) && !diadoc_invoice_catalog_matches_archive_version($row) && $row['approved_bucket']===null
+                && !$state['document'] && !$state['inn'];
+        }
         $flags=(int)$row['register_flags'];
         $registers=$matches[$document['id']]??[];
         $registerPath=count($registers)===1 ? diadoc_invoice_connection_archive_path($registers[0]) : null;
@@ -463,7 +539,7 @@ function diadoc_invoice_catalog_page_query(bool $registry,int $limit,bool $archi
         ($registry ? '' : ' AND a.bucket=?').' AND d.id<?';
     return 'WITH eligible_ids AS ('.$eligible.'), catalog_page AS
         (SELECT id FROM eligible_ids ORDER BY id DESC LIMIT '.$limit.') '.
-        diadoc_invoice_catalog_query(point:true,approval:true,archivedRead:$archivedRead,visibility:$visibility).
+        diadoc_invoice_catalog_query(point:true,approval:true,archivedRead:$archivedRead,visibility:$visibility,manualAssignment:$registry).
         ' AND d.id IN (SELECT id FROM catalog_page)';
 }
 
@@ -487,7 +563,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $cursor=PHP_INT_MAX;
     $chunk=120;
     $archiveTab=$bucket==='archive' && $registry;
-    $sql=diadoc_invoice_catalog_page_query($registry,$chunk,$archiveTab,$bucket!=='unclassified');
+    $sql=diadoc_invoice_catalog_page_query($registry,$chunk,$archiveTab,true);
     do {
         $rows=wquery($sql,$registry ? [$cursor] : [$bucket,$cursor])->fetchAll();
         usort($rows,static fn(array $left,array $right): int=>(int)$right['id']<=>(int)$left['id']);
@@ -502,7 +578,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $approved=$row['current_recognition'] && ($registry || $party===$bucket) && diadoc_invoice_approval_current($row,$party,$inn);
             if ($registry && $approved) $sentCount++;
             $mark=$row['archive_mark']??null;
-            $matchesArchiveVersion=$row['archive_version']!==null && $mark===wjson($row['archive_version']);
+            $matchesArchiveVersion=diadoc_invoice_catalog_matches_archive_version($row);
             $archivePending=$archiveTab && $mark!==null
                 && (!$row['current_recognition'] || ($party==='unclassified' && $matchesArchiveVersion));
             if ($overview ? ($party==='unclassified' && !$archivePending) : $bucket!==$party) continue;
@@ -541,21 +617,34 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     } else {
         $documents=diadoc_invoice_catalog_list_documents($selected,$bucket,$directories,$registry && !$showHidden && $bucket!=='unclassified');
     }
-    return ['documents'=>$documents,
+    $result=['documents'=>$documents,
         'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'sentCount'=>$sentCount,'hasHidden'=>$hasHidden];
+    if ($bucket==='unclassified' && in_array(true,array_column($documents,'canAssignCarrier'),true)) {
+        $result['carrierChoices']=[];
+        foreach ($directories[0][0] as $id=>$carrier) {
+            if (!$carrier['active'] || diadoc_invoice_exclusion_state($exclusions,0,$carrier['inn'])['inn']) continue;
+            $result['carrierChoices'][]=['value'=>(string)$id,'label'=>$carrier['name'].($carrier['inn']===null ? '' : ' · '.$carrier['inn'])];
+        }
+        usort($result['carrierChoices'],static fn(array $left,array $right): int=>
+            [diadoc_invoice_catalog_search($left['label']),(int)$left['value']]
+                <=> [diadoc_invoice_catalog_search($right['label']),(int)$right['value']]);
+    }
+    return $result;
 }
 
 function diadoc_invoice_catalog_search(string $text): string {
     return str_replace('ё','е',mb_strtolower($text));
 }
 
-function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,bool $lock=false,bool $archivedRead=false): array {
+function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,bool $lock=false,bool $archivedRead=false,
+    bool $manualAssignment=false): array {
     if ($lock && diadoc_rate_carrier_read_only($bucket)) {
         throw new ApiError('forbidden','Счета перевозчиков доступны для просмотра.',403);
     }
     $registry=diadoc_rate_full_archive_allowed();
     $seniorCarrierInbox=diadoc_rate_senior_carrier_inbox($bucket,$lock);
-    $row=wquery(diadoc_invoice_catalog_query(true,true,$archivedRead && $registry && !$lock)
+    $row=wquery(diadoc_invoice_catalog_query(true,true,$archivedRead && $registry && !$lock,
+        manualAssignment:$registry && (!$lock || $manualAssignment))
         .' AND d.id=?'.($lock ? ' FOR UPDATE' : ''),[$id])->fetch();
     $boxes=[];
     if (!$row) throw new ApiError('not_found','Входящий счёт не найден.',404);
@@ -653,7 +742,9 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         json_response(diadoc_invoice_catalog_list($bucket,$_GET,diadoc_invoice_catalog_directories()));
     }
     if ($method==='POST' && $bucket==='unclassified') {
-        diadoc_invoice_catalog_update_decision(wbody(),diadoc_invoice_catalog_directories());
+        $body=wbody();
+        if (($body['action']??null)==='assign-carrier') diadoc_invoice_catalog_assign_carrier($body);
+        else diadoc_invoice_catalog_update_decision($body,diadoc_invoice_catalog_directories());
         json_response(['saved'=>true]);
     }
     if ($method==='POST') {

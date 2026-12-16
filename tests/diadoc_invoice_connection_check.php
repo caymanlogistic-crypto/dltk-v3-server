@@ -226,6 +226,33 @@ $row['id']=71;
 check_invoice_connection(diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions)[3]===['document'=>true,'inn'=>true],
     'Independent document and supplier decisions must be preserved');
 
+$manualDirectories=$directories;
+$manualId=$manualDirectories[0][1][$supplier][0];
+$manualDirectories[0][0][$manualId]+=['active'=>true,'inn'=>$supplier];
+$manualVersion=str_repeat('a',64);
+$manualRow=array_replace($row,[
+    'id'=>73,'seller_inn'=>'7777777777','archive_version'=>$manualVersion,
+    'manual_carrier'=>wjson(['carrierId'=>$manualId,'archiveVersion'=>$manualVersion]),
+]);
+check_invoice_connection(diadoc_invoice_catalog_decision($manualRow,$manualDirectories,$boxes,[])
+    ===['carriers',null,$manualDirectories[0][0][$manualId]['name'],['document'=>false,'inn'=>false,'manualCarrierId'=>$manualId]],
+    'Manual carrier assignment changes the tab without proving the supplier INN');
+check_invoice_connection(diadoc_invoice_catalog_decision(array_replace($manualRow,['archive_version'=>str_repeat('b',64)]),
+    $manualDirectories,$boxes,[])[0]==='unclassified','A different archive has to be classified again');
+check_invoice_connection(diadoc_invoice_catalog_decision($manualRow,$manualDirectories,$boxes,
+    [DIADOC_INVOICE_EXCLUSION_PREFIX.'inn:'.$supplier=>true])[0]==='unclassified','An excluded carrier cannot be assigned');
+check_invoice_connection(diadoc_invoice_catalog_decision(array_replace($manualRow,['seller_inn'=>$terminal]),
+    $manualDirectories,$boxes,[])[0]==='terminals','Verified automatic category takes priority over manual assignment');
+$archivedManual=['archive_version'=>$manualVersion,'archive_mark'=>wjson($manualVersion)];
+check_invoice_connection(diadoc_invoice_catalog_matches_archive_version($archivedManual)
+    && !diadoc_invoice_catalog_matches_archive_version(array_replace($archivedManual,['archive_version'=>str_repeat('f',64)]))
+    && !diadoc_invoice_catalog_matches_archive_version(['archive_mark'=>wjson($manualVersion)]),
+    'Only an archive mark for the current package blocks the carrier assignment');
+
+check_invoice_connection(!str_contains(diadoc_invoice_catalog_query(),'manual_carrier')
+    && str_contains(diadoc_invoice_catalog_query(manualAssignment:true),'manual_carrier'),
+    'Non-registry consumers do not read manual carrier assignments');
+
 $root=str_repeat('1',32);
 $attachment=str_repeat('2',32);
 $other=str_repeat('3',32);
