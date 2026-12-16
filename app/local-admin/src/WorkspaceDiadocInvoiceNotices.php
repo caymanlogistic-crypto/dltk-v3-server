@@ -76,9 +76,10 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
         $id=(int)$row['id'];
         if (($hidden[DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$id]??null)===wjson($row['archive_version'])) continue;
         [$bucket,$inn,$name]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
-        if ($row['approved_bucket']!==$bucket || ($bucket==='carriers' && !diadoc_rate_carrier_allowed($inn,$directories[0],$carrierScope))
-            || !diadoc_invoice_approval_current($row,$bucket,$inn)) continue;
         $workflow=$workflows[$id]??null;
+        if ($row['approved_bucket']!==$bucket || ($bucket==='carriers' && !diadoc_rate_carrier_allowed($inn,$directories[0],$carrierScope))
+            || (!diadoc_invoice_approval_current($row,$bucket,$inn)
+                && !diadoc_invoice_workflow_can_view_revocation($row,$bucket,$inn,$workflow))) continue;
         if ($bucket==='carriers' && $seniorCarrierInbox && !diadoc_invoice_workflow_carrier_escalated($workflow)) continue;
         $versions[$bucket][]=[$id,$row['approved_at'],$workflow];
         $result['total']++;

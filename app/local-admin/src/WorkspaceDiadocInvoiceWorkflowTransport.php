@@ -13,27 +13,15 @@ function diadoc_invoice_workflow_remote_inspect(
         'receiptOnly'=>false,'receiptActionAvailable'=>false,'receiptModeUnconfirmed'=>false,'canRequestAccounting'=>false,
         'accountingSigned'=>false,'completionKind'=>null,
         'internallyApproved'=>false,'rejected'=>false,'revoked'=>false,'revocationRequested'=>false,
-        'signatureRequestPending'=>false,'requestedForTarget'=>false,'documentUrl'=>'https://diadoc.kontur.ru/',
+        'signatureRequestPending'=>false,'requestedForTarget'=>false,
         'actions'=>[],'evidence'=>[],'message'=>'Обмен поручениями по счетам Диадока отключён.'];
     if (($config['DIADOC_INVOICE_WORKFLOW_ENABLED']??null)!=='1') return $result;
 
     $document=diadoc_invoice_workflow_remote_document($row);
+    $result['documentUrl']=diadoc_invoice_workflow_document_url($document);
     $request??=diadoc_invoice_workflow_remote_requester();
-    $flowResponse=$request('/V5/GetDocflows',['boxId'=>$document['boxId']],['Requests'=>[[
-        'DocumentId'=>['MessageId'=>$document['messageId'],'EntityId'=>$document['entityId']],
-        'InjectEntityContent'=>false,
-    ]]]);
-    $remote=$flowResponse['Documents'][0]??null;
-    $identity=$remote['DocumentId']??[];
-    $info=$remote['DocumentInfo']??[];
-    $flow=$remote['Docflow']??null;
-    if (!is_array($flow) || !is_array($flow['Titles']??null)
-        || integration_diadoc_id($identity['MessageId']??null)!==integration_diadoc_id($document['messageId'])
-        || integration_diadoc_id($identity['EntityId']??null)!==integration_diadoc_id($document['entityId'])
-        || ($info['DocumentDirection']??null)!=='Inbound' || ($info['MessageType']??null)!=='Letter'
-        || ($info['IsDeleted']??null)!==false || ($info['FullVersion']['TypeNamedId']??null)!==($row['document_type']??null)) {
-        throw new IntegrationServiceError('response','Диадок не подтвердил данные входящего документа.');
-    }
+    $remote=diadoc_invoice_workflow_remote_docflow($row,$document,$request);
+    $flow=$remote['Docflow'];
     $actionResponse=$request('/GetDocumentActions',$document,null);
     $actions=$actionResponse['Actions']??[];
     if (!is_array($actions)) throw new IntegrationServiceError('response','Диадок не вернул доступные действия документа.');
@@ -153,6 +141,24 @@ function diadoc_invoice_workflow_remote_inspect(
         default=>['ready','Диадок подтвердил состояние входящего документа.'],
     };
     return $result;
+}
+
+function diadoc_invoice_workflow_remote_docflow(array $row,array $document,callable $request): array {
+    $response=$request('/V5/GetDocflows',['boxId'=>$document['boxId']],['Requests'=>[[
+        'DocumentId'=>['MessageId'=>$document['messageId'],'EntityId'=>$document['entityId']],
+        'InjectEntityContent'=>false,
+    ]]]);
+    $remote=$response['Documents'][0]??null;
+    $identity=$remote['DocumentId']??[];
+    $info=$remote['DocumentInfo']??[];
+    if (!is_array($remote['Docflow']['Titles']??null)
+        || integration_diadoc_id($identity['MessageId']??null)!==integration_diadoc_id($document['messageId'])
+        || integration_diadoc_id($identity['EntityId']??null)!==integration_diadoc_id($document['entityId'])
+        || ($info['DocumentDirection']??null)!=='Inbound' || ($info['MessageType']??null)!=='Letter'
+        || ($info['IsDeleted']??null)!==false || ($info['FullVersion']['TypeNamedId']??null)!==($row['document_type']??null)) {
+        throw new IntegrationServiceError('response','Диадок не подтвердил данные входящего документа.');
+    }
+    return $remote;
 }
 
 function diadoc_invoice_workflow_remote_prepare(
@@ -338,6 +344,12 @@ function diadoc_invoice_workflow_remote_document(array $row): array {
         'entityId'=>diadoc_invoice_workflow_remote_guid($row['entity_id']??null)];
     if (in_array(null,$document,true)) throw new InvalidArgumentException('Не удалось определить исходный документ Диадока.');
     return $document;
+}
+
+function diadoc_invoice_workflow_document_url(array $document): string {
+    return 'https://diadoc.kontur.ru/'.$document['boxId'].'/Document/Show?'.http_build_query([
+        'letterId'=>$document['messageId'],'documentId'=>$document['entityId'],
+    ],'','&',PHP_QUERY_RFC3986);
 }
 
 function diadoc_invoice_workflow_remote_guid(mixed $value): ?string {
