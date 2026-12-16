@@ -5,6 +5,7 @@ require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceCarrierRegisters.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceRegisters.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocCarrierServices.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceTripReadings.php';
 
 function check_pdf_carrier_services(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -186,6 +187,21 @@ check_pdf_carrier_services($viewRoute['state']==='ready' && $viewRoute['services
 $conflictingRoute=array_replace($savedRoute,['services'=>[array_replace($routeRows[0],['date'=>'2026-12-10'])]]);
 check_pdf_carrier_services(diadoc_carrier_invoice_dated_route_reading($conflictingRoute)===$conflictingRoute,
     'An existing service date is not overwritten');
+$firstTrip=['id'=>1,'row'=>329,'date'=>'2026-12-11','archived'=>false];
+$nearbyTrip=['id'=>2,'row'=>330,'date'=>'2026-12-12','archived'=>false];
+foreach (['12/12/26','12/12/2026','12-12-2026','2026-12-12','12.12.2026','12 декабря 2026 г.','11.12.2026г.'] as $otherDate) {
+    $twoDates=str_replace('Московская область, деревня Кучино.','Московская область, деревня Кучино '.$otherDate.'.',$numberedRouteInvoice);
+    $ambiguousRows=diadoc_carrier_invoice_services($twoDates);
+    $ambiguousRoute=diadoc_carrier_invoice_dated_route_reading(array_replace($savedRoute,[
+        'invoiceDateHint'=>'2026-12-12','services'=>$ambiguousRows,
+    ]));
+    foreach ([[$firstTrip],[$firstTrip,$nearbyTrip]] as $candidates) {
+        $evidence=diadoc_invoice_trip_evidence($ambiguousRoute,false,['ABCD1234567'=>$candidates]);
+        check_pdf_carrier_services($evidence['state']==='partial' && $evidence['pairs']===[] && empty($evidence['undatedResults'])
+            && $evidence['services'][0]['date']===null && $evidence['services'][0]['tripResult']===['state'=>'date_review'],
+            'An additional date in the route never selects a trip, even when the invoice date has only one candidate');
+    }
+}
 
 $rawVat=<<<'TEXT'
 №
