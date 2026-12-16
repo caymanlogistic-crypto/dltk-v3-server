@@ -50,6 +50,16 @@ function diadoc_rate_currency_text(string $text): ?bool {
     return $currency;
 }
 
+function diadoc_rate_currency_xml(DOMElement $invoice): ?bool {
+    $xpath=new DOMXPath($invoice->ownerDocument);
+    $nodes=$xpath->query('@Currency | @CurrencyCode | ./*[local-name()="Currency" or local-name()="CurrencyCode"]'
+        .' | .//*[local-name()="ДенИзм"]/@КодОКВ | .//*[local-name()="ДенИзм"]/@НаимОКВ'
+        .' | .//*[local-name()="ДенИзм"]/*[local-name()="КодОКВ"]',$invoice);
+    $currency=null;
+    foreach ($nodes as $node) $currency=diadoc_rate_currency_merge($currency,diadoc_rate_currency_value($node->nodeValue));
+    return $currency;
+}
+
 function diadoc_rate_currency_original(array $row,?int $budgetDeadline=null): ?bool {
     $structured=diadoc_rate_currency_metadata($row);
     if ($structured===false) return false;
@@ -67,12 +77,7 @@ function diadoc_rate_currency_original(array $row,?int $budgetDeadline=null): ?b
         }
     } elseif ($ext==='xml' && strlen($bytes)<=DIADOC_PRESENTATION_XML_BYTES) {
         $invoice=diadoc_invoice_presentation_xml($bytes);
-        if ($invoice!==null) {
-            $xpath=new DOMXPath($invoice->ownerDocument);
-            $nodes=$xpath->query('@Currency | @CurrencyCode | ./*[local-name()="Currency" or local-name()="CurrencyCode"]'
-                .' | .//*[local-name()="ДенИзм"]/@КодОКВ | .//*[local-name()="ДенИзм"]/@НаимОКВ',$invoice);
-            foreach ($nodes as $node) $printed=diadoc_rate_currency_merge($printed,diadoc_rate_currency_value($node->nodeValue));
-        }
+        if ($invoice!==null) $printed=diadoc_rate_currency_xml($invoice);
     } elseif (in_array($ext,['xls','xlsx'],true)) {
         $truncated=false;
         try {

@@ -54,6 +54,23 @@ check_invoice_connection($xmlReading['pairs']===[['container'=>'EFGH2345678','da
     'Proforma XML reads only invoice lines and uses only explicitly stated transport dates');
 check_invoice_connection(carrier_inbox_xml($xml)['lines']===[],
     'Proforma XML lines are enabled only in the Diadoc invoice recognition path');
+$amountXml='<Файл><Документ><СодСч><ДенИзм><КодОКВ>643</КодОКВ></ДенИзм>'
+    .'<СведТовЦенПок НаимТов="Автоперевозка контейнера ABCD1234567" ЦенаТов="91.16" СтТовБезНДС="91.16" СтТовУчНал="111.22"/>'
+    .'<СведТовЦенПок НаимТов="Сверхнормативный простой контейнер ABCD1234567, дата подачи 12.12.2026" СтТовУчНал="7"/>'
+    .'<ВсегоОпл СтТовУчНалВсего="118.22"/></СодСч></Документ></Файл>';
+$amountReading=diadoc_invoice_trip_file(['name'=>'invoice.xml','bytes'=>$amountXml],false,hrtime(true)+1_000_000_000,11_822);
+$items=$amountReading['services'];
+check_invoice_connection(count($items)===2 && $items[0]['amountMinor']===11_122 && $items[0]['date']===null
+    && $items[0]['fields']===['Y','CW','CX'] && $items[1]['amountMinor']===700
+    && $items[1]['fields']===['DL','DM'] && $items[1]['date']==='2026-12-12',
+    'Proforma gross amounts use ordinary transport and idle mappings, preserving explicit and missing service dates');
+foreach ([str_replace('118.22','118.23',$amountXml),str_replace('643','840',$amountXml),
+    str_replace('СтТовУчНал="7"','СтТовУчНал="-"',$amountXml)] as $unconfirmedXml) {
+    check_invoice_connection(diadoc_invoice_trip_xml_services($unconfirmedXml,null)===[],
+        'Unbalanced, non-ruble or incomplete XML does not create rate evidence');
+}
+check_invoice_connection(diadoc_invoice_trip_xml_services($amountXml,11_823)===[],
+    'Line amounts are not used when the XML total conflicts with Diadoc metadata');
 $legacyXml='<Файл><СведТов НаимТов="Перевозка контейнера ABCD1234567"/></Файл>';
 check_invoice_connection(diadoc_invoice_trip_file(['name'=>'invoice.xml','bytes'=>$legacyXml],
     false,hrtime(true)+1_000_000_000)['undated']===['ABCD1234567'],'The previous XML line format remains readable');
