@@ -10,12 +10,14 @@ function workspace_contract_parties(string $resource,string $inn,string $kpp='')
     $expression="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))";
     $indexFilter='';
     $parameters=[$resource,$inn];
-    if ($resource==='counterparties' && strlen($inn)<=32) {
+    if (in_array($resource,['counterparties','organizations'],true) && preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) {
         static $indexedInn=null;
-        $indexedInn??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
-            AND TABLE_NAME='onec_data_records' AND INDEX_NAME='onec_billing_buyer_inn' LIMIT 1")->fetchColumn();
+        $indexedInn??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS s
+            JOIN information_schema.COLUMNS c USING (TABLE_SCHEMA,TABLE_NAME,COLUMN_NAME)
+            WHERE s.TABLE_SCHEMA=DATABASE() AND s.TABLE_NAME='onec_data_records' AND s.INDEX_NAME='onec_ezz_party_inn'
+            AND s.COLUMN_NAME='ezz_party_inn' AND LOCATE(?,c.GENERATION_EXPRESSION)>0 LIMIT 1",['ИНН'])->fetchColumn();
         if ($indexedInn) {
-            $indexFilter=' AND counterparty_inn=?';
+            $indexFilter=' AND ezz_party_inn=?';
             $parameters[]=$inn;
         }
     }
