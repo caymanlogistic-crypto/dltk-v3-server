@@ -196,10 +196,12 @@
       void send('save',{enabled,keys});
     });
     listen(form,'reset',() => {
+      const editedField = fields.find(({key}) => drafts.get(provider)?.has(key));
       disclosed?.hide();
       drafts.delete(provider);
       for (const {input} of fields) input.value = '';
       update();
+      editedField?.input.focus({preventScroll:true});
     });
     listen(toggle,'click',() => void send('toggle',{enabled:!enabled}));
     listen(check,'click',() => void send('check'));
@@ -238,7 +240,7 @@
   });
   on(table,'keydown',event => {
     if (!event.altKey && ['Enter',' ','Tab'].includes(event.key)
-        && event.target.closest('[data-integration-check]')) {
+        && event.target.closest('[data-integration-check], [data-integration-save], [data-integration-cancel], [data-integration-toggle]')) {
       event.stopPropagation();
       return;
     }

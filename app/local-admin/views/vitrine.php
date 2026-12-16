@@ -331,6 +331,9 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <?php if ($roleMatrixView): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-role-access.js?v=1')) ?>"></script><?php endif; ?>
   <?php if ($isCroneDirectory || $isIntegrationDirectory): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-onec-crone.js?v=invoice-connection')) ?>"></script><?php endif; ?>
+  <?php if (!empty($data['onecReceivables'])): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-onec-receivables.js?v=1')) ?>"></script>
+  <?php endif; ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=topbar-opens-right&audit-v1=1&time-range=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-column-resize.js?v=2')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?column-resize=1&v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1&ticket-palette=1&audit-v1=1&trip-row-number-fit=1&margin-color=1&margin-rule-tiers=1&expense-vat-layout=1&cancelled-carrier=2&trip-vat-display=3&carrier-draft=2&consignees=1&static-grids=1&carrier-registers=2&terminal-invoice-resize=1&international-display-letter=3&international-cell-fill=2&client-billing-layout=2&diadoc-check-color=1')) ?>"></script>
@@ -429,7 +432,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=30&confirm-gross=1&row-number=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=3')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['unloadPoints'])): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-unload-contacts.js?v=phone-extension-2')) ?>"></script>

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/IntegrationConnectionJournal.php';
 
 const CRONE_ONEC_JOB='onec-sync';
+const CRONE_ONEC_RECEIVABLES_JOB='onec-receivables';
 const CRONE_KONTUR_JOB='kontur-logistics-sync';
 const CRONE_DIADOC_JOB='diadoc-sync';
 const CRONE_DIADOC_INVOICES_JOB='diadoc-invoices';

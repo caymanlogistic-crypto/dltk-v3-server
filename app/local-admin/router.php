@@ -93,7 +93,7 @@ try {
         database_dump_route($path);
         return;
     }
-    if (in_array($path,['/onec-data','/system/crone','/api/system/crone'],true)) {
+    if (in_array($path,['/onec-data','/system/crone','/api/system/crone','/api/system/onec-receivables'],true)) {
         require_once __DIR__.'/src/WorkspaceOnecPages.php';
         onec_pages_route($path);
         return;
