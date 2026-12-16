@@ -4357,6 +4357,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-diadoc-services-table :is(td:nth-child(2),td:nth-child(3)) { white-space:nowrap; }
 .vitrine-diadoc-services-table td { vertical-align:top; }
 .vitrine-diadoc-services-table td.registry-ui-number { white-space:nowrap; }
+.vitrine .vitrine-diadoc-services-table tbody td[data-display-color] {
+  background-color:var(--vitrine-swatch-fill); color:var(--vitrine-swatch-ink,var(--p-text));
+}
 .vitrine .vitrine-diadoc-preview-footer { flex-wrap:wrap; }
 .vitrine .vitrine-diadoc-preview-footer .btn-success {
   color:var(--p-inverse); font-weight:700; border:1px solid var(--tone-1c6340);
