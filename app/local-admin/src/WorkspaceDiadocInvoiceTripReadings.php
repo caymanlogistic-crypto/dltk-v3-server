@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocCarrierServices.php';
 require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
 require_once __DIR__.'/WorkspaceDiadocReferencedPdfRegister.php';
+require_once __DIR__.'/WorkspaceDiadocHistoricalUpd.php';
 
 const DIADOC_INVOICE_TRIP_READING_VERSION=13;
 const DIADOC_INVOICE_TRIP_SUPPORTED_VERSION=9;
@@ -35,13 +36,13 @@ function diadoc_invoice_trip_readings(array $invoiceIds): array {
     return array_column(wquery('SELECT invoice_id,invoice_archive_version,source_key,parser_version,reading
         FROM diadoc_invoice_trip_readings WHERE parser_version BETWEEN ? AND ? AND invoice_id IN ('
             .implode(',',array_fill(0,count($invoiceIds),'?')).')',
-        [DIADOC_INVOICE_TRIP_SUPPORTED_VERSION,max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION),
+        [DIADOC_INVOICE_TRIP_SUPPORTED_VERSION,max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,DIADOC_HISTORICAL_UPD_READING_VERSION),
             ...$invoiceIds])->fetchAll(),null,'invoice_id');
 }
 
 function diadoc_invoice_trip_display(array $invoice,string $source,?array $saved): array {
     if ($saved!==null && $saved['invoice_archive_version']===$invoice['archive_version'] && $saved['source_key']===$source) {
-        return json_decode($saved['reading'],true,32,JSON_THROW_ON_ERROR);
+        return diadoc_historical_upd_display($invoice,json_decode($saved['reading'],true,32,JSON_THROW_ON_ERROR));
     }
     return $source==='awaiting_register' ? ['state'=>'awaiting_register','source'=>'register','pairs'=>[]]
         : ['state'=>'pending','source'=>null,'pairs'=>[]];
@@ -521,9 +522,13 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
         if ($source==='invoice' && isset($reviews[$id])) $source='awaiting_register';
         $path=diadoc_invoice_connection_archive_path($row);
         if ($path===null || !is_file($path)) continue;
-        $version=$party==='carriers' && $row['document_type']==='XmlProformaInvoice'
-            && in_array($source,['invoice','awaiting_register'],true)
-            ? DIADOC_INVOICE_XML_TRIP_READING_VERSION : DIADOC_INVOICE_TRIP_READING_VERSION;
+        $historical=$party==='carriers' && diadoc_historical_upd_candidate($row,$source);
+        if ($historical && $row['archive_pending']) continue;
+        $version=DIADOC_INVOICE_TRIP_READING_VERSION;
+        if ($historical) $version=DIADOC_HISTORICAL_UPD_READING_VERSION;
+        elseif ($party==='carriers' && $row['document_type']==='XmlProformaInvoice' && in_array($source,['invoice','awaiting_register'],true)) {
+            $version=DIADOC_INVOICE_XML_TRIP_READING_VERSION;
+        }
         try {
             if (diadoc_rate_currency_marker($row)===false) {
                 $currency=diadoc_rate_currency_original($row,$deadline);
@@ -539,8 +544,19 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
                 $reading=diadoc_invoice_trip_check_register_total($row,$previous,$itemDeadline);
                 if ($reading===$previous) continue;
             } else {
-                $reading=$party==='terminals' ? diadoc_terminal_service_reading($id,$directories,$itemDeadline)
-                    : diadoc_invoice_trip_extract($row,$source,$inn,$itemDeadline);
+                $recentHistoricalReading=$historical && $saved!==null && $saved['invoice_archive_version']===$row['archive_version']
+                    && $saved['source_key']===$source && (int)$saved['parser_version']===DIADOC_INVOICE_TRIP_READING_VERSION;
+                if ($recentHistoricalReading) {
+                    $reading=json_decode($saved['reading'],true,32,JSON_THROW_ON_ERROR);
+                } else {
+                    $reading=$party==='terminals' ? diadoc_terminal_service_reading($id,$directories,$itemDeadline)
+                        : diadoc_invoice_trip_extract($row,$source,$inn,$itemDeadline);
+                }
+                if ($historical && $reading!==null) {
+                    if (hrtime(true)>=$itemDeadline) continue;
+                    $proof=diadoc_historical_upd_read($row,$reading,$inn,$itemDeadline);
+                    if ($proof!==null) $reading['historicalUpd']=$proof;
+                }
             }
             if ($reading===null || (hrtime(true)>=$itemDeadline && !$reading['pairs'] && !$reading['undated'])) continue;
             $encoded=wjson($reading);
@@ -551,10 +567,24 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
             $outcome['errors']++;
             continue;
         }
-        wquery('INSERT INTO diadoc_invoice_trip_readings (invoice_id,invoice_archive_version,source_key,parser_version,reading,checked_at)
-            VALUES (?,?,?,?,?,UTC_TIMESTAMP(6)) AS proposed ON DUPLICATE KEY UPDATE invoice_archive_version=proposed.invoice_archive_version,
-                source_key=proposed.source_key,parser_version=proposed.parser_version,reading=proposed.reading,checked_at=proposed.checked_at',
-            [$id,$row['archive_version'],$source,$version,$encoded]);
+        $store=static function() use ($id,$row,$source,$version,$encoded): void {
+            wquery('INSERT INTO diadoc_invoice_trip_readings (invoice_id,invoice_archive_version,source_key,parser_version,reading,checked_at)
+                VALUES (?,?,?,?,?,UTC_TIMESTAMP(6)) AS proposed ON DUPLICATE KEY UPDATE invoice_archive_version=proposed.invoice_archive_version,
+                    source_key=proposed.source_key,parser_version=proposed.parser_version,reading=proposed.reading,checked_at=proposed.checked_at',
+                [$id,$row['archive_version'],$source,$version,$encoded]);
+        };
+        if ($historical) {
+            $stored=workspace_transaction(static function() use ($id,$row,$store): bool {
+                // The mirror locks documents before marking their message pending.
+                if (!wquery('SELECT id FROM diadoc_documents WHERE id=? FOR SHARE',[$id])->fetchColumn()) return false;
+                $current=wquery('SELECT archive_version,pending FROM diadoc_messages WHERE box_id=? AND message_id=? FOR SHARE',
+                    [$row['box_id'],$row['message_id']])->fetch();
+                if (!$current || $current['pending'] || $current['archive_version']!==$row['archive_version']) return false;
+                $store();
+                return true;
+            });
+            if (!$stored) continue;
+        } else $store();
         $outcome['processed']++;
         $outcome['pairs']+=count($reading['pairs']);
     }
