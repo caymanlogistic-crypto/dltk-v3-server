@@ -13,6 +13,28 @@ ezz_defaults_assert(workspace_ezz_preview_allowed(true,false)
     && !workspace_ezz_preview_allowed(false,true),
     'Preview on an accessible trip requires preparation rights and an offline transport.');
 
+$readyDraft=[
+    'creator'=>'Отправитель','shipperName'=>'Отправитель','shipperInn'=>'1234567890',
+    'shipperBox'=>'12345678-1234-1234-1234-123456789abc','shipperPhone'=>'+7 900 000 00 01',
+    'carrierName'=>'Перевозчик','carrierInn'=>'2345678901',
+    'carrierBox'=>'23456789-1234-1234-1234-123456789abc','carrierPhone'=>'+7 900 000 00 02',
+    'number'=>'TEST_00001','date'=>'2026-12-16',
+    'supplyAddress'=>'Погрузка','supplyTime'=>'2026-12-16T10:00',
+    'points'=>[['address'=>'Погрузка'],['address'=>'Выгрузка']],
+    'cargoName'=>'Комплектующие','cargoCondition'=>'Новое','cargoPackaging'=>'CN',
+    'cargoPlaces'=>'1','cargoGross'=>'10','cargoVolume'=>'1','cargoLength'=>'1',
+    'cargoWidth'=>'1','cargoHeight'=>'1','weighing'=>'01','distribution'=>'NotPossible',
+    'divisibility'=>'Indivisible','vehicleType'=>'Тягач','vehicleWeight'=>'20','vehicleVolume'=>'67.7',
+    'sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
+];
+ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===100,
+    'A valid draft with no optional values is fully ready.');
+ezz_defaults_assert(workspace_ezz_readiness(array_replace($readyDraft,['carrierPhone'=>'неверно']))===96,
+    'An invalid required value does not count towards readiness.');
+$readyDraft['points'][]=['address'=>''];
+ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===96,
+    'Each unloading point adds its required address to the readiness calculation.');
+
 $cargo=['cargoPackaging'=>'CN','cargoName'=>'Комплектующие для лифтов','cargoGross'=>'20000'];
 $defaults=workspace_ezz_vehicle_defaults($cargo,workspace_container_type_dimensions('40')['volume']);
 ezz_defaults_assert($defaults===['vehicleType'=>'Тягач','other'=>'Отсутствуют','sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
