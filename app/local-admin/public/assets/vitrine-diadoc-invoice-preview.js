@@ -165,9 +165,17 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       }
     } else if (comparison.state==='posted') historical.push(line);
   }
-  function serviceRow(values,difference,[status,colorGroup]) {
-    const row=diadocPreviewRow([...values,status],[3,4,5]);
-    if (difference) row.cells[5].classList.add('registry-ui-error');
+  function serviceRow([label,reference,date,billed,expected,fields,trip],difference,[status,colorGroup]) {
+    const differenceForUs=Number.isInteger(difference) ? -difference : null;
+    const sign=differenceForUs<0 ? '−' : differenceForUs>0 ? '+' : '';
+    const differenceText=differenceForUs===null ? '' : sign+money(Math.abs(differenceForUs));
+    const row=diadocPreviewRow([label,reference,date,billed,expected,differenceText,fields,trip,status],[3,4,5]);
+    if (differenceForUs) {
+      const amount=document.createElement('strong');
+      amount.className=differenceForUs<0 ? 'invoice-difference--negative' : 'invoice-difference--positive';
+      amount.textContent=differenceText;
+      row.cells[5].replaceChildren(amount);
+    }
     if (colorGroup) window.VitrineDisplay?.paintGroup?.(row.cells[8],colorGroup);
     return row;
   }
@@ -191,7 +199,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (total.issue!==oldPeriodLabel && reading.serviceReview!=='revoked') check[1]='Жёлтый';
     }
     return serviceRow(['Итого за рейс по реестру',total.container,dateOf(total.date),money(total.incomingMinor),
-      money(total.baseMinor),money(total.differenceMinor),'',total.trip ? `№${total.trip}` : ''],total.differenceMinor,check);
+      money(total.baseMinor),'',total.trip ? `№${total.trip}` : ''],total.differenceMinor,check);
   });
   const registryTrips=new Set([...registryTotals.values()].map(total=>total.trip));
   const lastServices=new Map();
@@ -214,10 +222,10 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       : checkStatus(line,service.tripResult,service.amountMinor,fields);
     const rendered=serviceRow([difference ? 'Разница по рейсу' : service.label,tripReference,
       service.dateConflict ? 'Даты расходятся' : dateOf(service.date,service.dateTo),
-      money(service.amountMinor),money(line?.baseMinor),money(line?.differenceMinor),fields,trip],line?.differenceMinor,check);
+      money(service.amountMinor),money(line?.baseMinor),fields,trip],line?.differenceMinor,check);
     const result=[rendered];
     if (total) result.push(serviceRow(['Итого по услуге',tripReference,'',
-      money(total.incomingMinor),money(total.baseMinor),money(total.differenceMinor),fields,trip],total.differenceMinor,
+      money(total.incomingMinor),money(total.baseMinor),fields,trip],total.differenceMinor,
       checkStatus(total,service.tripResult,total.incomingMinor,fields)));
     const tripNumber=service.tripResult?.row;
     const group=byTrip.get(tripNumber)??[];
@@ -229,11 +237,11 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       const check=issue ? [issue,issueColor(issue)]
         : group.some(entry=>entry.differenceMinor!==null && entry.differenceMinor!==0) ? ['Расхождение по услугам']
         : checkStatus({differenceMinor:delta},service.tripResult,incoming,true);
-      result.push(serviceRow(['Итого по рейсу',tripReference,'',money(incoming),money(base),money(delta),'',trip],delta,check));
+      result.push(serviceRow(['Итого по рейсу',tripReference,'',money(incoming),money(base),'',trip],delta,check));
     }
     return result;
   }),...registryRows,...historical.map(line=>serviceRow([line.service,'','',money(line.incomingMinor),money(line.baseMinor),
-    money(line.differenceMinor),mapping[line.key]??line.key,`№${line.trip}`],line.differenceMinor,['Разнесено'])));
+    mapping[line.key]??line.key,`№${line.trip}`],line.differenceMinor,['Разнесено'])));
   if (!list.children.length) {
     const empty=diadocPreviewRow([matched===null ? 'Услуги не распознаны' : 'Нет услуг по рейсам новой базы']);
     empty.firstElementChild.colSpan=9;

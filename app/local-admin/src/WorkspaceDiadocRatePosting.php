@@ -380,8 +380,9 @@ function diadoc_rate_queue_max(int $document,array $preview,string $actor): void
     $format=static fn(int $amount): string=>workspace_trip_amount_label($amount).' ₽';
     foreach (diadoc_rate_notification_lines($preview) as $line) {
         $service=mb_substr($line['service'],0,640);
+        $difference=$line['baseMinor']-$line['incomingMinor'];
         $detail="\nРейс №".$line['trip'].' · '.$service."\nВ базе ".$format($line['baseMinor'])
-            .' · принято '.$format($line['incomingMinor']).' · разница '.$format($line['differenceMinor'])."\n";
+            .' · принято '.$format($line['incomingMinor']).' · разница '.($difference>0 ? '+' : '').$format($difference)."\n";
         if ($firstTrip!==null && mb_strlen($message.$detail)>3000) {
             workspace_diadoc_rate_max_enqueue($firstTrip,$actor,$message);
             $message=$header;

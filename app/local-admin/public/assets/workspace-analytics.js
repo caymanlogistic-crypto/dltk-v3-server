@@ -387,7 +387,11 @@
               const content = value?.text??value;
               td.textContent = duration && value!=null ? activityDuration(value)
                 : content==null || !isFooter && content==='' ? '—' : content;
-              if (value?.emphasized) td.replaceChildren(el('strong','',value.text));
+              const differenceSign=detail.signedDifferenceColumn===index && typeof value==='string' ? value[0] : '';
+              if (differenceSign==='−' || differenceSign==='+') {
+                const tone=differenceSign==='−' ? 'negative' : 'positive';
+                td.replaceChildren(el('strong','invoice-difference--'+tone,value));
+              } else if (value?.emphasized) td.replaceChildren(el('strong','',value.text));
               if (value?.wrap) td.classList.add('analytics-wrap-text');
               else if (td.textContent && td.textContent!=='—') td.title = td.textContent;
             }
