@@ -10,7 +10,7 @@ require_once __DIR__.'/VitrineRange.php';
 require_once __DIR__.'/WorkspaceVitrineQuickCatalog.php';
 require_once __DIR__.'/WorkspaceDirectoryExcel.php';
 require_once __DIR__.'/WorkspaceClientCatalogGrid.php';
-require_once __DIR__.'/WorkspaceOnecSync.php';
+require_once __DIR__.'/IntegrationOnec.php';
 
 function vitrine_column_class(array $column): string {
     if (!empty($column['alignRight'])) return ' registry-ui-number';

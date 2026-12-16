@@ -48,7 +48,7 @@
         <summary class="nav-item is-parent<?= $isConnectionData ? ' is-active' : '' ?>"><?= $navFolder ?><span class="nav-label">Данные подключений</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Данные подключений">
           <?php if ($showOnecMenu): ?>
-          <a class="nav-sub-item<?= $isOnecData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/onec-data')) ?>"<?= $isOnecData ? ' aria-current="page"' : '' ?>><?= $escape(onec_data_schema_prefix()!=='' ? INTEGRATION_ONEC_LIVE_TITLE : '1С-ДЕМО') ?></a>
+          <a class="nav-sub-item<?= $isOnecData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/onec-data')) ?>"<?= $isOnecData ? ' aria-current="page"' : '' ?>><?= $escape((runtime_config()['ONEC_LIVE_SCHEMA']??'')!=='' ? INTEGRATION_ONEC_LIVE_TITLE : '1С-ДЕМО') ?></a>
           <a class="nav-sub-item<?= $isKonturData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/kontur-data')) ?>"<?= $isKonturData ? ' aria-current="page"' : '' ?>>Контур.Логистика</a>
           <a class="nav-sub-item<?= $isDiadocData ? ' is-active' : '' ?>" href="<?= $escape($viewUrl('/diadoc-data')) ?>"<?= $isDiadocData ? ' aria-current="page"' : '' ?>>Контур.Диадок</a>
           <?php endif; ?>
