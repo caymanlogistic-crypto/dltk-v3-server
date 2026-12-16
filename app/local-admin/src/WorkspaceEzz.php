@@ -134,6 +134,7 @@ function workspace_ezz_project_grid(array $data): array {
     $previewAllowed=workspace_ezz_preview_allowed($allowed,$transport);
     $visible=array_fill_keys(array_column($data['columns'],'letter'),true);
     $projected=[];
+    $sender=null;
     foreach ($data['rows'] as $row) {
         $trip=$trips[$row['rowIndex']]??null;
         if ($trip===null) continue;
@@ -143,6 +144,13 @@ function workspace_ezz_project_grid(array $data): array {
         $label=WORKSPACE_EZZ_STATUS[$state??'']??$restriction;
         $canPrepare=$restriction==='' && $allowed && $transport && $trip['mayManage'];
         $canPreview=$restriction==='' && $previewAllowed && !array_key_exists($id,$documents);
+        $readiness=null;
+        if ($canPreview && isset($visible['EZS'])) {
+            $sender??=workspace_ezz_sender();
+            $sources=workspace_ezz_source_snapshot($data['table'],$trip,$row,$sender);
+            $readiness=workspace_ezz_readiness($sources['data']);
+            $label='ЭЗЗ — '.$readiness.'%';
+        }
         if ($label==='') $label=match (true) {
             $canPrepare=>'Подготовить черновик',
             $canPreview=>WORKSPACE_EZZ_PREVIEW_LABEL,
@@ -152,6 +160,7 @@ function workspace_ezz_project_grid(array $data): array {
         $values=array_intersect_key($row['values'],$visible);
         if (array_key_exists('K',$values)) $values['K']=$row['tripUnload']['label']??$values['K'];
         $projected[]=['rowIndex'=>$row['rowIndex'],'recordId'=>$id,'ezzAction'=>$canPrepare || $canPreview || $state!==null,
+            'ezzReadiness'=>$readiness,
             'values'=>['EZR'=>(string)$row['rowIndex'],'EZS'=>$label]+$values];
     }
     $data['rows']=$projected;

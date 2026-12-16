@@ -20,6 +20,11 @@
   };
   const tripButtons = id => [...document.querySelectorAll('[data-ezz-open]')]
     .filter(button => button.dataset.ezzOpen === String(id));
+  function showDocumentStatus(button, label) {
+    if (button.textContent !== label) button.textContent = label;
+    button.removeAttribute('data-ezz-complete');
+    button.removeAttribute('aria-label');
+  }
   const detailUrl = (dialog, id) => dialog.dataset.endpoint + '?recordId=' + encodeURIComponent(id);
   const notify = message => window.PlanexNotifications?.show({tone: 'danger', message});
   const eventTime = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Moscow'});
@@ -84,7 +89,7 @@
         : model.state === 'draft' ? 'Открыть учебный черновик' : 'Открыть учебный документ';
     }
     else link.removeAttribute('href');
-    if (model.state) for (const button of tripButtons(model.recordId)) button.textContent = model.label;
+    if (model.state) for (const button of tripButtons(model.recordId)) showDocumentStatus(button, model.label);
     showHistory(dialog, model.history);
   }
 
@@ -586,7 +591,7 @@
       const result = await request(dialog.dataset.endpoint + '?statuses=' + ids.join(','));
       for (const button of buttons) {
         const label = result.statuses[button.dataset.ezzOpen];
-        if (button.isConnected && label && label !== button.textContent) button.textContent = label;
+        if (button.isConnected && label) showDocumentStatus(button, label);
       }
     } catch {
       // The next refresh can recover without replacing the table.

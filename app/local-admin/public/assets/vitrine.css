@@ -4712,6 +4712,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   display:inline-flex; align-items:center; gap:6px; color:var(--accent); text-underline-offset:2px;
 }
 .vitrine .vitrine-tariff-back svg { flex:none; }
+.vitrine [data-ezz-open][data-ezz-complete] { color:var(--p-success); font-weight:700; }
 .vitrine .vitrine-search-field { position:relative; inline-size:245px; max-inline-size:100%; }
 .vitrine .vitrine-search-field input[type="search"] { inline-size:100%; padding-inline-end:28px; }
 .vitrine .vitrine-search-progress {
