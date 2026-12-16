@@ -149,8 +149,19 @@
   }
   const matrix = document.querySelector('.vitrine-tariff-matrix, [data-tariff-empty-grid]');
   const table = document.querySelector('.vitrine-table[data-original-columns]') ?? matrix;
+  let catalog = {};
+  try { catalog = JSON.parse(document.getElementById('vitrine-status-data')?.content || '{}'); } catch {}
+  const palette = catalog.palette || [];
+  const base = palette.map(item => item.fill.toUpperCase());
+  const presets = window.VitrineTheme.palettePresets(base);
+  const palettePreset = () => table ? state.preset : activePreset();
+  function paintGroup(node,name) {
+    const fill=palette.find(item=>item.name===name)?.fill;
+    if (fill) paint(node,fill);
+  }
   if (!table) {
-    window.VitrineDisplay = Object.freeze({paint:(node,fill)=>{node.dataset.displayColor=fill;node.style.setProperty('--vitrine-swatch-fill',fill);},paintCell:()=>{}});
+    window.VitrineDisplay = Object.freeze({paint:(node,fill)=>{node.dataset.displayColor=fill;node.style.setProperty('--vitrine-swatch-fill',fill);},
+      paintGroup,paintCell:()=>{}});
     return;
   }
   on(window,'workspace:event',event=>{
@@ -226,14 +237,9 @@
     if (document.fonts) on(document.fonts,'loadingdone',queueTripRowNumberFit);
     queueTripRowNumberFit();
   }
-  let catalog = {};
-  try { catalog = JSON.parse(document.getElementById('vitrine-status-data')?.content || '{}'); } catch {}
-  const palette = catalog.palette || [];
-  const base = palette.map(item => item.fill.toUpperCase());
   const red = palette.find(item=>item.name==='Красный')?.fill;
   const green = palette.find(item=>item.name==='Зелёный')?.fill;
   const gray = palette.find(item=>item.name==='Серый')?.fill;
-  const presets = window.VitrineTheme.palettePresets(base);
   const validPreset = value => presets.some(p=>p.id===value);
   const linePresets=[{id:'base',name:'Текущие',color:null},{id:'dark',name:'Потемнее',color:'#A0988C'},{id:'black',name:'Чёрные',color:'#000000'}];
   const widthModes = [
@@ -275,10 +281,11 @@
   lastLocalSnapshot=copy(state);
   function color(fill) {
     const index = base.indexOf(String(fill).toUpperCase());
-    return index < 0 ? '' : presets.find(p => p.id === state.preset).colors[index];
+    const preset = presets.find(p => p.id === palettePreset()) ?? presets[0];
+    return index < 0 ? '' : preset.colors[index];
   }
   function ink(fill) {
-    return window.VitrineTheme.paletteInk(state.preset,fill);
+    return window.VitrineTheme.paletteInk(palettePreset(),fill);
   }
   function tripVatText(cell) {
     if (!cell.hasAttribute('data-trip-vat-amount')) return null;
@@ -796,7 +803,7 @@
       row.append(fragment);
     }
   }
-  window.VitrineDisplay = Object.freeze({color,paint,paintCell,prepareRows,refreshPreferences,tripVatText,
+  window.VitrineDisplay = Object.freeze({color,paint,paintGroup,paintCell,prepareRows,refreshPreferences,tripVatText,
     layoutDefaultsKey:serverPreferences.layoutDefaultsKey});
   applyWidths(state.widths,initialWidths && !billingGrid);applyLines();applyLayoutWidth();
   applyColumns(initialColumns && !billingGrid);paintAll();applyTripVatDisplay();

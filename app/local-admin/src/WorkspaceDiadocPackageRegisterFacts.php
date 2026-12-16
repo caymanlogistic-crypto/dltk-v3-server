@@ -3,12 +3,24 @@ declare(strict_types=1);
 
 function diadoc_package_invoice_register_reference(string $text): ?array {
     $number=DIADOC_TRANSPORT_REGISTER_NUMBER;
-    $date='\d{1,2}\.\d{1,2}\.\d{4}(?![\p{L}\p{N}/-]|\.\d)';
+    $date='\d{1,2}\.\d{1,2}\.\d{4}(?:(?=г\.)|(?![\p{L}\p{N}/-]|\.\d))';
     $pattern='~\b(?:по|согласно)\s+(?:прилагаемому\s+)?реестру\s+'
         .'(?:№\s*(?<number>'.$number.')(?![\p{L}\d/–—-]|\.\d)'
         .'(?:\s+(?<year>20\d{2})\s*г\.(?!\p{L})|(?=\h*(?:[,;.)]|\n|$)|\h+(?:за|от|по)\b))'
         .'|за\s+(?<day>'.$date.')|с\s+(?<from>'.$date.')\s+(?:по|до)\s+(?<to>'.$date.'))~iu';
-    if (preg_match_all('~\bреестр(?:а|у|ом|е)?\b~iu',$text)!==1 || preg_match($pattern,$text,$m,PREG_UNMATCHED_AS_NULL)!==1) return null;
+    if (preg_match_all('~\bреестр(?:а|у|ом|е)?\b~iu',$text)!==1) return null;
+    $prefix='~\b(?:по|согласно)\s+реестр[ау]\s+';
+    $numbered=$prefix.'№\s*(?<number>[\p{L}\d][\p{L}\d./-]{0,79})\s+от\s+(?<date>'.$date.')~iu';
+    if (preg_match($numbered,$text,$m)===1) {
+        $day=diadoc_transport_numeric_date($m['date']);
+        return $day===null ? null : ['number'=>mb_strtoupper($m['number']),'date'=>$day];
+    }
+    if (preg_match($pattern,$text,$m,PREG_UNMATCHED_AS_NULL)!==1) {
+        if (preg_match($prefix.'от\s+(?<date>'.$date.')~iu',$text,$m)===1
+            && ($day=diadoc_transport_numeric_date($m['date']))!==null) return ['date'=>$day];
+        if (preg_match($prefix.'за\s+период\s+с\s+(?<from>'.$date.')\s*(?:г\.)?\s+по\s+(?<to>'.$date.')~iu',$text,$m)!==1) return null;
+        $m+=['number'=>null,'day'=>null];
+    }
     if ($m['number']!==null) return ['number'=>diadoc_transport_register_number($m['number']),'year'=>$m['year']];
     $from=diadoc_transport_numeric_date($m['day']??$m['from']);
     $to=diadoc_transport_numeric_date($m['day']??$m['to']);
@@ -87,4 +99,39 @@ function diadoc_package_workbook_register_facts(array $book): ?array {
         }
     }
     return $number!==null && $rows>0 && $total===$sum ? ['number'=>$number,'year'=>$year,'totalMinor'=>$sum,'rows'=>$rows] : null;
+}
+
+function diadoc_period_register_range(string $text): ?array {
+    $period='/^\h*реестр(?:\h+соверш[её]нных\h+перевозок\h+за\h+период)?\h+с\h+(\d{2}\.\d{2}\.\d{4})\h+по\h+(\d{2}\.\d{2}\.\d{4})\h*$/imu';
+    if (preg_match_all($period,$text,$dates)!==1) return null;
+    $from=diadoc_transport_numeric_date($dates[1][0]);
+    $to=diadoc_transport_numeric_date($dates[2][0]);
+    return $from!==null && $to!==null && $from<=$to ? ['from'=>$from,'to'=>$to] : null;
+}
+
+function diadoc_package_period_register_facts(string $text,int $total): ?array {
+    $period=diadoc_period_register_range($text);
+    if ($period===null || !($lines=diadoc_carrier_period_register_services($text,$total,$period))) return null;
+    return $period+['totalMinor'=>$total,'rows'=>count($lines),'containers'=>array_column($lines,'container')];
+}
+
+function diadoc_package_dated_workbook_facts(array $book,int $total): ?array {
+    $reference=null;
+    foreach ($book as $sheet) {
+        foreach (array_slice($sheet['rows'],0,12) as $cells) {
+            foreach ($cells as $cell) {
+                if (!preg_match('~^\h*реестр(?:\h+перевозок)?(?:\h+№\h*(?<number>[\p{L}\d][\p{L}\d./-]{0,79}))?'
+                    .'\h+от\h+(?<date>\d{2}\.\d{2}\.\d{4})(?:\h*г\.?)?\h*$~iuD',(string)$cell,$match,PREG_UNMATCHED_AS_NULL)) continue;
+                $date=diadoc_transport_numeric_date($match['date']);
+                if ($reference!==null || $date===null) return null;
+                $reference=['date'=>$date];
+                if ($match['number']!==null) $reference['number']=mb_strtoupper($match['number']);
+            }
+        }
+    }
+    if ($reference===null) return null;
+    $services=diadoc_carrier_extended_workbook_services($book,$total);
+    if (!$services || in_array(null,array_column($services,'date'),true)) return null;
+    $rows=diadoc_invoice_trip_pairs($services);
+    return $rows ? $reference+['totalMinor'=>$total,'rows'=>count($rows),'containers'=>array_column($rows,'container')] : null;
 }

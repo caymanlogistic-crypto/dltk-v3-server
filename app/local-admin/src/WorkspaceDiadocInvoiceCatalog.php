@@ -68,13 +68,14 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false): s
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     // XML retries change approval only when they produce different reading evidence.
-    $approvedParserVersion='IF(trips.parser_version BETWEEN '.DIADOC_INVOICE_TRIP_READING_VERSION.' AND '
+    $approvedParserVersion='IF(trips.parser_version BETWEEN '.DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.' AND '
         .DIADOC_INVOICE_XML_TRIP_READING_VERSION.','
-        .DIADOC_INVOICE_TRIP_READING_VERSION.',trips.parser_version)';
+        .DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.',trips.parser_version)';
+    $approvedIndexVersion='IF(r.recognition_version BETWEEN 8 AND 9,8,r.recognition_version)';
     $approvalColumns=$approval ? ",a.bucket AS approved_bucket,a.seller_inn AS approved_inn,
         a.source_revision AS approved_revision,a.approved_at,a.notify_recipient,recall.value AS recall_generation,
         COALESCE(services.evidence->>'$.status'='revoked',0) AS review_revoked,
-        SHA2(JSON_ARRAY(m.archive_version,r.recognition_version,r.seller_inn,r.invoice_title,r.register_flags,
+        SHA2(JSON_ARRAY(m.archive_version,$approvedIndexVersion,r.seller_inn,r.invoice_title,r.register_flags,
             trips.source_key,$approvedParserVersion,trips.reading,services.input_hash),256) AS recognition_revision" : '';
     $approvalJoins=$approval ? "LEFT JOIN diadoc_invoice_approvals a ON a.document_id=d.id
         LEFT JOIN workspace_meta recall ON recall.`key`=CONCAT('".DIADOC_INVOICE_RECALL_PREFIX."',d.id)
