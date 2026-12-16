@@ -40,8 +40,7 @@
   const carrierContract = ['contractName','contractNumber','contractDate'];
   const duplicateLabels = {
     number:'Заявка с этим номером уже есть в загруженных данных.',
-    container:'По этому контейнеру найдена заявка с другим номером. Сверьте перевозку.',
-    unavailable:'Не удалось проверить, загружалась ли заявка ранее.'
+    container:'По этому контейнеру найдена заявка с другим номером. Сверьте перевозку.'
   };
   const placeDimensions = ['cargoLength','cargoWidth','cargoHeight'];
   const reviewHint = 'Сверьте обновлённое поле.';
@@ -337,22 +336,6 @@
         option => option.fields.contractDate <= value('date') && (!option.expires || option.expires >= value('date')));
       appendSourcePicker(dialog,'cargoLength','Грузовое место по маркировке контейнера',model.containerPlaceChoices,
         () => ['', '1'].includes(value('cargoPlaces')) && value('cargoPackaging') === 'CN');
-      if (model.preview && fields.has('number')) {
-        fields.get('number').field.addEventListener('change',async ()=>{
-          const number=value('number');
-          const control=controls.get(dialog);
-          let found;
-          try {
-            const result=await request(detailUrl(dialog,control.id)+'&duplicateNumber='+encodeURIComponent(number));
-            found=result.duplicate;
-          } catch {
-            found='unavailable';
-          }
-          if (!dialog.open || controls.get(dialog)!==control || value('number')!==number) return;
-          model.duplicate=found;
-          showState(dialog,model);
-        });
-      }
     }
     renderErrors(dialog, canChangeForm(model) ? model.errors : {});
     const saveButton=dialog.querySelector('[data-ezz-save]');
@@ -439,18 +422,26 @@
     return data;
   }
 
-  function schedulePreviewValidation(dialog, control, group) {
+  function schedulePreviewValidation(dialog, control, group, numberChanged) {
     (control.validationGroups ??= new Set()).add(group);
+    control.checkDuplicate ||= numberChanged;
     clearTimeout(control.validationTimer);
     const revision = control.validationRevision = (control.validationRevision ?? 0) + 1;
     const isCurrent = () => dialog.open && controls.get(dialog) === control && control.validationRevision === revision;
     control.validationTimer = setTimeout(async () => {
       if (!isCurrent()) return;
       try {
-        const result = await request(dialog.dataset.endpoint, {recordId:control.id, action:'validatePreview', data:readFields(control)});
+        const checkDuplicate = control.checkDuplicate;
+        const result = await request(dialog.dataset.endpoint, {recordId:control.id, action:'validatePreview',
+          data:readFields(control), checkDuplicate});
         if (!isCurrent()) return;
         control.validationGroups.clear();
+        control.checkDuplicate = false;
         renderErrors(dialog, result.errors);
+        if (checkDuplicate) {
+          control.model.duplicate = result.duplicate;
+          showState(dialog, control.model);
+        }
       } catch (error) {
         if (isCurrent()) notify(error.message);
       }
@@ -725,7 +716,7 @@
     if (item.field.matches('input:not([role="combobox"])')) item.field.title = input.length > 35 ? input : '';
     if (item.required && !input && !item.hint.hidden) setFieldError(item, requiredHint);
     else if (item.hint.textContent === requiredHint || item.hint.textContent === reviewHint) setFieldError(item, '');
-    if (control.model.preview) schedulePreviewValidation(dialog, control, item.group);
+    if (control.model.preview) schedulePreviewValidation(dialog, control, item.group, key === 'number');
     updateProgress(dialog);
     for (const sync of control.sourcePickers) sync();
   }

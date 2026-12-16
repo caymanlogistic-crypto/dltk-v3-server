@@ -215,12 +215,6 @@ function workspace_ezz_endpoint(string $method): never {
     if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
     $canPrepare=workspace_role_matrix_can('trip.ezz.prepare');
     $mayManage=$canPrepare && $trip['mayManage'];
-    if ($method==='GET' && isset($_GET['duplicateNumber'])) {
-        $number=$_GET['duplicateNumber'];
-        if (!is_string($number)) throw new ApiError('ezz_fields','Проверьте номер ЭЗЗ.');
-        if (!$canPrepare || workspace_ezz_restriction($trip)!=='') throw new ApiError('forbidden','Для этого действия нет доступа.',403);
-        json_response(['duplicate'=>workspace_ezz_duplicate($trip,$number,workspace_ezz_sender())]);
-    }
     if ($method==='POST' && ($input['action']??null)==='validatePreview') {
         if (!workspace_ezz_preview_allowed($canPrepare,workspace_ezz_transport_enabled()) || workspace_ezz_restriction($trip)!=='') {
             throw new ApiError('forbidden','Для этого действия нет доступа.',403);
@@ -228,7 +222,11 @@ function workspace_ezz_endpoint(string $method): never {
         $points=$input['data']['points']??null;
         if (!is_array($points) || !array_is_list($points)) throw new ApiError('ezz_fields','Проверьте точки маршрута.');
         $data=workspace_ezz_clean_fields($input['data'],count($points));
-        json_response(['errors'=>(object)workspace_ezz_validate($data)]);
+        $result=['errors'=>(object)workspace_ezz_validate($data)];
+        if (($input['checkDuplicate']??false)===true) {
+            $result['duplicate']=workspace_ezz_duplicate($trip,$data['number'],workspace_ezz_sender());
+        }
+        json_response($result);
     }
     if ($method==='POST') {
         workspace_role_matrix_require('trip.ezz.prepare');
