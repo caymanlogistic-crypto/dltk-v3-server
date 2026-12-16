@@ -27,18 +27,24 @@ const ONEC_DATA_RELATED_FIELDS=[
 
 function onec_sync_provider(): string {
     $value=wquery("SELECT value FROM workspace_meta WHERE `key`='onec_data_provider'")->fetchColumn();
-    if ($value===false) return 'onec-demo';
-    $provider=json_decode($value,true);
+    $provider=$value===false ? 'onec-demo' : json_decode($value,true);
     if (!in_array($provider,['onec-demo',INTEGRATION_ONEC_LIVE_PROVIDER],true)) {
         throw new IntegrationServiceError('configuration','Неизвестный источник данных 1С.');
     }
+    if (onec_is_live_cache_schema(runtime_config()['DB_NAME'])!==($provider===INTEGRATION_ONEC_LIVE_PROVIDER)) {
+        throw new IntegrationServiceError('configuration','Источник 1С не соответствует назначению БД.');
+    }
     return $provider;
+}
+
+function onec_is_live_cache_schema(string $schema): bool {
+    return preg_match('/^dltk_onec_live_[a-z0-9_]{1,39}$/D',$schema)===1;
 }
 
 function onec_data_schema_prefix(): string {
     $schema=runtime_config()['ONEC_LIVE_SCHEMA']??'';
     if ($schema==='') return '';
-    if (!preg_match('/^dltk_onec_live_[a-z0-9_]{1,39}$/D',$schema) || $schema===runtime_config()['DB_NAME']) {
+    if (!onec_is_live_cache_schema($schema) || $schema===runtime_config()['DB_NAME']) {
         throw new ApiError('configuration_invalid','Некорректная БД выгрузки боевой 1С.',503);
     }
     return $schema.'.';
