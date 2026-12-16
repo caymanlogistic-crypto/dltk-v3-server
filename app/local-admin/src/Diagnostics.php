@@ -42,6 +42,9 @@ final class DiagnosticsRequest {
     private ?int $actor = null;
     private ?int $cpuStarted;
     private ?string $failure = null;
+    private ?string $failureReason = null;
+    private ?string $field = null;
+    private ?string $inputKind = null;
     private ?int $writerStarted = null;
     private int $startedUs;
 
@@ -137,7 +140,14 @@ final class DiagnosticsRequest {
         header('Server-Timing: dltk;desc="'.$this->id.'.'.$this->operation.'"');
     }
 
+    public function id(): string {
+        return $this->id;
+    }
+
     public function classifyFailure(int $status, mixed $code): void {
+        if (in_array($this->operation, ['save_cell', 'save_date', 'save_range', 'analytics_trip'], true)) {
+            $this->setFailureReason($code);
+        }
         $this->failure = match (true) {
             $status === 409 && $code === 'revision_conflict' => 'revision_conflict',
             $status === 409 => 'conflict',
@@ -147,6 +157,17 @@ final class DiagnosticsRequest {
             $status >= 500 => 'server',
             default => 'client',
         };
+    }
+
+    public function setFailureReason(mixed $code): void {
+        if ($this->failureReason === null && is_string($code)
+            && isset(diagnostics_context()['reasons'][$code])) {
+            $this->failureReason = $code;
+        }
+    }
+
+    public function setField(string $field): void {
+        if (preg_match('/^(?:[A-Z]{1,3}|U2)$/D', $field)) $this->field = $field;
     }
 
     public function writerAcquired(): void {
@@ -168,6 +189,15 @@ final class DiagnosticsRequest {
             'previewTripStorage', 'saveTripServices' => 'trip_services',
             default => ($body['column'] ?? null) === 'F' && !isset($_GET['catalog']) ? 'save_date' : $this->operation,
         };
+        if (in_array($classified, ['save_cell', 'save_date'], true)) {
+            $this->inputKind = match (true) {
+                ($body['reset'] ?? null) === true => 'reset',
+                isset($body['paste']) || ($body['editAction'] ?? null) === 'paste' => 'paste',
+                default => 'manual',
+            };
+        } elseif ($classified === 'save_range' && in_array($body['action'] ?? null, ['pasteRange','pasteRows'], true)) {
+            $this->inputKind = 'paste';
+        }
         if ($classified !== $this->operation && !headers_sent()) {
             $this->operation = $classified;
             $this->writeHeader();
@@ -233,13 +263,23 @@ final class DiagnosticsRequest {
             'actor' => $this->actor,
             'section' => $this->section,
             'stages' => array_map(static fn(int $ns): float => round($ns / 1e6, 2), $this->stages),
-        ] + ($this->failure === null ? [] : ['failure'=>$this->failure])
+        ] + ($this->failure===null ? [] : array_filter([
+            'failure'=>$this->failure, 'reason'=>$this->failureReason, 'field'=>$this->field, 'input_kind'=>$this->inputKind,
+        ], static fn(?string $value): bool => $value !== null))
           + ($this->slowSql ? ['slow_sql'=>$this->slowSql] : []));
     }
 }
 
+function diagnostics_context(): array {
+    static $context;
+    return $context ??= json_decode(file_get_contents(project_root().'/config/diagnostics-context.json'), true, flags:JSON_THROW_ON_ERROR);
+}
+
+const DIAGNOSTICS_GRID_ACTIONS = ['grid_interactive', 'grid_reload', 'grid_view_switch', 'grid_open_incomplete'];
+const DIAGNOSTICS_GRID_STAGES = ['open_response', 'open_tab', 'open_session', 'open_assets', 'open_prepare',
+    'open_rows', 'open_paint', 'open_after_response', 'open_row_count', 'open_cell_count'];
 const DIAGNOSTICS_CLIENT_ACTIONS = ['interaction', 'live_apply', 'live_disconnect', 'open_editor',
-    'grid_interactive', 'startup_assets', 'request_incomplete', 'live_disconnect_start',
+    ...DIAGNOSTICS_GRID_ACTIONS, 'startup_assets', 'editor_incomplete', 'request_incomplete', 'live_disconnect_start',
     'long_frame', 'long_frame_rows', 'long_frame_editor', 'long_frame_filters', 'long_frame_live'];
 const DIAGNOSTICS_MAX_MS = 3600000;
 const DIAGNOSTICS_HTTP_ACTIONS = ['load_rows', 'trip_services_open'];
@@ -300,12 +340,33 @@ function diagnostics_ingest(): never {
             $events[] = $sample;
         } elseif ($type === 'browser' && in_array($operation, DIAGNOSTICS_CLIENT_ACTIONS, true)) {
             $phases = [];
-            foreach (['input', 'render', 'browser_script', 'browser_layout', 'asset_kib'] as $name) {
+            $grid = in_array($operation, DIAGNOSTICS_GRID_ACTIONS, true);
+            $stageNames = ['input', 'render', 'browser_script', 'browser_layout', 'asset_kib'];
+            if ($grid) $stageNames = array_merge($stageNames, DIAGNOSTICS_GRID_STAGES);
+            foreach ($stageNames as $name) {
                 $value = diagnostics_duration($event[$name] ?? null);
                 if ($value !== null) $phases[$name] = $value;
             }
-            $events[] = ['source'=>'browser', 'id'=>$id, 'op'=>$operation, 'ms'=>$duration, 'stages'=>(object)$phases,
+            $sample = ['source'=>'browser', 'id'=>$id, 'op'=>$operation, 'ms'=>$duration, 'stages'=>(object)$phases,
                 'outcome'=>$operation === 'request_incomplete' && ($event['outcome'] ?? null) === 'error' ? 'error' : 'ok'];
+            if ($grid) {
+                $context = diagnostics_context();
+                $section = $event['grid_section'] ?? null;
+                if (in_array($section, ['trips','terminal_expenses','settlements'], true)) $sample['grid_section'] = $section;
+                foreach (['opening_kind'=>'openingKinds', 'script_group'=>'scriptGroups'] as $field=>$allowed) {
+                    $value = $event[$field] ?? null;
+                    if (is_string($value) && isset($context[$allowed][$value])) $sample[$field] = $value;
+                }
+                if ($operation === 'grid_open_incomplete') {
+                    $result = $event['opening_result'] ?? null;
+                    if (!is_string($result) || !isset($context['openingResults'][$result])) continue;
+                    $sample['opening_result'] = $result;
+                    $sample['outcome'] = match ($result) {
+                        'timeout'=>'timeout', 'failed'=>'error', default=>'cancelled',
+                    };
+                }
+            }
+            $events[] = $sample;
         }
     }
     if ($events) diagnostics_emit(['source'=>'client_batch', 'actor'=>$actor,

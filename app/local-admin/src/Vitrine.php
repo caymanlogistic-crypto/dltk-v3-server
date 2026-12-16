@@ -729,6 +729,7 @@ function vitrine_table_cell(mixed $body, ?array $data=null, ?array $pasteSourceR
         ? workspace_trip_delivered_request('cell',$body) : null;
     $data ??= vitrine_data(vitrine_edit_row_ids($body));
     if (!in_array($body['column'], array_column($data['columns'],'letter'),true)) throw new ApiError('invalid_column','Столбец не найден.',404);
+    if (!$rangeEdit && class_exists(DiagnosticsRequest::class, false)) DiagnosticsRequest::$active?->setField($body['column']);
     $current = null;
     foreach ($data['rows'] as $row) if ($row['rowIndex'] === $body['row']) $current = $row;
     if ($current === null) {

@@ -19,6 +19,13 @@ from performance_overview import BUCKET_SECONDS, DAY_SECONDS, PERSON_PHASES, Ove
 from performance_sources import MAX_OBSERVATION_MS, ApacheSampler, DatabaseSampler, HostSampler, LiveHostSampler
 
 OPERATIONS = json.loads((Path(__file__).resolve().parents[1] / 'config/diagnostics-operations.json').read_text(encoding='utf-8'))
+CONTEXT = json.loads((Path(__file__).resolve().parents[1] / 'config/diagnostics-context.json').read_text(encoding='utf-8'))
+GRID_STAGES = {
+    'grid_interactive': ('open_response', 'open_tab', 'open_session', 'open_assets', 'open_rows', 'open_paint'),
+    'grid_reload': ('open_response', 'open_tab', 'open_session', 'open_assets', 'open_rows', 'open_paint'),
+    'grid_view_switch': ('open_response', 'open_prepare', 'open_rows', 'open_paint'),
+}
+GRID_SECTIONS = {'trips','terminal_expenses','settlements'}
 ID = re.compile(r'[0-9a-f]{24}\Z')
 VERSION = re.compile(r'[0-9a-f]{7,40}\Z')
 SOURCES = {'server', 'browser', 'resource', 'ws', 'edge', 'client_http', 'client_paint'}
@@ -34,7 +41,9 @@ STAGES = {'session', 'auth', 'handler', 'encode', 'cpu_php', 'db_connect', 'db_p
           'input', 'render', 'delivery', 'dispatch', 'paint_after', 'browser_script', 'browser_layout', 'edge_response_kib',
           'asset_kib', 'writer_wait', 'writer_hold', 'apache_to_php', 'edge_ttfb', 'edge_send',
           'edge_wire_kib', 'edge_original_kib', 'edge_compressed_kib', 'wire_kib', 'encoded_kib',
-          'decoded_kib', 'body_read'}
+          'decoded_kib', 'body_read',
+          'open_response', 'open_tab', 'open_session', 'open_assets', 'open_prepare', 'open_rows',
+          'open_paint', 'open_after_response', 'open_row_count', 'open_cell_count'}
 BUCKETS = (10, 25, 50, 75, 100, 150, 200, 300, 500, 700, 1000, 1500, 2000, 3500,
            5000, 8000, 12000, 20000, 40000, 60000, 120000, 180000, 240000, 300000,
            600000, 1200000, MAX_OBSERVATION_MS)
@@ -108,12 +117,34 @@ def clean(packet):
     outcome = packet.get('outcome')
     if not isinstance(outcome, str) or outcome not in OUTCOMES:
         outcome = 'ok'
-    if source == 'browser' and operation != 'request_incomplete':
+    if source == 'browser' and operation not in ('request_incomplete', 'grid_open_incomplete'):
         outcome = 'ok'
     result = dict(source=source, id=request_id, op=operation, ms=elapsed, outcome=outcome, stages=stages)
+    if source == 'browser' and (operation in GRID_STAGES or operation == 'grid_open_incomplete'):
+        for name, allowed in (('opening_kind', CONTEXT['openingKinds']), ('script_group', CONTEXT['scriptGroups']),
+                              ('grid_section', GRID_SECTIONS)):
+            value = packet.get(name)
+            if isinstance(value, str) and value in allowed:
+                result[name] = value
+        if operation == 'grid_open_incomplete':
+            end = packet.get('opening_result')
+            if not isinstance(end, str) or end not in CONTEXT['openingResults']:
+                return None
+            result.update(opening_result=end, outcome={'failed': 'error', 'timeout': 'timeout'}.get(end, 'cancelled'))
     failure = packet.get('failure')
     if source == 'server' and isinstance(failure, str) and failure in FAILURES:
         result['failure'] = failure
+        if operation in ('analytics_trip', 'save_cell', 'save_date', 'save_range'):
+            reason = packet.get('reason')
+            if isinstance(reason, str) and reason in CONTEXT['reasons']:
+                result['reason'] = reason
+            if operation != 'analytics_trip':
+                field = packet.get('field')
+                if reason != 'invalid_column' and isinstance(field, str) and re.fullmatch(r'(?:[A-Z]{1,3}|U2)', field):
+                    result['field'] = field
+                input_kind = packet.get('input_kind')
+                if isinstance(input_kind, str) and input_kind in CONTEXT['inputKinds']:
+                    result['input_kind'] = input_kind
     if source == 'server' and (samples := clean_sql_samples(packet.get('slow_sql'), elapsed)):
         result['slow_sql'] = samples
     if source == 'client_http':
@@ -185,6 +216,9 @@ class Store:
                 minute INTEGER, release TEXT, source TEXT, op TEXT, ceiling INTEGER,
                 hits INTEGER, errors INTEGER, slow INTEGER, excess REAL, total REAL,
                 PRIMARY KEY(minute,release,source,op,ceiling)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS opening_stages(
+                minute INTEGER, release TEXT, op TEXT, stage TEXT, hits INTEGER NOT NULL,
+                PRIMARY KEY(minute,release,op,stage)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS detail(
                 id TEXT, source TEXT, recorded INTEGER, release TEXT, event TEXT,
                 PRIMARY KEY(id,source)) WITHOUT ROWID;
@@ -203,6 +237,8 @@ class Store:
         """)
         self.overview = Overview(self.db, BUCKETS)
         self.hist = defaultdict(Counter)
+        self.opening_stages = Counter()
+        self.opening_examples = OrderedDict()
         self.details = {}
         self.sql_calls = {}
         self.sql_minute = None
@@ -301,6 +337,15 @@ class Store:
             recorded, release, server = match
             self.link(event, server, recorded, release)
             return
+        if source == 'browser' and (event['op'] in GRID_STAGES or event['op'] == 'grid_open_incomplete'):
+            linked = self.recent.get(request_id)
+            if linked and linked[2]['source'] == 'server' and linked[2]['op'] == 'open_grid' and actor == linked[2].get('actor'):
+                recorded, linked_release, server = linked
+                if actor and server.get('section'):
+                    event.update(actor=actor, section=server['section'])
+                if self.aggregate(event, recorded, linked_release):
+                    self.remember_detail(server, recorded, linked_release)
+                return
         paired = self.recent.get(request_id) if source == 'browser' and event['op'] == 'live_apply' else None
         if paired and paired[2]['source'] == 'ws':
             recorded, release, delivery = paired
@@ -381,9 +426,23 @@ class Store:
         key = (now // BUCKET_SECONDS * BUCKET_SECONDS, release, source, operation, ceiling)
         self.hist[key].update(hits=1, errors=int(bad), slow=int(excess > 0), excess=excess, total=elapsed)
         self.overview.record(event, now, release, ceiling, excess > 0)
+        if source == 'browser' and operation in GRID_STAGES and excess > 0:
+            stages = event['stages']
+            required = GRID_STAGES[operation]
+            if all(stage in stages for stage in required):
+                largest = max(required, key=stages.__getitem__)
+                self.opening_stages[key[:2] + (operation, largest)] += 1
         self.counters['received'] += 1
         sampled = int(event['id'][-4:], 16) < 655
-        return (bad or excess > 0 or sampled) and self.remember_detail(event, now, release, priority=bad or excess > 0)
+        opening_example = False
+        if source == 'browser' and operation in GRID_STAGES and event.get('opening_kind') == operation:
+            example_key = (release, operation)
+            minute = now // 60
+            if self.opening_examples.get(example_key) != minute:
+                self._remember(self.opening_examples, example_key, minute)
+                opening_example = True
+        keep = bad or excess > 0 or sampled or opening_example or operation == 'grid_open_incomplete'
+        return keep and self.remember_detail(event, now, release, priority=bad or excess > 0 or operation == 'grid_open_incomplete')
 
     def remember_sql(self, request_id, operation, now, release, samples):
         minute = now // 60
@@ -432,6 +491,7 @@ class Store:
         with self.db:
             self.overview.expire(now)
             self.db.execute('DELETE FROM histogram WHERE minute < ?', (now - HISTORY_DAYS * 86400,))
+            self.db.execute('DELETE FROM opening_stages WHERE minute < ?', (now - HISTORY_DAYS * 86400,))
             self.db.execute('DELETE FROM releases WHERE last_seen < ?', (now - HISTORY_DAYS * 86400,))
             self.db.execute('DELETE FROM host WHERE recorded < ?', (now - 86400,))
             self.db.execute('DELETE FROM browser_devices WHERE last_seen < ?', (now - DAY_SECONDS,))
@@ -462,6 +522,8 @@ class Store:
             self.counters['details_purged'] += trimmed
             if trimmed == 0:
                 self.overview.trim()
+                self.db.execute('DELETE FROM opening_stages WHERE minute IN '
+                                '(SELECT DISTINCT minute FROM opening_stages ORDER BY minute LIMIT 4)')
                 deleted = self.db.execute("""DELETE FROM histogram WHERE minute IN
                     (SELECT DISTINCT minute FROM histogram ORDER BY minute LIMIT 4)""").rowcount
                 self.counters['histogram_buckets_purged'] += deleted
@@ -498,6 +560,10 @@ class Store:
                 """, ((*key, *(values[name] for name in ('hits','errors','slow','excess','total')))
                       for key, values in self.hist.items()))
                 self.overview.flush()
+                self.db.executemany(
+                    'INSERT INTO opening_stages VALUES(?,?,?,?,?) '
+                    'ON CONFLICT DO UPDATE SET hits=hits+excluded.hits',
+                    ((*key, count) for key, count in self.opening_stages.items()))
                 self.db.executemany('INSERT OR IGNORE INTO detail VALUES(?,?,?,?,?)',
                                     ((*key, *row) for key, row in self.details.items()))
                 self.db.executemany('''INSERT INTO browser_devices VALUES(?,?)
@@ -521,6 +587,7 @@ class Store:
             return False
         finally:
             self.hist.clear()
+            self.opening_stages.clear()
             self.details.clear()
             self.sql_calls.clear()
             self.devices.clear()
@@ -544,9 +611,21 @@ class Store:
             row.update(p50=percentile(buckets, .5), p95=percentile(buckets, .95), p99=percentile(buckets, .99))
         return sorted(grouped.values(), key=lambda row: (-row['excess'], -row['errors'], -row['total']))
 
+    def opening_summary(self, since, release):
+        leaders = {}
+        for op, stage, count in self.db.execute(
+                'SELECT op,stage,SUM(hits) AS count FROM opening_stages WHERE minute>=? '
+                'AND (? IS NULL OR release=?) GROUP BY op,stage ORDER BY op,count DESC,stage',
+                (since, release, release)):
+            row = leaders.setdefault(op, {'stage': stage, 'count': count, 'compared': 0})
+            row['compared'] += count
+        return leaders
+
     def detail_traces(self, since, release=None):
         latest = self.db.execute("""WITH candidates AS (
-                SELECT release,id,MAX(recorded) AS newest,MAX(json_extract(event,'$.op')) AS operation,
+                SELECT release,id,MAX(recorded) AS newest,
+                    COALESCE(MAX(CASE WHEN source='browser' AND json_extract(event,'$.opening_kind') IS NOT NULL
+                        THEN json_extract(event,'$.op') END), MAX(json_extract(event,'$.op'))) AS operation,
                     MAX(json_extract(event,'$.ms')) AS longest,
                     MAX(CASE WHEN json_extract(event,'$.failure') IN ('network','body','connection_aborted')
                                   OR json_extract(event,'$.status')>=500 THEN 1 ELSE 0 END) AS failure
@@ -625,6 +704,8 @@ class Store:
             'version': 1, 'release': release, 'timestamp': now, 'healthy': health, 'counts': dict(self.counters),
             'summary': self.summary(hour_since, release),
             'day': self.summary(day_since),
+            'openingStages': {'hour': self.opening_summary(hour_since, release),
+                              'day': self.opening_summary(day_since, None)},
             'overview': {'hour': self.overview.report(hour_since, release, OPERATIONS),
                          'day': self.overview.report(day_since, None, OPERATIONS)},
             'details': latest,
