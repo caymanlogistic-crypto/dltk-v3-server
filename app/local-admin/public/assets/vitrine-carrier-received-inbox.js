@@ -217,9 +217,10 @@
         if (inboxTab==='carriers') {
           cells.push(tripReadingCell(item,title));
           const reason=tripReviewLabels.get(item.tripReviewReason);
-          if (item.hasTripReview || item.newServiceCount || item.rateState==='posted' || reason) {
+          if (item.hasTripReview || item.newServiceCount || item.rateState==='posted' || reason || item.registryTotalsCompared) {
             const label=item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
-              ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : reason ?? 'Проверить рейсы';
+              ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}`
+              : item.registryTotalsCompared ? 'Итоги по рейсам' : reason ?? 'Проверить рейсы';
             const matched=link(label,
               local({document:item.id,before:filters.before,services:'matched'}));
             matched.dataset.diadocInvoiceDocument=item.id;
