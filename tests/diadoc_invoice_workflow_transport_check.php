@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceWorkflowTransport.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceWorkflowSync.php';
 require_once __DIR__.'/../tools/diadoc-invoice-workflow-preflight.php';
 
 function check_workflow_transport(bool $condition,string $message): void {
@@ -119,6 +120,26 @@ $rejectWithoutReason=diadoc_invoice_workflow_remote_prepare($row,'reject',null,'
 $revokeWithoutReason=diadoc_invoice_workflow_remote_prepare($row,'revoke',null,'operation-5',$config,$request);
 check_workflow_transport($rejectWithoutReason['outcome']==='reason_required' && $revokeWithoutReason['outcome']==='manual_required',
     'Rejection prompts for a reason while revocation can proceed without a comment');
+$operation=['operation'=>'revoke','idempotency_key'=>'revoke-1'];
+$payload=['documents'=>[$row],'reason'=>null];
+$revocationConfig=['DIADOC_INVOICE_WORKFLOW_ENABLED'=>'1'];
+$calls=[];
+$result=diadoc_invoice_workflow_sync_result($operation,$payload,$revocationConfig,$request)[0];
+check_workflow_transport($result['outcome']==='manual_required' && $result['documentUrl']===
+    "https://diadoc.kontur.ru/{$box}/Document/Show?letterId={$message}&documentId={$entity}"
+    && array_column($calls,0)===['/V5/GetDocflows'],
+    'Explicit revocation selects the exact source document without selecting refusal, posting or needing a signature recipient');
+$actions=['RejectParticipantTitleSigning'];
+check_workflow_transport(diadoc_invoice_workflow_sync_result($operation,$payload,$revocationConfig,$request)[0]['outcome']==='manual_required',
+    'An available signature refusal cannot substitute for revocation, which remains a separate manual step');
+$actions=['RequestRevocation','RejectParticipantTitleSigning'];
+$remote['Docflow']['Revocation']=['RevocationStatus'=>'RevocationIsRequestedByMe','IsFinished'=>false];
+check_workflow_transport(diadoc_invoice_workflow_sync_result($operation,$payload,$revocationConfig,$request)[0]['outcome']==='revocation_requested',
+    'An already sent proposal remains pending until Diadoc confirms revocation');
+$remote['Docflow']['Revocation']=['RevocationStatus'=>'RevocationRejected','IsFinished'=>true];
+check_workflow_transport(diadoc_invoice_workflow_sync_result($operation,$payload,$revocationConfig,$request)[0]['outcome']==='revocation_declined',
+    'A declined revocation is distinguishable from either a pending proposal or a signature refusal');
+unset($remote['Docflow']['Revocation']);
 $remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Response']=['Status'=>'TitleParticipantResponseStatusSignatureRejected','IsFinished'=>true];
 check_workflow_transport(diadoc_invoice_workflow_remote_prepare($row,'reject','Неверная сумма.','operation-4',$config,$request)['outcome']==='rejected',
     'An observed external refusal completes the reject operation');

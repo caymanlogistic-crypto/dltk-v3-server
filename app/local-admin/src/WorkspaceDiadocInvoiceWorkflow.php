@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflowTransport.php';
+
 function diadoc_invoice_workflow_storage_ready(): bool {
     static $ready=null;
     return $ready??=(int)wquery("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
@@ -23,6 +25,12 @@ function diadoc_invoice_workflow_records(array $ids): array {
 
 function diadoc_invoice_workflow_carrier_escalated(?array $record): bool {
     return ($record['assigned_role']??null)==='directory_senior_logist' && $record['submitted_at']!==null;
+}
+
+function diadoc_invoice_workflow_can_view_revocation(array $row,string $bucket,?string $inn,?array $record,bool $registry=false): bool {
+    $state=$record['state']??null;
+    return ($row['revoked'] || $row['review_revoked']) && $inn!==null && $row['approved_bucket']===$bucket
+        && $row['approved_inn']===$inn && ($state==='revoke_pending' || ($registry && $state==='revoked'));
 }
 
 function diadoc_invoice_workflow_locks_transfer(?array $record): bool {
@@ -224,18 +232,20 @@ function diadoc_invoice_workflow_actions(
 ): array {
     if ($comparison['state']==='posted' || !diadoc_invoice_workflow_worker_allowed($bucket)) return [];
     $senior=diadoc_rate_override_allowed($bucket);
-    $reject=$documents ? ['reject'] : [];
+    $revoke=$documents ? ['revoke'] : [];
     if ($state==='review') {
         if ($blockReason===null && $comparison['state']==='matched') return ['prepare'];
-        return ['escalate',...$reject];
+        return ['escalate',...$revoke];
     }
     if ($state==='senior_review' && $senior) {
-        return [...($blockReason===null ? ['approve'] : []),...$reject];
+        return [...($blockReason===null ? ['approve'] : []),...$revoke];
     }
     if ($state==='operation_failed') {
         if ($lastAction==='approve' && $senior && $blockReason===null) return ['approve'];
         if ($lastAction==='prepare' && $bucket==='carriers' && $blockReason===null) return ['prepare'];
-        if ($lastAction==='reject' && ($bucket==='carriers' || $senior)) return $reject;
+        if ($documents && in_array($lastAction,['reject','revoke'],true) && ($bucket==='carriers' || $senior)) {
+            return [$lastAction];
+        }
     }
     return [];
 }
@@ -266,9 +276,24 @@ function diadoc_invoice_workflow_view(array $row,array $item,array $comparison,a
         }
         $reason??=$operation['last_error']??'Диадок не подтвердил операцию. Проверьте комплект и повторите действие.';
     }
-    if ($reason===null && in_array($state,['prepare_pending','reject_pending','approved'],true)) {
-        $reason=wquery("SELECT last_error FROM diadoc_invoice_workflow_operations
+    if ($state==='revoke_pending' || ($reason===null && in_array($state,['prepare_pending','reject_pending','approved'],true))) {
+        $operationMessage=wquery("SELECT last_error FROM diadoc_invoice_workflow_operations
             WHERE workflow_id=? AND last_error IS NOT NULL ORDER BY id DESC LIMIT 1",[$record['id']])->fetchColumn() ?: null;
+        $reason=$operationMessage??($state==='revoke_pending'
+            ? 'Подпишите предложение об аннулировании в Диадоке. ЛК обновит статус после подтверждения.' : $reason);
+    }
+    if (array_intersect($actions,['prepare','approve']) && diadoc_invoice_workflow_remote_target(runtime_config())===[]) {
+        $actions=array_values(array_diff($actions,['prepare','approve']));
+        $reason??='Для отправки на подпись настройте получателя в Диадоке.';
+    }
+    $revocationDocuments=[];
+    if ($state==='revoke_pending') {
+        $payload=wquery("SELECT payload FROM diadoc_invoice_workflow_operations WHERE workflow_id=? AND operation='revoke'",
+            [$record['id']])->fetchColumn();
+        $pinned=json_decode(is_string($payload) ? $payload : 'null',true);
+        foreach ($pinned['documents']??[] as $document) {
+            $revocationDocuments[]=diadoc_invoice_workflow_document_url(diadoc_invoice_workflow_remote_document($document));
+        }
     }
     return [
         'state'=>$state,
@@ -279,6 +304,7 @@ function diadoc_invoice_workflow_view(array $row,array $item,array $comparison,a
         'assignedRole'=>$record['assigned_role']??($bucket==='terminals' && !$posted ? 'directory_senior_manager' : null),
         'comment'=>$record['comment']??null,
         'blockReason'=>$reason,
+        'revocationDocuments'=>$revocationDocuments,
         'needsRecheck'=>$needsRecheck,
         'approvedAt'=>$record['approved_at']??null,
         'acceptedAt'=>$record['accepted_at']??null,
@@ -311,6 +337,7 @@ function diadoc_invoice_workflow_write(
     $state=match ($action) {
         'escalate'=>'senior_review',
         'reject'=>'reject_pending',
+        'revoke'=>'revoke_pending',
         default=>'prepare_pending',
     };
     $assigned=$record['assigned_role']??($bucket==='terminals' ? 'directory_senior_manager' : null);
@@ -330,8 +357,8 @@ function diadoc_invoice_workflow_write(
             $action,$action,$requestRevision,$comment]);
     $fresh=diadoc_invoice_workflow_record($row,true);
     if ($action!=='escalate') {
-        $operation=$action==='reject' ? 'reject' : 'prepare';
-        $payload=['documents'=>$documents,'reason'=>$action==='reject' ? $comment : null,'sourceRevision'=>$row['approved_revision'],
+        $operation=$action==='approve' ? 'prepare' : $action;
+        $payload=['documents'=>$documents,'reason'=>in_array($action,['reject','revoke'],true) ? $comment : null,'sourceRevision'=>$row['approved_revision'],
             'comparisonRevision'=>$comparisonRevision,'comparisonRecords'=>diadoc_invoice_workflow_comparison_records($rates)];
         wquery('INSERT INTO diadoc_invoice_workflow_operations (workflow_id,operation,idempotency_key,payload)
             VALUES (?,?,?,?)',[$fresh['id'],$operation,hash('sha256',wjson([$fresh['id'],$operation,$comparisonRevision])),wjson($payload)]);
@@ -343,8 +370,8 @@ function diadoc_invoice_workflow_write(
 }
 
 function diadoc_invoice_workflow_retry(array $record,string $action,?string $comment,string $revision,array $row,array $rates): void {
-    $operation=$action==='reject' ? 'reject' : 'prepare';
-    $state=$action==='reject' ? 'reject_pending' : 'prepare_pending';
+    $operation=$action==='approve' ? 'prepare' : $action;
+    $state=$operation.'_pending';
     $failed=wquery("SELECT id,payload,result FROM diadoc_invoice_workflow_operations
         WHERE workflow_id=? AND operation=? AND state='failed' FOR UPDATE",[$record['id'],$operation])->fetch();
     if (!$failed) throw new ApiError('invoice_workflow_changed','Операция уже изменилась.',409);
@@ -375,7 +402,7 @@ function diadoc_invoice_workflow_request(string $bucket,array $body): array {
     $action=$body['operation']??null;
     $comment=$body['comment']??null;
     if (!$id || !is_string($revision) || !preg_match('/^[a-f0-9]{64}$/D',$revision)
-        || !in_array($action,['escalate','prepare','approve','reject'],true)
+        || !in_array($action,['escalate','prepare','approve','reject','revoke'],true)
         || ($comment!==null && (!is_string($comment) || !mb_check_encoding($comment,'UTF-8') || mb_strlen($comment)>1000))) {
         throw new ApiError('invalid_invoice_workflow','Проверьте действие и пояснение к счёту.',400);
     }
