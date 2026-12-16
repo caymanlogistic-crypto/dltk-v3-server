@@ -96,7 +96,7 @@ function terminal_invoice_recognition_registry(string $text,string $inn,string $
             $code=rtrim($summary[1],'.');
             $name=trim(preg_replace('/\s+/u',' ',$summary[2])??'');
             $name=trim(preg_replace('/(?:\s+\((?:20|40|45|DRY)\))+$/iu','',$name)??'');
-            $names[$code][$name]=true;
+            $names[$code][$name]=$name;
         }
         if (preg_match('/^\h*([A-ZА-Я]{4}\d{7})\h+/iu',$line,$container) && terminal_invoice_container($container[1])!=='') {
             if (!preg_match('/(?<=\s)(?<article>'.$article.')(?=\h)(?<description>.*?)'.$tails.'/uD',$line,$m)) return null;
@@ -116,7 +116,7 @@ function terminal_invoice_recognition_registry(string $text,string $inn,string $
     if (!$rows || !$totals || array_unique($totals)!==[$amount] || array_sum(array_column($rows,'actualMinor'))!==$amount) return null;
     foreach ($rows as &$row) {
         $possible=$names[$row['article']]??[];
-        $row['service']=count($possible)===1 ? array_key_first($possible) : null;
+        $row['service']=count($possible)===1 ? reset($possible) : null;
         $row['mapping']=$row['service']===null ? null : terminal_invoice_service_mapping($row['service'],$inn,$row['article']);
     }
     unset($row);

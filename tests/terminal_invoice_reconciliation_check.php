@@ -73,6 +73,11 @@ check_terminal($mapped!==null && count($mapped)===2 && $mapped[0]['article']==='
 check_terminal(terminal_invoice_recognition_registry($recognition,'7700000002','7700000001',128_101)===null
     && terminal_invoice_recognition_registry($recognition,'7700000002','7700000003',128_100)===null,
     'A register with a different buyer or total is never the source of a service breakdown');
+$numericDescription=str_replace('Оформление заявки «платный слот»','123',$recognition);
+$numericRows=terminal_invoice_recognition_registry($numericDescription,'7700000002','7700000001',128_100);
+check_terminal($numericRows!==null && $numericRows[0]['service']==='123' && $numericRows[0]['mapping']===null
+    && $numericRows[0]['actualMinor']===128_100 && $numericRows[1]['actualMinor']===0,
+    'A numeric-only service description remains text and leaves the invoice available for review');
 $party='Комплекс услуг СВХ за вторую и последующие ТП в одном транспортном средстве';
 check_terminal(terminal_invoice_service_mapping($party,'5030092745','3.4.2')['field']==='BI'
     && terminal_invoice_service_mapping($party,'5030092746','3.4.2')===null,
