@@ -171,6 +171,11 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
     </header>
     <div class="modal-body">
       <div class="vitrine-invoice-party-fields" data-billing-requisites></div>
+      <div class="vitrine-invoice-party-fields" data-billing-invoice-date hidden>
+        <label class="field"><span class="field-label">Дата счёта</span>
+          <input class="field-input" id="trip-client-billing-date" inputmode="numeric" maxlength="10" required>
+        </label>
+      </div>
       <p data-billing-stage role="status" hidden></p>
       <div class="vitrine-billing-progress" data-billing-progress hidden>
         <strong data-billing-operation role="status"></strong>

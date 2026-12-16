@@ -21,6 +21,12 @@
   const elapsed = activity.querySelector('[data-billing-elapsed]');
   const lines = dialog.querySelector('[data-billing-lines]');
   const requisites = dialog.querySelector('[data-billing-requisites]');
+  const dateField = dialog.querySelector('[data-billing-invoice-date]');
+  const dateInput = dateField.querySelector('input');
+  window.VitrineCompactInput.documentDate.bind(dateInput);
+  const dateCalendar = window.VitrineCalendar.attach(dialog,dateInput,{kind:'date',fullYear:true,required:true});
+  const formatDate = date => date.split('-').reverse().join('.');
+  dateInput.addEventListener('input',()=>dateInput.removeAttribute('aria-invalid'));
   const total = dialog.querySelector('[data-billing-totals]');
   const back = dialog.querySelector('[data-billing-back]');
   const close = dialog.querySelector('[data-billing-close]');
@@ -47,6 +53,12 @@
   let chosen = new Set();
   const edits = new Map();
   const notices = (message, tone = 'danger') => window.PlanexNotifications.show({message, tone});
+
+  dateInput.addEventListener('keydown',event=>{
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    primary.focus();
+  });
 
   const rowClient = node => Number(node?.closest('[data-billing-client]')?.dataset.billingClient);
   const makeRequestId = () => crypto.randomUUID();
@@ -144,6 +156,8 @@
   function setBusy(value) {
     busy = value;
     lines.inert = value;
+    dateField.inert = value;
+    if (value) dateCalendar.close();
     primary.disabled = value;
     close.disabled = value;
     back.disabled = value;
@@ -206,7 +220,10 @@
       return;
     }
     notices(error.message);
-    if (error.field && Number.isInteger(error.line)) {
+    if (error.field === 'invoiceDate') {
+      dateInput.setAttribute('aria-invalid','true');
+      dateInput.focus();
+    } else if (error.field && Number.isInteger(error.line)) {
       const field = lines.rows[error.line]?.querySelector('[data-billing-field="' + CSS.escape(error.field) + '"]');
       field?.setAttribute('aria-invalid','true');
       field?.focus();
@@ -341,6 +358,9 @@
     );
     const templateNames = {base:'Базовый', individual:'Индивидуальный', history:'По истории 1С'};
     requisites.append(label('Шаблон счёта', templateNames[state.templateKind]));
+    dateField.hidden = !confirming;
+    if (dateField.hidden) dateCalendar.close();
+    if (dateField.hidden && state.invoiceDate) requisites.append(label('Дата счёта',formatDate(state.invoiceDate)));
     const onec = {
       ready:'', pending:'Результат выставления в 1С уточняется.',
       rejected:'1С отклонила сохранение счёта.', saved:'Счёт в 1С создан.'
@@ -407,6 +427,8 @@
 
   function activate(documentState, opener, fromSelection = false) {
     state = documentState;
+    dateInput.value = state.invoiceDate ? formatDate(state.invoiceDate) : '';
+    dateInput.removeAttribute('aria-invalid');
     source = opener;
     edits.clear();
     confirming = false;
@@ -601,6 +623,11 @@
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     if (!state || busy || primary.hidden || event.submitter !== primary) return;
+    const invoiceDate = confirming ? dateCalendar.value() : null;
+    if (confirming && !invoiceDate) {
+      showError(Object.assign(new Error('Введите действительную дату счёта в формате ДД.ММ.ГГГГ.'),{field:'invoiceDate'}));
+      return;
+    }
     const previousStatus = state.onec;
     const rollingBack = confirmingRollback;
     setBusy(true);
@@ -634,6 +661,7 @@
           state = await saveDraft(state.id,state.revision,null,ids);
           edits.clear();
         }
+        if (!dateInput.value) dateInput.value = formatDate(window.VitrineCalendar.todayKey());
         confirming = true;
         render();
         title.focus();
@@ -644,7 +672,7 @@
           : state.onec === 'pending' ? 'Проверяем счёт в 1С' : 'Создаём счёт в 1С',async()=>{
           const issue = state.onec !== 'saved';
           if (issue) state = await request({action:'issue',onecOnly:true,id:state.id,revision:state.revision,
-            confirmed:confirming,confirmedTotals:state.totals});
+            confirmed:confirming,confirmedTotals:state.totals,invoiceDate});
           if (state.onec === 'saved' && (!issue || state.diadoc === 'ready')) {
             operationStep(1,state.diadoc === 'pending' ? 'Проверяем черновик Диадока' : 'Сохраняем черновик Диадока');
             state = await request({action:'diadoc',id:state.id,revision:state.revision});
