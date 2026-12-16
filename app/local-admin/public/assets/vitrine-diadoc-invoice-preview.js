@@ -418,9 +418,9 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         footer.hidden=false;
       }
       const registerNotice=item.needsRegister && !comparison?.messages?.includes('Нужен реестр.');
-      status.textContent=registerNotice ? 'Нужен реестр.' : (!item.needsRegister && files.hidden
+      status.textContent=item.recognitionMessage || (registerNotice ? 'Нужен реестр.' : (!item.needsRegister && files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
-        : '');
+        : ''));
       if (approval?.approved) status.textContent=[status.textContent,'Счёт передан в работу.'].filter(Boolean).join(' ');
       if (approval?.hidden) status.textContent=[status.textContent,'Верните счёт в сводку перед передачей.'].filter(Boolean).join(' ');
       if (item.bundleUrl) {

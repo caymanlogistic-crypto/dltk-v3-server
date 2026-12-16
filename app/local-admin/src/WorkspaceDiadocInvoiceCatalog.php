@@ -625,6 +625,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         $comparison=['state'=>'review','lines'=>[],'messages'=>[$message],
             'fullyMatched'=>false,'hasDifference'=>false,'canPost'=>false];
         if (($_GET['rates']??null)==='1') json_response(['comparison'=>$comparison]);
+        $item['recognitionMessage']=$message;
         $item['rateComparison']=$comparison;
         json_response($bucket==='terminals' ? $item : ['document'=>$item]);
     }
