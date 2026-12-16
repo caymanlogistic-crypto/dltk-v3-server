@@ -111,4 +111,28 @@ check_workbook_services(count($totalOnly)===1 && $totalOnly[0]['amountMinor']===
     && $totalOnly[0]['fields']===[] && diadoc_carrier_extended_workbook_services($tripTotal,10001)===[],
     'The workbook must balance and an aggregate amount has no inferred base-rate field');
 
+$flat=[['name'=>'Лист1','rows'=>[
+    ['Реестр №9 2026 г.'],
+    ['Дата','а/м','Адрес выгрузки','Контейнер','Тип КТК','Ставка, руб'],
+    ['30.11.2026','Тестовый автомобиль','Первый адрес','ABCD1234567','40','1700'],
+    ['04.12.2026','Тестовый автомобиль','Второй адрес','EFGH7654321','40','2300'],
+    [4=>'ИТОГО',5=>'4000'],
+]],['name'=>'Лист2','rows'=>[]]];
+$flatReading=diadoc_carrier_flat_rate_workbook($flat,400000);
+check_workbook_services($flatReading!==null && $flatReading['complete'] && $flatReading['missing']===0
+    && $flatReading['pairs']===[['container'=>'ABCD1234567','date'=>'2026-11-30'],['container'=>'EFGH7654321','date'=>'2026-12-04']]
+    && array_column($flatReading['services'],'amountMinor')===[170000,230000],
+    'Read the exact layout with one dated rate per container and a verified invoice total');
+check_workbook_services(diadoc_carrier_flat_rate_workbook($flat,400001)===null,'A different invoice total blocks the layout');
+$bad=$flat;
+$bad[0]['rows'][2][0]='';
+check_workbook_services(diadoc_carrier_flat_rate_workbook($bad,400000)===null,'Do not fill an empty trip date from the invoice');
+$bad=$flat;
+$bad[0]['rows'][3][6]='1000';
+check_workbook_services(diadoc_carrier_flat_rate_workbook($bad,400000)===null,'Reject a rate with an unlabelled extra amount');
+$bad=$flat;
+$bad[0]['rows'][3][0]='30.11.2026';
+$bad[0]['rows'][3][3]='ABCD1234567';
+check_workbook_services(diadoc_carrier_flat_rate_workbook($bad,400000)===null,'Two rates for one dated container require review');
+
 echo "Carrier service workbook columns, VAT, row totals and report totals passed.\n";

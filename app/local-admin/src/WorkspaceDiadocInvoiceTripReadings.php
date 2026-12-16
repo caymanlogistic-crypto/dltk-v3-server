@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocCarrierServices.php';
 require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
 
-const DIADOC_INVOICE_TRIP_READING_VERSION=11;
+const DIADOC_INVOICE_TRIP_READING_VERSION=13;
 const DIADOC_INVOICE_TRIP_SUPPORTED_VERSION=9;
 const DIADOC_INVOICE_XML_TRIP_READING_VERSION=12;
 const DIADOC_INVOICE_TRIP_TOLERANCE_DAYS=7;
@@ -30,7 +30,8 @@ function diadoc_invoice_trip_readings(array $invoiceIds): array {
     return array_column(wquery('SELECT invoice_id,invoice_archive_version,source_key,parser_version,reading
         FROM diadoc_invoice_trip_readings WHERE parser_version BETWEEN ? AND ? AND invoice_id IN ('
             .implode(',',array_fill(0,count($invoiceIds),'?')).')',
-        [DIADOC_INVOICE_TRIP_SUPPORTED_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,...$invoiceIds])->fetchAll(),null,'invoice_id');
+        [DIADOC_INVOICE_TRIP_SUPPORTED_VERSION,max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION),
+            ...$invoiceIds])->fetchAll(),null,'invoice_id');
 }
 
 function diadoc_invoice_trip_display(array $invoice,string $source,?array $saved): array {
@@ -330,6 +331,8 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
                 'undated'=>[],'structuredRows'=>true,'services'=>$numbered['services']];
         }
         $services=$register && !$truncated ? diadoc_carrier_extended_workbook_services($book,$expectedTotal) : [];
+        if (!$services && $register && !$truncated && $expectedTotal!==null
+            && ($flatRate=diadoc_carrier_flat_rate_workbook($book,$expectedTotal))!==null) return $flatRate;
         if ($register && !$truncated && !$services && $expectedTotal===null) $services=diadoc_carrier_register_services($book);
         return diadoc_invoice_trip_workbook($book,$truncated)+['services'=>$services];
     }

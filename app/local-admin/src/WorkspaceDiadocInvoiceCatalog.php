@@ -69,7 +69,7 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false): s
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     // XML retries change approval only when they produce different reading evidence.
     $approvedParserVersion='IF(trips.parser_version BETWEEN '.DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.' AND '
-        .DIADOC_INVOICE_XML_TRIP_READING_VERSION.','
+        .max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION).','
         .DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.',trips.parser_version)';
     $approvedIndexVersion='IF(r.recognition_version BETWEEN 8 AND 9,8,r.recognition_version)';
     $approvalColumns=$approval ? ",a.bucket AS approved_bucket,a.seller_inn AS approved_inn,
