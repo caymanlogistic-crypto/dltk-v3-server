@@ -140,6 +140,7 @@ function workspace_role_matrix_rows(): array {
                 'trip.carrier-invoice-payments'=>['Просматривать оплаты счетов перевозчиков',$super],
                 'trip.terminal-invoices.approve'=>['Связывать рейсы и согласовывать счета терминалов',$super],
                 'diadoc.rates.carriers'=>['Диадок · сверка и разнесение счетов перевозчиков',['logist','directory_senior_logist']],
+                'diadoc.inbox.carriers.all'=>['Диадок · просмотр всех переданных счетов перевозчиков',['directory_senior_manager']],
                 'diadoc.rates.terminals'=>['Диадок · сверка и разнесение счетов терминалов',['manager','directory_senior_manager']],
                 'trip.billing.prepare'=>['Готовить счета клиентам',$billing],
                 'trip.billing.issue'=>['Выставлять счета клиентам',$billing],

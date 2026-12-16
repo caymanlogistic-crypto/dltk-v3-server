@@ -44,6 +44,10 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
     $directories=diadoc_invoice_catalog_directories($table);
     $carrierScope=in_array('carriers',$tabs,true) ? diadoc_rate_carrier_scope($table) : null;
     $seniorCarrierInbox=in_array('carriers',$tabs,true) && diadoc_rate_senior_carrier_inbox('carriers');
+    $carrierOverview=in_array('carriers',$tabs,true) && workspace_role_matrix_can('diadoc.inbox.carriers.all');
+    $carrierReadOnly=$carrierOverview && diadoc_rate_carrier_read_only('carriers');
+    $carrierWorkScope=$carrierOverview && !$carrierReadOnly ? diadoc_rate_carrier_scope($table,true) : null;
+    $carrierWorkEscalated=$carrierOverview && diadoc_rate_senior_carrier_inbox('carriers',true);
     $slots=implode(',',array_fill(0,count($tabs),'?'));
     $rows=wquery(diadoc_invoice_catalog_query(true,true).
         " AND a.bucket IN ($slots) ORDER BY a.approved_at DESC,d.id DESC",$tabs)->fetchAll();
@@ -84,6 +88,9 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
         $versions[$bucket][]=[$id,$row['approved_at'],$workflow];
         $result['total']++;
         if (isset($posted[$id])) continue;
+        if ($bucket==='carriers' && ($carrierReadOnly
+            || !diadoc_rate_carrier_allowed($inn,$directories[0],$carrierWorkScope)
+            || ($carrierWorkEscalated && !diadoc_invoice_workflow_carrier_escalated($workflow)))) continue;
         if ($workflow===null || in_array($workflow['state'],['senior_review','operation_failed'],true)) {
             $result['reviewTotal']++;
         }

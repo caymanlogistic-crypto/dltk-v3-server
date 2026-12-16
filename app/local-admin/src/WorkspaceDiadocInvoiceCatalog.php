@@ -35,6 +35,12 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
         throw new ApiError('invalid_decision','Откройте счёт заново.',400);
     }
     workspace_transaction(static function() use ($bucket,$id,$hidden,$version): void {
+        workspace_current_role_codes(true);
+        workspace_role_matrix_state(true);
+        diadoc_rate_require_tab($bucket);
+        if (!diadoc_invoice_summary_manage_allowed($bucket)) {
+            throw new ApiError('forbidden','Скрывать и возвращать счета может старший сотрудник.',403);
+        }
         $directories=diadoc_invoice_catalog_directories();
         [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true);
         if ($row['archive_version']!==$version) {
@@ -464,14 +470,18 @@ function diadoc_invoice_catalog_search(string $text): string {
 }
 
 function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,bool $lock=false,bool $archivedRead=false): array {
+    if ($lock && diadoc_rate_carrier_read_only($bucket)) {
+        throw new ApiError('forbidden','Счета перевозчиков доступны для просмотра.',403);
+    }
     $registry=diadoc_rate_full_archive_allowed();
+    $seniorCarrierInbox=diadoc_rate_senior_carrier_inbox($bucket,$lock);
     $row=wquery(diadoc_invoice_catalog_query(true,true,$archivedRead && $registry && !$lock)
         .' AND d.id=?'.($lock ? ' FOR UPDATE' : ''),[$id])->fetch();
     $boxes=[];
     if (!$row) throw new ApiError('not_found','Входящий счёт не найден.',404);
     [$party,$inn,$name]=diadoc_invoice_catalog_decision($row,$directories,$boxes,diadoc_invoice_exclusions());
     if ($party!==$bucket || ($bucket==='carriers' && !diadoc_rate_carrier_allowed(
-        $inn,$directories[0],diadoc_rate_carrier_scope(workspace_table('vyvoz'))))) {
+        $inn,$directories[0],diadoc_rate_carrier_scope(workspace_table('vyvoz'),$lock)))) {
         throw new ApiError('not_found','Входящий счёт не найден в этой вкладке.',404);
     }
     if (!$registry && $row['approved_bucket']!==$bucket) {
@@ -479,14 +489,13 @@ function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,b
     }
     if (!$row['current_recognition']) return [$row,$inn,$name];
     $row['resolved_register']=diadoc_invoice_resolve_register($row,$inn);
-    $workflow=!$registry && ($row['revoked'] || $row['review_revoked'] || diadoc_rate_senior_carrier_inbox($bucket))
+    $workflow=!$registry && ($row['revoked'] || $row['review_revoked'] || $seniorCarrierInbox)
         ? diadoc_invoice_workflow_record($row,$lock) : null;
     if (!$registry && !diadoc_invoice_approval_current($row,$bucket,$inn)
         && !diadoc_invoice_workflow_can_view_revocation($row,$bucket,$inn,$workflow)) {
         throw new ApiError('not_found','Входящий счёт не найден в этой вкладке.',404);
     }
-    if (diadoc_rate_senior_carrier_inbox($bucket)
-        && !diadoc_invoice_workflow_carrier_escalated($workflow)) {
+    if ($seniorCarrierInbox && !diadoc_invoice_workflow_carrier_escalated($workflow)) {
         throw new ApiError('not_found','Входящий счёт не найден в этой вкладке.',404);
     }
     return [$row,$inn,$name];
@@ -566,6 +575,9 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         json_response(['saved'=>true]);
     }
     if ($method==='POST') {
+        if (diadoc_rate_carrier_read_only($bucket)) {
+            throw new ApiError('forbidden','Счета перевозчиков доступны для просмотра.',403);
+        }
         $body=wbody();
         if (($body['action']??null)==='invoice-workflow') {
             json_response(['saved'=>true,'workflow'=>diadoc_invoice_workflow_request($bucket,$body)]);
@@ -652,6 +664,10 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         $table=workspace_table('vyvoz');
         [$comparison,$rates]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table,$saved);
         $workflow=diadoc_invoice_workflow_record($row);
+        $carrierObserver=$bucket==='carriers' && !diadoc_rate_full_archive_allowed() && workspace_role_matrix_can('diadoc.inbox.carriers.all')
+            && (diadoc_rate_carrier_read_only($bucket)
+                || !diadoc_rate_carrier_allowed($inn,$directories[0],diadoc_rate_carrier_scope($table,true))
+                || (diadoc_rate_senior_carrier_inbox($bucket,true) && !diadoc_invoice_workflow_carrier_escalated($workflow)));
         if ($row['approved_bucket']!==null && diadoc_invoice_workflow_storage_ready()
             && (diadoc_invoice_approval_current($row,$bucket,$inn)
                 || diadoc_invoice_workflow_can_view_revocation($row,$bucket,$inn,$workflow,diadoc_rate_full_archive_allowed()))) {
@@ -663,6 +679,14 @@ function diadoc_invoice_catalog_api(string $bucket): never {
                 $item['workflow']['blockReason']='Сверка изменилась после согласования. Проверьте суммы и рейсы ниже. После исправления данных обновите сверку. Разнести счёт можно, когда данные совпадут с согласованным расчётом.';
             }
             $comparison['canPost']=$comparison['canPost'] && $canPostAccepted;
+        }
+        if ($carrierObserver) {
+            $comparison['canPost']=false;
+            $comparison['readOnly']=true;
+            if (isset($item['workflow'])) {
+                $item['workflow']['actions']=[];
+                $item['workflow']['revocationDocuments']=[];
+            }
         }
         unset($comparison['identity']);
         if (diadoc_rate_full_archive_allowed()) {
@@ -679,7 +703,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         if ($ratesOnly) json_response(['comparison'=>$comparison]+array_intersect_key($item,['workflow'=>true]));
         $comparison['fullyMatched']=diadoc_rate_fully_matched($comparison);
         $item['rateComparison']=$comparison;
-        if (diadoc_invoice_summary_manage_allowed($bucket) && $row['archive_version']!==null) {
+        if (!$carrierObserver && diadoc_invoice_summary_manage_allowed($bucket) && $row['archive_version']!==null) {
             $mark=wquery('SELECT value FROM workspace_meta WHERE `key`=?',
                 [DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$id])->fetchColumn();
             if ($mark===wjson($row['archive_version'])) $item['summaryAction']='restore';
