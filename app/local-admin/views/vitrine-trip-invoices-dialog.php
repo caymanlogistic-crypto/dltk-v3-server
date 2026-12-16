@@ -26,6 +26,12 @@
             <span class="field-label">Сумма счёта, ₽</span>
             <input class="field-input vitrine-money-input" type="text" inputmode="decimal" data-trip-invoice-amount maxlength="22">
           </label>
+          <?php if ($group==='idle' && $key==='provider'): ?>
+          <label class="vitrine-invoice-field" hidden>
+            <span class="field-label">Согласованный простой перевозчика, ₽</span>
+            <input class="field-input vitrine-money-input" type="text" inputmode="decimal" data-trip-invoice-agreed-idle maxlength="22">
+          </label>
+          <?php endif; ?>
           <div class="vitrine-invoice-expected" data-trip-invoice-expected hidden>
             <span class="field-label">По расчёту</span>
             <strong data-trip-invoice-expected-amount>—</strong>

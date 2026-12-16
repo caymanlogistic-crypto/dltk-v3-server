@@ -14,7 +14,7 @@ $db->exec('SET SESSION innodb_lock_wait_timeout=5');
 $tables = wquery('SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA=DATABASE() AND GENERATION_EXPRESSION=\'\'
     ORDER BY TABLE_NAME,ORDINAL_POSITION')->fetchAll(PDO::FETCH_GROUP|PDO::FETCH_COLUMN);
-$optional = ['client_manager_links','manager_profiles'];
+$optional = ['client_manager_links','manager_profiles','trip_carrier_idle_plan'];
 $projections = [];
 foreach (WORKSPACE_UNDO_TABLES as $table=>$keys) {
     if (!isset($tables[$table]) && in_array($table,$optional,true)) continue;
