@@ -490,7 +490,8 @@ if ($diadocWeek['footer'][0]!=='Итого · счетов: 2 · строк: 4' 
     array_column($diadocRows,4)!==['УЧ-43','УЧ-42','УЧ-42','УЧ-42'] ||
     array_column($diadocRows,5)!==['№ 103','№ 101','№ 102','№ 102'] ||
     array_column(array_column($diadocRows,7),'text')!==['Хранение','Итого по реестру','Перевозка','Простой'] ||
-    array_column($diadocRows,10)!==['-0,03 ₽','+300 ₽','-503 ₽','+503 ₽'] ||
+    $diadocWeek['signedDifferenceColumn']!==10 ||
+    array_column($diadocRows,10)!==['−0,03 ₽','+300 ₽','−503 ₽','+503 ₽'] ||
     $diadocRows[1][0]!==['text'=>'15.12.2026 00:05','today'=>true] || $diadocRows[0][11]!==null ||
     workspace_analytics_diadoc_reviews([],'2026-12-15')['rows']!==[]) {
     throw new RuntimeException('Diadoc report must prefer a nonzero registry total, preserve offsetting services and exclude internal lines');

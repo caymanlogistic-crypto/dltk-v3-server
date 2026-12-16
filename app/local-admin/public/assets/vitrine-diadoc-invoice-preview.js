@@ -166,10 +166,16 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     } else if (comparison.state==='posted') historical.push(line);
   }
   function serviceRow([label,reference,date,billed,expected,fields,trip],difference,[status,colorGroup]) {
-    const differenceForUs=Number.isInteger(difference) ? 0-difference : null;
-    const differenceText=(differenceForUs>0 ? '+' : '')+money(differenceForUs);
+    const differenceForUs=Number.isInteger(difference) ? -difference : null;
+    const sign=differenceForUs<0 ? '−' : differenceForUs>0 ? '+' : '';
+    const differenceText=differenceForUs===null ? '' : sign+money(Math.abs(differenceForUs));
     const row=diadocPreviewRow([label,reference,date,billed,expected,differenceText,fields,trip,status],[3,4,5]);
-    if (difference) row.cells[5].classList.add('registry-ui-error');
+    if (differenceForUs) {
+      const amount=document.createElement('strong');
+      amount.className=differenceForUs<0 ? 'invoice-difference--negative' : 'invoice-difference--positive';
+      amount.textContent=differenceText;
+      row.cells[5].replaceChildren(amount);
+    }
     if (colorGroup) window.VitrineDisplay?.paintGroup?.(row.cells[8],colorGroup);
     return row;
   }
