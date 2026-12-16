@@ -5,6 +5,7 @@ require_once __DIR__.'/WorkspaceDiadocCarrierServices.php';
 require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
 
 const DIADOC_INVOICE_TRIP_READING_VERSION=9;
+const DIADOC_INVOICE_XML_TRIP_READING_VERSION=10;
 const DIADOC_INVOICE_TRIP_TOLERANCE_DAYS=7;
 const DIADOC_INVOICE_TRIP_DATES=['дата перевозки','дата рейса','дата доставки','дата доставки ктк','дата выгрузки','дата загрузки','дата подачи'];
 const DIADOC_INVOICE_TRIP_CONTAINERS=['номер контейнера','№ контейнера','контейнер','номер ктк','№ ктк'];
@@ -23,9 +24,10 @@ function diadoc_invoice_trip_source(array $row,array $matches): string {
 
 function diadoc_invoice_trip_readings(array $invoiceIds): array {
     if (!$invoiceIds) return [];
-    return array_column(wquery('SELECT invoice_id,invoice_archive_version,source_key,reading FROM diadoc_invoice_trip_readings
-        WHERE parser_version=? AND invoice_id IN ('.implode(',',array_fill(0,count($invoiceIds),'?')).')',
-        [DIADOC_INVOICE_TRIP_READING_VERSION,...$invoiceIds])->fetchAll(),null,'invoice_id');
+    return array_column(wquery('SELECT invoice_id,invoice_archive_version,source_key,parser_version,reading
+        FROM diadoc_invoice_trip_readings WHERE parser_version IN (?,?) AND invoice_id IN ('
+            .implode(',',array_fill(0,count($invoiceIds),'?')).')',
+        [DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,...$invoiceIds])->fetchAll(),null,'invoice_id');
 }
 
 function diadoc_invoice_trip_display(array $invoice,string $source,?array $saved): array {
@@ -245,8 +247,8 @@ function diadoc_invoice_trip_workbook(array $sheets,bool $truncated=false): arra
         'dateField'=>count($dateFields)===1 ? array_key_first($dateFields) : null,'undated'=>$undated,'structuredRows'=>true];
 }
 
-function diadoc_invoice_trip_explicit_line(string $line): array {
-    $lines=carrier_inbox_text_trip_lines($line);
+function diadoc_invoice_trip_explicit_line(string $line,bool $serviceLine=false): array {
+    $lines=carrier_inbox_text_trip_lines($line,$serviceLine);
     if (count($lines)===1 && $lines[0]['date']!==null &&
         preg_match('/\bдата\h+(?:перевозки|рейса|подачи|выгрузки|загрузки|доставки)\h*[:№]?\h*'
             .'(\d{1,2}\.\d{1,2}\.\d{2,4}|\d{4}-\d{2}-\d{2})(?!\d)/iu',$line,$date) &&
@@ -290,7 +292,8 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
         return diadoc_invoice_trip_workbook($book,$truncated)+['services'=>$services];
     }
     if ($ext==='xml') {
-        $lines=carrier_inbox_xml($bytes,'diadoc_invoice_trip_explicit_line')['lines']??[];
+        $lines=carrier_inbox_xml($bytes,'diadoc_invoice_trip_explicit_line',
+            static fn(string $label): array=>diadoc_invoice_trip_explicit_line($label,true))['lines']??[];
         return ['pairs'=>diadoc_invoice_trip_pairs($lines),'complete'=>false,'missing'=>0,
             'undated'=>array_column(carrier_inbox_trip_lines($lines),'container')];
     }
@@ -359,10 +362,18 @@ function diadoc_invoice_trip_check_register_total(array $invoice,array $reading,
     return $reading;
 }
 
+function diadoc_invoice_trip_log_failure(Throwable $error,?int $documentId=null): void {
+    $code=$error instanceof PDOException ? ($error->errorInfo[0]??null) : null;
+    $sqlState=is_string($code) && preg_match('/^[A-Z0-9]{5}$/D',$code) ? ' sqlstate='.$code : '';
+    error_log(sprintf('DLTK Diadoc invoice sync document=%s exception=%s at=%s:%d%s',
+        $documentId ?? 'batch',get_class($error),basename($error->getFile()),$error->getLine(),$sqlState));
+}
+
 function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array {
     $all=wquery(diadoc_invoice_catalog_query().' ORDER BY d.id DESC')->fetchAll();
     $table=wquery("SELECT id,slug FROM table_definitions WHERE slug='vyvoz'")->fetch();
-    if (!$table) return ['processed'=>0,'pairs'=>0,'currencyChecked'=>0];
+    $outcome=['processed'=>0,'pairs'=>0,'currencyChecked'=>0,'errors'=>0];
+    if (!$table) return $outcome;
     $table['id']=(int)$table['id'];
     $directories=diadoc_invoice_catalog_directories($table);
     $boxes=[]; $exclusions=diadoc_invoice_exclusions(); $invoices=[]; $requests=[];
@@ -378,35 +389,46 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
     $reviews=diadoc_package_register_reviews(array_column($invoices,0));
     $cached=diadoc_invoice_trip_readings(array_keys($invoices));
     $deadline=hrtime(true)+$budget*1_000_000_000;
-    $outcome=['processed'=>0,'pairs'=>0,'currencyChecked'=>0];
     foreach ($invoices as $id=>[$row,$inn,$party]) {
         if ($outcome['processed']+$outcome['currencyChecked']>=$limit || hrtime(true)>=$deadline) break;
         $source=diadoc_invoice_trip_source($row,$matches[$id]??[]);
         if ($source==='invoice' && isset($reviews[$id])) $source='awaiting_register';
         $path=diadoc_invoice_connection_archive_path($row);
         if ($path===null || !is_file($path)) continue;
-        if (diadoc_rate_currency_marker($row)===false) {
-            $currency=diadoc_rate_currency_original($row,$deadline);
-            if (hrtime(true)<$deadline && diadoc_rate_store_currency_marker($row,$currency)) $outcome['currencyChecked']++;
+        $version=$party==='carriers' && $row['document_type']==='XmlProformaInvoice'
+            && in_array($source,['invoice','awaiting_register'],true)
+            ? DIADOC_INVOICE_XML_TRIP_READING_VERSION : DIADOC_INVOICE_TRIP_READING_VERSION;
+        try {
+            if (diadoc_rate_currency_marker($row)===false) {
+                $currency=diadoc_rate_currency_original($row,$deadline);
+                if (hrtime(true)<$deadline && diadoc_rate_store_currency_marker($row,$currency)) $outcome['currencyChecked']++;
+            }
+            if (hrtime(true)>=$deadline) break;
+            $itemDeadline=min($deadline,hrtime(true)+8_000_000_000);
+            $saved=$cached[$id]??null;
+            if ($saved!==null && $saved['invoice_archive_version']===$row['archive_version'] && $saved['source_key']===$source
+                && (int)$saved['parser_version']===$version) {
+                if ($party!=='carriers') continue;
+                $previous=json_decode($saved['reading'],true,32,JSON_THROW_ON_ERROR);
+                $reading=diadoc_invoice_trip_check_register_total($row,$previous,$itemDeadline);
+                if ($reading===$previous) continue;
+            } else {
+                $reading=$party==='terminals' ? diadoc_terminal_service_reading($id,$directories,$itemDeadline)
+                    : diadoc_invoice_trip_extract($row,$source,$inn,$itemDeadline);
+            }
+            if ($reading===null || (hrtime(true)>=$itemDeadline && !$reading['pairs'] && !$reading['undated'])) continue;
+            $encoded=wjson($reading);
+        } catch (PDOException $error) {
+            throw $error;
+        } catch (Throwable $error) {
+            diadoc_invoice_trip_log_failure($error,$id);
+            $outcome['errors']++;
+            continue;
         }
-        if (hrtime(true)>=$deadline) break;
-        $itemDeadline=min($deadline,hrtime(true)+8_000_000_000);
-        $saved=$cached[$id]??null;
-        if (($saved['invoice_archive_version']??null)===$row['archive_version'] && $saved['source_key']===$source) {
-            if ($party!=='carriers') continue;
-            $previous=json_decode($saved['reading'],true,32,JSON_THROW_ON_ERROR);
-            $reading=diadoc_invoice_trip_check_register_total($row,$previous,$itemDeadline);
-            if ($reading===$previous) continue;
-        } else {
-            $reading=$party==='terminals' ? diadoc_terminal_service_reading($id,$directories,$itemDeadline)
-                : diadoc_invoice_trip_extract($row,$source,$inn,$itemDeadline);
-        }
-        if ($reading===null) continue;
-        if (hrtime(true)>=$itemDeadline && !$reading['pairs'] && !$reading['undated']) continue;
         wquery('INSERT INTO diadoc_invoice_trip_readings (invoice_id,invoice_archive_version,source_key,parser_version,reading,checked_at)
             VALUES (?,?,?,?,?,UTC_TIMESTAMP(6)) AS proposed ON DUPLICATE KEY UPDATE invoice_archive_version=proposed.invoice_archive_version,
                 source_key=proposed.source_key,parser_version=proposed.parser_version,reading=proposed.reading,checked_at=proposed.checked_at',
-            [$id,$row['archive_version'],$source,DIADOC_INVOICE_TRIP_READING_VERSION,wjson($reading)]);
+            [$id,$row['archive_version'],$source,$version,$encoded]);
         $outcome['processed']++;
         $outcome['pairs']+=count($reading['pairs']);
     }

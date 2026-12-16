@@ -67,11 +67,14 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
 function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false): string {
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
+    // The XML retry changes approval only when it produces different reading evidence.
+    $approvedParserVersion='IF(trips.parser_version='.DIADOC_INVOICE_XML_TRIP_READING_VERSION.','
+        .DIADOC_INVOICE_TRIP_READING_VERSION.',trips.parser_version)';
     $approvalColumns=$approval ? ",a.bucket AS approved_bucket,a.seller_inn AS approved_inn,
         a.source_revision AS approved_revision,a.approved_at,a.notify_recipient,recall.value AS recall_generation,
         COALESCE(services.evidence->>'$.status'='revoked',0) AS review_revoked,
         SHA2(JSON_ARRAY(m.archive_version,r.recognition_version,r.seller_inn,r.invoice_title,r.register_flags,
-            trips.source_key,trips.parser_version,trips.reading,services.input_hash),256) AS recognition_revision" : '';
+            trips.source_key,$approvedParserVersion,trips.reading,services.input_hash),256) AS recognition_revision" : '';
     $approvalJoins=$approval ? "LEFT JOIN diadoc_invoice_approvals a ON a.document_id=d.id
         LEFT JOIN workspace_meta recall ON recall.`key`=CONCAT('".DIADOC_INVOICE_RECALL_PREFIX."',d.id)
         LEFT JOIN diadoc_invoice_trip_readings trips ON trips.invoice_id=d.id AND trips.invoice_archive_version=m.archive_version
