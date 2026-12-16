@@ -85,7 +85,9 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
             || (!diadoc_invoice_approval_current($row,$bucket,$inn)
                 && !diadoc_invoice_workflow_can_view_revocation($row,$bucket,$inn,$workflow))) continue;
         if ($bucket==='carriers' && $seniorCarrierInbox && !diadoc_invoice_workflow_carrier_escalated($workflow)) continue;
-        $versions[$bucket][]=[$id,$row['approved_at'],$workflow];
+        $version=[$id,$row['approved_at'],$workflow];
+        if ($bucket==='carriers' && isset($posted[$id])) $version[]='posted';
+        $versions[$bucket][]=$version;
         $result['total']++;
         if (isset($posted[$id])) continue;
         if ($bucket==='carriers' && ($carrierReadOnly

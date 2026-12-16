@@ -211,16 +211,20 @@
         original.append(archive);
         if (item.needsRegister) original.append(' · Нужен реестр');
         const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
-        const cells=[window.VitrineDiadocWorkflowDocument(documentLink,item.workflow),date(item.date),
+        const posted=inboxTab==='carriers' && item.rateState==='posted' && item.workflow?.state==='accepted'
+          && item.tripReviewReason!=='revoked';
+        const cells=[window.VitrineDiadocWorkflowDocument(documentLink,item.workflow,posted),date(item.date),
           item.partyName,documentType,item.sellerInn,original];
         if (overview) cells.push(item.bucketLabel);
         if (inboxTab==='carriers') {
           cells.push(tripReadingCell(item,title));
           const reason=tripReviewLabels.get(item.tripReviewReason);
+          const revocation=['revoked','revoke_pending'].includes(item.workflow?.state)
+            ? window.VitrineDiadocWorkflowLabel(item.workflow) : item.tripReviewReason==='revoked' ? reason : '';
           if (item.hasTripReview || item.newServiceCount || item.rateState==='posted' || reason || item.registryTotalsCompared) {
-            const label=item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
+            const label=revocation || (item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
               ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}`
-              : item.registryTotalsCompared ? 'Итоги по рейсам' : reason ?? 'Проверить рейсы';
+              : item.registryTotalsCompared ? 'Итоги по рейсам' : reason ?? 'Проверить рейсы');
             const matched=link(label,
               local({document:item.id,before:filters.before,services:'matched'}));
             matched.dataset.diadocInvoiceDocument=item.id;
