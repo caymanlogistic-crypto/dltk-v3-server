@@ -108,6 +108,9 @@ function workspace_analytics_column_shape(array $headers,array $columns): string
         // Keep the existing personal column order after renaming this summary column.
         $headers[2]='ХАР+ХАИР+ГОРИНЬЕ';
     }
+    if ($headers===WORKSPACE_ANALYTICS_DIADOC_HEADERS && $columns===WORKSPACE_ANALYTICS_DIADOC_COLUMNS) {
+        $headers[0]='Дата счёта';
+    }
     return substr(hash('sha256',wjson([$headers,$columns])),0,24);
 }
 
