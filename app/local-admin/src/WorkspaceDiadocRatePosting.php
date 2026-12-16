@@ -87,6 +87,21 @@ function diadoc_rate_registry_trip_totals(array $reading): array {
     return array_values($totals);
 }
 
+function diadoc_rate_carrier_supplement(array $position): string {
+    $label=$position['label']??'';
+    if (preg_match('/^\h*простой\h*(?:\+|и)\h*перевес\h*$/iuD',$label)) return 'combined';
+    $type=$position['type']??diadoc_carrier_service_mapping($label)['type'];
+    return in_array($type,['idle','overweight'],true) ? $type : 'unallocated';
+}
+
+function diadoc_rate_supplement_cost(array $line,array $row): array {
+    return match ($line['supplement']) {
+        'idle'=>[$row['agreedIdleMinor']??null,'Нет суммы простоя в рейсе'],
+        'overweight'=>[$row['overweightPlanMinor']??null,'Нет суммы перевеса в рейсе'],
+        default=>[null,'Нужна разбивка простоя и перевеса'],
+    };
+}
+
 function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal): array {
     $positions=[];
     $messages=[];
@@ -138,6 +153,7 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal)
             default=>null,
         };
         if ($terminal && !in_array($key,['BF',...WORKSPACE_TRIP_SERVICE_FIELDS],true)) $key=null;
+        $supplement=$key==='idle' ? diadoc_rate_carrier_supplement($position) : null;
         $trip=$position['tripResult']??[];
         $number=(int)($trip['row']??0);
         $state=$trip['state']??null;
@@ -149,9 +165,10 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal)
         };
         $compareOnly=!$terminal && $number>0 && $key!==null && is_int($amount) && $amount>=0
             && in_array($state,['carrier_mismatch','carrier_unverified'],true);
-        $id=$issue===null || $compareOnly ? $number.':'.$key : 'unmatched:'.count($groups);
+        $id=$issue===null || $compareOnly ? $number.':'.$key.($supplement===null ? '' : ':'.$supplement) : 'unmatched:'.count($groups);
         $groups[$id]??=['serviceLabels'=>[],'incomingMinor'=>0,'trip'=>$number ?: null,'key'=>$key,'issue'=>$issue,
             'old'=>$state==='old_period' && is_int($amount) && $amount>=0];
+        if ($supplement!==null) $groups[$id]['supplement']=$supplement;
         if ($compareOnly) $groups[$id]['compareOnly']=true;
         $groups[$id]['serviceLabels'][$position['label']??'Услуга']=true;
         $groups[$id]['incomingMinor']=is_int($amount) ? ($groups[$id]['incomingMinor']??0)+$amount : null;
@@ -189,20 +206,23 @@ function diadoc_rate_trip_state(array $table,array $inputs,bool $terminal): arra
         }
     }
     $records=array_column(array_column($rows,'record'),'id');
-    [$claims,$legacy]=diadoc_rate_trip_cost_facts($records,$terminal);
+    [$claims,$legacy,$overweight]=diadoc_rate_trip_cost_facts($records,$terminal);
+    $plans=!$terminal && terminal_invoice_visible($table,'DM') ? workspace_trip_carrier_idle_plans($records) : [];
     foreach ($rows as &$row) {
         $id=$row['record']['id']??0;
         $row['claims']=$claims[$id]??[];
         $row['legacy']=$legacy[$id]??[];
+        if (isset($plans[$id])) $row['agreedIdleMinor']=$plans[$id];
+        if (isset($overweight[$id])) $row['overweightPlanMinor']=$overweight[$id];
     }
     unset($row);
     return $rows;
 }
 
 function diadoc_rate_trip_cost_facts(array $records,bool $terminal): array {
-    if (!$records || !diadoc_rate_storage_ready()) return [[],[]];
+    if (!$records || !diadoc_rate_storage_ready()) return [[],[],[]];
     $slots=implode(',',array_fill(0,count($records),'?'));
-    $claims=$legacy=[];
+    $claims=$legacy=$overweight=[];
     foreach (wquery("SELECT c.record_id,c.service_key,c.amount_minor,p.snapshot FROM diadoc_invoice_rate_claims c
         JOIN diadoc_invoice_rate_postings p ON p.document_id=c.document_id WHERE c.record_id IN ($slots) ORDER BY c.document_id,c.service_key",$records) as $claim) {
         $saved=json_decode($claim['snapshot'],true,64,JSON_THROW_ON_ERROR);
@@ -217,16 +237,17 @@ function diadoc_rate_trip_cost_facts(array $records,bool $terminal): array {
             JOIN carrier_trip_registers r ON r.id=t.register_id
             WHERE r.status<>'cancelled' AND t.record_id IN ($slots)",$records) as $register) {
             $id=(int)$register['record_id'];
+            $snapshot=json_decode($register['snapshot'],true,64,JSON_THROW_ON_ERROR);
+            $plan=array_column($snapshot['trips']??[],null,'id')[$id]??[];
+            if ($register['status']!=='prepared' && is_int($plan['overweight']??null)) $overweight[$id]=$plan['overweight'];
             if ($register['status']==='posted') {
                 $legacy[$id]=['transport'=>true,'idle'=>true];
                 continue;
             }
-            $snapshot=json_decode($register['snapshot'],true,64,JSON_THROW_ON_ERROR);
-            $plan=array_column($snapshot['trips']??[],null,'id')[$id]??[];
             $legacy[$id]['idlePlan']=($plan['idle']??0)+($plan['overweight']??0);
         }
     }
-    return [$claims,$legacy];
+    return [$claims,$legacy,$overweight];
 }
 
 function diadoc_rate_terminal_written(array $claims): array {
@@ -241,7 +262,8 @@ function diadoc_rate_compare_registry_totals(array $totals,array $lines,array $r
     $byTrip=[];
     foreach ($lines as $line) {
         if (!$line['trip'] || !in_array($line['key'],['transport','idle'],true)) continue;
-        $expected[$line['trip']][$line['key']]=$line;
+        if ($line['key']==='idle') $expected[$line['trip']]['supplements'][]=$line;
+        else $expected[$line['trip']]['transport']=$line;
     }
     foreach ($totals as $total) {
         $trip=$total['trip'];
@@ -261,16 +283,17 @@ function diadoc_rate_compare_registry_totals(array $totals,array $lines,array $r
             $total['issue']??='Несколько строк реестра относятся к одному рейсу';
             continue;
         }
-        $idle=$expected[$trip]['idle']??null;
-        $idlePlan=$idle===null && terminal_invoice_visible($table,'DM') ? ($rows[$trip]['legacy']['idlePlan']??0)
-            : ($idle['baseMinor']??null);
-        if (!is_int($transport['baseMinor']??null) || !is_int($idlePlan)) {
-            $total['issue']??='Нет стоимости в базе';
+        $supplements=$expected[$trip]['supplements']??[];
+        $supplementIssue=array_values(array_filter(array_column($supplements,'issue')))[0]??null;
+        $missingSupplement=$supplements && array_any($supplements,static fn(array $line): bool=>!is_int($line['baseMinor']??null));
+        if ($missingSupplement || !is_int($transport['baseMinor']??null) || !terminal_invoice_visible($table,'DM')) {
+            $total['issue']??=$supplementIssue??'Нет стоимости в базе';
             continue;
         }
-        $total['baseMinor']=$transport['baseMinor']+$idlePlan;
+        $supplementBase=$supplements ? array_sum(array_column($supplements,'baseMinor')) : ($rows[$trip]['legacy']['idlePlan']??0);
+        $total['baseMinor']=$transport['baseMinor']+$supplementBase;
         $total['differenceMinor']=$total['incomingMinor']-$total['baseMinor'];
-        $total['issue']=$transport['issue']??$idle['issue']??null;
+        $total['issue']=$transport['issue']??$supplementIssue;
     }
     unset($total);
     return $totals;
@@ -318,14 +341,16 @@ function diadoc_rate_comparison(array $item,array $input,array $rows,array $tabl
         if (!$compareOnly) foreach ([$definition['number'],$definition['amount']] as $field) {
             $canPost=$canPost && terminal_invoice_visible($table,$field) && workspace_trip_invoice_field_allowed($field,'edit',$table['id']);
         }
-        $base=$terminal ? ($row['terminalItems']['terminal'][$key]??null)
-            : ($key==='transport' ? workspace_trip_amount_minor($row['values']['Y']??null)
-                : (terminal_invoice_visible($table,'DM') ? ($row['legacy']['idlePlan']??0) : null));
+        $missingCost='Нет стоимости в базе.';
+        if ($terminal) $base=$row['terminalItems']['terminal'][$key]??null;
+        elseif ($key==='transport') $base=workspace_trip_amount_minor($row['values']['Y']??null);
+        elseif (terminal_invoice_visible($table,'DM') && !$compareOnly) [$base,$missingCost]=diadoc_rate_supplement_cost($line,$row);
+        else $base=null;
         // A visible, empty cost field is an unset charge. An inaccessible field cannot be compared.
         if ($terminal && $base===null && array_key_exists($key,$row['terminalItems']['terminal']??[])
             && trim((string)($row['values'][$key]??''))==='') $base=0;
         if ($base===null || $base<0) {
-            $line['issue']??='Нет стоимости в базе.';
+            $line['issue']??=$missingCost;
             continue;
         }
         $line['baseMinor']=$base;
@@ -472,8 +497,10 @@ function diadoc_rate_post(string $bucket,array $body): array {
                 workspace_trip_invoices_save(['row'=>$number,'group'=>$group,'version'=>$state['version'],
                     'requestId'=>'diadoc-'.substr(hash('sha256',wjson([$id,$record['id'],$group])),0,32),
                     'sides'=>['provider'=>['number'=>$invoice,'amount'=>workspace_trip_amount_label($amount)]]],$table,true);
-                foreach ($lines as $line) wquery('INSERT INTO diadoc_invoice_rate_claims VALUES (?,?,?,?)',
-                    [$record['id'],$line['key'],$id,$line['incomingMinor']]);
+                if ($terminal) {
+                    foreach ($lines as $line) wquery('INSERT INTO diadoc_invoice_rate_claims VALUES (?,?,?,?)',
+                        [$record['id'],$line['key'],$id,$line['incomingMinor']]);
+                } else wquery('INSERT INTO diadoc_invoice_rate_claims VALUES (?,?,?,?)',[$record['id'],$group,$id,$amount]);
             }
             wquery('INSERT INTO diadoc_invoice_rate_postings (document_id,identity_hash,revision,actor_id,snapshot) VALUES (?,?,?,?,?)',
                 [$id,$preview['identity'],$revision,$actor['id'],wjson($snapshot)]);

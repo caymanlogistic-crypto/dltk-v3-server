@@ -24,6 +24,19 @@ function workspace_trip_invoice_version(array $record,string $group,array $sides
     return hash('sha256',wjson([workspace_table_row_token($record),$group,$sides]));
 }
 
+function workspace_trip_carrier_idle_plan_ready(): bool {
+    static $ready=null;
+    return $ready??=(bool)wquery("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE()
+        AND table_name='trip_carrier_idle_plan'")->fetchColumn();
+}
+
+function workspace_trip_carrier_idle_plans(array $recordIds): array {
+    if (!$recordIds || !workspace_trip_carrier_idle_plan_ready()) return [];
+    $slots=implode(',',array_fill(0,count($recordIds),'?'));
+    return array_map('intval',wquery("SELECT record_id,amount_minor FROM trip_carrier_idle_plan
+        WHERE record_id IN ($slots)",$recordIds)->fetchAll(PDO::FETCH_KEY_PAIR));
+}
+
 function workspace_trip_invoice_comparison(?int $clientActual,?int $clientExpected,?int $providerActual,?int $providerExpected): array {
     if ($clientActual===null || $clientExpected===null || $providerActual===null || $providerExpected===null) {
         return ['state'=>'pending','label'=>'Для сверки пока не хватает данных'];
@@ -78,6 +91,11 @@ function workspace_trip_invoice_state(array $table,int $number,string $group,arr
             'canEditAmount'=>$canEdit && isset($visibility['amount'])
                 && workspace_trip_invoice_field_allowed($definition['amount'],'edit',$table['id']),
         ];
+    }
+    if ($group==='idle' && $sides['provider']['canViewAmount'] && workspace_trip_carrier_idle_plan_ready()) {
+        $id=(int)$record['id'];
+        $sides['provider']+=['canViewAgreedIdle'=>true,'canEditAgreedIdle'=>$sides['provider']['canEditAmount'],
+            'agreedIdleMinor'=>workspace_trip_carrier_idle_plans([$id])[$id]??null];
     }
     return ['row'=>$number,'group'=>$group,'version'=>workspace_trip_invoice_version($record,$group,$sides),'sides'=>$sides,
         'comparison'=>$group==='idle' ? null : workspace_trip_invoice_sides_comparison($sides),'rowVersion'=>$record['updated_at']];
@@ -152,7 +170,23 @@ function workspace_trip_invoices_save(array $body,?array $table=null,bool $fromD
         $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$table['id'],$number])->fetch();
         if (!$record) throw new ApiError('not_found','Рейс не найден.',404);
         $state=workspace_trip_invoice_state($table,$number,$group,$record,false);
-        $writes=workspace_trip_invoice_edits($group,$state['sides'],$submitted);
+        $invoiceFields=$submitted;
+        $idlePlanChanged=false;
+        if ($group==='idle' && is_array($submitted['provider']??null) && array_key_exists('agreedIdle',$submitted['provider'])) {
+            if ($fromDiadoc || empty($state['sides']['provider']['canEditAgreedIdle'])) {
+                throw new ApiError('forbidden','Для изменения согласованной суммы простоя нет доступа.',403);
+            }
+            $raw=$submitted['provider']['agreedIdle']??'';
+            $minor=is_string($raw) && strlen($raw)<=80 ? workspace_trip_amount_minor($raw) : null;
+            if ($raw!=='' && ($minor===null || $minor<0)) {
+                throw new ApiError('invalid_trip_amount','Укажите неотрицательную сумму простоя с точностью до копеек.');
+            }
+            $beforeIdlePlan=$state['sides']['provider']['agreedIdleMinor'];
+            $idlePlanChanged=$beforeIdlePlan!==$minor;
+            unset($invoiceFields['provider']['agreedIdle']);
+            if (!$invoiceFields['provider']) unset($invoiceFields['provider']);
+        }
+        $writes=workspace_trip_invoice_edits($group,$state['sides'],$invoiceFields);
         $user=workspace_current_user();
         $dedup='trip-invoices:'.hash('sha256',wjson([$table['id'],$number,$group,$request]));
         $payload=hash('sha256',wjson([$version,$submitted]));
@@ -160,7 +194,7 @@ function workspace_trip_invoices_save(array $body,?array $table=null,bool $fromD
         if ($cached) {
             $saved=json_decode($cached,true,512,JSON_THROW_ON_ERROR);
             if (($saved['tripInvoicePayload']??null)!==$payload) throw new ApiError('revision_conflict','Запрос на сохранение уже использован.',409);
-            return $state+['changed'=>(bool)$saved['changedCells'],'changedCells'=>$saved['changedCells'],
+            return $state+['changed'=>(bool)$saved['changedCells'] || !empty($saved['idlePlanChanged']),'changedCells'=>$saved['changedCells'],
                 'derivedCells'=>workspace_trip_invoice_derived_cells($state,$record,$table['id'])];
         }
         if (!hash_equals($state['version'],$version)) {
@@ -182,6 +216,17 @@ function workspace_trip_invoices_save(array $body,?array $table=null,bool $fromD
         $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
         $operation=bin2hex(random_bytes(12));
         $patches=[];
+        if ($idlePlanChanged) {
+            if ($minor===null) wquery('DELETE FROM trip_carrier_idle_plan WHERE record_id=?',[$record['id']]);
+            else wquery('INSERT INTO trip_carrier_idle_plan (record_id,amount_minor) VALUES (?,?)
+                ON DUPLICATE KEY UPDATE amount_minor=?',[$record['id'],$minor,$minor]);
+            $state['sides']['provider']['agreedIdleMinor']=$minor;
+            workspace_audit(['tableId'=>$table['id'],'recordId'=>$record['id'],'row'=>$number,'column'=>'DM',
+                'label'=>'Согласованный простой перевозчика','category'=>'trip-carrier-idle-plan',
+                'before'=>$beforeIdlePlan===null ? null : workspace_trip_amount_label($beforeIdlePlan),
+                'after'=>$minor===null ? null : workspace_trip_amount_label($minor),
+                'action'=>$minor===null ? 'clear' : 'edit','requestId'=>$request,'operationId'=>$operation]);
+        }
         foreach ($writes as $column=>$write) {
             if ($write['value']===$write['previous']) continue;
             $patch=vitrine_update_catalog_value($table,$record,$values,$column,$write['value'],$write['previous'],
@@ -198,7 +243,7 @@ function workspace_trip_invoices_save(array $body,?array $table=null,bool $fromD
             }
             unset($side);
         }
-        if ($patches) {
+        if ($patches || $idlePlanChanged) {
             wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$record['id']]);
             $record=wquery('SELECT * FROM records WHERE id=?',[$record['id']])->fetch();
             $state['version']=workspace_trip_invoice_version($record,$group,$state['sides']);
@@ -210,8 +255,9 @@ function workspace_trip_invoices_save(array $body,?array $table=null,bool $fromD
             // The realtime relay broadcasts this signal without field-level access filtering.
             workspace_event('row.changed',['tableSlug'=>'vyvoz','row'=>$number,'action'=>'saveTripInvoices','requestId'=>$request]);
         }
-        wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user['id'],$dedup,wjson(['tripInvoicePayload'=>$payload,'changedCells'=>$patches])]);
-        return $state+['changed'=>(bool)$patches,'changedCells'=>$patches,
+        wquery('INSERT INTO request_deduplication VALUES(?,?,?)',[$user['id'],$dedup,
+            wjson(['tripInvoicePayload'=>$payload,'changedCells'=>$patches,'idlePlanChanged'=>$idlePlanChanged])]);
+        return $state+['changed'=>(bool)$patches || $idlePlanChanged,'changedCells'=>$patches,
             'derivedCells'=>workspace_trip_invoice_derived_cells($state,$record,$table['id'])];
     },true);
 }

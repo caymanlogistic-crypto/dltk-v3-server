@@ -145,6 +145,13 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     if (key===null) continue;
     if (!positions.has(key)) positions.set(key,[]);
     positions.get(key).push(entry);
+    if (key.endsWith(':idle')) {
+      const supplement=/^\s*простой\s*(?:\+|и)\s*перевес\s*$/iu.test(entry.label) ? 'combined'
+        : ['idle','overweight'].includes(entry.type) ? entry.type : 'unallocated';
+      const typedKey=key+':'+supplement;
+      if (!positions.has(typedKey)) positions.set(typedKey,[]);
+      positions.get(typedKey).push(entry);
+    }
   }
   const amounts=new Map();
   const totals=new Map();
@@ -156,7 +163,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     if (!byTrip.has(line.trip)) byTrip.set(line.trip,[]);
     byTrip.get(line.trip).push(line);
     if (!line.key) continue;
-    const entries=positions.get(`${line.trip}:${line.key}`)??[];
+    const key=`${line.trip}:${line.key}`+(line.supplement ? ':'+line.supplement : '');
+    const entries=positions.get(key)??[];
     if (entries.length && entries.reduce((sum,entry)=>sum+entry.amountMinor,0)===line.incomingMinor) {
       if (entries.length===1) amounts.set(entries[0],line);
       else {
@@ -202,12 +210,14 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       money(total.baseMinor),'',total.trip ? `№${total.trip}` : ''],total.differenceMinor,check);
   });
   const registryTrips=new Set([...registryTotals.values()].map(total=>total.trip));
+  const supplementTrips=new Set((comparison?.lines??[]).filter(line=>line.supplement).map(line=>line.trip));
   const lastServices=new Map();
   for (const service of viewRows) if (service.tripResult?.state==='found') lastServices.set(service.tripResult.row,service);
   const sumField=(group,field)=>group.every(line=>Number.isInteger(line[field]))
     ? group.reduce((sum,line)=>sum+line[field],0) : null;
   list.replaceChildren(...viewRows.flatMap(service=>{
-    if (registryTotals.has(`${service.container}|${service.date}`)) return [];
+    if (registryTotals.has(`${service.container}|${service.date}`)
+      && !(supplementTrips.has(service.tripResult?.row) && (service.fields??[]).join('/')==='DL/DM')) return [];
     const fields=service.fieldLabel ? `${service.fields.join(' / ')} ${service.fieldLabel}`
       : (mapping[service.type]??service.fields?.join(' / '));
     const difference=/^доплат[аы] без денежной разбивки$/iu.test(service.label);

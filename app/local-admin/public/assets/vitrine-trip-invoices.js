@@ -12,8 +12,11 @@
     return `${minor < 0 ? '-' : ''}${wholeRubles.format(Math.trunc(Math.abs(minor) / 100))}${fraction ? ',' + String(fraction).padStart(2, '0') : ''}`;
   };
   const rubles = minor => `${formatMoney(minor)}\u00a0₽`;
-  const fieldValue = (side, field) => field === 'number'
-    ? side.number ?? '' : (side.amountMinor == null ? side.amountText ?? '' : formatMoney(side.amountMinor));
+  const fieldValue = (side, field) => {
+    if (field === 'number') return side.number ?? '';
+    const minor = side[field + 'Minor'];
+    return minor == null ? side[field + 'Text'] ?? '' : formatMoney(minor);
+  };
   const notify = (message, tone = 'danger') => window.PlanexNotifications.show({tone, message});
   let active = null;
 
@@ -44,9 +47,11 @@
   }
 
   function fields(party) {
+    const agreedIdle = party.querySelector('[data-trip-invoice-agreed-idle]');
     return {
       number:party.querySelector('[data-trip-invoice-number]'),
-      amount:party.querySelector('[data-trip-invoice-amount]')
+      amount:party.querySelector('[data-trip-invoice-amount]'),
+      ...(agreedIdle ? {agreedIdle} : {})
     };
   }
 
@@ -75,9 +80,9 @@
       for (const [field, input] of Object.entries(fields(party))) {
         if (input.readOnly || input.parentElement.hidden) continue;
         const value = input.value.trim();
-        const amount = field === 'amount';
-        const changed = amount && side.amountText != null ? value !== side.amountText.trim()
-          : (amount ? readAmount(value) : value || null) !== (amount ? side.amountMinor ?? null : side.number ?? null);
+        const storedText = side[field + 'Text'];
+        const changed = field === 'number' ? (value || null) !== (side.number ?? null)
+          : storedText != null ? value !== storedText.trim() : readAmount(value) !== (side[field + 'Minor'] ?? null);
         if (changed) (payload[name] ??= {})[field] = value || null;
       }
     }
@@ -92,7 +97,7 @@
       party.hidden = !side.canViewNumber && !side.canViewAmount && !side.canViewExpected;
       visible ||= !party.hidden;
       for (const [field, input] of Object.entries(fields(party))) {
-        const suffix = field === 'number' ? 'Number' : 'Amount';
+        const suffix = field[0].toUpperCase() + field.slice(1);
         input.parentElement.hidden = !side[`canView${suffix}`];
         input.readOnly = !side[`canEdit${suffix}`];
         input.value = !input.readOnly && Object.hasOwn(drafts[name] ?? {}, field)
@@ -184,11 +189,15 @@
     const sides = changes(context);
     if (!Object.keys(sides).length) return;
     for (const [name, party] of context.parties) {
-      const amount = fields(party).amount;
-      if (sides[name]?.amount != null && readAmount(sides[name].amount) === undefined) {
-        notify('Введите сумму счёта в рублях. Допускается до 12 цифр и двух знаков после запятой.', 'warning');
-        amount.focus();
-        return;
+      for (const [field, input] of Object.entries(fields(party))) {
+        if (field === 'number' || sides[name]?.[field] == null) continue;
+        const value = readAmount(input.value);
+        if (value === undefined || (field === 'agreedIdle' && value < 0)) {
+          notify(field === 'agreedIdle' ? 'Укажите неотрицательную сумму простоя с точностью до копеек.'
+            : 'Введите сумму счёта в рублях. Допускается до 12 цифр и двух знаков после запятой.', 'warning');
+          input.focus();
+          return;
+        }
       }
     }
     const body = {action:'saveTripInvoices', row:context.row, group:context.group, version:context.data.version, sides};
@@ -231,6 +240,9 @@
   for (const dialog of dialogs) {
     for (const input of dialog.querySelectorAll('[data-trip-invoice-amount]')) {
       window.VitrineCompactInput.decimalMoney.bind(input, {allowSign:true});
+    }
+    for (const input of dialog.querySelectorAll('[data-trip-invoice-agreed-idle]')) {
+      window.VitrineCompactInput.decimalMoney.bind(input, {allowSign:false});
     }
     on(dialog, 'input', event => {
       if (!active?.data || active.dialog !== dialog) return;

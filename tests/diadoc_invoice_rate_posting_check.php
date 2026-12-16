@@ -22,6 +22,23 @@ $reading=[
     'carrierRates'=>[['amountMinor'=>103500,'fields'=>['Y','CW','CX'],'tripResult'=>$active,'sourceRows'=>[0,1]]],
 ];
 $input=diadoc_rate_input($document,$row,$reading,false);
+$idle=diadoc_carrier_service_item('Простой',91300,'CICU2738350','2026-12-10','invoice')+['tripResult'=>$active];
+$overweight=diadoc_carrier_service_item('Перевес',50000,'CICU2738350','2026-12-10','register')+['tripResult'=>$active];
+$combined=diadoc_carrier_service_item('Простой + перевес',141300,'CICU2738350','2026-12-10','register')+['tripResult'=>$active];
+$split=diadoc_rate_input($document,$row,['services'=>[$idle,$overweight],'serviceInvoiceTotal'=>141300],false)['groups'];
+$bundled=diadoc_rate_input($document,$row,['services'=>[$combined],'serviceInvoiceTotal'=>141300],false)['groups'];
+$tripCosts=['agreedIdleMinor'=>91300,'overweightPlanMinor'=>50000,'values'=>['Y'=>'35 000','BO'=>'500','DM'=>'200'],
+    'legacy'=>['idlePlan'=>441300]];
+assert_rate_posting(array_column($split,'supplement')===['idle','overweight']
+    && array_column($split,'incomingMinor')===[91300,50000],
+    'A verified itemization compares each supplement separately before posting their total');
+assert_rate_posting(diadoc_rate_supplement_cost($split[0],$tripCosts)[0]===91300
+    && diadoc_rate_supplement_cost($split[1],$tripCosts)[0]===50000
+    && diadoc_rate_supplement_cost($split[0],array_replace($tripCosts,['agreedIdleMinor'=>0]))[0]===0
+    && diadoc_rate_supplement_cost($split[0],array_diff_key($tripCosts,['agreedIdleMinor'=>true]))===[null,'Нет суммы простоя в рейсе'],
+    'Idle uses its separately agreed amount, including explicit zero. Other rates and invoices never supply it');
+assert_rate_posting(diadoc_rate_supplement_cost($bundled[0],$tripCosts)===[null,'Нужна разбивка простоя и перевеса'],
+    'A combined supplier amount cannot conceal differences between two services');
 $registry=[];
 foreach ([
     ['CICU1995117','2026-12-09',160,'Ставка за рейс',2970000,['Y','CW','CX'],3016000],
