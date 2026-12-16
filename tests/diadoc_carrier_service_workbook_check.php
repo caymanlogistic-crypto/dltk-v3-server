@@ -100,4 +100,15 @@ $bad=$road;
 $bad[0]['rows'][2][3]='';
 check_workbook_services(diadoc_carrier_extended_workbook_services($bad,4260000)===[],'Do not silently skip a billed row without a container');
 
+$tripTotal=[['rows'=>[
+    ['Реестр перевозок от 10.12.2026 г.'],
+    [6=>'100'],
+    ['Дата погрузки КТК','№ контейнера','Ставка КТК','Стоимость пробега','Сумма за простой','Перегруз, руб','Итого'],
+    ['10.12.2026','TEST1234567','','0','0','0','100'],
+]]];
+$totalOnly=diadoc_carrier_extended_workbook_services($tripTotal,10000);
+check_workbook_services(count($totalOnly)===1 && $totalOnly[0]['amountMinor']===10000
+    && $totalOnly[0]['fields']===[] && diadoc_carrier_extended_workbook_services($tripTotal,10001)===[],
+    'The workbook must balance and an aggregate amount has no inferred base-rate field');
+
 echo "Carrier service workbook columns, VAT, row totals and report totals passed.\n";

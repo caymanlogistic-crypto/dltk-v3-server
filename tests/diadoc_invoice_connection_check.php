@@ -466,5 +466,33 @@ check_invoice_connection(diadoc_invoice_trip_matched_services($fromInvoice)
     ===['serviceCount'=>2,'tripCount'=>1,'rows'=>['services'=>[0,1]]],
     'The new-base column counts recognised lines, including zero, and distinct current flights');
 
+$commerce=<<<'XML'
+<КоммерческаяИнформация xmlns="urn:1C.ru:commerceml_2">
+  <Документ><Номер>101</Номер><Дата>2026-12-10</Дата><ХозОперация>Счет на оплату</ХозОперация><Валюта>643</Валюта><Сумма>122.00</Сумма>
+    <Контрагенты><Контрагент><Роль>Продавец</Роль><ИНН>222222222260</ИНН><Банк><ИНН>3333333330</ИНН></Банк></Контрагент></Контрагенты>
+    <Налоги><Налог><УчтеноВСумме>true</УчтеноВСумме><Сумма>22.00</Сумма></Налог></Налоги>
+    <Товары><Товар><Наименование>Перевозка контейнера TEST1234567</Наименование><Количество>1</Количество><ЦенаЗаЕдиницу>122.00</ЦенаЗаЕдиницу>
+      <Сумма>122.00</Сумма></Товар></Товары>
+  </Документ>
+</КоммерческаяИнформация>
+XML;
+$commerceFacts=diadoc_original_invoice_xml($commerce);
+$commerceLines=diadoc_invoice_trip_xml_services($commerce);
+check_invoice_connection($commerceFacts['sellers']===['222222222260'] && str_contains($commerceFacts['heading'],'№ 101')
+    && count($commerceLines)===1 && $commerceLines[0]['amountMinor']===12200
+    && $commerceLines[0]['container']==='TEST1234567','The CommerceML original proves the seller, amount and container');
+check_invoice_connection(diadoc_invoice_trip_xml_services(str_replace('>true<','>false<',$commerce))===[]
+    && diadoc_invoice_presentation_xml(str_replace('Счет на оплату','Реализация товаров',$commerce))===null,
+    'Unincluded tax and other CommerceML operations do not supply payable invoice positions');
+check_invoice_connection(str_contains(diadoc_invoice_presentation_xml_html(diadoc_invoice_presentation_xml($commerce)),'122.00'),
+    'A recognised CommerceML position appears in the standard XML preview');
+check_invoice_connection(diadoc_package_invoice_register_reference("по реестру № ДЛ-1 от\n10.12.2026г.")===
+    ['number'=>'ДЛ-1','date'=>'2026-12-10']
+    && diadoc_package_invoice_register_reference('по реестру № 101 от 10.12.2026')===['number'=>'101','date'=>'2026-12-10']
+    && diadoc_package_invoice_register_reference("по реестру за\nпериод с 09.12.2026г. по 10.12.2026г.")===
+    ['from'=>'2026-12-09','to'=>'2026-12-10'],'An explicit register identity preserves both the number and the date or period');
+check_invoice_connection(diadoc_invoice_register_attachment_name('Reestr_ot_10.12.2026.xlsx')
+    && !diadoc_invoice_register_attachment_name('Reestr_other_10.12.2026.xlsx'),
+    'Only the supported transliterated workbook filename is a register candidate');
 
 echo "Diadoc bill titles, inclusive start, party scope, archive membership and carrier order passed.\n";

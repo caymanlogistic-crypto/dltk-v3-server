@@ -51,6 +51,9 @@ function diadoc_rate_currency_text(string $text): ?bool {
 }
 
 function diadoc_rate_currency_xml(DOMElement $invoice): ?bool {
+    if ($invoice->namespaceURI===DIADOC_COMMERCEML_NAMESPACE) {
+        return diadoc_rate_currency_value(diadoc_commerceml_value(diadoc_commerceml_xpath($invoice->ownerDocument),'c:Валюта',$invoice));
+    }
     $xpath=new DOMXPath($invoice->ownerDocument);
     $nodes=$xpath->query('@Currency | @CurrencyCode | ./*[local-name()="Currency" or local-name()="CurrencyCode"]'
         .' | .//*[local-name()="ДенИзм"]/@КодОКВ | .//*[local-name()="ДенИзм"]/@НаимОКВ'

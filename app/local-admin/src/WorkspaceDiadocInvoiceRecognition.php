@@ -4,9 +4,8 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRegisters.php';
-require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 
-const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=8;
+const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=9;
 const DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION=5;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
 const DIADOC_ORIGINAL_INVOICE_HEADING='~^\h*(сч[её]т[ .:\t]*(?:на\h+оплату\b|(?:№|N(?:o\.?)?)\h*'
@@ -145,6 +144,20 @@ function diadoc_original_invoice_xml(string $bytes): array {
     $facts=diadoc_original_invoice_text('');
     $xml=new DOMDocument();
     if (!@$xml->loadXML($bytes,LIBXML_NONET) || $xml->doctype) return $facts;
+    if (($commerce=diadoc_commerceml_invoice($xml))!==null) {
+        $reference=diadoc_commerceml_invoice_reference($commerce);
+        $heading=$reference===null ? 'Счёт на оплату' : 'Счёт на оплату № '.$reference['number'].' от '
+            .(new DateTimeImmutable($reference['date']))->format('d.m.Y');
+        $facts=diadoc_original_invoice_text($heading);
+        $facts['sellers']=diadoc_commerceml_party_inns($commerce,'Продавец');
+        $facts['readable']=true;
+        $facts['commerceMl']=true;
+        $xpath=diadoc_commerceml_xpath($xml);
+        foreach ($xpath->query('c:Товары/c:Товар/c:Наименование',$commerce) as $position) {
+            if (diadoc_invoice_mentions_register($position->textContent)) $facts['register_requested']=true;
+        }
+        return $facts;
+    }
     $xpath=new DOMXPath($xml);
     $titles=$xpath->query('//@*[local-name()="НаимДок" or local-name()="DocumentTitle" or local-name()="НазвДок"]');
     $text=[];
@@ -163,7 +176,9 @@ function diadoc_original_invoice_xml(string $bytes): array {
         .'//*[local-name()="ИНН" or local-name()="ИННЮЛ" or local-name()="ИННФЛ" or local-name()="Inn" or local-name()="TaxpayerId"]');
     foreach ($nodes as $node) {
         $inn=diadoc_original_invoice_inn($node->nodeValue);
-        if ($inn!==null) $facts['sellers'][]=$inn;
+        if ($inn!==null && !$xpath->evaluate(
+            'boolean(ancestor::*[local-name()="БанкРекв" or local-name()="СвБанк" or local-name()="Bank" or local-name()="BankDetails"])',$node
+        )) $facts['sellers'][]=$inn;
     }
     $facts['sellers']=array_values(array_unique($facts['sellers']));
     return $facts;
@@ -325,17 +340,18 @@ function diadoc_original_invoice_extract(array $row,?int $deadline=null): ?array
         $facts=diadoc_original_invoice_facts($row['document_type'],$payload,$original);
         $flags=0;
         if ($facts['is_invoice']) {
-            diadoc_invoice_presentation_prime($row,$zip);
+            diadoc_invoice_presentation_prime($row,$zip,!empty($original['commerceMl']));
             if ($original['register_requested']) $flags|=DIADOC_REGISTER_REQUESTED;
             if ($facts['seller_inn']!==null) {
                 $source=$row+['initial_documents'=>json_encode($payload['InitialDocumentIds']??[]),'invoice_title'=>$facts['invoice_title']];
                 [$checked,$related,$ambiguous]=diadoc_invoice_package_register($source,$facts['seller_inn'],
-                    diadoc_invoice_metadata_total($payload),$zip);
+                    diadoc_invoice_metadata_total($payload),$zip,$deadline);
                 if ($checked) $flags|=DIADOC_REGISTER_PACKAGE_CHECKED;
                 if ($related) $flags|=DIADOC_REGISTER_IN_PACKAGE;
                 if ($ambiguous) $flags|=DIADOC_REGISTER_AMBIGUOUS;
             }
         }
+        if ($deadline!==null && hrtime(true)>=$deadline) return null;
         return $facts+['register'=>$register,'register_flags'=>$flags];
     } finally { $zip->close(); }
 }

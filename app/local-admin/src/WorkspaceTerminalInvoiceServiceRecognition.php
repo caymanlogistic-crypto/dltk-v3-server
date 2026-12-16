@@ -20,7 +20,7 @@ function terminal_invoice_service_mapping(string $service,string $inn,?string $a
     }
     if (str_starts_with($name,'комплексная услуга по приему ') && str_contains($name,'по железной дороге')) {
         if (str_contains($name,'в составе контейнерного поезда')) return ['field'=>'BK','label'=>'Контейнерный поезд','operation'=>'train','displayField'=>'CO'];
-        if (str_contains($name,'повагонной отправки')) return ['field'=>'BK','label'=>'Повагонная отправка','operation'=>'wagon','displayField'=>'CP'];
+        if (preg_match('/\bповагонной отправк[ие]\b/u',$name)) return ['field'=>'BK','label'=>'Повагонная отправка','operation'=>'wagon','displayField'=>'CP'];
         return ['field'=>'BK','label'=>'ТО','operation'=>null];
     }
     return null;
@@ -55,8 +55,8 @@ function terminal_invoice_recognition_xml(string $bytes,string $inn): ?array {
     $headers=$xp->query('//*[local-name()="СодСч" or local-name()="СвСчФакт"]');
     $totals=$xp->query('//*[local-name()="ВсегоОпл"]/@СтТовУчНалВсего');
     if ($headers->length!==1 || $totals->length!==1) return null;
-    $sellers=$xp->query('//*[local-name()="СвПрод"]//@ИННЮЛ | //*[local-name()="СвПрод"]//@ИННФЛ');
-    $buyers=$xp->query('//*[local-name()="СвПокуп"]//@ИННЮЛ | //*[local-name()="СвПокуп"]//@ИННФЛ');
+    $sellers=$xp->query('//*[local-name()="СвПрод"]//@*[local-name()="ИННЮЛ" or local-name()="ИННФЛ"][not(ancestor::*[local-name()="БанкРекв" or local-name()="СвБанк" or local-name()="Bank" or local-name()="BankDetails"])]');
+    $buyers=$xp->query('//*[local-name()="СвПокуп"]//@*[local-name()="ИННЮЛ" or local-name()="ИННФЛ"][not(ancestor::*[local-name()="БанкРекв" or local-name()="СвБанк" or local-name()="Bank" or local-name()="BankDetails"])]');
     $codes=$xp->query('//*[local-name()="КодОКВ"]/text() | //@КодОКВ | //@КодВал');
     if ($sellers->length!==1 || $sellers->item(0)->nodeValue!==$inn || $buyers->length!==1 || !$codes->length) return null;
     foreach ($codes as $code) if (!in_array(trim($code->nodeValue),['643','RUB'],true)) return null;
@@ -88,13 +88,26 @@ function terminal_invoice_recognition_registry(string $text,string $inn,string $
     $names=[];
     $totals=[];
     $rows=[];
-    foreach (preg_split('/\R/u',$text)?:[] as $line) {
+    $nameColumn=$quantityColumn=null;
+    $lines=preg_split('/\R/u',$text)?:[];
+    foreach ($lines as $index=>$line) {
+        if (preg_match('/^Артикул\h+Кол-/u',$line)) $quantityColumn=mb_strpos($line,'Кол-');
+        if (preg_match('/^\h+Описание услуги\h*$/iuD',$line)) $nameColumn=mb_stripos($line,'Описание услуги');
         if (preg_match('/^\h*итого\h*:?\h+('.$money.')\h*$/iuD',$line,$total)) {
             $totals[]=workspace_trip_amount_minor($total[1]);
         }
-        if (preg_match('/^\h*('.$article.')\h+(.+?)\h+(?:\d+\h+){1,3}'.$money.'\h+\d{1,3}\h+'.$money.'\h*$/uD',$line,$summary)) {
-            $code=rtrim($summary[1],'.');
-            $name=trim(preg_replace('/\s+/u',' ',$summary[2])??'');
+        if (preg_match('/^\h*('.$article.')\h+(.+?)\h+(?:\d+\h+){1,3}'.$money.'\h+\d{1,3}\h+'.$money.'\h*$/uD',
+            $line,$summary,PREG_OFFSET_CAPTURE)) {
+            $code=rtrim($summary[1][0],'.');
+            $name=trim(preg_replace('/\s+/u',' ',$summary[2][0])??'');
+            if ($nameColumn!==null && $quantityColumn!==null && $summary[2][1]>=$quantityColumn-4
+                && ctype_digit($name) && isset($lines[$index-1])) {
+                $previous=$lines[$index-1];
+                $wrapped=trim(mb_substr($previous,$nameColumn));
+                if (trim(mb_substr($previous,0,$nameColumn))==='' && preg_match('/^\p{L}.{8,}$/uD',$wrapped)) {
+                    $name=trim(preg_replace('/\s+/u',' ',$wrapped)??'');
+                }
+            }
             $name=trim(preg_replace('/(?:\s+\((?:20|40|45|DRY)\))+$/iu','',$name)??'');
             $names[$code][$name]=$name;
         }
@@ -123,6 +136,83 @@ function terminal_invoice_recognition_registry(string $text,string $inn,string $
     return $rows;
 }
 
+function terminal_invoice_pdf_parties(string $text,string $inn): ?array {
+    $text=preg_replace('/\R/u',"\n",$text)??$text;
+    $facts=diadoc_original_invoice_text($text);
+    $total=diadoc_invoice_payable_total($text);
+    $buyer='/^\h*(?:покупатель|заказчик)\b(?:(?!^\h*(?:основание|№\h+товары)).)*?\bИНН\h*[:№]?\h*(\d{10}|\d{12})(?!\d)/msiu';
+    return $facts['sellers']===[$inn] && $total!==null && preg_match($buyer,mb_substr($text,0,5000),$buyerInn)
+        ? ['totalMinor'=>$total,'buyerInn'=>$buyerInn[1]] : null;
+}
+
+function terminal_invoice_registry_workbook_keys(array $book,string $inn,string $buyerInn,int $total): ?array {
+    $keys=null;
+    foreach ($book as $sheet) {
+        $header=null;
+        $buyer=false;
+        $register=false;
+        $footer=false;
+        $rows=[];
+        foreach ($sheet['rows'] as $cells) {
+            $first=(string)($cells[0]??'');
+            if (preg_match('/^\h*реестр\h+от\h+\d{2}\.\d{2}\.\d{4}\h*$/iuD',$first)) $register=true;
+            if (preg_match('/^\h*заказчик\h*:.*\bИНН\h+'.preg_quote($buyerInn,'/').'(?!\d)/iu',$first)) $buyer=true;
+            if ($header===null) {
+                $c=diadoc_carrier_workbook_columns(diadoc_carrier_workbook_header($cells),[
+                    'container'=>['номер контейнера'],'article'=>['артикул услуги'],'service'=>['описание услуги'],
+                    'date'=>['оказана'],'qty'=>['кол-во'],'rate'=>['цена, руб'],'vat'=>['ставка ндс, %'],'amount'=>['сумма, руб'],
+                ]);
+                if (count($c)===8) $header=$c;
+                continue;
+            }
+            $container=terminal_invoice_container((string)($cells[$header['container']]??''));
+            if ($container==='') {
+                $values=array_filter(diadoc_carrier_workbook_header($cells),static fn(string $value): bool=>$value!=='');
+                if (!$values) continue;
+                $label=$values[$header['vat']]??null;
+                $amount=$values[$header['amount']]??null;
+                if ($footer || !$rows || $label!=='итого'
+                    || array_diff_key($values,array_flip([$header['vat'],$header['amount']]))
+                    || ($amount!==null && workspace_trip_amount_minor($amount)!==$total)) return null;
+                $footer=true;
+                continue;
+            }
+            if ($footer) return null;
+            $article=rtrim(trim((string)($cells[$header['article']]??'')),'.');
+            $service=(string)($cells[$header['service']]??'');
+            $date=terminal_invoice_date((string)($cells[$header['date']]??''));
+            $qty=str_replace(',','.',(string)($cells[$header['qty']]??''));
+            $rate=workspace_trip_amount_minor($cells[$header['rate']]??null);
+            $amount=workspace_trip_amount_minor($cells[$header['amount']]??null);
+            $vat=(string)($cells[$header['vat']]??'');
+            $mapping=terminal_invoice_service_mapping($service,$inn,$article);
+            if ($date===null || $rate===null || $amount===null || !ctype_digit($vat) || $mapping===null
+                || diadoc_carrier_workbook_quantity_minor($qty,$rate)!==$amount) return null;
+            $rows[]=['container'=>$container,'article'=>$article,'serviceFrom'=>$date,'serviceTo'=>$date,'quantity'=>$qty,
+                'unitMinor'=>$rate,'actualMinor'=>$amount,'vatPercent'=>(int)$vat,'mapping'=>$mapping,'service'=>$service];
+        }
+        if ($header===null) continue;
+        if ($keys!==null || !$register || !$buyer || !$rows || array_sum(array_column($rows,'actualMinor'))!==$total) return null;
+        $keys=terminal_invoice_registry_comparison_keys($rows);
+    }
+    return $keys;
+}
+
+function terminal_invoice_registry_comparison_keys(array $rows): ?array {
+    $keys=[];
+    foreach ($rows as $row) {
+        if ($row['mapping']===null || $row['serviceFrom']!==$row['serviceTo']
+            || !preg_match('/^(\d{1,8})(?:[,.](\d{1,3}))?$/D',$row['quantity'],$quantity)) return null;
+        $milli=(int)$quantity[1]*1000+(int)str_pad($quantity[2]??'',3,'0');
+        $service=trim(preg_replace('/\s+/u',' ',mb_strtolower($row['service']))??'');
+        $service=preg_replace('/(?:\s*\((?:20|40|45|dry)\))+$/iu','',$service)??$service;
+        $keys[]=wjson([$row['container'],$row['article'],$row['serviceFrom'],$milli,
+            $row['unitMinor'],$row['actualMinor'],$row['vatPercent'],$row['mapping'],$service]);
+    }
+    sort($keys,SORT_STRING);
+    return $keys ?: null;
+}
+
 function terminal_invoice_recognition_document(int $id,?int $deadline=null,?array $directories=null): array {
     $deadline??=hrtime(true)+8_000_000_000;
     $invoice=wquery(diadoc_invoice_catalog_query(true).' AND d.id=?',[$id])->fetch();
@@ -141,12 +231,8 @@ function terminal_invoice_recognition_document(int $id,?int $deadline=null,?arra
     $text='';
     if (str_starts_with($original['bytes'],'%PDF-')) {
         $text=terminal_invoice_import_text($original['bytes'],'application/pdf',$deadline);
-        $text=preg_replace('/\R/u',"\n",$text)??$text;
-        $facts=diadoc_original_invoice_text($text);
-        $total=diadoc_invoice_payable_total($text);
-        $buyer='/^\h*(?:покупатель|заказчик)\b(?:(?!^\h*(?:основание|№\h+товары)).)*?\bИНН\h*[:№]?\h*(\d{10}|\d{12})(?!\d)/msiu';
-        $main=$facts['sellers']===[$inn] && $total!==null && preg_match($buyer,mb_substr($text,0,5000),$buyerInn)
-            ? ['totalMinor'=>$total,'buyerInn'=>$buyerInn[1],'items'=>terminal_invoice_recognition_pdf($text,$inn)] : null;
+        $header=terminal_invoice_pdf_parties($text,$inn);
+        $main=$header===null ? null : $header+['items'=>terminal_invoice_recognition_pdf($text,$inn)];
     } else $main=terminal_invoice_recognition_xml($original['bytes'],$inn);
     if (hrtime(true)>=$deadline) throw new ApiError('terminal_recognition_timeout','Распознавание займёт больше времени.',503);
     if ($main===null) throw new ApiError('terminal_recognition_header','Реквизиты счёта требуют проверки оригинала.',409);

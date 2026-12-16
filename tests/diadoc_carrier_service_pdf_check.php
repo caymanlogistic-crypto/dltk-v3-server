@@ -207,4 +207,39 @@ check_pdf_carrier_services(count($rows)===1 && $rows[0]['container']===null && $
     && $rows[0]['fields']===[] && $rows[0]['type']==='review', 'A combined amount cannot produce a posting per container');
 check_pdf_carrier_services(diadoc_carrier_invoice_services($unbroken."\n".$wrapped)===[], 'Multiple invoice tables are not one invoice');
 
+$rawVat=<<<'TEXT'
+№
+Наименование товара
+Единица изме-
+рения
+Коли-
+чество Цена
+Налоговая ставка Сумма НДС Сумма
+1 Организация автотранспортных услуг
+TEST1234567
+усл 1 27 295.08 22% 6 004.92 33 300.00
+2 Доставка контейнера за МКАД
+TEST1234567
+км 35 114.75 22% 883.61 4 900.00
+Итого: 31 311.47
+Сумма НДС: 6 888.53
+Всего к оплате: 38 200.00
+Всего наименований 2 на сумму 38 200.00
+TEXT;
+check_pdf_carrier_services(array_column(diadoc_carrier_invoice_services($rawVat),'amountMinor')===[3330000,490000]
+    && diadoc_carrier_invoice_services(str_replace('22%','23%',$rawVat))===[],
+    'Compact PDF text with wrapped VAT headers requires balanced net, tax and gross totals');
+$codeTable=<<<'TEXT'
+№ Товар (Услуга) Код Кол-во Ед. Цена Сумма
+1 2 3 4 5 6 7
+1 Автоперевозка TEST1234567, TEST1234568 00000000001 2 шт 47 000,00 94 000,00
+2 94 000
+Итого: 94 000,00
+Всего наименований 1, на сумму 94 000,00 руб.
+TEXT;
+$aggregate=diadoc_carrier_invoice_services($codeTable);
+check_pdf_carrier_services(count($aggregate)===1 && $aggregate[0]['amountMinor']===9400000
+    && $aggregate[0]['container']===null && $aggregate[0]['fields']===[],
+    'A product code and duplicate numeric footer preserve a single unallocated multi-container charge');
+
 echo "Carrier PDF service positions, money boundaries, explicit dates, and aggregate protection passed.\n";
