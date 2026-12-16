@@ -6,19 +6,8 @@ require_once __DIR__.'/WorkspaceOnecSync.php';
 const WORKSPACE_CONTRACT_CUSTOMER='СПокупателем';
 const WORKSPACE_CONTRACT_CARRIER='СПоставщиком';
 
-function workspace_contract_party_rows(string $resource,array $inns): array {
-    if (!$inns) return [];
-    $expression="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))";
-    $placeholders=implode(',',array_fill(0,count($inns),'?'));
-    $rows=wquery("SELECT ref_key,payload,$expression AS inn FROM onec_data_records
-        WHERE resource=? AND source_present=1 AND $expression IN ($placeholders)",[$resource,...$inns])->fetchAll();
-    $parties=[];
-    foreach ($rows as $row) $parties[$row['inn']][]=$row;
-    return $parties;
-}
-
-function workspace_contract_parties(string $resource,string $inn,string $kpp='',?array $rows=null): array {
-    $rows??=wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1
+function workspace_contract_parties(string $resource,string $inn,string $kpp=''): array {
+    $rows=wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))=?",[$resource,$inn])->fetchAll();
     $matches=[];
     foreach ($rows as $row) {

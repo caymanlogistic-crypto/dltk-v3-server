@@ -22,8 +22,8 @@ function workspace_ezz_archive_guid(mixed $value): ?string {
     return implode('-', [substr($value,0,8),substr($value,8,4),substr($value,12,4),substr($value,16,4),substr($value,20)]);
 }
 
-function workspace_ezz_archive_carrier(int $carrierId,array $data,array $archiveCarriers): array {
-    $source=$archiveCarriers[$carrierId]??null;
+function workspace_ezz_archive_carrier(int $carrierId,array $data): array {
+    $source=workspace_ezz_archive_sources()['carriers'][$carrierId]??null;
     if (!$source || ($source['inn']??null)!==$data['carrierInn'] || ($source['senderInn']??null)!==$data['shipperInn']) return [];
     $document=wquery("SELECT d.box_id,d.message_id,d.payload FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
         WHERE d.id=? AND d.document_type='LogisticsOrderRequest' AND d.document_direction='Outbound' AND m.archive_version IS NOT NULL",
