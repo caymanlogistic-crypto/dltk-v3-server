@@ -4,6 +4,9 @@ declare(strict_types=1);
 require_once __DIR__.'/IntegrationClients.php';
 
 const INTEGRATION_ONEC_URL='https://1c.dltkmsk.ru/accforward_odata/odata/standard.odata/';
+const INTEGRATION_ONEC_LIVE_PROVIDER='onec-live';
+const INTEGRATION_ONEC_LIVE_TITLE='1С ДЛТК (Боевая)';
+const INTEGRATION_ONEC_LIVE_URL='https://1c.dltkmsk.ru/accforward/odata/standard.odata/';
 const INTEGRATION_ONEC_RESOURCES=[
     'organization'=>['Catalog_Организации','Вход в 1С','Ref_Key'],
     'counterparties'=>['Catalog_Контрагенты','Контрагенты','Ref_Key'],
@@ -37,7 +40,10 @@ function integration_onec_field_valid(string $field, string $value): bool {
         : strlen($value)<=256 && !preg_match('/[\x00-\x1f\x7f]/',$value);
 }
 
-function integration_onec_parameters(): array {
+function integration_onec_parameters(string $provider='onec-demo'): array {
+    if ($provider===INTEGRATION_ONEC_LIVE_PROVIDER) {
+        return ['url'=>INTEGRATION_ONEC_LIVE_URL,'transport'=>'direct','provider'=>$provider];
+    }
     $config=runtime_config();
     $mode=$config['ONEC_DEMO_TRANSPORT']??'vpn';
     $port=filter_var($config['ONEC_DEMO_PROXY_PORT']??'',FILTER_VALIDATE_INT,
@@ -53,6 +59,10 @@ function integration_onec_parameters(): array {
 }
 
 function integration_onec_resource_url(string $resource, array $query): string {
+    return INTEGRATION_ONEC_URL.integration_onec_resource_path($resource,$query);
+}
+
+function integration_onec_resource_path(string $resource, array $query): string {
     if (!isset(INTEGRATION_ONEC_RESOURCES[$resource])) {
         throw new IntegrationServiceError('input','Неизвестный раздел 1С.');
     }
@@ -69,7 +79,7 @@ function integration_onec_resource_url(string $resource, array $query): string {
     }
     $query['$top']=$top;
     $query['$format']='json';
-    return INTEGRATION_ONEC_URL.rawurlencode(INTEGRATION_ONEC_RESOURCES[$resource][0])
+    return rawurlencode(INTEGRATION_ONEC_RESOURCES[$resource][0])
         .'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
 }
 
@@ -222,11 +232,14 @@ function integration_onec_http(array $urls, array $keys, ?int $port, string $tra
     }
 }
 
-function integration_onec_run(array $requests, array $keys, string $source, ?callable $transport=null): array {
+function integration_onec_run(array $requests, array $keys, string $source, ?callable $transport=null,
+    string $provider='onec-demo'): array {
+    $parameters=integration_onec_parameters($provider);
     $urls=[];
-    foreach ($requests as $resource=>$query) $urls[$resource]=integration_onec_resource_url($resource,$query);
-    $parameters=integration_onec_parameters();
-    $parameters['odataLogin']=$keys['login']??'';
+    foreach ($requests as $resource=>$query) {
+        $urls[$resource]=$parameters['url'].integration_onec_resource_path($resource,$query);
+    }
+    $parameters['odataLogin']=$provider===INTEGRATION_ONEC_LIVE_PROVIDER ? '' : ($keys['login']??'');
     $parameters['method']='GET';
     $actor=workspace_current_user();
     $started=hrtime(true);
@@ -251,12 +264,13 @@ function integration_onec_run(array $requests, array $keys, string $source, ?cal
     return ['outcome'=>$state,'results'=>$results];
 }
 
-function integration_onec_check(array $keys, ?callable $transport=null): array {
+function integration_onec_check(array $keys, ?callable $transport=null, string $provider='onec-demo'): array {
     $requests=[];
     foreach (INTEGRATION_ONEC_CHECK as $resource) {
         $requests[$resource]=['$top'=>1,'$select'=>INTEGRATION_ONEC_RESOURCES[$resource][2]];
     }
-    $run=integration_onec_run($requests,$keys,'Интеграции · Проверить',$transport);
+    $source=$provider===INTEGRATION_ONEC_LIVE_PROVIDER ? INTEGRATION_ONEC_LIVE_TITLE.' · Проверить' : 'Интеграции · Проверить';
+    $run=integration_onec_run($requests,$keys,$source,$transport,$provider);
     $ok=count(array_filter($run['results'],static fn(array $item): bool=>$item['outcome']==='ok'));
     $message=$run['outcome']==='ok'
         ? '1С подтвердила вход и чтение всех разделов.'

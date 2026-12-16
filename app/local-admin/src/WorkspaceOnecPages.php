@@ -6,6 +6,10 @@ require_once __DIR__.'/WorkspaceTripMargin.php';
 
 const ONEC_DATA_INITIAL_ROWS=50;
 
+function onec_data_title(): string {
+    return onec_data_schema_prefix()!=='' ? INTEGRATION_ONEC_LIVE_TITLE : 'Данные 1С';
+}
+
 function onec_pages_route(string $path): void {
     if ($path==='/api/system/crone') crone_api($_SERVER['REQUEST_METHOD']??'');
     if ($path==='/api/system/onec-receivables') onec_receivables_api($_SERVER['REQUEST_METHOD']??'');
@@ -52,11 +56,11 @@ function onec_data_field_label(string $field): string {
     return preg_match('/\p{Cyrillic}/u',$label) ? $label : 'Поле 1С «'.$label.'»';
 }
 
-function onec_data_grid_fields(array $resources,?string $lineResource): array {
+function onec_data_grid_fields(array $resources,?string $lineResource,string $prefix): array {
     if ($lineResource!==null) $resources[]=$lineResource;
     $placeholders=implode(',',array_fill(0,count($resources),'?'));
     return wquery("SELECT field_key, IF(resource=?,'invoice-line','record') AS field_source
-        FROM onec_data_fields WHERE resource IN ($placeholders)
+        FROM {$prefix}onec_data_fields WHERE resource IN ($placeholders)
         GROUP BY field_key,field_source ORDER BY MIN(id)",[$lineResource,...$resources])->fetchAll();
 }
 
@@ -83,7 +87,7 @@ function onec_data_grid_model(string $tab): array {
     };
     foreach ($primary as $field) $add($field,onec_data_field_label($field));
     if (onec_sync_date_field($resources[0])!==null) $add('party_name','Контрагент','resolved-name');
-    foreach (onec_data_grid_fields($resources,onec_data_line_resource($tab)) as $entry) {
+    foreach (onec_data_grid_fields($resources,onec_data_line_resource($tab),onec_data_schema_prefix()) as $entry) {
         $field=$entry['field_key'];
         $source=$entry['field_source'];
         if ($source==='record' && in_array($field,$primary,true)) continue;
@@ -92,7 +96,7 @@ function onec_data_grid_model(string $tab): array {
     }
 
     $key='onec-data-'.$tab;
-    return ['id'=>0,'directoryKey'=>$key,'slug'=>'catalog-'.$key,'title'=>'Данные 1С','columns'=>$columns];
+    return ['id'=>0,'directoryKey'=>$key,'slug'=>'catalog-'.$key,'title'=>onec_data_title(),'columns'=>$columns];
 }
 
 function onec_data_value(mixed $value,string $field): string {
@@ -117,13 +121,13 @@ function onec_data_value(mixed $value,string $field): string {
     return (string)$value;
 }
 
-function onec_data_lines(?string $resource,array $records): array {
+function onec_data_lines(?string $resource,array $records,string $prefix=''): array {
     if ($resource===null || !$records) return [];
     $refs=array_values(array_unique(array_filter(array_column($records,'ref_key'))));
     if (!$refs) return [];
     $placeholders=implode(',',array_fill(0,count($refs),'?'));
     $lines=[];
-    foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1 AND ref_key IN ($placeholders)
+    foreach (wquery("SELECT ref_key,payload FROM {$prefix}onec_data_records WHERE resource=? AND source_present=1 AND ref_key IN ($placeholders)
         ORDER BY ref_key, CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.LineNumber')) AS UNSIGNED),record_key",
         [$resource,...$refs]) as $row) {
         $lines[$row['ref_key']][]=json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
@@ -170,13 +174,13 @@ function onec_data_party_name(array $payload,array $labels): string {
     return count($candidates)===1 ? (string)$candidates[0] : '';
 }
 
-function onec_data_catalog_labels(array $refs): array {
+function onec_data_catalog_labels(array $refs,string $prefix=''): array {
     $labels=[];
     foreach ($refs as $resource=>$ids) {
         $active=$resource==='counterparties' ? '' : ' AND source_present=1';
         foreach (array_chunk(array_keys($ids),500) as $keys) {
             $placeholders=implode(',',array_fill(0,count($keys),'?'));
-            foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND ref_key IN ($placeholders)$active",
+            foreach (wquery("SELECT ref_key,payload FROM {$prefix}onec_data_records WHERE resource=? AND ref_key IN ($placeholders)$active",
                 [$resource,...$keys]) as $record) {
                 $payload=json_decode($record['payload'],true,64,JSON_THROW_ON_ERROR);
                 $number=$resource==='bankAccounts' ? ($payload['НомерСчета']??null) : null;
@@ -215,13 +219,14 @@ function onec_data_grid_data(array $query,?array $requestedRows,bool $complete=f
     }
     [, $resources]=ONEC_DATA_TABS[$tab];
     $model=onec_data_grid_model($tab);
+    $prefix=onec_data_schema_prefix();
     $placeholders=implode(',',array_fill(0,count($resources),'?'));
     $documents=onec_sync_date_field($resources[0])!==null;
     $order=$documents ? 'record_date DESC,resource,record_key' : 'record_key';
-    $start=$documents ? onec_sync_document_start() : null;
-    $dateCondition=$start===null ? '' : ' AND record_date>=?';
-    $bindings=$start===null ? $resources : [...$resources,$start.'T00:00:00'];
-    $rowIds=array_map('intval',wquery("SELECT record_id FROM onec_data_records WHERE resource IN ($placeholders) AND source_present=1
+    $start=$documents ? wquery("SELECT document_start FROM {$prefix}onec_sync_scope WHERE id=1")->fetchColumn() : false;
+    $dateCondition=$start===false ? '' : ' AND record_date>=?';
+    $bindings=$start===false ? $resources : [...$resources,$start.'T00:00:00'];
+    $rowIds=array_map('intval',wquery("SELECT record_id FROM {$prefix}onec_data_records WHERE resource IN ($placeholders) AND source_present=1
         $dateCondition ORDER BY $order",$bindings)->fetchAll(PDO::FETCH_COLUMN));
     $positions=array_flip($rowIds);
     $visibleIds=$requestedRows===null ? array_slice($rowIds,0,ONEC_DATA_INITIAL_ROWS) :
@@ -229,10 +234,10 @@ function onec_data_grid_data(array $query,?array $requestedRows,bool $complete=f
     $rows=[];
     if ($visibleIds) {
         $idPlaceholders=implode(',',array_fill(0,count($visibleIds),'?'));
-        $records=wquery("SELECT record_id,resource,ref_key,payload FROM onec_data_records
+        $records=wquery("SELECT record_id,resource,ref_key,payload FROM {$prefix}onec_data_records
             WHERE resource IN ($placeholders) AND source_present=1 AND record_id IN ($idPlaceholders)",
             [...$resources,...$visibleIds])->fetchAll();
-        $lines=onec_data_lines(onec_data_line_resource($tab),$records);
+        $lines=onec_data_lines(onec_data_line_resource($tab),$records,$prefix);
         $payloads=[];
         $refs=[];
         foreach ($records as $record) {
@@ -251,7 +256,7 @@ function onec_data_grid_data(array $query,?array $requestedRows,bool $complete=f
                 }
             }
         }
-        $labels=onec_data_catalog_labels($refs);
+        $labels=onec_data_catalog_labels($refs,$prefix);
         foreach ($records as $record) {
             $id=$record['record_id'];
             $payload=$payloads[$id];

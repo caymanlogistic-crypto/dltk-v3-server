@@ -62,7 +62,7 @@ try {
     $dd=integrations_save('dadata',0,true,['apiKey'=>$fakeApiKey,'secretKey'=>$fakeSecret]);
     verify($tg['version']===1 && $dd['version']===1,'Independent provider revisions');
     $legacy=integrations_read();
-    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc'],$legacy['ip-reports']);
+    unset($legacy['mail'],$legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc'],$legacy['ip-reports'],$legacy[INTEGRATION_ONEC_LIVE_PROVIDER]);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -117,7 +117,7 @@ try {
 
     $previous=integrations_read();
     $legacy=$previous;
-    unset($legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc'],$legacy['ip-reports']);
+    unset($legacy['max'],$legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc'],$legacy['ip-reports'],$legacy[INTEGRATION_ONEC_LIVE_PROVIDER]);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -257,7 +257,7 @@ try {
     verify($changed['lastCheck']===null && $changed['keys']['secretKey']===$fakeSecret,'Rotating one key clears status and preserves the other');
     $current=integrations_read();
     $legacy=$current;
-    unset($legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc'],$legacy['ip-reports']);
+    unset($legacy['onec-demo'],$legacy['kontur-logistics'],$legacy['diadoc'],$legacy['ip-reports'],$legacy[INTEGRATION_ONEC_LIVE_PROVIDER]);
     $iv=random_bytes(12);
     $cipher=openssl_encrypt(json_encode($legacy,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(false),
         OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
@@ -270,6 +270,20 @@ try {
     verify($onecStatus['canCheck'] && !str_contains(json_encode($onecStatus),'demo.odata'),
         '1C check is available with short credentials and hides the login');
     verify(integrations_reveal('onec-demo','password',1)==='1234','1C stores a short password');
+    $sharedBefore=file_get_contents($directory.'/integrations.enc');
+    $live=integrations_save(INTEGRATION_ONEC_LIVE_PROVIDER,0,true,['login'=>'separate.odata','password'=>'fixture-password']);
+    verify($live['enabled'] && integrations_enabled_keys(INTEGRATION_ONEC_LIVE_PROVIDER)['login']==='separate.odata'
+        && integrations_reveal('onec-demo','password',1)==='1234','Live 1C has independent credentials');
+    verify($sharedBefore===file_get_contents($directory.'/integrations.enc')
+        && is_file($directory.'/onec-live.enc'),'Saving live 1C leaves the legacy encrypted store readable on rollback');
+    $liveStore=file_get_contents($directory.'/onec-live.enc');
+    file_put_contents($directory.'/onec-live.enc','corrupt live store');
+    verify(integrations_read()['onec-demo']['keys']['password']==='1234',
+        'The shared settings remain usable when the separate live 1C store is damaged');
+    file_put_contents($directory.'/onec-live.enc',$liveStore);
+    $liveEndpoint=integration_onec_parameters(INTEGRATION_ONEC_LIVE_PROVIDER);
+    verify($liveEndpoint['transport']==='direct' && $liveEndpoint['url']!==INTEGRATION_ONEC_URL
+        && str_starts_with($liveEndpoint['url'],'https://'),'Live 1C uses its own HTTPS publication independently of demo VPN');
     $kontur=integrations_save(INTEGRATION_KONTUR_PROVIDER,0,false,['apiKey'=>$fakeApiKey]);
     $konturStatus=integrations_status(INTEGRATION_KONTUR_PROVIDER,$kontur);
     verify($konturStatus['saved']['apiKey'] && !$konturStatus['enabled']
@@ -385,7 +399,7 @@ try {
     catch (ApiError $error) { verify($error->publicCode==='ip_reports_disabled','Pausing a managed IP connection blocks report requests'); }
     echo "Integration checks passed.\n";
 } finally {
-    foreach (['runtime.ini','integrations.enc','integrations.key','integrations.lock'] as $name) {
+    foreach (['runtime.ini','integrations.enc','onec-live.enc','integrations.key','integrations.lock'] as $name) {
         if(is_file($directory.'/'.$name)) unlink($directory.'/'.$name);
     }
     rmdir($directory);

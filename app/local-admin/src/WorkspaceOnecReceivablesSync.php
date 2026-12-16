@@ -29,7 +29,8 @@ function onec_receivables_claim(bool $latest): ?array {
         }
         $zone=new DateTimeZone('Europe/Moscow');
         $balanceAt=$latest ? new DateTimeImmutable('now',$zone) : (new DateTimeImmutable($key,$zone))->modify('+1 day');
-        $parameters=array_intersect_key(integration_onec_parameters(),array_flip(['url','transport','proxyPort']))
+        $parameters=array_intersect_key(integration_onec_parameters(onec_sync_provider()),
+            array_flip(['url','transport','proxyPort','provider']))
             +['operation'=>'sync','method'=>'GET','odataLogin'=>'','balanceAt'=>$balanceAt->format('Y-m-d H:i:s')]
             +($latest ? [] : ['reportDate'=>$key]);
         $source='Дебиторская задолженность 1С · '.match (true) {
