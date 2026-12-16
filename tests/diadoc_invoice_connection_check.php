@@ -473,6 +473,18 @@ check_invoice_connection(diadoc_invoice_service_display($invoice,[['archive_vers
     'A replaced register hides previous manual mappings');
 check_invoice_connection(diadoc_invoice_service_display($invoice,[['archive_member'=>6]+$register],[],$serviceReview)===[],
     'Another register file in the same archive hides previous manual mappings');
+$verifiedSource=['register_scope'=>'verified_pdf']+$register;
+$verifiedReview=['evidence'=>wjson(['registerDocumentId'=>12,'status'=>'recognized','note'=>'Проверен PDF','totalMinor'=>150000,
+    'lines'=>[['label'=>'Ставка за рейс','container'=>'ABCD1234567','date'=>'2026-12-10','amountMinor'=>150000,'fields'=>['Y','CW','CX']]]])]
+    +$serviceReview;
+$ocrReading=['state'=>'partial','pairs'=>[],'undated'=>['ABCD1234567'],'missing'=>1,'carrierRates'=>[['amountMinor'=>1]]];
+$verifiedReading=diadoc_invoice_service_display($invoice,[$verifiedSource],$ocrReading,$verifiedReview);
+check_invoice_connection($verifiedReading['state']==='ready' && $verifiedReading['source']==='register'
+    && $verifiedReading['pairs']===[['container'=>'ABCD1234567','date'=>'2026-12-10']]
+    && $verifiedReading['undated']===[] && !isset($verifiedReading['carrierRates']) && $verifiedReading['registerTotalChecked']
+    && $verifiedReading['serviceInvoiceTotal']===150000,'The verified PDF uses the original manually checked rows even if OCR is partial');
+check_invoice_connection(diadoc_invoice_service_display($invoice,[],$ocrReading,$verifiedReview)===$ocrReading,
+    'An invalidated separate verified PDF cannot supply its previous amounts or dates');
 $invoice['revoked']=true;
 $history=diadoc_invoice_service_display($invoice,[$register],[],$serviceReview);
 check_invoice_connection($history['services'][0]['fields']===[] && $history['serviceReview']==='revoked',

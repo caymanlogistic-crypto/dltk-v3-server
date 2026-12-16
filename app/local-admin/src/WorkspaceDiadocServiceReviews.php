@@ -24,6 +24,15 @@ function diadoc_invoice_service_display(array $invoice,array $registers,array $r
         $reading['serviceReview']=$evidence['status'];
         $reading['serviceReviewNote']=$evidence['note'];
         $reading['serviceInvoiceTotal']=$evidence['totalMinor'];
+        if (($registers[0]['register_scope']??null)==='verified_pdf' && isset($evidence['registerDocumentId'])) {
+            $reading['state']='ready';
+            $reading['source']='register';
+            $reading['pairs']=diadoc_invoice_trip_pairs($evidence['lines']);
+            $reading['undated']=[];
+            $reading['missing']=0;
+            $reading['registerTotalChecked']=true;
+            unset($reading['carrierRates'],$reading['amountSource']);
+        }
     }
     if (!empty($invoice['revoked']) || ($reading['serviceReview']??'')==='revoked') {
         $reading['serviceReview']='revoked';
