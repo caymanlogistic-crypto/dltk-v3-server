@@ -47,6 +47,10 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
           <colgroup><col class="vitrine-row-column"><?php foreach ($columns as $column): ?><col class="vitrine-data-column<?= $columnClass($column) ?>" data-column="<?= $escape($column['letter']) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>><?php endforeach; ?></colgroup>
           <thead><tr><th scope="col" class="vitrine-row-number">Строка</th>
             <?php foreach ($columns as $column): $displayLetter=$column['displayLetter']??$column['letter']; ?>
+              <?php if (!empty($ezzView) && isset($initialColumnHidden[$column['letter']])): ?>
+                <th scope="col" data-column="<?= $escape($column['letter']) ?>" data-display-letter="<?= $escape($displayLetter) ?>" data-column-settings-label="<?= $escape($column['label']) ?>" hidden></th>
+                <?php continue; ?>
+              <?php endif; ?>
               <th scope="col" data-column="<?= $escape($column['letter']) ?>"<?= ($column['colorGroup']??null)==='blue' ? ' data-international-legend="blue"' : '' ?><?= ($column['export']??true) ? '' : ' data-no-export' ?><?= ($column['copy']??true)===false ? ' data-no-copy' : '' ?><?= isset($column['tripInvoiceGroup']) ? ' data-no-row-copy' : '' ?> class="<?= trim($columnClass($column)) ?>"<?= isset($initialColumnHidden[$column['letter']]) ? ' hidden' : '' ?>
                 <?php if (!empty($column['carrierTemplateDraft'])): ?>data-column-settings-fixed<?php endif; ?>
                 <?php if (isset($column['templateHeading'])): ?>data-column-settings-label="<?= $escape($column['templateHeading']) ?>"<?php endif; ?>>

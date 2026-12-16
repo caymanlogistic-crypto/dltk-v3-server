@@ -108,7 +108,7 @@ function workspace_ezz_mirror_title(array $row,string $senderInn,string $senderB
 }
 
 const WORKSPACE_EZZ_MIRROR_RECIPIENT="LOWER(SUBSTRING_INDEX(SUBSTRING_INDEX(payload->>'$.FileName','_',3),'_',-1))";
-const WORKSPACE_EZZ_MIRROR_SCOPE="box_id IN (?,?) AND document_type='LogisticsOrderRequest'
+const WORKSPACE_EZZ_MIRROR_SCOPE="box_id=? AND document_type='LogisticsOrderRequest'
     AND document_direction='Outbound' AND payload->>'$.SenderSignatureStatus'='SenderSignatureCheckedAndValid'
     AND COALESCE(payload->>'$.RevocationStatus','RevocationStatusNone')='RevocationStatusNone'
     AND JSON_CONTAINS_PATH(payload,'one','$.Content.Data')";
@@ -125,7 +125,7 @@ function workspace_ezz_mirror_titles(string $senderBox,string $participant): arr
     $index=$byRecipient ? ' FORCE INDEX (diadoc_ezz_recipient)'
         : (in_array('diadoc_ezz_box_type',$indexes,true) ? ' FORCE INDEX (diadoc_ezz_box_type)' : '');
     $query='SELECT message_id,payload FROM diadoc_documents'.$index.' WHERE '.WORKSPACE_EZZ_MIRROR_SCOPE;
-    $parameters=[$senderBox,str_replace('-','',$senderBox)];
+    $parameters=[str_replace('-','',$senderBox)];
     if ($participant!=='') {
         $query.=' AND '.($byRecipient ? 'ezz_recipient' : WORKSPACE_EZZ_MIRROR_RECIPIENT).'=?';
         $parameters[]=strtolower($participant);
@@ -150,7 +150,7 @@ function workspace_ezz_mirror_titles_for_grid(string $senderBox,array $participa
     ) SELECT ranked.recipient,d.message_id,d.payload
         FROM ranked JOIN diadoc_documents d ON d.id=ranked.id
         WHERE ranked.position<=25 ORDER BY ranked.recipient,ranked.position",
-        [$senderBox,str_replace('-','',$senderBox),...$participants]);
+        [str_replace('-','',$senderBox),...$participants]);
     foreach ($rows as $row) $titles[$row['recipient']][]=$row;
     return $titles;
 }

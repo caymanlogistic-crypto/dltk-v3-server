@@ -74,11 +74,11 @@ $content=$draft['DocumentAttachments'][0]['SignedContent'];
 check_ezz_reply(base64_decode($content['Content'],true)==='<Test/>' && !isset($content['Signature']),'Draft is unsigned.');
 
 $organization='a0000000-0000-4000-8000-000000000075';
-$contract=['ВидДоговора'=>'СПоставщиком','Организация_Key'=>$organization,'Номер'=>'У-40/20',
+$contract=['ВидДоговора'=>'СПоставщиком','Организация_Key'=>$organization,'Номер'=>'У-40/20','Description'=>'Перевозка грузов',
     'Дата'=>'2026-03-07T00:00:00','СрокДействия'=>'0001-01-01T00:00:00'];
 $option=workspace_ezz_onec_contract_option($contract,$organization);
-check_ezz_reply($option['fields']===['contractNumber'=>'У-40/20','contractDate'=>'2026-03-07'],
-    'Use the downloaded contract number and date as one pair.');
+check_ezz_reply($option['fields']===['contractName'=>'Перевозка грузов','contractNumber'=>'У-40/20','contractDate'=>'2026-03-07'],
+    'Use the downloaded contract name, number and date together.');
 foreach ([
     ['Номер'=>'','Code'=>'0001'],['ДоговорЗакрыт'=>true],['ВидДоговора'=>'СПокупателем'],
     ['Организация_Key'=>$sender],['СрокДействия'=>'2026-02-31T00:00:00'],['Дата'=>'2026-02-31T00:00:00'],

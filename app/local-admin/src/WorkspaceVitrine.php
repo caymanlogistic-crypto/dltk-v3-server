@@ -177,18 +177,19 @@ function vitrine_pickup_terminal_filter_values(array $table,array $wanted,bool $
 
 function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $filterColumns=null,?array $table=null,
     bool $includeViewOptions=true,bool $includeTerminalItems=false,bool $includeAnalyticsContext=false,bool $fullArchive=false,
-    bool $includeStoredStorageAmount=false): array {
+    bool $includeStoredStorageAmount=false,bool $ezzOnly=false,?array $initialPreferences=null): array {
     return workspace_with_access_snapshot(static fn(): array=>
         vitrine_project_data($requestedRows,$archive,$filterColumns,$table,$includeViewOptions,$includeTerminalItems,
-            $includeAnalyticsContext,$fullArchive,$includeStoredStorageAmount));
+            $includeAnalyticsContext,$fullArchive,$includeStoredStorageAmount,$ezzOnly,$initialPreferences));
 }
 
 function vitrine_project_data(?array $requestedRows,bool $archive,?array $filterColumns,?array $table,
     bool $includeViewOptions,bool $includeTerminalItems=false,bool $includeAnalyticsContext=false,bool $fullArchive=false,
-    bool $includeStoredStorageAmount=false): array {
+    bool $includeStoredStorageAmount=false,bool $ezzOnly=false,?array $initialPreferences=null): array {
     $t=$table??workspace_table();
     if ($archive || ($_GET['archive']??null)==='all') workspace_require_table_archive($t['slug']);
     $columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
+    if ($ezzOnly) $filterColumns=array_fill_keys(WORKSPACE_EZZ_COLUMNS,true);
     $projecting=$filterColumns!==null;
     $isAvtovyvoz=$t['slug']==='vyvoz';
     $compactInputs=$isAvtovyvoz ? vitrine_trip_compact_inputs($columns)
@@ -217,7 +218,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         ? array_intersect_key($terminalTotalColumns,$filterColumns)!==[] : $readInvoiceTotals);
     $visibleFields=array_fill_keys(array_column($columns,'letter'),true);
     $readEtrnIssuer=$isAvtovyvoz && !$archive && isset($visibleFields['DX'])
-        && in_array($_GET['tripView']??'',['','main','etrn'],true);
+        && in_array($_GET['tripView']??'',['','main','etrn','ezz'],true) && !$ezzOnly;
     $readTripLogist=$isAvtovyvoz && isset($visibleFields['AM']) && (!$projecting || isset($filterColumns['AM']));
     $editTripLogist=$readTripLogist && !$projecting && !$archive;
     $invoiceMargins=$isAvtovyvoz && ($projecting || $readInvoiceTotals)
@@ -265,7 +266,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         && isset($compactInputs['Z']) && $tripVatEnabled;
     $showMarginColor=!$projecting && $showMargin && isset($visibleFields['F'],$visibleFields['X'],$visibleFields['Y']);
     $marginRules=$showMarginColor ? workspace_margin_rule_editions($t['id']) : [];
-    $carrierVatRates=$isAvtovyvoz && isset($visibleFields['Y']) ? workspace_expense_vat_carrier_rates() : [];
+    $carrierVatRates=$isAvtovyvoz && isset($visibleFields['Y']) && !$ezzOnly ? workspace_expense_vat_carrier_rates() : [];
     if ($showMargin) {
         $derivedByColumn['Z']=['source'=>'Маржа без НДС','empty'=>'Укажите доход, расход и ставку НДС перевозчика','field'=>'X Y'];
     }
@@ -354,8 +355,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $metadataIndexes=$projecting
         ? array_fill_keys(array_map('column_number',array_diff(array_column($valueColumns,'letter'),['U2'])),true) : [];
     $needsManifest=$requestedRows===null || (!$isAvtovyvoz && $filterColumns===null);
-    $initialGrid=$requestedRows===null && $isAvtovyvoz && !$archive && !$projecting ? workspace_trip_view_grid($t) : null;
-    $preferences=$initialGrid ? workspace_preferences($initialGrid) : null;
+    $initialGrid=$requestedRows===null && $isAvtovyvoz && !$archive && (!$projecting || $ezzOnly)
+        ? workspace_trip_view_grid($t) : null;
+    $preferences=$initialGrid ? ($initialPreferences??workspace_preferences($initialGrid)) : null;
     $manifest=$needsManifest ? workspace_manifest_payload($t,$archive,$preferences['settings']['groupTripsByDate']??null) : ['rowIds'=>[]];
     $rowIds=$manifest['rowIds'];
     $canManageRows=!$projecting && workspace_can('table',(string)$t['id'],'edit',$t['id']);
@@ -456,7 +458,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         ? ($links['K']??null) : null;
     $readUnloadContacts=!$projecting || isset($filterColumns['L'],$visibleFields['L']);
     $canChooseUnload=!$projecting && $unloadLink && workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']);
-    $unloadPoints=$unloadLink ? workspace_unload_points($unloadLink['id']) : [];
+    $unloadPoints=$unloadLink && (!$ezzOnly || workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']))
+        ? workspace_unload_points($unloadLink['id']) : [];
     $unloadPhones=isset($visibleFields['L']) && (!$projecting || isset($filterColumns['L']))
         ? workspace_unload_additional_phones($unloadPoints) : [];
     $unloadOptions=$canChooseUnload ? workspace_unload_options_by_client($unloadPoints,$unloadLink['id']) : [];
@@ -807,6 +810,13 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             }
             if ($tripUnloadView && isset($projection['K'])) {
                 $projectedRow['tripUnloadPoints']=$tripUnloadView['details'];
+            }
+            if ($ezzOnly) {
+                $projectedRow['references']=array_intersect_key($refs[(int)$r['id']]??[],$filterColumns,$visibleFields);
+                if ($tripUnloadView && isset($projection['K'])) {
+                    unset($tripUnloadView['contact']);
+                    $projectedRow['tripUnload']=$tripUnloadView;
+                }
             }
             if ($includeTerminalItems && !$terminalFieldsBlocked && $servicesEnabled) {
                 $fields=array_fill_keys(['BF',...WORKSPACE_TRIP_SERVICE_FIELDS],true);

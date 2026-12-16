@@ -115,13 +115,15 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             </td>
             <?php continue; endif;
               if (isset($row['ezzAction']) && !$exportTripValues): ?>
+              <?php if (isset($data['preferences']['settings']['hidden'])
+                    && in_array($letter,$data['preferences']['settings']['hidden'],true)) continue; ?>
               <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= (int)$row['rowIndex'] ?>"
                   data-label="<?= $escape($column['label']) ?>" data-kind="text" aria-readonly="true"
                   data-readonly-cell="" class="<?= trim($columnClass($column)) ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>>
                 <?php if ($letter==='EZS' && $row['ezzAction']): ?>
                   <button class="vitrine-tariff-back" type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
                           <?php if ($row['ezzReadiness']!==null): ?>
-                          aria-label="<?= $escape($row['values'][$letter].', открыть предпросмотр') ?>"<?= $row['ezzReadiness']===100 ? ' data-ezz-complete' : '' ?>
+                          aria-label="<?= $escape('Готовность ЭЗЗ '.$row['values'][$letter].', открыть предпросмотр') ?>"<?= $row['ezzReadiness']===100 ? ' data-ezz-complete' : '' ?>
                           <?php endif; ?>
                           aria-haspopup="dialog" aria-controls="ezz-dialog"><?= $escape($row['values'][$letter]) ?></button>
                 <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>

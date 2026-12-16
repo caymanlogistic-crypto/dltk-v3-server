@@ -44,6 +44,20 @@ PREPARE ezz_recipient_index_migration FROM @ezz_recipient_index_ddl;
 EXECUTE ezz_recipient_index_migration;
 DEALLOCATE PREPARE ezz_recipient_index_migration;
 
+SET @ezz_number_index_ddl=IF(
+    EXISTS(
+        SELECT 1 FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='diadoc_documents' AND INDEX_NAME='diadoc_ezz_number'
+    ),
+    'DO 0',
+    'ALTER TABLE diadoc_documents
+        ADD INDEX diadoc_ezz_number (box_id,document_type,document_direction,document_number,id),
+        ALGORITHM=INPLACE, LOCK=NONE'
+);
+PREPARE ezz_number_index_migration FROM @ezz_number_index_ddl;
+EXECUTE ezz_number_index_migration;
+DEALLOCATE PREPARE ezz_number_index_migration;
+
 -- The UTF-8 bytes represent the JSON path $."ИНН".
 SET @ezz_party_column_ddl=IF(
     EXISTS(

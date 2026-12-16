@@ -6,22 +6,32 @@ require_once __DIR__.'/WorkspaceOnecSync.php';
 const WORKSPACE_CONTRACT_CUSTOMER='СПокупателем';
 const WORKSPACE_CONTRACT_CARRIER='СПоставщиком';
 
-function workspace_contract_parties(string $resource,string $inn,string $kpp=''): array {
+function workspace_contract_party_records(string $resource,array $inns): array {
+    if (!$inns) return [];
     $expression="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))";
     $indexFilter='';
-    $parameters=[$resource,$inn];
-    if (in_array($resource,['counterparties','organizations'],true) && preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) {
+    $values=implode(',',array_fill(0,count($inns),'?'));
+    $parameters=[$resource,...$inns];
+    if (in_array($resource,['counterparties','organizations'],true)
+        && count(preg_grep('/^(?:\d{10}|\d{12})$/D',$inns))===count($inns)) {
         static $indexedInn=null;
         $indexedInn??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS
             WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='onec_data_records'
             AND INDEX_NAME='onec_ezz_party_inn' AND COLUMN_NAME='ezz_party_inn' LIMIT 1")->fetchColumn();
         if ($indexedInn) {
-            $indexFilter=' AND ezz_party_inn=?';
-            $parameters[]=$inn;
+            $indexFilter=" AND ezz_party_inn IN ($values)";
+            array_push($parameters,...$inns);
         }
     }
-    $rows=wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1
-        AND $expression=?$indexFilter",$parameters);
+    $rows=wquery("SELECT ref_key,payload,$expression AS inn FROM onec_data_records WHERE resource=? AND source_present=1
+        AND $expression IN ($values)$indexFilter",$parameters);
+    $groups=[];
+    foreach ($rows as $row) $groups[$row['inn']][]=$row;
+    return $groups;
+}
+
+function workspace_contract_parties(string $resource,string $inn,string $kpp='',?array $rows=null): array {
+    $rows??=workspace_contract_party_records($resource,[$inn])[$inn]??[];
     $matches=[];
     foreach ($rows as $row) {
         $party=json_decode($row['payload'],true);
