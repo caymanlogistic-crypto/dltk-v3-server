@@ -44,6 +44,7 @@ PREPARE ezz_recipient_index_migration FROM @ezz_recipient_index_ddl;
 EXECUTE ezz_recipient_index_migration;
 DEALLOCATE PREPARE ezz_recipient_index_migration;
 
+-- The UTF-8 bytes represent the JSON path $."ИНН".
 SET @ezz_party_column_ddl=IF(
     EXISTS(
         SELECT 1 FROM information_schema.COLUMNS
@@ -53,7 +54,7 @@ SET @ezz_party_column_ddl=IF(
     'ALTER TABLE onec_data_records
         ADD COLUMN ezz_party_inn VARCHAR(12) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin
             GENERATED ALWAYS AS (CASE WHEN resource IN (''counterparties'',''organizations'') THEN
-                LEFT(JSON_UNQUOTE(JSON_EXTRACT(payload,''$."ИНН"'')),12) END) VIRTUAL,
+                LEFT(JSON_UNQUOTE(JSON_EXTRACT(payload,_utf8mb4 0x242E22D098D09DD09D22)),12) END) VIRTUAL,
         ALGORITHM=INSTANT'
 );
 PREPARE ezz_party_column_migration FROM @ezz_party_column_ddl;
