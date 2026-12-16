@@ -360,9 +360,11 @@ function diadoc_rate_comparison(array $item,array $input,array $rows,array $tabl
             [$base,$missingCost]=diadoc_rate_supplement_cost($line,$row);
         }
         else $base=null;
-        // A visible, empty cost field is an unset charge. An inaccessible field cannot be compared.
         if ($terminal && $base===null && array_key_exists($key,$row['terminalItems']['terminal']??[])
-            && trim((string)($row['values'][$key]??''))==='') $base=0;
+            && trim((string)($row['values'][$key]??''))==='') {
+            $line['issue']??='Нет ставки для сверки';
+            continue;
+        }
         if ($base===null || $base<0) {
             $line['issue']??=$missingCost;
             continue;
