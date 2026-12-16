@@ -503,12 +503,14 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $approved=$row['current_recognition'] && ($registry || $party===$bucket) && diadoc_invoice_approval_current($row,$party,$inn);
             if ($registry && $approved) $sentCount++;
             $mark=$row['archive_mark']??null;
-            $archivePending=$archiveTab && $mark!==null && (!$row['current_recognition'] || $party==='unclassified');
+            $matchesArchiveVersion=$row['archive_version']!==null && $mark===wjson($row['archive_version']);
+            $archivePending=$archiveTab && $mark!==null
+                && (!$row['current_recognition'] || ($party==='unclassified' && $matchesArchiveVersion));
             if ($overview ? ($party==='unclassified' && !$archivePending) : $bucket!==$party) continue;
             if (($sent || !$registry) && !$approved
                 && ($registry || !diadoc_invoice_workflow_can_view_revocation($row,$party,$inn,$workflows[$cursor]??null))) continue;
             if ($byCarrier && !diadoc_rate_carrier_allowed($inn,$directories[0],$scope)) continue;
-            $isHidden=$archivePending || ($row['archive_version']!==null && $mark===wjson($row['archive_version']));
+            $isHidden=$archivePending || $matchesArchiveVersion;
             $hasHidden=$hasHidden || $isHidden;
             if ($registry && !$overview && !$showHidden && $approved) continue;
             if ((!$sent && $showHidden!==$isHidden) || (!$byCarrier && ($cursor>=$before || $nextBefore!==null))) continue;
