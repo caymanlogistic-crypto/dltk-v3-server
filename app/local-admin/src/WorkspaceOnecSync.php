@@ -25,6 +25,25 @@ const ONEC_DATA_RELATED_FIELDS=[
     'Номенклатура'=>'products',
 ];
 
+function onec_sync_provider(): string {
+    $value=wquery("SELECT value FROM workspace_meta WHERE `key`='onec_data_provider'")->fetchColumn();
+    if ($value===false) return 'onec-demo';
+    $provider=json_decode($value,true);
+    if (!in_array($provider,['onec-demo',INTEGRATION_ONEC_LIVE_PROVIDER],true)) {
+        throw new IntegrationServiceError('configuration','Неизвестный источник данных 1С.');
+    }
+    return $provider;
+}
+
+function onec_data_schema_prefix(): string {
+    $schema=runtime_config()['ONEC_LIVE_SCHEMA']??'';
+    if ($schema==='') return '';
+    if (!preg_match('/^dltk_onec_live_[a-z0-9_]{1,39}$/D',$schema) || $schema===runtime_config()['DB_NAME']) {
+        throw new ApiError('configuration_invalid','Некорректная БД выгрузки боевой 1С.',503);
+    }
+    return $schema.'.';
+}
+
 function onec_sync_document_start(?string $initialDate=null): ?string {
     if ($initialDate!==null) {
         $date=DateTimeImmutable::createFromFormat('!Y-m-d',$initialDate);
@@ -197,10 +216,10 @@ function onec_sync_download_selection(string $resource, array $keyFields, callab
     $pageSize=200;
     $query=['allowedOnly'=>'true']+$filter;
     while (true) {
-        $url=integration_onec_resource_url($resource,$query+[
+        $path=integration_onec_resource_path($resource,$query+[
             '$orderby'=>implode(',',$keyFields),'$skip'=>$offset,'$top'=>$pageSize,
         ]);
-        $response=$fetch($resource,$url);
+        $response=$fetch($resource,$path);
         onec_sync_http_check($check,$response);
         if ($response['outcome']==='size' && $pageSize>1) {
             $pageSize=max(1,intdiv($pageSize,2));
@@ -242,9 +261,9 @@ function onec_sync_download_selection(string $resource, array $keyFields, callab
     }
 
     // The publication accepts allowedOnly on row pages, but not on /$count.
-    $countUrl=INTEGRATION_ONEC_URL.rawurlencode(INTEGRATION_ONEC_RESOURCES[$resource][0])
+    $countPath=rawurlencode(INTEGRATION_ONEC_RESOURCES[$resource][0])
         .'/$count?'.http_build_query($filter,'','&',PHP_QUERY_RFC3986);
-    $count=$fetch($resource.':count',$countUrl);
+    $count=$fetch($resource.':count',$countPath);
     onec_sync_http_check($check,$count);
     if ($count['outcome']!=='ok') {
         throw new IntegrationServiceError($count['outcome'],'Не удалось сверить число записей в 1С.');
@@ -324,9 +343,10 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
     try {
         $documentStart=onec_sync_document_start($initialDate);
         if ($documentStart===null) return 'awaiting_initial_import';
-        $parameters=integration_onec_parameters();
+        $provider=onec_sync_provider();
+        $parameters=integration_onec_parameters($provider);
         // Keep only the routing mode and public endpoint in the import journal.
-        $journalParameters=array_intersect_key($parameters,array_flip(['url','transport','proxyPort']))
+        $journalParameters=array_intersect_key($parameters,array_flip(['url','transport','proxyPort','provider']))
             +['operation'=>'sync','method'=>'GET','odataLogin'=>'','documentStart'=>$documentStart];
         $id=onec_sync_claim($journalParameters,$initialDate!==null);
         if ($id===null) return 'idle';
@@ -336,13 +356,13 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
             onec_sync_write_journal($id,'running',$checks,$started);
         };
         $progress();
-        $keys=integrations_enabled_keys('onec-demo');
-        $fetch=static function (string $resource,string $url) use ($transport,$keys,$parameters): array {
-            $results=($transport??'integration_onec_http')([$resource=>$url],$keys,
+        $keys=integrations_enabled_keys($provider);
+        $fetch=static function (string $resource,string $path) use ($transport,$keys,$parameters): array {
+            $results=($transport??'integration_onec_http')([$resource=>$parameters['url'].$path],$keys,
                 $parameters['proxyPort']??null,$parameters['transport']);
             return $results[$resource];
         };
-        $metadata=$fetch('metadata',INTEGRATION_ONEC_URL.'$metadata');
+        $metadata=$fetch('metadata','$metadata');
         onec_sync_http_check($checks['metadata'],$metadata);
         $checks['metadata']['outcome']=$metadata['outcome'];
         if ($metadata['outcome']!=='ok') {

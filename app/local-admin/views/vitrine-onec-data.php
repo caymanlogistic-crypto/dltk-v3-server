@@ -2,7 +2,7 @@
 declare(strict_types=1);
 ?>
 <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Управление таблицей">
-  <h1>Таблица: <strong>Данные 1С</strong></h1>
+  <h1>Таблица: <strong><?= $escape(onec_data_title()) ?></strong></h1>
   <?php
     $connectionTabs=array_map(static fn(array $tab): string=>$tab[0],ONEC_DATA_TABS);
     $connectionTabs[ONEC_RECEIVABLES_TAB]=ONEC_RECEIVABLES_TITLE;

@@ -16,6 +16,7 @@ const INTEGRATION_FIELDS=[
     'kontur-logistics'=>['apiKey'],
     'diadoc'=>['clientId','clientSecret','refreshToken'],
     INTEGRATION_IP_REPORTS_PROVIDER=>['apiUrl','token'],
+    INTEGRATION_ONEC_LIVE_PROVIDER=>['login','password'],
 ];
 const INTEGRATION_REQUIRED_FIELDS=[
     'telegram'=>['token'],
@@ -26,6 +27,7 @@ const INTEGRATION_REQUIRED_FIELDS=[
     'kontur-logistics'=>['apiKey'],
     'diadoc'=>['clientId','clientSecret','refreshToken'],
     INTEGRATION_IP_REPORTS_PROVIDER=>['apiUrl','token'],
+    INTEGRATION_ONEC_LIVE_PROVIDER=>['login','password'],
 ];
 
 function integrations_superadmin(): bool {
@@ -57,18 +59,23 @@ function integrations_encryption_key(bool $create): string {
     return $key;
 }
 
-function integrations_read(): array {
-    $path=private_dir().'/integrations.enc';
-    $empty=['version'=>0,'enabled'=>false,'keys'=>[],'lastCheck'=>null];
-    if (!file_exists($path)) {
-        return array_fill_keys(array_keys(INTEGRATION_FIELDS),$empty);
-    }
+function integrations_read_encrypted(string $path): array {
     $raw=@file_get_contents($path,false,null,0,65537);
     $envelope=is_string($raw) ? base64_decode($raw,true) : false;
     if ($envelope===false || strlen($envelope)<=28 || strlen($raw)>65536) integrations_storage_error();
     $data=@openssl_decrypt(substr($envelope,28),'aes-256-gcm',integrations_encryption_key(false),OPENSSL_RAW_DATA,
         substr($envelope,0,12),substr($envelope,12,16),'dltk-integrations-v1');
     $state=is_string($data) ? json_decode($data,true,16) : null;
+    if (!is_array($state)) integrations_storage_error();
+    return $state;
+}
+
+function integrations_read(bool $includeLive=true): array {
+    $path=private_dir().'/integrations.enc';
+    $livePath=private_dir().'/onec-live.enc';
+    $empty=['version'=>0,'enabled'=>false,'keys'=>[],'lastCheck'=>null];
+    $sharedFields=array_diff_key(INTEGRATION_FIELDS,[INTEGRATION_ONEC_LIVE_PROVIDER=>true]);
+    $state=file_exists($path) ? integrations_read_encrypted($path) : array_fill_keys(array_keys($sharedFields),$empty);
     if (is_array($state) && array_keys($state)===['telegram','dadata']) $state['mail']=$empty;
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail']) $state['max']=$empty;
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max']) $state['onec-demo']=$empty;
@@ -77,24 +84,31 @@ function integrations_read(): array {
     if (is_array($state) && array_keys($state)===['telegram','dadata','mail','max','onec-demo','kontur-logistics','diadoc']) {
         $state[INTEGRATION_IP_REPORTS_PROVIDER]=$empty;
     }
-    if (!is_array($state) || array_keys($state)!==array_keys(INTEGRATION_FIELDS)) integrations_storage_error();
+    if (array_keys($state)!==array_keys($sharedFields)) integrations_storage_error();
+    if ($includeLive) {
+        $live=file_exists($livePath) ? integrations_read_encrypted($livePath) : $empty;
+        if (array_keys($live)!==array_keys($empty)) integrations_storage_error();
+        $state[INTEGRATION_ONEC_LIVE_PROVIDER]=$live;
+    }
     return $state;
 }
 
-function integrations_edit(callable $change): array {
+function integrations_edit(callable $change, string $provider=''): array {
     $path=private_dir().'/integrations.lock';
     $mutex=@fopen($path,'c+b');
     if ($mutex===false) integrations_storage_error();
     try {
         if (!@chmod($path,0600) || !flock($mutex,LOCK_EX)) integrations_storage_error();
-        $state=integrations_read();
+        $live=$provider===INTEGRATION_ONEC_LIVE_PROVIDER;
+        $state=integrations_read($live);
         $next=$change($state);
         if ($next===$state) return $state;
+        $payload=$live ? $next[$provider] : $next;
         $iv=random_bytes(12);
-        $cipher=@openssl_encrypt(json_encode($next,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(true),
+        $cipher=@openssl_encrypt(json_encode($payload,JSON_THROW_ON_ERROR),'aes-256-gcm',integrations_encryption_key(true),
             OPENSSL_RAW_DATA,$iv,$tag,'dltk-integrations-v1',16);
         if ($cipher===false) integrations_storage_error();
-        integrations_write_private(private_dir().'/integrations.enc',base64_encode($iv.$tag.$cipher));
+        integrations_write_private(private_dir().($live ? '/onec-live.enc' : '/integrations.enc'),base64_encode($iv.$tag.$cipher));
         return $next;
     } finally {
         fclose($mutex);
@@ -139,7 +153,7 @@ function integrations_save(string $provider, int $version, bool $enabled, array 
         if ($value==='') continue;
         $valid=match ($provider) {
             'mail'=>integration_mail_field_valid($field,$value),
-            'onec-demo'=>integration_onec_field_valid($field,$value),
+            'onec-demo',INTEGRATION_ONEC_LIVE_PROVIDER=>integration_onec_field_valid($field,$value),
             INTEGRATION_IP_REPORTS_PROVIDER=>integration_ip_reports_field_valid($field,$value),
             default=>integration_key_valid($field,$value,$provider),
         };
@@ -164,12 +178,12 @@ function integrations_save(string $provider, int $version, bool $enabled, array 
             if (!$changed && isset($old['oidc'])) $state[$provider]['oidc']=$old['oidc'];
         }
         return $state;
-    })[$provider];
+    },$provider)[$provider];
 }
 
 // For future workflows that have been explicitly enabled.
 function integrations_enabled_keys(string $provider): array {
-    $settings=integrations_read()[$provider];
+    $settings=integrations_read($provider===INTEGRATION_ONEC_LIVE_PROVIDER)[$provider];
     if (!$settings['enabled']) throw new IntegrationServiceError('disabled','Интеграция отключена.');
     return $settings['keys'];
 }
@@ -178,7 +192,7 @@ function integrations_reveal(string $provider, string $field, int $version): str
     if (!in_array($field,INTEGRATION_FIELDS[$provider]??[],true)) {
         throw new ApiError('integration_input','Выберите поле интеграции.',422);
     }
-    $settings=integrations_read()[$provider];
+    $settings=integrations_read($provider===INTEGRATION_ONEC_LIVE_PROVIDER)[$provider];
     integrations_version($settings,$version);
     if (!isset($settings['keys'][$field])) {
         throw new ApiError('integration_credentials','Значение ещё не сохранено.',404);
@@ -187,14 +201,14 @@ function integrations_reveal(string $provider, string $field, int $version): str
 }
 
 function integrations_check(string $provider, int $version, ?callable $transport=null, ?callable $mailAuthenticate=null): array {
-    $settings=integrations_read()[$provider];
+    $settings=integrations_read($provider===INTEGRATION_ONEC_LIVE_PROVIDER)[$provider];
     integrations_version($settings,$version);
     $keys=$settings['keys'];
     if (!integrations_has_keys($provider,$keys)) {
         throw new ApiError('integration_credentials','Сначала сохраните учётные данные интеграции.',422);
     }
-    if ($provider==='onec-demo') {
-        $check=integration_onec_check($keys,$transport)+['checkedAt'=>gmdate('c')];
+    if (in_array($provider,['onec-demo',INTEGRATION_ONEC_LIVE_PROVIDER],true)) {
+        $check=integration_onec_check($keys,$transport,$provider)+['checkedAt'=>gmdate('c')];
         return integrations_store_check($provider,$version,$check);
     }
     if ($provider==='kontur-logistics') {
@@ -239,7 +253,7 @@ function integrations_store_check(string $provider, int $version, array $check):
         integrations_version($state[$provider],$version);
         $state[$provider]['lastCheck']=$check;
         return $state;
-    })[$provider];
+    },$provider)[$provider];
 }
 
 function integrations_route(string $path, ?callable $transport=null, ?callable $mailAuthenticate=null): void {

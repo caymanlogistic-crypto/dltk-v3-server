@@ -50,6 +50,7 @@ $utc=new DateTimeZone('UTC');
             INTEGRATION_DIADOC_PROVIDER=>INTEGRATION_DIADOC_TITLE,
             INTEGRATION_IP_REPORTS_PROVIDER=>INTEGRATION_IP_REPORTS_TITLE,
             INTEGRATION_DATABASE_DUMPS_PROVIDER=>INTEGRATION_DATABASE_DUMPS_TITLE,
+            INTEGRATION_ONEC_LIVE_PROVIDER=>INTEGRATION_ONEC_LIVE_TITLE,
             default=>'1С ДЛТК (Демо)',
         };
         $sync=($settings['operation']??null)==='sync';
