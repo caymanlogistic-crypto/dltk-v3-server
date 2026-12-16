@@ -110,6 +110,7 @@
 
       function panelQuery(state, report) {
         const query = mainQuery(state,report);
+        query.set('panel','1');
         query.delete('page');
         for (const key of ['primary','secondary','loadingDay','activityDate','activityHourDay']) {
           if (state.has(key)) query.set(key,state.get(key));
