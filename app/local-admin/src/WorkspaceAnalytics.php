@@ -1409,9 +1409,11 @@ function workspace_analytics_report(array $query): array {
         $diadocInvoice=filter_var($query['primary'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
         if ($diadocInvoice===false) throw new ApiError('analytics_invoice','Выберите счёт из отчёта.',422);
     }
-    $diadocReviews=$selected==='diadoc-discrepancies'
+    $panelRequest=($query['panel']??null)==='1';
+    $diadocReviews=$showDiadocReviews && (!$panelRequest || $selected==='diadoc-discrepancies')
         ? workspace_analytics_diadoc_reviews(
-            workspace_analytics_diadoc_workflow_rows($from,$to,$table,$diadocInvoice),$today,$table,$diadocInvoice) : null;
+            workspace_analytics_diadoc_workflow_rows($from,$to,$table,$diadocInvoice),
+            $today,$table,$diadocInvoice,includeDetail:$selected==='diadoc-discrepancies') : null;
     $canSeeExpenseAttempts=!$scoped && workspace_role_matrix_can('journal.history')
         && workspace_can('field','Y','view',$table['id']);
     if ($selected==='expense-attempts' && !$canSeeExpenseAttempts) {
@@ -1475,7 +1477,7 @@ function workspace_analytics_report(array $query): array {
             : workspace_analytics_rate($totals['margin'],$totals['income'])],
         'exceptions'=>[count($exceptions),$gaps ? 'До порога '.workspace_analytics_money(array_sum($gaps)) : null],
     ];
-    if ($diadocReviews!==null) {
+    if ($diadocReviews!==null && !$panelRequest) {
         $cards['diadoc-discrepancies']=[$diadocReviews['count'],null];
         $todayCounts['diadoc-discrepancies']=$diadocReviews['todayCount'];
     }
