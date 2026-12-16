@@ -116,7 +116,7 @@
   }
 
   function updateProgress(dialog) {
-    const {fields, sections, model} = controls.get(dialog);
+    const {fields, sections, model, validationGroups} = controls.get(dialog);
     const counts = new Map([...sections.keys()].map(group => [group, {filled:0, total:0, invalidOptional:false}]));
     for (const {group, required, read, hint} of fields.values()) {
       const count = counts.get(group);
@@ -130,12 +130,13 @@
     }
     for (const [group, {indicator}] of sections) {
       const {filled,total,invalidOptional} = counts.get(group);
-      const complete = filled === total && !invalidOptional;
+      const checking = validationGroups?.has(group);
+      const complete = filled === total && !invalidOptional && !checking;
       const percent = complete ? 100 : total ? Math.min(99, Math.floor(100 * filled / total)) : 99;
       indicator.hidden = !canChangeForm(model);
       indicator.textContent = percent + '%';
       indicator.setAttribute('aria-label', 'Заполнено ' + filled + ' из ' + total + ' обязательных полей, ' + percent + '%' +
-        (invalidOptional ? ', проверьте необязательные поля' : ''));
+        (checking ? ', проверка полей' : invalidOptional ? ', проверьте необязательные поля' : ''));
       indicator.classList.toggle('is-complete', complete);
     }
   }
@@ -438,6 +439,24 @@
     return data;
   }
 
+  function schedulePreviewValidation(dialog, control, group) {
+    (control.validationGroups ??= new Set()).add(group);
+    clearTimeout(control.validationTimer);
+    const revision = control.validationRevision = (control.validationRevision ?? 0) + 1;
+    const isCurrent = () => dialog.open && controls.get(dialog) === control && control.validationRevision === revision;
+    control.validationTimer = setTimeout(async () => {
+      if (!isCurrent()) return;
+      try {
+        const result = await request(dialog.dataset.endpoint, {recordId:control.id, action:'validatePreview', data:readFields(control)});
+        if (!isCurrent()) return;
+        control.validationGroups.clear();
+        renderErrors(dialog, result.errors);
+      } catch (error) {
+        if (isCurrent()) notify(error.message);
+      }
+    }, 250);
+  }
+
   async function refreshSources(dialog, control, data) {
     const latest = await request(detailUrl(dialog, control.id));
     if (!latest.editable || latest.revision !== control.model.revision) {
@@ -706,6 +725,7 @@
     if (item.field.matches('input:not([role="combobox"])')) item.field.title = input.length > 35 ? input : '';
     if (item.required && !input && !item.hint.hidden) setFieldError(item, requiredHint);
     else if (item.hint.textContent === requiredHint || item.hint.textContent === reviewHint) setFieldError(item, '');
+    if (control.model.preview) schedulePreviewValidation(dialog, control, item.group);
     updateProgress(dialog);
     for (const sync of control.sourcePickers) sync();
   }
@@ -715,6 +735,7 @@
     if (!event.target.matches('[data-ezz-dialog]')) return;
     const control = controls.get(event.target);
     if (!control) return;
+    clearTimeout(control.validationTimer);
     const opener = control.button.isConnected ? control.button : tripButtons(control.id)[0];
     (opener ?? document.querySelector('#workspace'))?.focus({preventScroll:true});
     controls.delete(event.target);
