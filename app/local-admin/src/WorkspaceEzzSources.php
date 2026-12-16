@@ -5,11 +5,23 @@ require_once __DIR__.'/WorkspaceOnecSync.php';
 require_once __DIR__.'/WorkspaceContracts.php';
 require_once __DIR__.'/WorkspaceContainerTypeRules.php';
 
+const WORKSPACE_EZZ_CARRIER_PHONE_NOT_SPECIFIED='Не указан';
+const WORKSPACE_EZZ_CARGO_DEFAULTS=[
+    'cargoVolume'=>'67','cargoLength'=>'1','cargoWidth'=>'1','cargoHeight'=>'1',
+    'weighing'=>'01','distribution'=>'NotPossible','divisibility'=>'Indivisible',
+];
+
 function workspace_ezz_date_valid(string $value): bool {
     return preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value)
         && checkdate((int)substr($value,5,2),(int)substr($value,8,2),(int)substr($value,0,4));
 }
 
+function workspace_ezz_slot_start(string $value): string {
+    $slot=vitrine_slot_input($value);
+    if ($slot===null || !preg_match('/^с (\d{2}) до \d{2} - (\d{2})\.(\d{2})\.(\d{2})$/uD',$slot,$parts)) return '';
+    [, $hour,$day,$month,$year]=$parts;
+    return "20{$year}-{$month}-{$day}T{$hour}:00";
+}
 
 function workspace_ezz_onec_contract_option(array $contract,string $organization): ?array {
     if (($contract['ВидДоговора']??null)!=='СПоставщиком' || !empty($contract['DeletionMark'])
@@ -45,8 +57,13 @@ function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fie
     $supplier=array_key_first($suppliers);
     $organization=array_key_first($organizations);
     $preferred=workspace_contract_preferred($supplier,$organization,WORKSPACE_CONTRACT_CARRIER);
+    static $indexedOwner=null;
+    $indexedOwner??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+        AND TABLE_NAME='onec_data_records' AND INDEX_NAME='onec_ezz_contract_owner' LIMIT 1")->fetchColumn();
+    $owner="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Owner_Key'))";
+    $indexFilter=$indexedOwner ? ' AND ezz_contract_owner=?' : '';
     $rows=wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
-        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Owner_Key'))=? ORDER BY ref_key",[$supplier])->fetchAll();
+        AND $owner=?$indexFilter ORDER BY ref_key",$indexedOwner ? [$supplier,$supplier] : [$supplier]);
     $options=[];
     foreach ($rows as $row) {
         $contract=json_decode($row['payload'],true);
@@ -98,18 +115,16 @@ function workspace_ezz_container_place_choices(?string $container,string $type,s
 }
 
 function workspace_ezz_vehicle_defaults(array $fields,string $volume=''): array {
+    $weight=['vehicleWeight'=>'40'];
     $name=$fields['cargoName'];
     if ($fields['cargoPackaging']!=='CN' || $name==='' || preg_match(
-        '/(?:\b(?:adr|imo|un|адр)(?=\b|\d)|опасн|негабарит|рефриж|рефконт|температур|холодов|(?:за)?морож|охлажд|санитар|медикамент|лекарств|фарма|химикат|аэрозол|аккумулятор)/iu',$name)) return [];
+        '/(?:\b(?:adr|imo|un|адр)(?=\b|\d)|опасн|негабарит|рефриж|рефконт|температур|холодов|(?:за)?морож|охлажд|санитар|медикамент|лекарств|фарма|химикат|аэрозол|аккумулятор)/iu',$name)) return $weight;
     $defaults=['vehicleType'=>'Тягач','other'=>'Отсутствуют'];
     if (!preg_match('/(?:\bпищ|продукт[ыо]|питан|напит|сок\b|молоч|мяс|рыб|морепродукт|фрукт|овощ|круп|мук[аи]|зерн|сахар|вермишел|кондитер|шоколад|кофе|чай\b|корм|\bпив|\bвин[оа]|вод[аы]\b|консерв)/iu',$name)) {
         $defaults+=['sanitary'=>'Отсутствуют','food'=>'Отсутствуют'];
     }
     if ($volume!=='') $defaults['vehicleVolume']=$volume;
-    if ($fields['cargoGross']!=='' && (float)$fields['cargoGross']>0 && (float)$fields['cargoGross']<=20000) {
-        $defaults['vehicleWeight']='20';
-    }
-    return $defaults;
+    return $defaults+$weight;
 }
 
 function workspace_ezz_contract_covers(array $option,string $date): bool {

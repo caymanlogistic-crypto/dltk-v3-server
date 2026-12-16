@@ -31,6 +31,8 @@
   const sourceFields = {
     carrier:['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'],
     loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
+    planDate:['supplyTime','points.0.time'],
+    container:['number'],
     cargo:['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'],
     shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'],
     vehicle:['vehicleType','vehicleWeight','vehicleVolume','sanitary','food','other']
@@ -90,6 +92,14 @@
     }
     else link.removeAttribute('href');
     if (model.state) for (const button of tripButtons(model.recordId)) showDocumentStatus(button, model.label);
+    if (model.preview && Number.isInteger(model.readiness)) {
+      for (const button of tripButtons(model.recordId)) {
+        const label = 'ЭЗЗ — ' + model.readiness + '%';
+        button.textContent = label;
+        button.setAttribute('aria-label', label + ', открыть предпросмотр');
+        button.toggleAttribute('data-ezz-complete', model.readiness === 100);
+      }
+    }
     showHistory(dialog, model.history);
   }
 
@@ -440,8 +450,15 @@
       const currentValue = current.shipperFields?.[key];
       return currentValue !== formerValue && (!data[key] || data[key] === formerValue);
     }));
+    const changedPlanDefaults = new Set(['number','supplyTime','points.0.time'].filter(key => {
+      const defaultKey = key === 'number' ? 'number' : 'supplyTime';
+      const former = previous.planDefaults?.[defaultKey];
+      const value = fieldValue(data,key);
+      return former !== current.planDefaults?.[defaultKey] && (!value || value === former);
+    }));
     const fieldChanged = (group, key) => {
       if (!changed(group)) return false;
+      if (group === 'container' || group === 'planDate') return changedPlanDefaults.has(key);
       if (group === 'cargo') return previous.cargo?.[key] !== current.cargo?.[key];
       if (group === 'vehicle') return changedVehicleDefaults.has(key);
       if (group === 'shipper') return shipperIdentityChanged || changedShipperDefaults.has(key);
@@ -454,6 +471,7 @@
       }
     }
     if (changed('loading')) data.points[0] = latest.sourceData.points[0];
+    else if (fieldChanged('planDate','points.0.time')) data.points[0].time = latest.sourceData.points[0].time;
     const replacedStops = new Set();
     if (changed('unloading')) {
       const bySignature = new Map(previous.points.slice(1).map((key, index) => [key, data.points[index+1]]));

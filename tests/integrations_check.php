@@ -235,6 +235,11 @@ try {
         'Mock transport confirms sendMessage without network');
     $companies=integration_dadata_find_company($fakeApiKey,'7707083893','240101001',$mock);
     verify(count($companies)===1 && $companies[0]['name']==='QA company','Optional KPP narrows normalized results');
+    $legal=integration_dadata_find_company($fakeApiKey,'7707083893',transport:static fn ()=>['suggestions'=>[
+        ['value'=>'ООО «Пример»','data'=>['inn'=>'7707083893','name'=>['full_with_opf'=>'Общество с ограниченной ответственностью «Пример»']]],
+    ]]);
+    verify($legal[0]['fullName']==='Общество с ограниченной ответственностью «Пример»',
+        'DaData result preserves the full legal name including the legal form.');
     $bounded=integration_dadata_find_company($fakeApiKey,'7707083893',transport:static function ($service,$url,$payload) {
         verify($payload===['query'=>'7707083893','count'=>2],'DaData branch limit is explicit');
         return ['suggestions'=>[
