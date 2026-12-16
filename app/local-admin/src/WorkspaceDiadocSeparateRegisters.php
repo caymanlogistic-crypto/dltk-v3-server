@@ -4,7 +4,8 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocSeparateRegisterFacts.php';
 require_once __DIR__.'/WorkspaceDiadocPackageRegisterFacts.php';
 
-const DIADOC_SEPARATE_REGISTER_CHECK_VERSION=5;
+const DIADOC_SEPARATE_REGISTER_CHECK_VERSION=6;
+const DIADOC_NUMBERED_PDF_REGISTER_FILENAME='^(?:[A-Z]{2,5}-){3}[0-9]{2}-[0-9]{3}_ot_[0-9]{2}[.][0-9]{2}[.][0-9]{4}[.]pdf$';
 
 function diadoc_separate_register_original(array $row,int $byteLimit): ?array {
     $zip=diadoc_invoice_connection_open_archive($row);
@@ -54,7 +55,8 @@ function diadoc_package_register_candidates(array $invoice): array {
         if ((int)$row['id']===(int)$invoice['id'] || $row['is_invoice'] || in_array($row['document_type'],['ProformaInvoice','XmlProformaInvoice'],true)) {
             $result['bills']++;
         } elseif ($row['document_type']==='Nonformalized' && (diadoc_invoice_register_attachment_name($row['title'])
-            || diadoc_invoice_register_attachment_name($row['filename']))) {
+            || diadoc_invoice_register_attachment_name($row['filename'])
+            || preg_match('~'.DIADOC_NUMBERED_PDF_REGISTER_FILENAME.'~iD',$row['filename'])===1)) {
             $result['registers'][]=$row+['archive_version'=>$invoice['archive_version']];
         } elseif ($row['document_type']==='Nonformalized' && !$row['is_invoice']
             && ($row['is_invoice']===null || $row['retry_at']!==null) && preg_match('/\.pdf$/iu',$row['filename'])) {
@@ -101,7 +103,13 @@ function diadoc_package_register_evaluate(array $invoice,array $package,int $dea
     $facts=null;
     if ($extension==='pdf' && str_starts_with($original['bytes'],'%PDF-')) {
         $registry=diadoc_register_pdf_text($original['bytes'],'-layout',10,$deadline);
-        $facts=diadoc_package_pdf_register_facts($registry)??diadoc_package_period_register_facts($registry,$total);
+        $numbered=diadoc_package_numbered_pdf_register($registry);
+        if ($numbered!==null) {
+            if ($numbered['seller']!==diadoc_transport_invoice_party($text,'поставщик')
+                || $numbered['buyer']!==diadoc_transport_invoice_party($text,'покупатель')) return ['reason'=>'package_register_parties_conflict'];
+            unset($numbered['services'],$numbered['seller'],$numbered['buyer']);
+        }
+        $facts=$numbered??diadoc_package_pdf_register_facts($registry)??diadoc_package_period_register_facts($registry,$total);
     } elseif (in_array($extension,['xls','xlsx'],true)) {
         $book=$extension==='xlsx' ? diadoc_invoice_presentation_xlsx($original['bytes'],$truncated)
             : (($stream=diadoc_invoice_presentation_workbook_stream($original['bytes']))===null
@@ -254,7 +262,8 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
     $hasPackage="EXISTS (SELECT 1 FROM diadoc_documents part WHERE part.box_id=d.box_id AND part.message_id=d.message_id
             AND part.id<>d.id AND part.document_direction='Inbound' AND part.document_type='Nonformalized'
             AND (LOWER(part.payload->>'$.Title') LIKE 'реестр%' OR LOWER(part.payload->>'$.FileName') LIKE 'реестр%'
-                OR LOWER(part.payload->>'$.FileName') LIKE 'reestr%')
+                OR LOWER(part.payload->>'$.FileName') LIKE 'reestr%'
+                OR REGEXP_LIKE(COALESCE(part.payload->>'$.FileName',''),?, 'i'))
             AND COALESCE(part.payload->>'$.ParentEntityId','null') IN ('','null')
             AND COALESCE(part.payload->>'$.IsDeleted','false') NOT IN ('true','1')
             AND COALESCE(part.payload->>'$.IsTest','false') NOT IN ('true','1'))";
@@ -270,7 +279,7 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
             AND (r.register_flags & $resolved)=0
             AND ($separate OR $hasPackage)"
             ." AND ".diadoc_original_invoice_candidate_condition()."
-        ORDER BY d.id")->fetchAll();
+        ORDER BY d.id",[DIADOC_NUMBERED_PDF_REGISTER_FILENAME,DIADOC_NUMBERED_PDF_REGISTER_FILENAME])->fetchAll();
     $exclusions=diadoc_invoice_exclusions();
     $deadline=hrtime(true)+$timeBudget*1_000_000_000;
     $result=['processed'=>0,'linked'=>0,'review'=>0];

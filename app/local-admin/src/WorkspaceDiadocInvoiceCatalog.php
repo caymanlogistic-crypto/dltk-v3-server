@@ -12,8 +12,6 @@ require_once __DIR__.'/WorkspaceDiadocRatePosting.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceApproval.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflow.php';
 
-const DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX='diadoc-invoice-summary-hidden:';
-
 function diadoc_invoice_summary_manage_allowed(string $bucket): bool {
     return $bucket!=='unclassified' && (diadoc_rate_full_archive_allowed() || diadoc_rate_override_allowed($bucket));
 }
@@ -64,7 +62,8 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
     },true);
 }
 
-function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,bool $idsOnly=false): string {
+function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,bool $archivedRead=false,
+    bool $visibility=false,bool $idsOnly=false): string {
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     // XML retries change approval only when they produce different reading evidence.
@@ -77,10 +76,22 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
         COALESCE(services.evidence->>'$.status'='revoked',0) AS review_revoked,
         SHA2(JSON_ARRAY(m.archive_version,$approvedIndexVersion,r.seller_inn,r.invoice_title,r.register_flags,
             trips.source_key,$approvedParserVersion,trips.reading,services.input_hash),256) AS recognition_revision" : '';
-    $approvalJoins=$approval ? "LEFT JOIN diadoc_invoice_approvals a ON a.document_id=d.id
+    $approvalJoins=$approval ? 'LEFT JOIN diadoc_invoice_approvals a ON a.document_id=d.id' : '';
+    if ($approval && !$idsOnly) $approvalJoins.="
         LEFT JOIN workspace_meta recall ON recall.`key`=CONCAT('".DIADOC_INVOICE_RECALL_PREFIX."',d.id)
         LEFT JOIN diadoc_invoice_trip_readings trips ON trips.invoice_id=d.id AND trips.invoice_archive_version=m.archive_version
-        LEFT JOIN diadoc_invoice_service_reviews services ON services.invoice_id=d.id AND services.invoice_archive_version=m.archive_version" : '';
+        LEFT JOIN diadoc_invoice_service_reviews services ON services.invoice_id=d.id AND services.invoice_archive_version=m.archive_version";
+    $indexed='r.archive_version=m.archive_version AND r.recognition_version BETWEEN '
+        .DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION.' AND '.DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION;
+    $current=$indexed.' AND r.is_invoice=1';
+    $recognition=$archivedRead ? 'LEFT JOIN diadoc_invoice_recognition r ON r.document_id=d.id'
+        : 'JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND '.$current;
+    $currentColumn=$archivedRead ? "COALESCE(($current),0)" : '1';
+    $archiveJoin=$archivedRead || $visibility ? "LEFT JOIN workspace_meta archive_mark
+        ON archive_mark.`key`=CONCAT('".DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX."',d.id)" : '';
+    $archiveColumn=$archiveJoin!=='' ? ',archive_mark.value AS archive_mark' : '';
+    if ($archivedRead) $archiveColumn.=",COALESCE(($indexed AND r.retry_at IS NULL),0) AS recognition_finished";
+    $archived=$archivedRead ? " AND (($current) OR archive_mark.`key` IS NOT NULL)" : '';
     $columns=$idsOnly ? 'd.id' : "d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,
         NULLIF(d.payload->>'$.DocumentDate','null') AS provider_document_date,
         COALESCE(NULLIF(r.invoice_title,''),NULLIF(d.payload->>'$.Title','null'),'') AS title,
@@ -89,15 +100,15 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
         $partner AS partner,m.archive_version,r.seller_inn,r.seller_conflict,r.invoice_title,d.document_type,
         (COALESCE(d.payload->>'$.RevocationStatus','')='RevocationAccepted') AS revoked,
         d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata,
-        d.payload->'$.InitialDocumentIds' AS initial_documents,r.register_flags$approvalColumns";
+        d.payload->'$.InitialDocumentIds' AS initial_documents,r.register_flags,$currentColumn AS current_recognition$archiveColumn$approvalColumns";
     $select=$idsOnly ? 'SELECT DISTINCT' : 'SELECT';
-    return "$select $columns FROM diadoc_documents d$index
+    return "$select $columns
+        FROM diadoc_documents d$index
         JOIN diadoc_messages m USING (box_id,message_id)
-        JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=m.archive_version
-          AND r.recognition_version BETWEEN ".DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION." AND ".DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION."
-          AND r.is_invoice=1
+        $recognition
         $approvalJoins
-        WHERE ".diadoc_original_invoice_candidate_condition();
+        $archiveJoin
+        WHERE ".diadoc_original_invoice_candidate_condition().$archived;
 }
 
 function diadoc_invoice_catalog_directories(?array $table=null): array {
@@ -362,13 +373,14 @@ function diadoc_invoice_catalog_carrier_page(array $selected,int $before): array
     return [array_slice($selected,$offset,50),$nextBefore];
 }
 
-function diadoc_invoice_catalog_page_query(bool $registry,int $limit): string {
+function diadoc_invoice_catalog_page_query(bool $registry,int $limit,bool $archivedRead=false,bool $visibility=true): string {
     // DISTINCT materializes IDs before the separate sort, so MySQL cannot sort source JSON with them.
-    $eligible=diadoc_invoice_catalog_query(approval:!$registry,idsOnly:true).
+    $eligible=diadoc_invoice_catalog_query(approval:!$registry,archivedRead:$archivedRead,idsOnly:true).
         ($registry ? '' : ' AND a.bucket=?').' AND d.id<?';
     return 'WITH eligible_ids AS ('.$eligible.'), catalog_page AS
         (SELECT id FROM eligible_ids ORDER BY id DESC LIMIT '.$limit.') '.
-        diadoc_invoice_catalog_query(point:true,approval:true).' AND d.id IN (SELECT id FROM catalog_page)';
+        diadoc_invoice_catalog_query(point:true,approval:true,archivedRead:$archivedRead,visibility:$visibility).
+        ' AND d.id IN (SELECT id FROM catalog_page)';
 }
 
 function diadoc_invoice_catalog_list(string $bucket,array $query,array $directories): array {
@@ -380,8 +392,6 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $scope=$byCarrier ? diadoc_rate_carrier_scope(workspace_table('vyvoz')) : null;
     $boxes=[];
     $exclusions=diadoc_invoice_exclusions();
-    $hidden=$bucket==='unclassified' ? [] : wquery('SELECT `key`,value FROM workspace_meta WHERE `key` LIKE ?',
-        [DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.'%'])->fetchAll(PDO::FETCH_KEY_PAIR);
     $showHidden=$bucket==='archive' || ($bucket!=='unclassified' && ($query['hidden']??null)==='1');
     $hasHidden=false;
     $selected=[];
@@ -392,7 +402,8 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $nextBefore=null;
     $cursor=PHP_INT_MAX;
     $chunk=120;
-    $sql=diadoc_invoice_catalog_page_query($registry,$chunk);
+    $archiveTab=$bucket==='archive' && $registry;
+    $sql=diadoc_invoice_catalog_page_query($registry,$chunk,$archiveTab,$bucket!=='unclassified');
     do {
         $rows=wquery($sql,$registry ? [$cursor] : [$bucket,$cursor])->fetchAll();
         usort($rows,static fn(array $left,array $right): int=>(int)$right['id']<=>(int)$left['id']);
@@ -403,15 +414,16 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $cursor=(int)$row['id'];
             if ($seniorCarrierInbox && !diadoc_invoice_workflow_carrier_escalated($workflows[$cursor]??null)) continue;
             [$party,$inn,$name,$state]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
-            if ($registry && $party==='unclassified' && !$state['document'] && !$state['inn']) $pending++;
-            $approved=($registry || $party===$bucket) && diadoc_invoice_approval_current($row,$party,$inn);
+            if ($registry && $row['current_recognition'] && $party==='unclassified' && !$state['document'] && !$state['inn']) $pending++;
+            $approved=$row['current_recognition'] && ($registry || $party===$bucket) && diadoc_invoice_approval_current($row,$party,$inn);
             if ($registry && $approved) $sentCount++;
-            if ($overview ? $party==='unclassified' : $bucket!==$party) continue;
+            $mark=$row['archive_mark']??null;
+            $archivePending=$archiveTab && !$row['current_recognition'] && $mark!==null;
+            if ($overview ? ($party==='unclassified' && !$archivePending) : $bucket!==$party) continue;
             if (($sent || !$registry) && !$approved
                 && ($registry || !diadoc_invoice_workflow_can_view_revocation($row,$party,$inn,$workflows[$cursor]??null))) continue;
             if ($byCarrier && !diadoc_rate_carrier_allowed($inn,$directories[0],$scope)) continue;
-            $isHidden=$row['archive_version']!==null
-                && ($hidden[DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$cursor]??null)===wjson($row['archive_version']);
+            $isHidden=$archivePending || ($row['archive_version']!==null && $mark===wjson($row['archive_version']));
             $hasHidden=$hasHidden || $isHidden;
             if ($registry && !$overview && !$showHidden && $approved) continue;
             if ((!$sent && $showHidden!==$isHidden) || (!$byCarrier && ($cursor>=$before || $nextBefore!==null))) continue;
@@ -451,8 +463,10 @@ function diadoc_invoice_catalog_search(string $text): string {
     return str_replace('ё','е',mb_strtolower($text));
 }
 
-function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,bool $lock=false): array {
-    $row=wquery(diadoc_invoice_catalog_query(true,true).' AND d.id=?'.($lock ? ' FOR UPDATE' : ''),[$id])->fetch();
+function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,bool $lock=false,bool $archivedRead=false): array {
+    $registry=diadoc_rate_full_archive_allowed();
+    $row=wquery(diadoc_invoice_catalog_query(true,true,$archivedRead && $registry && !$lock)
+        .' AND d.id=?'.($lock ? ' FOR UPDATE' : ''),[$id])->fetch();
     $boxes=[];
     if (!$row) throw new ApiError('not_found','Входящий счёт не найден.',404);
     [$party,$inn,$name]=diadoc_invoice_catalog_decision($row,$directories,$boxes,diadoc_invoice_exclusions());
@@ -460,11 +474,11 @@ function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,b
         $inn,$directories[0],diadoc_rate_carrier_scope(workspace_table('vyvoz'))))) {
         throw new ApiError('not_found','Входящий счёт не найден в этой вкладке.',404);
     }
-    if (!diadoc_rate_full_archive_allowed() && $row['approved_bucket']!==$bucket) {
+    if (!$registry && $row['approved_bucket']!==$bucket) {
         throw new ApiError('not_found','Входящий счёт не найден в этой вкладке.',404);
     }
+    if (!$row['current_recognition']) return [$row,$inn,$name];
     $row['resolved_register']=diadoc_invoice_resolve_register($row,$inn);
-    $registry=diadoc_rate_full_archive_allowed();
     $workflow=!$registry && ($row['revoked'] || $row['review_revoked'] || diadoc_rate_senior_carrier_inbox($bucket))
         ? diadoc_invoice_workflow_record($row,$lock) : null;
     if (!$registry && !diadoc_invoice_approval_current($row,$bucket,$inn)
@@ -591,7 +605,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         || ($bundle!==null && ($bundle!=='1' || $file!==null || $archive || $preview!==null)) || ($download && $register===null)) {
         throw new ApiError('not_found','Входящий счёт не найден.',404);
     }
-    [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories);
+    [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,archivedRead:true);
     if ($archive && !diadoc_rate_full_archive_allowed()) {
         throw new ApiError('forbidden','Откройте оригиналы этого счёта в карточке.',403);
     }
@@ -601,6 +615,20 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     }
     if ($preview!==null) diadoc_invoice_presentation_send($row,$bucket,(int)$preview,
         is_string($_GET['version']??null) ? $_GET['version'] : null);
+    if (!$row['current_recognition']) {
+        if ($register!==null || $bundle!==null) {
+            throw new ApiError('recognition_pending','Счёт переобрабатывается. Обновите карточку позже.',409);
+        }
+        $item=diadoc_invoice_catalog_item($row,$inn,$name)+diadoc_invoice_presentation_files($row);
+        $message=$row['recognition_finished'] ? 'Документ не распознан как счёт. Проверьте оригинал.'
+            : 'Счёт переобрабатывается. Сверка пока недоступна.';
+        $comparison=['state'=>'review','lines'=>[],'messages'=>[$message],
+            'fullyMatched'=>false,'hasDifference'=>false,'canPost'=>false];
+        if (($_GET['rates']??null)==='1') json_response(['comparison'=>$comparison]);
+        $item['recognitionMessage']=$message;
+        $item['rateComparison']=$comparison;
+        json_response($bucket==='terminals' ? $item : ['document'=>$item]);
+    }
     if ($register!==null || $bundle!==null) {
         [$related]=diadoc_invoice_catalog_register($row,$inn);
         $version=is_string($_GET['version']??null) ? $_GET['version'] : '';
