@@ -411,9 +411,41 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
     return $register ? diadoc_invoice_trip_check_register_total($invoice,$result,$deadline) : $result;
 }
 
+function diadoc_invoice_trip_complete_register_positions(array $reading): bool {
+    if (($reading['state']??null)!=='ready' || empty($reading['pairs']) || !empty($reading['missing'])
+        || !empty($reading['undated'])) return false;
+    $coverage=[];
+    foreach ($reading['pairs'] as $pair) {
+        $container=$pair['container']??null;
+        $date=$pair['date']??null;
+        if (!is_string($container) || !preg_match('/^[A-Z]{4}\d{7}$/D',$container)
+            || !is_string($date) || workspace_carrier_register_date($date)!==$date) return false;
+        $key=$container.'|'.$date;
+        if (isset($coverage[$key])) return false;
+        $coverage[$key]=['transport'=>false,'supplement'=>false];
+    }
+    foreach ($reading['services']??[] as $line) {
+        $container=$line['container']??null;
+        $date=$line['date']??null;
+        if (!is_string($container) || !is_string($date)) return false;
+        $key=$container.'|'.$date;
+        $group=match ($line['fields']??[]) {
+            ['Y','CW','CX']=>'transport',
+            ['DL','DM']=>'supplement',
+            default=>null,
+        };
+        if ($group===null || !isset($coverage[$key]) || $coverage[$key][$group]
+            || ($line['source']??null)!=='register' || ($line['dateTo']??$date)!==$date
+            || !empty($line['dateConflict']) || !in_array($line['registerTripTotalMinor']??null,[null,''],true)
+            || !is_int($line['amountMinor']??null) || $line['amountMinor']<=0) return false;
+        $coverage[$key][$group]=true;
+    }
+    return !in_array(false,array_column($coverage,'transport'),true);
+}
+
 function diadoc_invoice_trip_check_register_total(array $invoice,array $reading,int $deadline): array {
-    if (($reading['source']??null)!=='register' || !empty($reading['registerTotalChecked']) || hrtime(true)>=$deadline
-        || !diadoc_rate_registry_trip_totals($reading)) return $reading;
+    if (($reading['source']??null)!=='register' || !empty($reading['registerTotalChecked']) || hrtime(true)>=$deadline) return $reading;
+    if (!diadoc_rate_registry_trip_totals($reading) && !diadoc_invoice_trip_complete_register_positions($reading)) return $reading;
     $file=diadoc_separate_register_original($invoice,DIADOC_PRESENTATION_WORKBOOK_BYTES);
     if ($file===null) return $reading;
     $original=diadoc_invoice_trip_file($file,false,$deadline);

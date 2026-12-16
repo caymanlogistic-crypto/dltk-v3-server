@@ -284,7 +284,10 @@ function diadoc_carrier_invoice_position_amount_matches(?string $quantity,int $p
 function diadoc_carrier_invoice_position_date(string $label,?bool &$ambiguous=null): ?string {
     $ambiguous=false;
     $date='\d{2}\.\d{2}\.\d{4}';
-    $explicit='/\b(?:дата\h+(?:рейса|перевозки|загрузки|погрузки|вывоза)|(?:за|по)?грузка)\h*[:№]?\h*(?<date>\d{2}\.\d{2}\.(?:\d{4}|\d{2}))(?!\d)/iu';
+    $dropoff=diadoc_carrier_invoice_dropoff_date($label,$ambiguous);
+    if ($dropoff!==null || $ambiguous) return $dropoff;
+    $explicit='/\b(?:дата\h+(?:рейса|перевозки|загрузки|погрузки|вывоза)|(?:за|по)?грузка)'
+        .'\h*[:№]?\h*(?<date>\d{2}\.\d{2}\.(?:\d{4}|\d{2}))(?!\d)/iu';
     $count=preg_match_all($explicit,$label,$matches);
     if ($count>0) {
         $dates=array_unique(array_map('workspace_carrier_register_date',$matches['date']));
@@ -308,40 +311,51 @@ function diadoc_carrier_invoice_position_date(string $label,?bool &$ambiguous=nu
     return diadoc_carrier_invoice_dated_route_date($label,$ambiguous);
 }
 
+function diadoc_carrier_invoice_dropoff_date(string $label,?bool &$ambiguous=null,?bool &$expeditionRate=null): ?string {
+    $ambiguous=false;
+    $expeditionRate=false;
+    $date='\d{2}\.\d{2}\.\d{4}';
+    $container='\bконт(?:ейнер(?:а)?)?\.?\h*[:№]?\h*(?:(?:20|40|45)\h*)?(?:\([^()]{1,30}\)\h*)?'
+        .'[A-ZА-Я]{4}[\h-]*\d{7}(?![\p{L}\d])';
+    if (preg_match('/^транспортные\h+услуги\h+по\h+маршруту\h*:/iu',$label)
+        && ($markers=preg_match_all('/\bдата\h+(?:выгрузки|разгрузки)\b/iu',$label))>0) {
+        $stated=$markers===1 && preg_match('/'.$container.'/iu',$label)
+            && preg_match('/\bдата\h+(?:выгрузки|разгрузки)\h*[:№]?\h*('.$date.')(?!\d)/iu',$label,$match)
+            && !diadoc_carrier_invoice_route_additional_date(str_replace($match[0],'',$label))
+            ? workspace_carrier_register_date($match[1]) : null;
+        $ambiguous=$stated===null;
+        return $stated;
+    }
+    if (!preg_match('/^транспортно[-‐‑–]экспедиционные\h+услуги\b.*\(погрузка\b/iu',$label)) return null;
+    $ambiguous=true;
+    $route='/\(погрузка\h+[^();]+?,\h*(?<pickup>'.$date.')\h+[-–—]\h+разгрузка\h+(?<stops>[^()]+)\)/iu';
+    if (!preg_match('/'.$container.'/iu',$label) || preg_match_all($route,$label,$matches,PREG_SET_ORDER)!==1
+        || diadoc_carrier_invoice_route_additional_date(str_replace($matches[0][0],'',$label))) {
+        return null;
+    }
+    $route=$matches[0];
+    $pickup=workspace_carrier_register_date($route['pickup']);
+    $dates=[];
+    foreach (explode(';',$route['stops']) as $stop) {
+        if (!preg_match('/^\h*\p{L}[^();]+?,\h*('.$date.')\h*$/uD',$stop,$match)) return null;
+        $dates[]=workspace_carrier_register_date($match[1]);
+    }
+    if (preg_match_all('/(?<!\d)'.$date.'(?!\d)/u',$label)!==count($dates)+1
+        || count(array_unique($dates,SORT_REGULAR))!==1 || $pickup===null || $dates[0]===null || $dates[0]<$pickup) return null;
+    $ambiguous=false;
+    $afterRoute=substr($label,strpos($label,$route[0])+strlen($route[0]));
+    $expeditionRate=preg_match('/^[\h.,;]*'.$container.'[\h.,;]*$/iuD',$afterRoute)===1;
+    return $dates[0];
+}
+
 function diadoc_carrier_invoice_dated_route_date(string $label,?bool &$ambiguous=null): ?string {
     $ambiguous=false;
     $position='/^автоперевозка\h+контейнера\h+[A-Z]{4}\d{7}\h+(\d{2}\.\d{2}\.\d{4})\h*г\.(?=\h|$)/iu';
     if (!preg_match($position,$label,$match)) return null;
     $route=substr($label,strlen($match[0]));
-    $numericDate='/(?<!\d)(?:\d{1,2}[.\/-]\d{1,2}[.\/-](?:\d{4}|\d{2})|\d{4}-\d{2}-\d{2})(?!\d)/u';
-    if (preg_match($numericDate,$route) || preg_match('/^\h*(?:(?:с|по|до)\h+|[-–—]\h*)\d/iu',$route)) {
+    if (diadoc_carrier_invoice_route_additional_date($route)) {
         $ambiguous=true;
         return null;
-    }
-    $writtenDate='/(?<![\p{L}\d])(?<day>\d{1,2})\h+(?<written_month>[а-яё]+)\b(?:\h+(?<year>\d{4})(?!\d))?/iu';
-    $streetName='/\b(?:улиц[аеуы]|ул|проспект[аеу]?|пр-т|переул(?:ок|ка|ке|ку)|пер|проезд[аеу]?)\.?\h*(?:имени\h+)?$/iu';
-    preg_match_all($writtenDate,$route,$dates,PREG_SET_ORDER|PREG_OFFSET_CAPTURE);
-    foreach ($dates as $candidate) {
-        $prefix=substr($route,0,$candidate[0][1]);
-        if (preg_match($streetName,$prefix)) continue;
-        // A leap year only verifies that the day and month exist. No year is inferred for the invoice.
-        $calendarDate=['day'=>$candidate['day'][0],'written_month'=>$candidate['written_month'][0],
-            'numeric_month'=>'','year'=>$candidate['year'][0]??'2000'];
-        if (diadoc_invoice_reference_date($calendarDate)!==null) {
-            $ambiguous=true;
-            return null;
-        }
-    }
-    $partialDate='/(?<![\p{L}\d.\/])(?<day>\d{1,2})[.\/](?<month>\d{1,2})(?![\d\/]|\.\d)(?=г\.|[^\p{L}]|$)'
-        .'(?!\h*(?:₽|руб\b|рублей\b|р\.|RUB\b))/iu';
-    $addressOrPrice='/\b(?:д(?:ом)?|стр(?:оение)?|корп(?:ус)?|кв|цена|сумма|ставка)\.?\h*[:№]?\h*$/iu';
-    preg_match_all($partialDate,$route,$dates,PREG_SET_ORDER|PREG_OFFSET_CAPTURE);
-    foreach ($dates as $candidate) {
-        $prefix=substr($route,0,$candidate[0][1]);
-        if (checkdate((int)$candidate['month'][0],(int)$candidate['day'][0],2000) && !preg_match($addressOrPrice,$prefix)) {
-            $ambiguous=true;
-            return null;
-        }
     }
     $documentReference='/\b(?:э?трн|упд|сч[её]т\p{L}*|накладн\p{L}*|договор\p{L}*|реестр\p{L}*|заявк\p{L}*|акт[ауе]?)\b/iu';
     if (!preg_match('/^\h+\p{L}[\p{L}\d.()\h]{0,80}\h+[-–—]\h+\p{L}/u',$route)
@@ -351,6 +365,33 @@ function diadoc_carrier_invoice_dated_route_date(string $label,?bool &$ambiguous
     return $explicitDate;
 }
 
+function diadoc_carrier_invoice_route_additional_date(string $route): bool {
+    $numericDate='/(?<!\d)(?:\d{1,2}[.\/-]\d{1,2}[.\/-](?:\d{4}|\d{2})|\d{4}-\d{2}-\d{2})(?!\d)/u';
+    $labelledShortDate='/\b(?:дата\h+\p{L}+|подача|выгрузка|разгрузка|погрузка|вывоз)\h*[:№]?\h*\d{1,2}-\d{1,2}(?![\d-])/iu';
+    if (preg_match($numericDate,$route) || preg_match($labelledShortDate,$route)
+        || preg_match('/^\h*(?:(?:с|по|до)\h+|[-–—]\h*)\d/iu',$route)) return true;
+    $writtenDate='/(?<![\p{L}\d])(?<day>\d{1,2})\h+(?<written_month>[а-яё]+)\b(?:\h+(?<year>\d{4})(?!\d))?/iu';
+    $streetName='/\b(?:улиц[аеуы]|ул|проспект[аеу]?|пр-т|переул(?:ок|ка|ке|ку)|пер|проезд[аеу]?)\.?\h*(?:имени\h+)?$/iu';
+    preg_match_all($writtenDate,$route,$dates,PREG_SET_ORDER|PREG_OFFSET_CAPTURE);
+    foreach ($dates as $candidate) {
+        $prefix=substr($route,0,$candidate[0][1]);
+        if (preg_match($streetName,$prefix)) continue;
+        // A leap year only verifies that the day and month exist. No year is inferred for the invoice.
+        $calendarDate=['day'=>$candidate['day'][0],'written_month'=>$candidate['written_month'][0],
+            'numeric_month'=>'','year'=>$candidate['year'][0]??'2000'];
+        if (diadoc_invoice_reference_date($calendarDate)!==null) return true;
+    }
+    $partialDate='/(?<![\p{L}\d.\/])(?<day>\d{1,2})[.\/](?<month>\d{1,2})(?![\d\/]|\.\d)(?=г\.|[^\p{L}]|$)'
+        .'(?!\h*(?:₽|руб\b|рублей\b|р\.|RUB\b))/iu';
+    $addressOrPrice='/\b(?:д(?:ом)?|стр(?:оение)?|корп(?:ус)?|кв|цена|сумма|ставка)\.?\h*[:№]?\h*$/iu';
+    preg_match_all($partialDate,$route,$dates,PREG_SET_ORDER|PREG_OFFSET_CAPTURE);
+    foreach ($dates as $candidate) {
+        $prefix=substr($route,0,$candidate[0][1]);
+        if (checkdate((int)$candidate['month'][0],(int)$candidate['day'][0],2000) && !preg_match($addressOrPrice,$prefix)) return true;
+    }
+    return false;
+}
+
 function diadoc_carrier_invoice_dated_route_reading(array $reading): array {
     if (($reading['amountSource']??null)==='xml' || !empty($reading['missing']) || count($reading['services']??[])!==1) return $reading;
     $service=$reading['services'][0]??[];
@@ -358,18 +399,31 @@ function diadoc_carrier_invoice_dated_route_reading(array $reading): array {
     $container=$service['container']??null;
     if ($container===null || !empty($service['dateTo'])) return $reading;
     $label=$service['label']??'';
-    $date=diadoc_carrier_invoice_dated_route_date($label,$ambiguous);
+    $date=diadoc_carrier_invoice_dropoff_date($label,$ambiguous,$expeditionRate);
+    $tripRate=false;
+    if ($expeditionRate && !preg_match('/\b(?:дополнительно|погрузочно[-‐‑–]разгрузоч\p{L}*)\b/iu',$label)) {
+        $transportLabel=preg_replace('/^транспортно[-‐‑–]экспедиционные\h+услуги\b/iu','Транспортные услуги',$label);
+        $tripRate=diadoc_carrier_service_mapping(
+            preg_replace('/(\()погрузка\h+|([-–—]\h+)разгрузка\h+/iu','$1$2',$transportLabel))['type']==='transport';
+    }
+    if ($date===null && !$ambiguous) {
+        $date=diadoc_carrier_invoice_dated_route_date($label,$ambiguous);
+    }
     if ($ambiguous && diadoc_carrier_invoice_position_date($label)===null) {
         $reading['pairs']=array_values(array_filter($reading['pairs']??[],static fn(array $pair): bool=>$pair['container']!==$container));
         $reading['undated']=array_values(array_diff($reading['undated']??[],[$container]));
         $reading['state']='partial';
         return $reading;
     }
-    if ($date===null || ($service['type']??null)!=='transport' || ($service['date']??$date)!==$date
+    if ($date===null || (!$tripRate && ($service['type']??null)!=='transport') || ($service['date']??$date)!==$date
         || !is_int($total) || $total<=0 || $total!==($service['amountMinor']??null)) return $reading;
     $pairs=[['container'=>$container,'date'=>$date]];
     if ((!empty($reading['pairs']) && $reading['pairs']!==$pairs) || array_diff($reading['undated']??[],[$container])) return $reading;
     $reading['services'][0]['date']=$date;
+    if ($tripRate) {
+        $reading['services'][0]['type']='transport';
+        $reading['services'][0]['fields']=['Y','CW','CX'];
+    }
     $reading['pairs']=$pairs;
     $reading['undated']=[];
     $reading['state']='ready';

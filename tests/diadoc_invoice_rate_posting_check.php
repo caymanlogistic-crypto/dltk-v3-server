@@ -78,6 +78,48 @@ assert_rate_posting(count(array_filter(array_column($repeated,'issue')))===2
     'Two registry rows assigned to one trip cannot each compare against the same planned amount');
 $registry[0]['registerTripTotalMinor']=2970000;
 assert_rate_posting(count(diadoc_rate_registry_trip_totals(['services'=>$registry]))===1,'Inconsistent row total is not reported');
+$plainRegister=[
+    'source'=>'register','state'=>'ready','missing'=>0,'undated'=>[],
+    'pairs'=>[['container'=>'CICU2738350','date'=>'2026-12-10']],
+    'services'=>[array_diff_key($registry[2],['registerTripTotalMinor'=>true]),$registry[3]],
+];
+assert_rate_posting(diadoc_invoice_trip_complete_register_positions($plainRegister)
+    && diadoc_rate_registry_trip_totals($plainRegister)===[],
+    'A complete dated register without a printed trip total still qualifies for verifying the whole invoice');
+foreach ([
+    array_replace($plainRegister,['missing'=>1]),
+    array_replace($plainRegister,['undated'=>['CICU2738350']]),
+    array_replace($plainRegister,['services'=>[$registry[3]]]),
+    array_replace($plainRegister,['services'=>[$plainRegister['services'][0],$plainRegister['services'][0]]]),
+    array_replace($plainRegister,['services'=>[$plainRegister['services'][0],$registry[4]]]),
+    array_replace($plainRegister,['pairs'=>[$plainRegister['pairs'][0],$plainRegister['pairs'][0]]]),
+    array_replace($plainRegister,['services'=>[array_replace($plainRegister['services'][0],['dateConflict'=>true]),$registry[3]]]),
+    array_replace($plainRegister,['services'=>[array_replace($plainRegister['services'][0],['dateTo'=>'2026-12-11']),$registry[3]]]),
+] as $incompleteRegister) {
+    assert_rate_posting(!diadoc_invoice_trip_complete_register_positions($incompleteRegister),
+        'An incomplete, duplicated, unallocated or inconsistently dated register does not qualify for the added total check');
+}
+$inconsistentTripTotal=array_replace($plainRegister,['services'=>[
+    $plainRegister['services'][0]+['registerTripTotalMinor'=>2581301],$registry[3],
+]]);
+assert_rate_posting(diadoc_rate_registry_trip_totals($inconsistentTripTotal)===[]
+    && !diadoc_invoice_trip_complete_register_positions($inconsistentTripTotal),
+    'An inconsistent printed trip total cannot fall back to the check for registers with no printed trip totals');
+foreach ([['date'=>'2026-02-31'],['container'=>'CICU273835']] as $corruption) {
+    $invalidRegister=array_replace($plainRegister,[
+        'pairs'=>[array_replace($plainRegister['pairs'][0],$corruption)],
+        'services'=>array_map(static fn(array $line): array=>array_replace($line,$corruption),$plainRegister['services']),
+    ]);
+    assert_rate_posting(!diadoc_invoice_trip_complete_register_positions($invalidRegister),
+        'A matching malformed pair and service position cannot qualify for the added total check');
+}
+$plainRegister['registerTotalChecked']=true;
+$plainRegister['serviceInvoiceTotal']=2581300;
+assert_rate_posting(diadoc_rate_input($document,$row,$plainRegister,false)['messages']===[],
+    'The independently confirmed invoice total agrees with the plain register positions');
+$plainRegister['serviceInvoiceTotal']++;
+assert_rate_posting(diadoc_rate_input($document,$row,$plainRegister,false)['messages']===['Итог услуг не подтверждён.'],
+    'A one-kopeck disagreement between the original invoice and a plain register blocks matching');
 assert_rate_posting(diadoc_rate_trip_status(['state'=>'old_period'])==='Старый период · до 09.12.2026'
     && diadoc_rate_trip_status(['state'=>'not_found'])==='Рейс не найден в новой базе'
     && diadoc_rate_trip_status(['state'=>'found','row'=>160],true)==='Даты расходятся',
