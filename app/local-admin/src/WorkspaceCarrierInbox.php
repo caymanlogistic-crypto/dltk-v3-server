@@ -155,10 +155,10 @@ function carrier_inbox_trip_lines(array $lines): array {
     return array_values($unique);
 }
 
-function carrier_inbox_text_trip_lines(string $text): array {
+function carrier_inbox_text_trip_lines(string $text,bool $serviceLine=false): array {
     $lines=[];
     foreach (preg_split('/\R/u',$text) ?: [] as $line) {
-        if (preg_match('/сч[её]т|итого|всего/ui',$line)) continue;
+        if (!$serviceLine && preg_match('/сч[её]т|итого|всего/ui',$line)) continue;
         preg_match_all('/(?<![\p{L}\d])[A-ZА-Я]{4}[\h-]*\d{7}(?![\p{L}\d])/ui',$line,$containers);
         if (!$containers[0]) continue;
         preg_match_all('/(?<!\d)(?:\d{1,2}[.\/]\d{1,2}[.\/]\d{2,4}|\d{4}-\d{2}-\d{2})(?!\d)/u',$line,$dates);
@@ -218,7 +218,7 @@ function carrier_inbox_pdf(string $bytes,bool $ocr): array {
     return $facts;
 }
 
-function carrier_inbox_xml(string $bytes,?callable $tripReader=null): array {
+function carrier_inbox_xml(string $bytes,?callable $tripReader=null,?callable $proformaTripReader=null): array {
     $tripReader??='carrier_inbox_text_trip_lines';
     $facts=workspace_carrier_register_xml_fields($bytes)??[];
     if (!$facts) return [];
@@ -229,6 +229,11 @@ function carrier_inbox_xml(string $bytes,?callable $tripReader=null): array {
         $values=[];
         foreach ($xpath->query('.//@* | .//text()',$line) as $item) $values[]=$item->nodeValue;
         $facts['lines']=[...$facts['lines'],...$tripReader(implode(' ',$values))];
+    }
+    if ($proformaTripReader!==null) {
+        foreach ($xpath->query('//*[local-name()="СодСч"]//*[local-name()="СведТовЦенПок"]/@НаимТов') as $label) {
+            array_push($facts['lines'],...$proformaTripReader($label->nodeValue));
+        }
     }
     return $facts;
 }
