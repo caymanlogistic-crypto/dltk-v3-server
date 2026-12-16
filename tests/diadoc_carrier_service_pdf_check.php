@@ -149,6 +149,41 @@ check_pdf_carrier_services(count($rows)===1 && $rows[0]['amountMinor']===3800000
 check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('08.12.2026 по маршруту','08.12.2026 согласно договору',$wrapped))[0]['date']===null,
     'An arbitrary date is not a departure date');
 
+$signedCarrierInvoice=<<<'TEXT'
+№ Товары (работы, услуги) Кол-во Ед. Цена Сумма
+1   услуга автопервозки контейнера ABCD1234567 (40) 10.11.2026 Терминал - склад  1 шт  20 000,00  20 000,00
+2   ABCD1234567 простой 1 ч 40 мин                                             1 шт   2 000,00   2 000,00
+3   услуга автоперевозки контейнера EFGH7654321 (40) 11.11.2026 Терминал - склад 1 шт  18 000,00  18 000,00
+Итого: 40 000,00
+Всего к оплате: 40 000,00
+Всего наименований 1, на сумму 40 000,00 рублей
+TEXT;
+$signedRows=diadoc_carrier_invoice_services($signedCarrierInvoice,true);
+check_pdf_carrier_services(array_column($signedRows,'type')===['transport','idle','transport']
+    && array_column($signedRows,'amountMinor')===[2000000,200000,1800000]
+    && array_column($signedRows,'container')===['ABCD1234567','ABCD1234567','EFGH7654321']
+    && array_column($signedRows,'date')===['2026-11-10',null,'2026-11-11'],
+    'A verified carrier can prove every charge despite a constant printed count of one');
+check_pdf_carrier_services(diadoc_carrier_invoice_services($signedCarrierInvoice)===[],
+    'An unconfirmed carrier invoice cannot bypass the declared count');
+foreach ([
+    ['3   услуга','4   услуга'],
+    ['Всего наименований 1','Всего наименований 2'],
+    ['Всего наименований 1','Всего наименований 3, на сумму 900 000,00 рублей'."\n".'Всего наименований 1'],
+    ['40 000,00 рублей','40 000,00 рублей'."\n".'Всего наименований 5, на сумму 900 000,00 рублей'],
+    ['Всего к оплате: 40 000,00','Всего к оплате: 40 001,00'],
+    ['на сумму 40 000,00','на сумму 40 001,00'],
+    ['2 000,00   2 000,00','2 000,00   2 100,00'],
+    ['10.11.2026 Терминал','31.11.2026 Терминал'],
+    ['10.11.2026 Терминал','10.11.2026 по 11.11.2026 Терминал'],
+    ['10.11.2026 Терминал','10.11.2026 по 2026-11-11 Терминал'],
+    ['простой 1 ч 40 мин','простой 0 мин'],
+    ['простой 1 ч 40 мин','организация работ'],
+] as [$from,$to]) {
+    check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace($from,$to,$signedCarrierInvoice),true)===[],
+        'The signed carrier format requires sequential and provable rows with matching totals');
+}
+
 $numberedRouteInvoice=<<<'TEXT'
 Счёт на оплату № 4 от 12.12.2026
 № Артикул Товары (работы, услуги) Кол-во Ед. Цена Сумма

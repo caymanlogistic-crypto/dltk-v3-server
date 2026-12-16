@@ -161,7 +161,7 @@ function diadoc_carrier_mkad_service(string $label): bool {
         trim($label))===1;
 }
 
-function diadoc_carrier_invoice_services(string $text): array {
+function diadoc_carrier_invoice_services(string $text,bool $verifiedCarrierLayout=false): array {
     $text=preg_replace('/\R/u',"\n",$text)??$text;
     $headerPattern='/^\h*№(?:\h*1)?\s+(?:артикул\s+)?(?:товары\h*\(работы,\h*услуги\)|наименование(?:\h+услуги)?|(?<code>товар\h*\(услуга\)\s+код))\s+'
         .'(?:кол[-‐‑–]во|количество)\s+(?:ед\.?(?:\h+изм\.?)?\s+)?цена\s+(?:(?<vat>ставка\s+ндс\s+сумма\s+ндс)\s+)?сумма\h*$/imu';
@@ -191,7 +191,12 @@ function diadoc_carrier_invoice_services(string $text): array {
     $positionStart='(?=\h*\d{1,3}(?:\h+|\h*\n\h*)(?!'.$unit.'\h*(?:\d|\n|$))\p{L})';
     $positions=preg_split('/\n'.$positionStart.'/iu',$body)?:[];
     if (trim(array_shift($positions)??'')!=='' || !$positions || count($positions)>500) return [];
-    if (preg_match('/^\h*всего\h+наименований\h+(\d+)\b/imu',$tail,$count) && (int)$count[1]!==count($positions)) return [];
+    if ($verifiedCarrierLayout && preg_match_all('/^\h*всего\h+наименований\b/imu',$tail)>1) return [];
+    $countMismatch=preg_match('/^\h*всего\h+наименований\h+(\d+)\b/imu',$tail,$count) && (int)$count[1]!==count($positions);
+    if ($countMismatch && (!$verifiedCarrierLayout || (int)$count[1]!==1 || count($positions)<2 || $hasCode
+        || !isset($kinds['итого'],$kinds['всего к оплате'])
+        || preg_match_all('/^\h*всего\h+наименований\h+1,\h+на\h+сумму\h+('.$money.')\h+рублей\h*$/imu',$tail,$declared)!==1
+        || diadoc_invoice_register_minor($declared[1][0])!==$total)) return [];
     $hasVat=($headers['vat'][0][0]??'')!=='';
     $services=[];
     $sum=0;
@@ -222,7 +227,37 @@ function diadoc_carrier_invoice_services(string $text): array {
         $services[]=$row;
         $sum+=$row['amountMinor'];
     }
-    return $sum===$total ? $services : [];
+    if ($sum!==$total) return [];
+    if ($verifiedCarrierLayout && !$hasVat) {
+        $typed=diadoc_carrier_verified_invoice_positions($services);
+        if ($typed) return $typed;
+    }
+    return $countMismatch ? [] : $services;
+}
+
+function diadoc_carrier_verified_invoice_positions(array $services): array {
+    // The form prints one common count for the service even when it lists separate container charges.
+    $container='[A-ZА-Я]{4}[\h-]*\d{7}';
+    $route='~^услуга\h+автопере?возки\h+контейнера\h+'.$container
+        .'\h+\((?:20|40|45)\)\h+(?<date>\d{2}\.\d{2}\.\d{4})\h+(?<route>.+)$~iuD';
+    $idle='~^'.$container.'\h+простой\h+(?:[1-9]\d{0,3}\h*ч(?:\h+[1-5]?\d\h*мин)?|(?:[1-9]|[1-5]\d)\h*мин)$~iuD';
+    foreach ($services as &$line) {
+        if ($line['container']===null || $line['amountMinor']<=0) return [];
+        if (preg_match($route,$line['label'],$match)) {
+            $date=workspace_carrier_register_date($match['date']);
+            $mapping=diadoc_carrier_service_mapping('Перевозка контейнера '.$match['route']);
+            if ($date===null || $mapping['type']!=='transport'
+                || preg_match('/\b(?:\d{1,2}\.\d{1,2}\.\d{2,4}|\d{4}-\d{2}-\d{2})\b/u',$match['route'])) return [];
+            $line['date']=$date;
+        } elseif (preg_match($idle,$line['label'])) {
+            $mapping=diadoc_carrier_service_mapping('Простой');
+        } else {
+            return [];
+        }
+        $line=array_replace($line,$mapping);
+    }
+    unset($line);
+    return $services;
 }
 
 function diadoc_carrier_raw_vat_services(string $text): array {
