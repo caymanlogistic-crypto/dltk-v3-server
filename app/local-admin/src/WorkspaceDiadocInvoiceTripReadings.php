@@ -9,6 +9,7 @@ require_once __DIR__.'/WorkspaceDiadocHistoricalUpd.php';
 const DIADOC_INVOICE_TRIP_READING_VERSION=13;
 const DIADOC_INVOICE_TRIP_SUPPORTED_VERSION=9;
 const DIADOC_INVOICE_XML_TRIP_READING_VERSION=12;
+const DIADOC_SIGNED_CARRIER_TRIP_READING_VERSION=15;
 const DIADOC_INVOICE_TRIP_TOLERANCE_DAYS=7;
 const DIADOC_INVOICE_TRIP_DATES=['дата перевозки','дата рейса','дата доставки','дата доставки ктк','дата выгрузки','дата загрузки','дата подачи'];
 const DIADOC_INVOICE_TRIP_CONTAINERS=['номер контейнера','№ контейнера','контейнер','номер ктк','№ ктк'];
@@ -36,7 +37,8 @@ function diadoc_invoice_trip_readings(array $invoiceIds): array {
     return array_column(wquery('SELECT invoice_id,invoice_archive_version,source_key,parser_version,reading
         FROM diadoc_invoice_trip_readings WHERE parser_version BETWEEN ? AND ? AND invoice_id IN ('
             .implode(',',array_fill(0,count($invoiceIds),'?')).')',
-        [DIADOC_INVOICE_TRIP_SUPPORTED_VERSION,max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,DIADOC_HISTORICAL_UPD_READING_VERSION),
+        [DIADOC_INVOICE_TRIP_SUPPORTED_VERSION,max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,
+            DIADOC_HISTORICAL_UPD_READING_VERSION,DIADOC_SIGNED_CARRIER_TRIP_READING_VERSION),
             ...$invoiceIds])->fetchAll(),null,'invoice_id');
 }
 
@@ -335,7 +337,8 @@ function diadoc_invoice_trip_xml_services(string $bytes): array {
     return array_sum(array_column($services,'amountMinor'))===$total ? $services : [];
 }
 
-function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int $expectedTotal=null): array {
+function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int $expectedTotal=null,
+    bool $verifiedCarrierLayout=false): array {
     $bytes=$file['bytes'];
     $ext=strtolower(pathinfo($file['name'],PATHINFO_EXTENSION));
     if (in_array($ext,['xls','xlsx'],true)) {
@@ -394,16 +397,17 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
             return ['pairs'=>diadoc_invoice_trip_pairs($services),'complete'=>(bool)$services,'missing'=>0,
                 'services'=>$services,'dateField'=>'Дата подачи'];
         }
-        $services=$incomplete ? [] : ($register ? diadoc_carrier_pdf_register_services($text,$expectedTotal) : diadoc_carrier_invoice_services($text));
+        $services=$incomplete ? [] : ($register ? diadoc_carrier_pdf_register_services($text,$expectedTotal)
+            : diadoc_carrier_invoice_services($text,$verifiedCarrierLayout));
         if (!$incomplete && !$register && !$services && hrtime(true)<$deadline) {
             $raw=workspace_carrier_register_tool('pdftotext',['-raw','-l','11','-enc','UTF-8',$path,'-'],$deadline);
-            if (substr_count($raw,"\f")<=10) $services=diadoc_carrier_invoice_services($raw);
+            if (substr_count($raw,"\f")<=10) $services=diadoc_carrier_invoice_services($raw,$verifiedCarrierLayout);
         }
         return diadoc_invoice_trip_text_lines($text,$register,$incomplete)+['services'=>$services];
     } finally { @unlink($path); }
 }
 
-function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,int $deadline): array {
+function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,int $deadline,bool $verifiedCarrierLayout=false): array {
     $register=!in_array($source,['invoice','awaiting_register'],true);
     $file=null;
     $verifiedTotal=null;
@@ -423,7 +427,7 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
         }
     }
     $reading=$file===null ? ['pairs'=>[],'complete'=>false,'missing'=>0]
-        : diadoc_invoice_trip_file($file,$register,$deadline,diadoc_invoice_register_meta_total($invoice)??$verifiedTotal);
+        : diadoc_invoice_trip_file($file,$register,$deadline,diadoc_invoice_register_meta_total($invoice)??$verifiedTotal,$verifiedCarrierLayout);
     $services=$reading['services']??[];
     $undated=array_diff(array_unique($reading['undated']??[]),array_column($services,'transportReference'));
     if (empty($reading['structuredRows'])) $undated=array_diff($undated,array_column($reading['pairs'],'container'));
@@ -505,9 +509,9 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
     $directories=diadoc_invoice_catalog_directories($table);
     $boxes=[]; $exclusions=diadoc_invoice_exclusions(); $invoices=[]; $requests=[];
     foreach ($all as $row) {
-        [$party,$inn]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
+        [$party,$inn,,$state]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
         if (!in_array($party,['carriers','terminals'],true)) continue;
-        $invoices[(int)$row['id']]=[$row,$inn,$party];
+        $invoices[(int)$row['id']]=[$row,$inn,$party,!empty($state['confirmedSignedSender'])];
         if (((int)$row['register_flags'] & DIADOC_REGISTER_PACKAGE_CHECKED)===0 && ($lookup=diadoc_invoice_register_lookup($row,$inn))!==null) {
             $requests[]=$lookup;
         }
@@ -516,16 +520,21 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
     $reviews=diadoc_package_register_reviews(array_column($invoices,0));
     $cached=diadoc_invoice_trip_readings(array_keys($invoices));
     $deadline=hrtime(true)+$budget*1_000_000_000;
-    foreach ($invoices as $id=>[$row,$inn,$party]) {
+    foreach ($invoices as $id=>[$row,$inn,$party,$confirmedSender]) {
         if ($outcome['processed']+$outcome['currencyChecked']>=$limit || hrtime(true)>=$deadline) break;
         $source=diadoc_invoice_trip_source($row,$matches[$id]??[]);
         if ($source==='invoice' && isset($reviews[$id])) $source='awaiting_register';
         $path=diadoc_invoice_connection_archive_path($row);
         if ($path===null || !is_file($path)) continue;
-        $historical=$party==='carriers' && diadoc_historical_upd_candidate($row,$source);
-        if ($historical && $row['archive_pending']) continue;
+        $signedCarrierLayout=$confirmedSender && $source==='invoice';
+        $historical=!$signedCarrierLayout && $party==='carriers' && diadoc_historical_upd_candidate($row,$source);
+        if (($historical || $signedCarrierLayout) && $row['archive_pending']) continue;
+        $verifiedCarrierLayout=$signedCarrierLayout || ($party==='carriers' && $source==='invoice'
+            && $row['document_type']==='Nonformalized' && !$row['revoked'] && !$row['archive_pending']
+            && $inn!==null && $inn===$row['seller_inn']);
         $version=DIADOC_INVOICE_TRIP_READING_VERSION;
-        if ($historical) $version=DIADOC_HISTORICAL_UPD_READING_VERSION;
+        if ($signedCarrierLayout) $version=DIADOC_SIGNED_CARRIER_TRIP_READING_VERSION;
+        elseif ($historical) $version=DIADOC_HISTORICAL_UPD_READING_VERSION;
         elseif ($party==='carriers' && $row['document_type']==='XmlProformaInvoice' && in_array($source,['invoice','awaiting_register'],true)) {
             $version=DIADOC_INVOICE_XML_TRIP_READING_VERSION;
         }
@@ -550,7 +559,7 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
                     $reading=json_decode($saved['reading'],true,32,JSON_THROW_ON_ERROR);
                 } else {
                     $reading=$party==='terminals' ? diadoc_terminal_service_reading($id,$directories,$itemDeadline)
-                        : diadoc_invoice_trip_extract($row,$source,$inn,$itemDeadline);
+                        : diadoc_invoice_trip_extract($row,$source,$inn,$itemDeadline,$verifiedCarrierLayout);
                 }
                 if ($historical && $reading!==null) {
                     if (hrtime(true)>=$itemDeadline) continue;
@@ -573,7 +582,7 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
                     source_key=proposed.source_key,parser_version=proposed.parser_version,reading=proposed.reading,checked_at=proposed.checked_at',
                 [$id,$row['archive_version'],$source,$version,$encoded]);
         };
-        if ($historical) {
+        if ($historical || $signedCarrierLayout) {
             $stored=workspace_transaction(static function() use ($id,$row,$store): bool {
                 // The mirror locks documents before marking their message pending.
                 if (!wquery('SELECT id FROM diadoc_documents WHERE id=? FOR SHARE',[$id])->fetchColumn()) return false;
