@@ -21,9 +21,8 @@ const WORKSPACE_EZZ_PLACE_DIMENSIONS=['cargoLength','cargoWidth','cargoHeight'];
 const WORKSPACE_EZZ_POINT_FIELDS=['address','owner','ownerInn','time'];
 const WORKSPACE_EZZ_CARGO_FIELDS=['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'];
 
-function workspace_ezz_source_snapshot(array $table,array $trip): array {
-    $rows=vitrine_data([(int)$trip['row_num']],false,table:$table,includeViewOptions:false)['rows'];
-    $row=$rows[0]??[];
+function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null,?array $sender=null): array {
+    $row??=vitrine_data([(int)$trip['row_num']],false,table:$table,includeViewOptions:false)['rows'][0]??[];
     $visible=array_fill_keys(array_filter([...WORKSPACE_EZZ_COLUMNS,'B'],
         static fn(string $field): bool=>workspace_can('field',$field,'view',$table['id'])),true);
     $unloadCatalog=vitrine_catalog_links($table)['K']['id']??null;
@@ -40,7 +39,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip): array {
             $selection=[['pointId'=>$match['id']]];
         }
     }
-    $sender=workspace_ezz_sender();
+    $sender??=workspace_ezz_sender();
     $shipperKpp=strlen((string)($sender['inn']??''))===10 ? trim((string)($sender['kpp']??'')) : '';
     $data=workspace_ezz_initial_fields($table,$trip,$row,$details,$sender);
     $containerDimensions=workspace_ezz_trip_container_dimensions($table,$row);
@@ -480,4 +479,15 @@ function workspace_ezz_validate(array $data): array {
         }
     }
     return $errors;
+}
+
+function workspace_ezz_readiness(array $data): int {
+    $errors=workspace_ezz_validate($data);
+    $total=$filled=0;
+    foreach (workspace_ezz_field_definitions($data) as $field) {
+        if (!$field['required']) continue;
+        $total++;
+        if (!isset($errors[$field['key']])) $filled++;
+    }
+    return intdiv(100*$filled,$total);
 }
