@@ -4,7 +4,7 @@
 
   const tabs = {
     summary: 'Сводка', activity: 'Работа в ЛК',
-    'diadoc-discrepancies': 'Согласовано с разночтениями',
+    'diadoc-discrepancies': 'Входящие счета с расхождениями',
     clients: 'Клиенты', carriers: 'Перевозчики', terminals: 'Терминалы', managers: 'Менеджеры', logists: 'Логисты',
     'logist-transfers': 'Кто за кого работает',
     exceptions: 'Исключения по марже', 'expense-attempts': 'Подбор ставки', receivables: 'Дебиторка и лимиты'
@@ -20,8 +20,11 @@
   const freightLoadingSummaryWeights = {
     'Загрузка':165,'Рейсов':72,[freightLoadingSummaryGroup]:151,'Остальные':94,'Доход':77,'Расход':77,'Маржа':77
   };
-  const diadocReviewWidths = [140,161,96,164,72,65,112,144,89,89,85,127];
-  const diadocReviewMinimums = [136,126,93,115,65,62,101,124,83,85,83,113];
+  const diadocReviewWidths = [112,130,179,111,178,142];
+  const diadocReviewMinimums = [105,112,128,110,148,142];
+  const diadocListBesidePanelMinimums = [96,83,98,94,115,133];
+  const diadocServiceWidths = [142,95,101,101,101];
+  const diadocServiceMinimums = [118,68,88,88,88];
   const columnWeights = {
     'Рейс':9,'Рейсов':10,'Клиентов':11,'Рейсы':10,'Сдано':10,'Операций':8,'Доля, %':14,
     'С расч.':11,'Без расч.':13,'Расчёт ТО':13,'Готово':10,'Без пары':13,'Маржа, %':14,
@@ -200,6 +203,7 @@
       }
 
       function back(report) {
+        const invoice = report==='diadoc-discrepancies' ? params.get('primary') : null;
         return go(next => {
           if (next.has('trip') && report!=='trip') {
             for (const key of [...tripKeys,'detailPage']) next.delete(key);
@@ -218,7 +222,7 @@
               next.delete('filter');
             }
           }
-        },'restore');
+        },invoice===null ? 'restore' : {invoice});
       }
 
       function renderPeriod(data,tab) {
@@ -282,7 +286,7 @@
         const freightLoadingSummary = detail.headers.includes(freightLoadingSummaryGroup);
         const weightsByLabel = detail.headers.includes('Рейс')
           ? {...columnWeights,'Клиент':13,'Перевозчик':15} : columnWeights;
-        const weights = diadocReviews ? diadocReviewWidths : detail.headers.map((label,index) => freightLoadingSummary
+        const weights = diadocReviews ? (location==='panel' ? diadocServiceWidths : diadocReviewWidths) : detail.headers.map((label,index) => freightLoadingSummary
           ? freightLoadingSummaryWeights[label]??12
           : index===0 && label==='Загрузка' ? 32 : weightsByLabel[label]??12);
         const totalWeight = weights.reduce((sum,weight) => sum+weight,0);
@@ -317,9 +321,11 @@
         head.append(header);
         if (detail.headers.length) {
           table.append(head);
+          const diadocMinimums = location==='panel' ? diadocServiceMinimums
+            : params.has('primary') ? diadocListBesidePanelMinimums : diadocReviewMinimums;
           detachLayout.push(attachColumns({scope:layoutScope(report,part),wrap,columns:[...columns.children],
             headers:[...header.children],keys:detail.columnKeys,weights,editable:widthScope!=='readonly',
-            ...(diadocReviews ? {minimumTableWidth:1220,minimumColumnWidths:diadocReviewMinimums} : {})}));
+            ...(diadocReviews ? {minimumColumnWidths:diadocMinimums} : {})}));
         }
         function renderRow(row, isFooter = false) {
           const tr = el('tr');
@@ -371,6 +377,7 @@
               const link = button(value.text,() => openRow(value.query,location));
               link.className = 'vitrine-tariff-back analytics-text-button';
               if (!Object.hasOwn(tabs,value.query.report)) link.setAttribute('aria-controls','analytics-panel');
+              if (diadocReviews && value.query.primary) link.dataset.analyticsInvoice = value.query.primary;
               const selected = rowSelection(value.query,location);
               link.setAttribute('aria-expanded',String(selected));
               tr.classList.add('analytics-selectable');
@@ -387,10 +394,12 @@
               const content = value?.text??value;
               td.textContent = duration && value!=null ? activityDuration(value)
                 : content==null || !isFooter && content==='' ? '—' : content;
-              const differenceSign=detail.signedDifferenceColumn===index && typeof value==='string' ? value[0] : '';
+              const differenceSign=detail.signedDifferenceColumns?.includes(index) && typeof value==='string' ? value[0] : '';
               if (differenceSign==='−' || differenceSign==='+') {
                 const tone=differenceSign==='−' ? 'negative' : 'positive';
                 td.replaceChildren(el('strong','invoice-difference--'+tone,value));
+              } else if (['negative','positive'].includes(value?.statusTone)) {
+                td.replaceChildren(el('strong','invoice-difference--'+value.statusTone,value.text));
               } else if (value?.emphasized) td.replaceChildren(el('strong','',value.text));
               if (value?.wrap) td.classList.add('analytics-wrap-text');
               else if (td.textContent && td.textContent!=='—') td.title = td.textContent;
@@ -649,6 +658,7 @@
             params.has('activityDate') && params.has('primary')
             ? 'Назад' : 'Закрыть',() => back(report));
           control.classList.add('btn-toolbar');
+          if (report==='diadoc-discrepancies') control.dataset.analyticsInvoiceClose = '';
           title.append(control);
         }
         part.append(title);
@@ -724,7 +734,7 @@
         const terminal = params.get('direction')==='terminal';
         const directionActive = !headerReports.includes(tab);
         const date = params.get('date');
-        const reportLinks = headerReports.filter(key => ['activity','receivables'].includes(key)
+        const reportLinks = headerReports.filter(key => ['activity','receivables','diadoc-discrepancies'].includes(key)
           ? Object.hasOwn(data.labels,key) : Object.hasOwn(data.cards,key)).map(key => ({
           text:tabs[key],total:data.cards[key] && key!=='activity' ? data.cards[key][0] : undefined,today:data.todayCounts?.[key]??0,
           next:new URLSearchParams({date,report:key}),active:tab===key
@@ -817,9 +827,24 @@
           const selected = root.querySelector('.analytics-panel .is-selected button, .analytics-layout > :first-child .is-selected button');
           (selected??root.querySelector('#analytics-panel-title, #analytics-main-title')??nav.querySelector('[aria-current]'))?.focus();
         }
+        if (focus?.invoice) {
+          const trigger = [...root.querySelectorAll('[data-analytics-invoice]')]
+            .find(control => control.dataset.analyticsInvoice===focus.invoice);
+          (trigger??root.querySelector('#analytics-main-title'))?.focus();
+        }
       }
 
-      window.addEventListener('popstate',() => load(new URLSearchParams(location.search),{focus:'restore'}).catch(error));
+      root.addEventListener('keydown',event => {
+        if (event.key!=='Escape' || event.defaultPrevented || !root.querySelector('[data-analytics-invoice-close]')) return;
+        event.preventDefault();
+        back('diadoc-discrepancies').catch(error);
+      });
+      window.addEventListener('popstate',() => {
+        const next = new URLSearchParams(location.search);
+        const invoice = params.get('report')==='diadoc-discrepancies' && next.get('report')==='diadoc-discrepancies'
+          && !next.has('primary') ? params.get('primary') : null;
+        load(next,{focus:invoice===null ? 'restore' : {invoice}}).catch(error);
+      });
       return async () => {
         await load();
         if (openMarginRules) root.querySelector('[data-analytics-margin-rules]')?.click();

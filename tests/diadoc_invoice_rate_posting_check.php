@@ -248,6 +248,13 @@ assert_rate_posting((bool)diadoc_rate_input($document,$row+$foreign,$reading,fal
     && (bool)diadoc_rate_input($document,$row+['rate_currency'=>true,'rate_duplicate'=>true],$reading,false)['messages']
     && !diadoc_rate_input($document,$row+['rate_currency'=>true],$reading,false)['messages'],
     'Unknown currency, foreign currency and conflicting originals require review in the posting card.');
+$incompleteAmount=$reading;
+$incompleteAmount['services'][]=['label'=>'Сумма требует проверки','amountMinor'=>null,'fields'=>['DL','DM'],'tripResult'=>$active];
+assert_rate_posting(diadoc_rate_input($document,$row+$rubles,$reading,false,true)['confirmedAmounts']
+    && !diadoc_rate_input($document,$row+$rubles,$incompleteAmount,false,true)['confirmedAmounts']
+    && !diadoc_rate_input($document,$row+$foreign,$reading,false,true)['confirmedAmounts']
+    && !isset($input['confirmedAmounts']),
+    'Analytics requires confirmed amounts for all service rows, without changing the posting revision input.');
 $reading['carrierRates'][0]['sourceRows']=[0,0];
 assert_rate_posting((bool)diadoc_rate_input($document,$row,$reading,false)['messages'],'Duplicated or missing rate parts block posting');
 $formal=['document_type'=>'ProformaInvoice','document_number'=>'QA-31','provider_document_date'=>'10.12.2026',
