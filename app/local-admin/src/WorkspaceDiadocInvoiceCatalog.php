@@ -82,7 +82,8 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     // Historical dating is read-only evidence and does not change approvals.
     $approvedParserVersion='IF(trips.parser_version BETWEEN '.DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.' AND '
-        .max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,DIADOC_HISTORICAL_UPD_READING_VERSION).','
+        .max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,
+            DIADOC_HISTORICAL_UPD_READING_VERSION,DIADOC_SIGNED_CARRIER_TRIP_READING_VERSION).','
         .DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.',trips.parser_version)';
     $approvedIndexVersion='IF(r.recognition_version BETWEEN 8 AND 9,8,r.recognition_version)';
     $approvalColumns=$approval ? ",a.bucket AS approved_bucket,a.seller_inn AS approved_inn,
@@ -213,6 +214,7 @@ function diadoc_invoice_catalog_decision(array $row,array $directories,array &$b
             $state['manualCarrierId']=$carrierId;
         }
     }
+    if ($party==='carriers' && $confirmedSenderInn!==null) $state['confirmedSignedSender']=true;
     return [$party,$inn,$name,$state];
 }
 
