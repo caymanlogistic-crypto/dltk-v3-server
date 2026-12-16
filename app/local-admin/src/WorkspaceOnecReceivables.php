@@ -20,8 +20,9 @@ function onec_receivables_date(mixed $value): string {
 }
 
 function onec_receivables_status(string $report): array {
-    $entry=wquery('SELECT r.balance_at,r.updated_at,r.requested_at,j.outcome FROM onec_receivable_reports r
-        LEFT JOIN integration_connection_journal j ON j.id=r.last_run_id WHERE r.report_key=?',[$report])->fetch();
+    $prefix=onec_data_schema_prefix();
+    $entry=wquery("SELECT r.balance_at,r.updated_at,r.requested_at,j.outcome FROM {$prefix}onec_receivable_reports r
+        LEFT JOIN {$prefix}integration_connection_journal j ON j.id=r.last_run_id WHERE r.report_key=?",[$report])->fetch();
     return [
         'queued'=>$entry && $entry['requested_at']!==null,
         'running'=>$entry && $entry['outcome']==='running',
@@ -37,8 +38,10 @@ function onec_receivables_api(string $method): never {
     if ($method==='POST') {
         $date=onec_receivables_date(wbody()['date']??null);
         $user=workspace_current_user();
-        wquery('INSERT IGNORE INTO onec_receivable_reports (report_key) VALUES (?)',[$date]);
-        wquery("UPDATE onec_receivable_reports r LEFT JOIN integration_connection_journal j ON j.id=r.last_run_id
+        $prefix=onec_data_schema_prefix();
+        wquery("INSERT IGNORE INTO {$prefix}onec_receivable_reports (report_key) VALUES (?)",[$date]);
+        wquery("UPDATE {$prefix}onec_receivable_reports r
+            LEFT JOIN {$prefix}integration_connection_journal j ON j.id=r.last_run_id
             SET r.requested_at=UTC_TIMESTAMP(6),r.requested_by=?,r.requested_name=?
             WHERE r.report_key=? AND r.requested_at IS NULL AND (j.outcome IS NULL OR j.outcome<>'running')",
             [(int)$user['id'],$user['name'],$date]);
@@ -59,7 +62,7 @@ function onec_receivables_grid_model(): array {
             'readOnly'=>'Данные 1С доступны для просмотра.'];
     }
     return ['id'=>0,'directoryKey'=>'onec-data-receivables','slug'=>'catalog-onec-data-receivables',
-        'title'=>'Данные 1С','columns'=>$columns];
+        'title'=>onec_data_title(),'columns'=>$columns];
 }
 
 function onec_receivables_grid_data(array $query,?array $requestedRows,bool $complete): array {
@@ -67,8 +70,9 @@ function onec_receivables_grid_data(array $query,?array $requestedRows,bool $com
     $key=$date??ONEC_RECEIVABLES_LATEST;
     $status=onec_receivables_status($key);
     $model=onec_receivables_grid_model();
-    $ids=array_map('intval',wquery('SELECT id FROM onec_receivable_rows
-        WHERE report_key=? ORDER BY account_code,organization_key,counterparty_key,contract_key,id',[$key])->fetchAll(PDO::FETCH_COLUMN));
+    $prefix=onec_data_schema_prefix();
+    $ids=array_map('intval',wquery("SELECT id FROM {$prefix}onec_receivable_rows
+        WHERE report_key=? ORDER BY account_code,organization_key,counterparty_key,contract_key,id",[$key])->fetchAll(PDO::FETCH_COLUMN));
     $positions=array_flip($ids);
     $visible=$complete ? $ids : ($requestedRows===null ? array_slice($ids,0,ONEC_DATA_INITIAL_ROWS)
         : array_values(array_filter($requestedRows,static fn(int $id): bool=>isset($positions[$id]))));
@@ -76,14 +80,14 @@ function onec_receivables_grid_data(array $query,?array $requestedRows,bool $com
     $catalogs=['organization_key'=>'organizations','counterparty_key'=>'counterparties','contract_key'=>'contracts'];
     foreach (array_chunk($visible,500) as $chunk) {
         $slots=implode(',',array_fill(0,count($chunk),'?'));
-        $records=wquery("SELECT * FROM onec_receivable_rows WHERE report_key=? AND id IN ($slots)",[$key,...$chunk])->fetchAll();
+        $records=wquery("SELECT * FROM {$prefix}onec_receivable_rows WHERE report_key=? AND id IN ($slots)",[$key,...$chunk])->fetchAll();
         $refs=[];
         foreach ($records as $record) {
             foreach ($catalogs as $field=>$catalog) {
                 if ($record[$field]!==null) $refs[$catalog][$record[$field]]=true;
             }
         }
-        $labels=onec_data_catalog_labels($refs);
+        $labels=onec_data_catalog_labels($refs,$prefix);
         foreach ($records as $record) {
             $id=(int)$record['id'];
             $values=[];

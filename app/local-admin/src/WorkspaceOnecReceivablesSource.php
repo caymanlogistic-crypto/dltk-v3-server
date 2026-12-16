@@ -17,10 +17,10 @@ function onec_receivables_pages(string $resource,string $path,array $query,calla
     $total=null;
     $sorted=$pageOrder===null;
     do {
-        $url=INTEGRATION_ONEC_URL.$path.'?'.http_build_query($query+[
+        $page=$path.'?'.http_build_query($query+[
             '$format'=>'json','$top'=>$limit,'$skip'=>$offset,'$inlinecount'=>'allpages',
         ],'','&',PHP_QUERY_RFC3986);
-        $response=$fetch($resource.':page',$url);
+        $response=$fetch($resource.':page',$page);
         onec_sync_http_check($check,$response);
         $check['pages']++;
         if ($response['outcome']!=='ok') {
@@ -117,10 +117,11 @@ function onec_receivables_postings(iterable $source,array $accounts): array {
 }
 
 function onec_receivables_fetch(DateTimeImmutable $balanceAt,array &$checks,?callable $transport=null): array {
-    $parameters=integration_onec_parameters();
-    $keys=integrations_enabled_keys('onec-demo');
-    $fetch=static function (string $resource,string $url) use ($transport,$keys,$parameters): array {
-        $responses=($transport??'integration_onec_http')([$resource=>$url],$keys,
+    $provider=onec_sync_provider();
+    $parameters=integration_onec_parameters($provider);
+    $keys=integrations_enabled_keys($provider);
+    $fetch=static function (string $resource,string $path) use ($transport,$keys,$parameters): array {
+        $responses=($transport??'integration_onec_http')([$resource=>$parameters['url'].$path],$keys,
             $parameters['proxyPort']??null,$parameters['transport']);
         return $responses[$resource];
     };
