@@ -17,6 +17,7 @@ const WORKSPACE_EZZ_SOURCE_GROUPS=[
 const WORKSPACE_EZZ_CARRIER_FIELDS=['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'];
 const WORKSPACE_EZZ_SHIPPER_FIELDS=['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'];
 const WORKSPACE_EZZ_CARRIER_CONTRACT=['contractName','contractNumber','contractDate'];
+const WORKSPACE_EZZ_NUMBER_LENGTH=1000;
 const WORKSPACE_EZZ_PLACE_DIMENSIONS=['cargoLength','cargoWidth','cargoHeight'];
 const WORKSPACE_EZZ_POINT_FIELDS=['address','owner','ownerInn','time'];
 const WORKSPACE_EZZ_CARGO_FIELDS=['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'];
@@ -425,7 +426,7 @@ function workspace_ezz_field_definitions(array $data): array {
             'recipientParticipant'=>['Идентификатор ЭДО получателя','participant',46,false],
         ],
         'Заказ-заявка'=>[
-            'number'=>['Номер ЭЗЗ','text',1000],
+            'number'=>['Номер ЭЗЗ','text',WORKSPACE_EZZ_NUMBER_LENGTH],
             'date'=>['Дата составления','date',10],
             'contractName'=>['Название договора перевозки','text',255],
             'contractNumber'=>['Номер договора перевозки','text',255],

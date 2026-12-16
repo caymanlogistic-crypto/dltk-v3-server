@@ -52,6 +52,10 @@ ezz_defaults_assert(workspace_ezz_duplicate_match('nepu4580443_00001','NEPU45804
     && workspace_ezz_duplicate_match('NEPU4580443_00017','NEPU4580443_00001','NEPU4580443')==='container'
     && workspace_ezz_duplicate_match('NEPU45804430_00001','NEPU4580443_00001','NEPU4580443')===null,
     'Exact and container-only matches are distinguished, without prefix collisions.');
+$longNumber=str_repeat('Я',WORKSPACE_EZZ_NUMBER_LENGTH);
+ezz_defaults_assert(workspace_ezz_duplicate_match(str_repeat('я',WORKSPACE_EZZ_NUMBER_LENGTH),$longNumber,null)==='number'
+    && workspace_ezz_duplicate_match(mb_substr($longNumber,0,255),$longNumber,null)===null,
+    'Match the full title number including Cyrillic, without accepting a mirror prefix.');
 ezz_defaults_assert(in_array('B',WORKSPACE_EZZ_COLUMNS,true)
     && in_array('K',WORKSPACE_EZZ_COLUMNS,true)
     && in_array('Q',array_column(workspace_ezz_columns([['letter'=>'Q','label'=>'Дополнительно']]),'letter'),true),
