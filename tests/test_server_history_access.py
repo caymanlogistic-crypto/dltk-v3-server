@@ -89,6 +89,59 @@ if (workspace_history_catalog_visible($event,1,2)) exit(4);
         )
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_posting_summaries_use_the_same_field_policy_in_history_routes(self):
+        src = ROOT / 'app/local-admin/src'
+        route = (src / 'Workspace.php').read_text(encoding='utf-8')
+        history = route.split("$path==='/api/workspace/history'", 1)[1]
+        history = history.split("json_response(['events'=>$events", 1)[0]
+        self.assertTrue(
+            'workspace_history_event($r,$fleetDocuments)' in history
+            or '[$before,$after]=workspace_history_diadoc_posting_values($r,$before,$after);' in history
+        )
+        self.assertIn(
+            'workspace_history_event($raw,$fleetDocuments,perService:true)',
+            (src / 'WorkspaceTripCellHistory.php').read_text(encoding='utf-8'),
+        )
+        source = """
+const WORKSPACE_TRIP_SERVICE_FIELDS=['BK'];
+const WORKSPACE_TRIP_INVOICE_COLUMNS=['CW','CX','DL','DM','DA','DB'];
+function workspace_table($slug): array {
+    return ['columns'=>array_map(static fn($field)=>['letter'=>$field],
+        [...WORKSPACE_TRIP_INVOICE_COLUMNS,'Y','BF','BK'])];
+}
+function workspace_vitrine_field_visible($column,$tableId): bool {
+    return !in_array($column['letter'],$GLOBALS['hidden'],true);
+}
+function workspace_trip_invoice_field_allowed($field,$action,$tableId): bool {
+    return !in_array($field,$GLOBALS['deniedInvoiceFields'],true);
+}
+function check(bool $valid): void {
+    if (!$valid) throw new RuntimeException('Unexpected posting summary');
+}
+require $argv[1];
+$event=['table_id'=>1,'table_slug'=>'vyvoz','category'=>'diadoc-rate-posting','field_key'=>null];
+$public=['result'=>'posted','document'=>91,'serviceActor'=>'diadoc-carrier-autopost'];
+$posted=['document'=>91,'serviceActor'=>'diadoc-carrier-autopost','total'=>70300,
+    'lines'=>[['key'=>'transport','amountMinor'=>50000],['key'=>'idle','amountMinor'=>10300],
+        ['key'=>'BF','amountMinor'=>10000]]];
+$GLOBALS['deniedInvoiceFields']=[];
+foreach (['CW','CX','Y','DL','DM','DA','DB','BF'] as $field) {
+    $GLOBALS['hidden']=[$field];
+    check(workspace_history_diadoc_posting_values($event,null,$posted)===[null,$public]);
+}
+$GLOBALS['hidden']=[];
+check(workspace_history_diadoc_posting_values($event,null,$posted)===[null,$posted]);
+$GLOBALS['deniedInvoiceFields']=['CX'];
+check(workspace_history_diadoc_posting_values($event,null,$posted)===[null,$public]);
+check(workspace_history_diadoc_posting_values(array_replace($event,['field_key'=>'CX']),null,$posted)===[null,$posted]);
+check(workspace_history_diadoc_posting_values(array_replace($event,['category'=>'cell']),null,$posted)===[null,$posted]);
+"""
+        result = subprocess.run(
+            ['php', '-r', source, str(src / 'WorkspaceHistoryAccess.php')],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_virtual_sources_and_compound_fields_use_their_own_permission(self):
         source = """
 final class ApiError extends RuntimeException {

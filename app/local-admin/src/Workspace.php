@@ -1014,6 +1014,7 @@ function workspace_api(string $path): never {
             $before=workspace_history_catalog_requisites(json_decode($r['before_value']??'null',true));
             $after=workspace_history_catalog_requisites(json_decode($r['after_value']??'null',true));
             if ($isInternational && !workspace_history_catalog_visible($r,$before,$after)) continue;
+            [$before,$after]=workspace_history_diadoc_posting_values($r,$before,$after);
             if ($isInternational && $r['category']==='catalog-order' && is_array($after['_historySource']??null)) {
                 $after=$after['position'];
             }
