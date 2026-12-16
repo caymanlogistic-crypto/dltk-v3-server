@@ -186,6 +186,7 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today,?arra
     ];
     $rows=[];
     $count=$todayCount=0;
+    $weekDifference=0;
     $selected=null;
     foreach ($decisions as $id=>$decision) {
         $comparison=$decision['comparison'];
@@ -201,8 +202,9 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today,?arra
         $category=$categories[$decision['bucket']];
         $supplier=$comparison['supplier']??null;
         $status=$decision['state'];
-        $total=count($lines)===$allLineCount
-            ? workspace_analytics_diadoc_difference(-array_sum(array_column($lines,'differenceMinor'))) : null;
+        $invoiceDifference=count($lines)===$allLineCount ? -array_sum(array_column($lines,'differenceMinor')) : null;
+        $total=$invoiceDifference===null ? null : workspace_analytics_diadoc_difference($invoiceDifference);
+        $weekDifference=$weekDifference===null || $invoiceDifference===null ? null : $weekDifference+$invoiceDifference;
         $id=(int)($decision['document_id']??$comparison['documentId']??$id);
         if ($id===$documentId) $selected=workspace_analytics_diadoc_service_table($decision,$lines,$total,$table);
         $rows[]=[
@@ -215,10 +217,13 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today,?arra
         ];
     }
     if (!$includeDetail) return compact('count','todayCount');
+    $totalTone=$weekDifference===null ? null : match($weekDifference<=>0) {-1=>'negative',1=>'positive',0=>null};
+    $footer=[0=>['text'=>'Итого · счетов: '.$count,'statusTone'=>$totalTone],
+        5=>$weekDifference===null ? null : workspace_analytics_diadoc_difference($weekDifference)];
     $detail=workspace_analytics_table(WORKSPACE_ANALYTICS_REPORTS['diadoc-discrepancies'],
         WORKSPACE_ANALYTICS_DIADOC_HEADERS,
         $rows,'Неделя по дате передачи на проверку, МСК. Разница по счёту — ожидаемая сумма по рейсам за вычетом суммы по счёту по сверенным начислениям.',
-        [5],['Итого · счетов: '.$count]);
+        [5],$footer);
     $detail['columnKeys']=WORKSPACE_ANALYTICS_DIADOC_COLUMNS;
     $detail['signedDifferenceColumns']=[5];
     $detail['emptyMessage']='За эту неделю нет входящих счетов с расхождениями.';
