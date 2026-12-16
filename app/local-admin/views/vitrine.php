@@ -369,7 +369,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-services.js?v=terminal-tariff-dates&view-mount=1&discount-ink=1&terminal-fields=1&manual-service-amount=2&terminal-client-price=1&diagnostics-coverage=1&fill-empty-rate=1&stored-gtd-storage=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz || $invoiceGroups): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-invoices.js?v=invoice-comparison&view-mount=2&billing-links=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-invoices.js?v=invoice-comparison&view-mount=2&billing-links=1&carrier-idle-plan=1')) ?>"></script>
   <?php endif; ?>
   <?php if (($isAvtovyvoz && !$rowArchive) || $internationalDates): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-date-groups.js?v=stable-trip-drop&numbered-rows=3&undated-drafts=1&live-window=2&order-proof=1&days-ahead=1&trip-opening=2&international-months=2&trip-transit=1')) ?>"></script>
@@ -393,10 +393,10 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=analytics-margin-popup&terminal-pickup-filter=1&terminal-invoices=1&carrier-registers=1&trip-billing-search=1')) ?>"></script>
   <?php if (isset($diadocInvoiceTab)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=42')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=43&idle-comparison=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($carrierRegisterView && workspace_carrier_register_tab()==='incoming'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=36')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=37')) ?>"></script>
   <?php elseif ($carrierRegisterView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=carrier-invoices-18&shared-amounts=1')) ?>"></script>
   <?php endif; ?>

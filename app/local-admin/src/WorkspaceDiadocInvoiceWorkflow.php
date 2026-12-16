@@ -46,8 +46,17 @@ function diadoc_invoice_workflow_comparison_matches(array $record,array $row,arr
     $snapshot=json_decode($record['comparison']??'null',true);
     if (!is_array($snapshot)) return false;
     $sameTrips=$record['comparison_revision']===diadoc_invoice_workflow_comparison_revision($row,$rates);
+    $current=diadoc_invoice_workflow_snapshot($item,$comparison,$rates);
+    foreach ($snapshot['lines']??[] as $i=>$line) {
+        $candidate=$current['lines'][$i]??[];
+        if (($line['key']??null)==='idle' && !isset($line['supplement'])
+            && in_array($candidate['supplement']??null,['idle','overweight'],true)
+            && ($line['service']??null)===($candidate['service']??null)) {
+            unset($current['lines'][$i]['supplement']);
+        }
+    }
     return diadoc_invoice_workflow_order_snapshot($snapshot,$sameTrips)
-        ===diadoc_invoice_workflow_order_snapshot(diadoc_invoice_workflow_snapshot($item,$comparison,$rates),$sameTrips);
+        ===diadoc_invoice_workflow_order_snapshot($current,$sameTrips);
 }
 
 function diadoc_invoice_workflow_order_snapshot(array $snapshot,bool $sameTrips): array {
@@ -93,6 +102,7 @@ function diadoc_invoice_workflow_comparison_records(array $rates): array {
         ksort($legacy);
         $trips[$number]=['id'=>(int)$rate['record']['id'],'token'=>workspace_table_row_token($rate['record']),
             'claims'=>$claims,'legacy'=>$legacy];
+        if (isset($rate['carrierIdle'])) $trips[$number]['carrierIdle']=$rate['carrierIdle'];
     }
     ksort($trips,SORT_NUMERIC);
     return $trips;
@@ -115,9 +125,12 @@ function diadoc_invoice_workflow_comparison_current(array $row,array $payload): 
             .implode(',',array_fill(0,count($ids),'?')).')',[$tableId,...$ids])->fetchAll();
         if (count($rows)!==count($ids)) return false;
         [$claims,$legacy]=diadoc_rate_trip_cost_facts($ids,$row['approved_bucket']==='terminals');
+        $supplements=array_filter($expected,static fn(array $trip): bool=>isset($trip['carrierIdle']));
+        $plans=workspace_trip_carrier_idle_facts(array_column($supplements,'id'));
         foreach ($rows as $record) {
             $id=$record['id'];
             $rates[(int)$record['row_num']]=['record'=>$record,'claims'=>$claims[$id]??[],'legacy'=>$legacy[$id]??[]];
+            if (isset($plans[$id])) $rates[(int)$record['row_num']]['carrierIdle']=$plans[$id];
         }
     }
     return hash_equals($payload['comparisonRevision'],diadoc_invoice_workflow_comparison_revision($row,$rates));
@@ -369,7 +382,9 @@ function diadoc_invoice_workflow_write(
     return $fresh;
 }
 
-function diadoc_invoice_workflow_retry(array $record,string $action,?string $comment,string $revision,array $row,array $rates): void {
+function diadoc_invoice_workflow_retry(
+    array $record,string $action,?string $comment,string $revision,array $row,array $rates,array $item,array $comparison
+): void {
     $operation=$action==='approve' ? 'prepare' : $action;
     $state=$operation.'_pending';
     $failed=wquery("SELECT id,payload,result FROM diadoc_invoice_workflow_operations
@@ -392,8 +407,9 @@ function diadoc_invoice_workflow_retry(array $record,string $action,?string $com
     wquery("UPDATE diadoc_invoice_workflow_operations SET state='queued',payload=?,available_at=UTC_TIMESTAMP(6),
         last_error=NULL,lease_token=NULL,lease_until=NULL,finished_at=NULL WHERE id=?",
         [wjson($payload),$failed['id']]);
-    wquery('UPDATE diadoc_invoice_workflow SET state=?,request_revision=?,comparison_revision=?,comment=? WHERE id=?',
-        [$state,$revision,$comparisonRevision,$comment,$record['id']]);
+    $snapshot=$operation==='prepare' ? wjson(diadoc_invoice_workflow_snapshot($item,$comparison,$rates)) : $record['comparison'];
+    wquery('UPDATE diadoc_invoice_workflow SET state=?,request_revision=?,comparison_revision=?,comparison=?,comment=? WHERE id=?',
+        [$state,$revision,$comparisonRevision,$snapshot,$comment,$record['id']]);
 }
 
 function diadoc_invoice_workflow_request(string $bucket,array $body): array {
@@ -439,7 +455,7 @@ function diadoc_invoice_workflow_request(string $bucket,array $body): array {
             if (!diadoc_invoice_workflow_comparison_matches($record,$row,$item,$comparison,$rates)) {
                 throw new ApiError('invoice_workflow_changed','Сверка изменилась после отправки операции. Нужна повторная проверка.',409);
             }
-            diadoc_invoice_workflow_retry($record,$action,$comment,$revision,$row,$rates);
+            diadoc_invoice_workflow_retry($record,$action,$comment,$revision,$row,$rates,$item,$comparison);
             $record=diadoc_invoice_workflow_record($row,true);
         } else {
             $record=diadoc_invoice_workflow_write($row,$item,$comparison,$rates,$documents,$record,$action,$comment,$revision,$actor);
