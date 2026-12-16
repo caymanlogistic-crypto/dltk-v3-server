@@ -43,7 +43,7 @@ function workspace_trip_carrier_idle_facts(array $recordIds): array {
         FROM records r LEFT JOIN record_references ref ON ref.record_id=r.id AND ref.field_key='S'
         LEFT JOIN trip_carrier_idle_plan p ON p.record_id=r.id WHERE r.id IN ($slots)",$recordIds) as $row) {
         $carrier=carrier_inbox_trip_carrier_id((int)$row['entry_id'],(string)$row['carrier_name'],$byName);
-        $inn=$directory[0][$carrier]['inn']??null;
+        $inn=$carrier===null ? null : ($directory[0][$carrier]['inn']??null);
         $facts[(int)$row['id']]=['carrierId'=>$carrier,'carrierInn'=>$inn,
             'amountMinor'=>$inn!==null && $row['carrier_inn']===$inn ? (int)$row['amount_minor'] : null];
     }
