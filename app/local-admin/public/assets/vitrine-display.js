@@ -116,7 +116,7 @@
   }
   function applyBuffered(){
     if(!bufferedRemote && !defaultsChanged && !tripVatDisplayChanged && activePreset()===state.preset)return;
-    if(inFlight||Object.keys(pendingChanges).length||document.querySelector('.vitrine-display-dialog[open], [data-column-hide-dialog][open]')||hasOpenEditor()||
+    if(inFlight||Object.keys(pendingChanges).length||document.querySelector('.vitrine-display-dialog[open], [data-column-hide-dialog][open], [data-ezz-dialog][open]')||hasOpenEditor()||
         (bufferedRemote?.fromStorage && document.querySelector('dialog[open]'))||
         document.body.matches('.is-column-resizing,.display-column-dragging'))return;
     const incoming=bufferedRemote;bufferedRemote=null;
