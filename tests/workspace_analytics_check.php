@@ -500,7 +500,8 @@ $diadocRows=$diadocWeek['detail']['rows'];
 $diadocHeaders=$diadocWeek['detail']['headers'];
 $diadocColumns=$diadocWeek['detail']['columnKeys'];
 $diadocOldHeaders=array_replace($diadocHeaders,[0=>'Дата счёта']);
-if ($diadocWeek['detail']['footer'][0]!=='Итого · счетов: 2' || $diadocWeek['todayCount']!==2 ||
+if ($diadocWeek['detail']['footer']!==[['text'=>'Итого · счетов: 2','statusTone'=>'positive'],'','','','','+299,97 ₽'] ||
+    $diadocWeek['todayCount']!==2 ||
     $diadocHeaders!==['Передан','Счёт','Поставщик','Категория','Статус','Разница по счёту'] ||
     workspace_analytics_column_shape($diadocHeaders,$diadocColumns)!==workspace_analytics_column_shape($diadocOldHeaders,$diadocColumns) ||
     array_column($diadocRows,3)!==['Терминал','Перевозчик'] ||
@@ -513,6 +514,17 @@ if ($diadocWeek['detail']['footer'][0]!=='Итого · счетов: 2' || $dia
     $diadocRows[1][0]!=='15.12.2026' ||
     workspace_analytics_diadoc_reviews([],'2026-12-15')['detail']['rows']!==[]) {
     throw new RuntimeException('Diadoc must show the Moscow transfer day independently of the invoice date, status and total');
+}
+$diadocNegative=$diadocDate+$diadocDecisions[1];
+$diadocPositive=$diadocNegative;
+$diadocPositive['document_id']=10048;
+$diadocPositive['comparison']['lines'][0]['incomingMinor']=999997;
+$diadocPositive['comparison']['lines'][0]['differenceMinor']=-3;
+$diadocNegativeFooter=workspace_analytics_diadoc_reviews([$diadocNegative],'2026-12-15')['detail']['footer'];
+$diadocZeroFooter=workspace_analytics_diadoc_reviews([$diadocNegative,$diadocPositive],'2026-12-15')['detail']['footer'];
+if ($diadocNegativeFooter[0]['statusTone']!=='negative' || $diadocNegativeFooter[5]!=='−0,03 ₽' ||
+    $diadocZeroFooter[0]['statusTone']!==null || $diadocZeroFooter[5]!=='0 ₽') {
+    throw new RuntimeException('The weekly difference footer uses the exact signed total and a neutral tone for zero');
 }
 $diadocPanelInvoice=$diadocDate+$diadocDecisions[0];
 $diadocPanelInvoice['comparison']['lines'][]=[
