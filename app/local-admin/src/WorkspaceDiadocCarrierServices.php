@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 function diadoc_carrier_service_mapping(string $label): array {
     $name=mb_strtolower(trim($label));
-    if (preg_match('/^(?:сверхнормативный\s+)?простой(?:\s+(?:контейнера?|автомобиля|транспортного средства))?$/uD',$name)) {
+    if ($name==='сверхнормативный простой контейнер'
+        || preg_match('/^(?:сверхнормативный\s+)?простой(?:\s+(?:контейнера|автомобиля|транспортного средства))?$/uD',$name)) {
         return ['type'=>'idle','fields'=>['DL','DM']];
     }
     if (preg_match('/^(?:перевес(?:\s+контейнера)?|простой\s*(?:\+|и)\s*перевес)$/uD',$name)) {

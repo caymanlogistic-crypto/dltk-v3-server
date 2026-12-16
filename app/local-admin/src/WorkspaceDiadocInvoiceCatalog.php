@@ -199,11 +199,27 @@ function diadoc_invoice_catalog_terminal_service_summary(array $invoice,array $r
 
 function diadoc_invoice_catalog_reading(array $row,string $source,?array $saved,array $registers,?array $review,bool $terminal): array {
     $reading=diadoc_invoice_trip_display($row,$source,$saved)+diadoc_invoice_trip_date_hint($row);
-    $complete=diadoc_invoice_original_covers_services($reading);
+    $wrongXmlCurrency=!$terminal && (($reading['amountSource']??null)==='xml' || $row['document_type']==='XmlProformaInvoice')
+        && diadoc_rate_currency_metadata($row)===false;
+    $complete=!$wrongXmlCurrency && diadoc_invoice_original_covers_services($reading);
     if ($source==='awaiting_register' && $complete) $review=null;
     $reading=diadoc_invoice_service_display($row,$registers,$reading,$review);
+    if ($wrongXmlCurrency) {
+        $reading['services']=[];
+        unset($reading['serviceInvoiceTotal']);
+    }
     $reading['originalComplete']=$complete;
     return $terminal ? $reading : diadoc_carrier_rate_proposals($reading);
+}
+
+function diadoc_invoice_carrier_responsible(array $carrierIds,array $logistLabels): ?string {
+    $assigned=null;
+    foreach ($carrierIds as $carrierId) {
+        $label=$logistLabels[$carrierId]??'';
+        if ($label==='' || ($assigned!==null && $label!==$assigned)) return null;
+        $assigned=$label;
+    }
+    return $assigned;
 }
 
 function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,array $directories,bool $allowTransfer): array {
@@ -220,10 +236,18 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
     $serviceReviews=$bucket==='carriers' ? diadoc_invoice_service_reviews(array_column(array_column($selected,0),'id')) : [];
     $documents=$readings=$containers=$originals=[];
     $reviewInCard=$bucket!=='unclassified' && diadoc_rate_full_archive_allowed();
+    $logistLabels=null;
+    if ($selected && $bucket==='carriers' && $reviewInCard) {
+        $catalog=vitrine_catalog_links(workspace_table('vyvoz'))['S']['id']??null;
+        $logistLabels=$catalog===null ? [] : workspace_carrier_logist_values((int)$catalog);
+    }
     $terminal=$bucket==='terminals';
     $key=$bucket==='terminals' ? 'id' : 'document';
     foreach ($selected as [$row,$inn,$name,$state]) {
         $document=diadoc_invoice_catalog_item($row,$inn,$name);
+        if ($logistLabels!==null) {
+            $document['responsibleManager']=diadoc_invoice_carrier_responsible($directories[0][1][$inn]??[],$logistLabels);
+        }
         if ($bucket==='unclassified') $document['exclusion']=$state;
         $flags=(int)$row['register_flags'];
         $registers=$matches[$document['id']]??[];
