@@ -229,3 +229,36 @@ function diadoc_carrier_extended_workbook_services(array $book,?int $expectedTot
     }
     return diadoc_carrier_workbook_read(array_slice($rows,$offset+$profile['start']),$profile,$expectedTotal);
 }
+
+function diadoc_carrier_flat_rate_workbook(array $book,int $expectedTotal): ?array {
+    $sheets=array_values(array_filter($book,static fn(array $sheet): bool=>!empty($sheet['rows'])));
+    if (count($sheets)!==1 || $expectedTotal<=0) return null;
+    $rows=array_values($sheets[0]['rows']);
+    $header=null;
+    foreach ($rows as $offset=>$cells) {
+        $labels=array_filter(diadoc_carrier_workbook_header($cells),static fn(string $label): bool=>$label!=='');
+        if (count($labels)!==6) continue;
+        $columns=diadoc_carrier_workbook_columns($labels,[
+            'date'=>['дата'],'vehicle'=>['а/м'],'route'=>['адрес выгрузки'],
+            'container'=>['контейнер'],'containerType'=>['тип ктк'],'Ставка за рейс'=>['ставка, руб'],
+        ]);
+        if (count($columns)!==6) continue;
+        if ($header!==null) return null;
+        $header=[$offset,$columns];
+    }
+    if ($header===null) return null;
+    [$offset,$columns]=$header;
+    $table=array_slice($rows,$offset+1);
+    $declared=array_flip($columns);
+    foreach ($table as $row) {
+        $extra=array_diff_key(diadoc_carrier_workbook_header($row),$declared);
+        if (array_any($extra,static fn(string $value): bool=>$value!=='')) return null;
+    }
+    $columns['total']=$columns['Ставка за рейс'];
+    unset($columns['containerType']);
+    $services=diadoc_carrier_workbook_read($table,['columns'=>$columns],$expectedTotal);
+    $pairs=diadoc_invoice_trip_pairs($services);
+    if (!$pairs || count($pairs)!==count($services)) return null;
+    return ['pairs'=>$pairs,'complete'=>true,'missing'=>0,'dateField'=>'дата','undated'=>[],
+        'structuredRows'=>true,'services'=>$services];
+}
