@@ -64,7 +64,7 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
     },true);
 }
 
-function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false): string {
+function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,bool $idsOnly=false): string {
     $partner=carrier_inbox_partner_expr();
     $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     // XML retries change approval only when they produce different reading evidence.
@@ -81,7 +81,7 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false): s
         LEFT JOIN workspace_meta recall ON recall.`key`=CONCAT('".DIADOC_INVOICE_RECALL_PREFIX."',d.id)
         LEFT JOIN diadoc_invoice_trip_readings trips ON trips.invoice_id=d.id AND trips.invoice_archive_version=m.archive_version
         LEFT JOIN diadoc_invoice_service_reviews services ON services.invoice_id=d.id AND services.invoice_archive_version=m.archive_version" : '';
-    return "SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,
+    $columns=$idsOnly ? 'd.id' : "d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,
         NULLIF(d.payload->>'$.DocumentDate','null') AS provider_document_date,
         COALESCE(NULLIF(r.invoice_title,''),NULLIF(d.payload->>'$.Title','null'),'') AS title,
         NULLIF(d.payload->>'$.Title','null') AS provider_title,
@@ -89,8 +89,9 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false): s
         $partner AS partner,m.archive_version,r.seller_inn,r.seller_conflict,r.invoice_title,d.document_type,
         (COALESCE(d.payload->>'$.RevocationStatus','')='RevocationAccepted') AS revoked,
         d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata,
-        d.payload->'$.InitialDocumentIds' AS initial_documents,r.register_flags$approvalColumns
-        FROM diadoc_documents d$index
+        d.payload->'$.InitialDocumentIds' AS initial_documents,r.register_flags$approvalColumns";
+    $select=$idsOnly ? 'SELECT DISTINCT' : 'SELECT';
+    return "$select $columns FROM diadoc_documents d$index
         JOIN diadoc_messages m USING (box_id,message_id)
         JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=m.archive_version
           AND r.recognition_version BETWEEN ".DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION." AND ".DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION."
@@ -361,6 +362,15 @@ function diadoc_invoice_catalog_carrier_page(array $selected,int $before): array
     return [array_slice($selected,$offset,50),$nextBefore];
 }
 
+function diadoc_invoice_catalog_page_query(bool $registry,int $limit): string {
+    // DISTINCT materializes IDs before the separate sort, so MySQL cannot sort source JSON with them.
+    $eligible=diadoc_invoice_catalog_query(approval:!$registry,idsOnly:true).
+        ($registry ? '' : ' AND a.bucket=?').' AND d.id<?';
+    return 'WITH eligible_ids AS ('.$eligible.'), catalog_page AS
+        (SELECT id FROM eligible_ids ORDER BY id DESC LIMIT '.$limit.') '.
+        diadoc_invoice_catalog_query(point:true,approval:true).' AND d.id IN (SELECT id FROM catalog_page)';
+}
+
 function diadoc_invoice_catalog_list(string $bucket,array $query,array $directories): array {
     $before=filter_var($query['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: PHP_INT_MAX;
     $search=is_string($query['q']??null) ? diadoc_invoice_catalog_search(mb_substr(trim($query['q']),0,120)) : '';
@@ -382,9 +392,10 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $nextBefore=null;
     $cursor=PHP_INT_MAX;
     $chunk=120;
-    $sql=diadoc_invoice_catalog_query(approval:true).($registry ? '' : ' AND a.bucket=?').' AND d.id<? ORDER BY d.id DESC LIMIT '.$chunk;
+    $sql=diadoc_invoice_catalog_page_query($registry,$chunk);
     do {
         $rows=wquery($sql,$registry ? [$cursor] : [$bucket,$cursor])->fetchAll();
+        usort($rows,static fn(array $left,array $right): int=>(int)$right['id']<=>(int)$left['id']);
         $workflowRows=$seniorCarrierInbox ? $rows
             : ($registry ? [] : array_filter($rows,static fn(array $row): bool=>$row['revoked'] || $row['review_revoked']));
         $workflows=diadoc_invoice_workflow_records(array_column($workflowRows,'id'));

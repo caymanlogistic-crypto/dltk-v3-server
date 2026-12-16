@@ -428,7 +428,8 @@ function diadoc_invoice_trip_log_failure(Throwable $error,?int $documentId=null)
 }
 
 function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array {
-    $all=wquery(diadoc_invoice_catalog_query().' ORDER BY d.id DESC')->fetchAll();
+    $all=wquery(diadoc_invoice_catalog_query())->fetchAll();
+    usort($all,static fn(array $left,array $right): int=>(int)$right['id']<=>(int)$left['id']);
     $table=wquery("SELECT id,slug FROM table_definitions WHERE slug='vyvoz'")->fetch();
     $outcome=['processed'=>0,'pairs'=>0,'currencyChecked'=>0,'errors'=>0];
     if (!$table) return $outcome;
