@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocCarrierServices.php';
 require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
+require_once __DIR__.'/WorkspaceDiadocReferencedPdfRegister.php';
 
 const DIADOC_INVOICE_TRIP_READING_VERSION=13;
 const DIADOC_INVOICE_TRIP_SUPPORTED_VERSION=9;
@@ -19,7 +20,11 @@ function diadoc_invoice_trip_source(array $row,array $matches): string {
     if (count($matches)===1) {
         $register=$matches[0];
         $path=diadoc_invoice_connection_archive_path($register);
-        if ($path!==null && is_file($path)) return 'register:'.$register['id'].':'.$register['archive_version'].':'.$register['archive_member'];
+        if ($path!==null && is_file($path)) {
+            $source='register:'.$register['id'].':'.$register['archive_version'].':'.$register['archive_member'];
+            $referencedVersion=(int)($register['referenced_pdf_version']??0);
+            return $referencedVersion>0 ? $source.':pdf'.$referencedVersion : $source;
+        }
     }
     if ($matches || ($flags & (DIADOC_REGISTER_REQUESTED|DIADOC_REGISTER_AMBIGUOUS))) return 'awaiting_register';
     return 'invoice';
@@ -158,7 +163,18 @@ function diadoc_invoice_trip_evidence(array $reading,bool $terminal,array $trips
             continue;
         }
         if ($day===null && $stated!==null) $reading[$group][$index]['date']=$stated;
-        $reading[$group][$index]['tripResult']=$resolve($line['container']??null,$day??$stated,$line['dateTo']??null);
+        $result=$resolve($line['container']??null,$day??$stated,$line['dateTo']??null);
+        $reading[$group][$index]['tripResult']=$result;
+        if (!$terminal && $group==='services' && $result['state']==='old_period'
+            && ($line['source']??null)==='invoice' && ($line['type']??null)==='review'
+            && ($line['container']??null)===null && ($line['fields']??null)===[] && empty($line['transportReference'])
+            && count(diadoc_carrier_invoice_position_containers($line['label']??''))>1) {
+            $kind=diadoc_carrier_service_mapping($line['label']);
+            if ($kind['type']==='transport') {
+                // Identify the service while retaining a single amount and the old-period result without a trip.
+                $reading[$group][$index]=array_replace($reading[$group][$index],$kind);
+            }
+        }
     }
     return $terminal ? $reading : diadoc_carrier_empty_return_rates($reading);
 }
@@ -360,6 +376,18 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
             }
         }
         $incomplete=$ocr || substr_count($text,"\f")>10;
+        if ($register && $ext==='pdf' && diadoc_referenced_pdf_register_filename($file['name'])!==null) {
+            $services=[];
+            if ($expectedTotal!==null) {
+                if ($incomplete) throw new RuntimeException('Cannot read the linked PDF register text');
+                $bbox=workspace_carrier_register_tool('pdftotext',['-bbox','-l','2','-enc','UTF-8',$path,'-'],$deadline);
+                if ($bbox==='') throw new RuntimeException('Cannot read the linked PDF register coordinates');
+                $facts=diadoc_referenced_pdf_register_facts($file['name'],$text,$bbox);
+                if ($facts!==null && $facts['totalMinor']===$expectedTotal) $services=$facts['services'];
+            }
+            return ['pairs'=>diadoc_invoice_trip_pairs($services),'complete'=>(bool)$services,'missing'=>0,
+                'undated'=>[],'structuredRows'=>true,'services'=>$services,'dateField'=>'Дата вывоза'];
+        }
         if ($register && !$incomplete && ($numbered=diadoc_package_numbered_pdf_register($text))!==null) {
             $services=$expectedTotal===null || $numbered['totalMinor']===$expectedTotal ? $numbered['services'] : [];
             return ['pairs'=>diadoc_invoice_trip_pairs($services),'complete'=>(bool)$services,'missing'=>0,

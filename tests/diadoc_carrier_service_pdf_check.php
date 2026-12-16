@@ -390,5 +390,18 @@ $aggregate=diadoc_carrier_invoice_services($codeTable);
 check_pdf_carrier_services(count($aggregate)===1 && $aggregate[0]['amountMinor']===9400000
     && $aggregate[0]['container']===null && $aggregate[0]['fields']===[],
     'A product code and duplicate numeric footer preserve a single unallocated multi-container charge');
+$historicAggregate=['pairs'=>[],'services'=>$aggregate,'invoiceDateHint'=>'2026-11-25'];
+$historicEvidence=diadoc_invoice_trip_evidence($historicAggregate,false,[])['services'];
+check_pdf_carrier_services(count($historicEvidence)===1 && $historicEvidence[0]['type']==='transport'
+    && $historicEvidence[0]['fields']===['Y','CW','CX'] && $historicEvidence[0]['tripResult']===['state'=>'old_period']
+    && $historicEvidence[0]['container']===null && $historicEvidence[0]['amountMinor']===9400000,
+    'Old-period transport aggregates retain their kind and undivided amount without being assigned to a trip');
+$activeAggregate=array_replace($historicAggregate,['invoiceDateHint'=>'2026-12-10']);
+$activeEvidence=diadoc_invoice_trip_evidence($activeAggregate,false,[])['services'][0];
+check_pdf_carrier_services($activeEvidence['fields']===[] && $activeEvidence['tripResult']['state']==='container_missing',
+    'An active aggregate still requires breakdown and cannot supply a trip rate');
+$historicAggregate['services'][0]['label'].=', включая простой';
+check_pdf_carrier_services(diadoc_invoice_trip_evidence($historicAggregate,false,[])['services'][0]['fields']===[],
+    'A historical line with several kinds of charges must remain an aggregate for review');
 
 echo "Carrier PDF service positions, money boundaries, explicit dates, and aggregate protection passed.\n";
