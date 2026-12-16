@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/IntegrationDiadoc.php';
 
+const DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX='diadoc-invoice-summary-hidden:';
 const DIADOC_ARCHIVE_IN_PERIOD='EXISTS (SELECT 1 FROM diadoc_documents d
     WHERE d.box_id=m.box_id AND d.message_id=m.message_id AND d.document_date>=?)';
 
@@ -12,10 +13,68 @@ function diadoc_archive_path(string $box,string $message,string $version): strin
     return private_dir().'/diadoc-archive/'.$box.'/'.substr($message,0,2).'/'.$message.'-'.$version.'.zip';
 }
 
+function diadoc_archive_originals(array $source,callable $digest): ?array {
+    $files=[];
+    foreach (($source['Entities']??[]) as $index=>$entity) {
+        if (($entity['EntityType']??null)!=='Attachment') continue;
+        $type=$entity['DocumentInfo']['DocumentType']??null;
+        $parent=integration_diadoc_id($entity['ParentEntityId']??null);
+        if ($parent!==null && $type===null
+            && ($entity['AttachmentType']??null)!=='Nonformalized') continue;
+        $id=integration_diadoc_id($entity['EntityId']??null);
+        $sha=$digest($index);
+        if ($sha===null && (int)($entity['Content']['Size']??0)===0) continue;
+        if ($id===null || $sha===null || isset($files[$id])) return null;
+        $files[$id]=[$type,$parent,$sha];
+    }
+    ksort($files);
+    return $files ?: null;
+}
+
+function diadoc_archive_previous_originals(string $path): ?array {
+    $zip=new ZipArchive();
+    if (!is_file($path) || $zip->open($path,ZipArchive::RDONLY)!==true) return null;
+    try {
+        $manifest=$zip->getFromName('diadoc-message.json');
+        if (!is_string($manifest) || !is_array($source=json_decode($manifest,true))) return null;
+        $members=[];
+        for ($i=0;$i<$zip->numFiles;$i++) {
+            if (preg_match('/^(\d{3,})-/',(string)$zip->getNameIndex($i),$name)) $members[(int)$name[1]-1]=$i;
+        }
+        return diadoc_archive_originals($source,static function(int $index) use ($zip,$members): ?string {
+            $bytes=isset($members[$index]) ? $zip->getFromIndex($members[$index]) : false;
+            return is_string($bytes) ? hash('sha256',$bytes) : null;
+        });
+    } finally { $zip->close(); }
+}
+
+function diadoc_archive_publish(string $box,string $message,string $version,array $source,array $digests): ?string {
+    return workspace_transaction(static function() use ($box,$message,$version,$source,$digests): ?string {
+        $previous=wquery('SELECT archive_version FROM diadoc_messages WHERE box_id=? AND message_id=? FOR UPDATE',
+            [$box,$message])->fetchColumn();
+        if (is_string($previous) && $previous!==$version) {
+            $marks='FROM workspace_meta mark JOIN diadoc_documents d ON mark.`key`=CONCAT(?,d.id)
+                WHERE d.box_id=? AND d.message_id=? AND JSON_UNQUOTE(mark.value)=?';
+            $params=[DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX,$box,$message,$previous];
+            if (wquery('SELECT 1 '.$marks.' LIMIT 1',$params)->fetchColumn()!==false) {
+                $originals=diadoc_archive_originals($source,static fn(int $index): ?string=>$digests[$index]??null);
+                if ($originals!==null && $originals===diadoc_archive_previous_originals(diadoc_archive_path($box,$message,$previous))) {
+                    wquery('UPDATE workspace_meta mark JOIN diadoc_documents d ON mark.`key`=CONCAT(?,d.id)
+                        SET mark.value=? WHERE d.box_id=? AND d.message_id=? AND JSON_UNQUOTE(mark.value)=?',
+                        [$params[0],wjson($version),...array_slice($params,1)]);
+                }
+            }
+        }
+        wquery('UPDATE diadoc_messages SET archive_version=?,pending=0,retry_at=NULL WHERE box_id=? AND message_id=?',
+            [$version,$box,$message]);
+        return is_string($previous) ? $previous : null;
+    });
+}
+
 function diadoc_archive_store(string $token,string $box,string $message,array $source): void {
     $entities=$source['Entities']??null;
     if (!is_array($entities)) throw new IntegrationServiceError('response','Диадок не вернул состав сообщения.',200);
-    $files=[];
+    $files=$digests=$fileDigests=[];
     foreach ($entities as $index=>$entity) {
         $id=integration_diadoc_id($entity['EntityId']??null);
         $content=$entity['Content']??[];
@@ -34,11 +93,13 @@ function diadoc_archive_store(string $token,string $box,string $message,array $s
                 str_starts_with($data,'%PDF')=>'pdf',($entity['EntityType']??null)==='Signature'=>'sig',default=>'bin'};
             $filename=$id.'.'.$ext;
         }
-        $files[sprintf('%03d-',$index+1).mb_substr($filename,0,155)]=$data;
+        $entry=sprintf('%03d-',$index+1).mb_substr($filename,0,155);
+        $files[$entry]=$data;
+        $fileDigests[$entry]=$digests[$index]=hash('sha256',$data);
         unset($source['Entities'][$index]['Content']['Data']);
     }
     if (!$files) throw new IntegrationServiceError('response','Диадок не вернул файлы сообщения.',200);
-    $version=hash('sha256',wjson($source).wjson(array_map(static fn(string $data): string=>hash('sha256',$data),$files)));
+    $version=hash('sha256',wjson($source).wjson($fileDigests));
     $path=diadoc_archive_path($box,$message,$version);
     if (!is_file($path)) {
         $dir=dirname($path);
@@ -55,10 +116,8 @@ function diadoc_archive_store(string $token,string $box,string $message,array $s
             if (is_file($tmp)) @unlink($tmp);
         }
     }
-    $previous=wquery('SELECT archive_version FROM diadoc_messages WHERE box_id=? AND message_id=?',[$box,$message])->fetchColumn();
-    wquery('UPDATE diadoc_messages SET archive_version=?,pending=0,retry_at=NULL WHERE box_id=? AND message_id=?',
-        [$version,$box,$message]);
-    if (is_string($previous) && $previous!==$version) @unlink(diadoc_archive_path($box,$message,$previous));
+    $previous=diadoc_archive_publish($box,$message,$version,$source,$digests);
+    if ($previous!==null && $previous!==$version) @unlink(diadoc_archive_path($box,$message,$previous));
 }
 
 function diadoc_archive_batch(CurlMultiHandle $multi,string $token,array $rows): array {

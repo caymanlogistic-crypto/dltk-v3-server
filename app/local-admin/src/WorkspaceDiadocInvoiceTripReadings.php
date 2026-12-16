@@ -360,6 +360,11 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
             }
         }
         $incomplete=$ocr || substr_count($text,"\f")>10;
+        if ($register && !$incomplete && ($numbered=diadoc_package_numbered_pdf_register($text))!==null) {
+            $services=$expectedTotal===null || $numbered['totalMinor']===$expectedTotal ? $numbered['services'] : [];
+            return ['pairs'=>diadoc_invoice_trip_pairs($services),'complete'=>(bool)$services,'missing'=>0,
+                'services'=>$services,'dateField'=>'Дата подачи'];
+        }
         $services=$incomplete ? [] : ($register ? diadoc_carrier_pdf_register_services($text,$expectedTotal) : diadoc_carrier_invoice_services($text));
         if (!$incomplete && !$register && !$services && hrtime(true)<$deadline) {
             $raw=workspace_carrier_register_tool('pdftotext',['-raw','-l','11','-enc','UTF-8',$path,'-'],$deadline);
