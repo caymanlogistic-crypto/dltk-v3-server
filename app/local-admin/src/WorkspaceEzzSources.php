@@ -18,9 +18,19 @@ function workspace_ezz_date_valid(string $value): bool {
 
 function workspace_ezz_slot_start(string $value): string {
     $slot=vitrine_slot_input($value);
-    if ($slot===null || !preg_match('/^с (\d{2}) до \d{2} - (\d{2})\.(\d{2})\.(\d{2})$/uD',$slot,$parts)) return '';
-    [, $hour,$day,$month,$year]=$parts;
-    return "20{$year}-{$month}-{$day}T{$hour}:00";
+    if ($slot===null) return '';
+    if (preg_match('/^с (\d{2}) до \d{2} - (\d{2})\.(\d{2})\.(\d{2})$/uD',$slot,$parts)) {
+        [, $hour,$day,$month,$year]=$parts;
+        return "20{$year}-{$month}-{$day}T{$hour}:00";
+    }
+    if (preg_match('~^(\d{2})(?:/(\d{2})(?:/(\d{2}))?)?–\d{2}/(\d{2})/(\d{2})$~uD',
+        $slot,$parts,PREG_UNMATCHED_AS_NULL)) {
+        [, $day,$firstMonth,$firstYear,$lastMonth,$lastYear]=$parts;
+        $month=$firstMonth??$lastMonth;
+        $year=$firstYear??$lastYear;
+        return "20{$year}-{$month}-{$day}T00:00";
+    }
+    return '';
 }
 
 function workspace_ezz_onec_contract_option(array $contract,string $organization): ?array {

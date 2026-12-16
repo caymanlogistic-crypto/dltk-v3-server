@@ -41,9 +41,11 @@ ezz_defaults_assert($titleXPath->evaluate('string(//Carrier/OrganizationReferenc
     'The carrier phone is represented by the agreed value in the locally generated title.');
 ezz_defaults_assert(workspace_ezz_slot_start('с 08 до 12 - 12.12.26')==='2026-12-12T08:00'
     && workspace_ezz_slot_start('0812121226')==='2026-12-12T08:00'
-    && workspace_ezz_slot_start('Слот?')==='' && workspace_ezz_slot_start('12–13/12/26')===''
+    && workspace_ezz_slot_start('Слот?')==='' && workspace_ezz_slot_start('12–13/12/26')==='2026-12-12T00:00'
+    && workspace_ezz_slot_start('30/11–01/12/26')==='2026-11-30T00:00'
+    && workspace_ezz_slot_start('31/12/26–01/01/27')==='2026-12-31T00:00'
     && workspace_ezz_slot_start('с 09 до 21 - 31.02.26')==='',
-    'Supply and loading use an actual start hour only when the slot provides one.');
+    'Supply and loading use the start hour or midnight on the first day of a date range.');
 ezz_defaults_assert(WORKSPACE_EZZ_CARGO_DEFAULTS===['cargoVolume'=>'67','cargoLength'=>'1','cargoWidth'=>'1',
     'cargoHeight'=>'1','weighing'=>'01','distribution'=>'NotPossible','divisibility'=>'Indivisible'],
     'The seven cargo defaults match the agreed values.');
