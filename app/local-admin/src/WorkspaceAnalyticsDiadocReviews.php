@@ -64,7 +64,8 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today): arr
         foreach (workspace_analytics_diadoc_discrepancy_lines($comparison) as $line) {
             $billed=$line['incomingMinor'];
             $expected=$line['baseMinor'];
-            $difference=$line['differenceMinor'];
+            $difference=$expected-$billed;
+            $sign=$difference<0 ? '−' : ($difference>0 ? '+' : '');
             $rows[]=[
                 ['text'=>$time->format('d.m.Y H:i'),'today'=>$time->format('Y-m-d')===$today],
                 $decision['decided_by_name']===null ? null : ['text'=>$decision['decided_by_name'],'wrap'=>true],$category,
@@ -72,7 +73,7 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today): arr
                 isset($line['trip']) ? '№ '.$line['trip'] : null,$line['container']??null,
                 isset($line['service']) ? ['text'=>$line['service'],'wrap'=>true] : null,
                 workspace_trip_amount_label($billed).' ₽',workspace_trip_amount_label($expected).' ₽',
-                ($difference>0 ? '+' : '').workspace_trip_amount_label($difference).' ₽',
+                $sign.workspace_trip_amount_label(abs($difference)).' ₽',
                 $decision['comment']===null ? null : ['text'=>$decision['comment'],'wrap'=>true],
             ];
         }
@@ -80,9 +81,10 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today): arr
     $detail=workspace_analytics_table(WORKSPACE_ANALYTICS_REPORTS['diadoc-discrepancies'],
         ['Согласовано, МСК','Кто согласовал','Категория','Поставщик','Счёт','Рейс','Контейнер',
             'Позиция сверки','По счёту','По рейсу','Разница','Комментарий'],
-        $rows,'Разница по строке — сумма по счёту минус сумма по рейсу.',[8,9,10],
+        $rows,'Разница по строке равна сумме по рейсу за вычетом суммы по счёту.',[8,9,10],
         ['Итого · счетов: '.count($decisions).' · строк: '.count($rows)]);
     $detail['columnKeys']=['c0','c1','c2','c3','c4','c5','c6','c11','c7','c8','c9','c10'];
+    $detail['signedDifferenceColumn']=10;
     $detail['emptyMessage']='За эту неделю нет согласованных счетов с разночтениями.';
     return $detail;
 }
