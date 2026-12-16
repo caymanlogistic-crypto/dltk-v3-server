@@ -248,8 +248,10 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     list.append(empty);
   }
   const message=services.querySelector('[data-diadoc-rate-message]');
-  const result=comparison?.state==='different' && !comparison.canPost
-    ? 'Расхождение может принять только старший.' : comparison?.state==='posted' ? 'Разнесено · '+comparison.actor : '';
+  let result='';
+  if (comparison?.state==='posted') result='Разнесено · '+comparison.actor;
+  else if (comparison?.readOnly) result='Счёт доступен для просмотра.';
+  else if (comparison?.state==='different' && !comparison.canPost) result='Расхождение может принять только старший.';
   const messages=(comparison?.messages??[]).map(text=>text==='Нужен реестр.' && registryTotals.size
     ? 'Нужен оригинал реестра.' : text);
   message.textContent=[...messages,result].filter(Boolean).join(' ');
