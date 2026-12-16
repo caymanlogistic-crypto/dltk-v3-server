@@ -443,8 +443,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         comparison.state!=='posted' && comparison.hasDifference);
       window.VitrineDiadocRenderTrips(trips,item.tripReading);
       window.VitrineDiadocRenderServices(services,item.serviceReading??item.tripReading,matched,comparison);
-      if (summaryButton && item.summaryAction && (matchedView || item.summaryAction==='restore')) {
-        summary={archiveVersion:item.archiveVersion,hidden:item.summaryAction==='hide'};
+      if (summaryButton && item.summaryAction && (matchedView || item.summaryAction!=='hide')) {
+        summary={archiveVersion:item.archiveVersion,hidden:item.summaryAction!=='restore',revoked:item.summaryAction==='hide-revoked'};
         summaryButton.textContent=summary.hidden ? 'Скрыть из сводки' : 'Вернуть в сводку';
         summaryButton.hidden=false;
         footer.hidden=false;
@@ -602,7 +602,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     if (posting || !summary) return;
     if (summary.hidden && summaryCancel.hidden) {
       summaryCancel.hidden=false;
-      summaryButton.textContent='Подтвердить старый период';
+      summaryButton.textContent=summary.revoked ? 'Перенести в архив' : 'Подтвердить старый период';
       return;
     }
     posting=true;
@@ -612,7 +612,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     try {
       const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
         'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
-        body:JSON.stringify({action:'summary-visibility',document:Number(opener.dataset.diadocInvoiceDocument),...summary})});
+        body:JSON.stringify({action:'summary-visibility',document:Number(opener.dataset.diadocInvoiceDocument),
+          archiveVersion:summary.archiveVersion,hidden:summary.hidden})});
       const data=await response.json();
       if (!response.ok || !data.saved) throw new Error(data.error?.message || 'Не удалось обновить сводку.');
       dialog.close();
