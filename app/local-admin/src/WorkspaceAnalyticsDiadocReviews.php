@@ -1,28 +1,46 @@
 <?php
 declare(strict_types=1);
 
+const WORKSPACE_ANALYTICS_DIADOC_HEADERS=['Передан','Счёт','Поставщик','Категория','Статус','Разница по счёту'];
+const WORKSPACE_ANALYTICS_DIADOC_COLUMNS=['c0','c4','c3','c2','c12','c13'];
+
 function workspace_analytics_diadoc_workflow_available(): bool {
     static $available=null;
     return $available??=(bool)wquery("SELECT 1 FROM information_schema.tables
         WHERE table_schema=DATABASE() AND table_name='diadoc_invoice_workflow'")->fetchColumn();
 }
 
+function workspace_analytics_diadoc_transfer_times(string $from,string $to,?int $documentId): array {
+    $moscow=workspace_activity_moscow();
+    $utc=new DateTimeZone('UTC');
+    $start=(new DateTimeImmutable($from,$moscow))->setTimezone($utc)->format('Y-m-d H:i:s');
+    $end=(new DateTimeImmutable($to,$moscow))->modify('+1 day')->setTimezone($utc)->format('Y-m-d H:i:s');
+    $document=$documentId===null ? '' : ' AND document_id=?';
+    $parameters=$documentId===null ? [$start,$end] : [$start,$end,$documentId];
+    return array_column(wquery("SELECT document_id,transferred_at FROM (
+            SELECT document_id,approved_at AS transferred_at FROM diadoc_invoice_approvals
+            UNION ALL
+            SELECT w.document_id,MAX(w.approval_at) AS transferred_at FROM diadoc_invoice_workflow w
+            LEFT JOIN diadoc_invoice_approvals a ON a.document_id=w.document_id
+            WHERE a.document_id IS NULL
+            GROUP BY w.document_id
+        ) transfers WHERE transferred_at>=? AND transferred_at<?$document",$parameters)->fetchAll(),'transferred_at','document_id');
+}
+
 function workspace_analytics_diadoc_workflow_rows(string $from,string $to,array $table,?int $documentId=null): array {
     require_once __DIR__.'/WorkspaceDiadocInvoiceCatalog.php';
+    $transfers=workspace_analytics_diadoc_transfer_times($from,$to,$documentId);
+    if (!$transfers) return [];
     $incoming=diadoc_original_invoice_candidate_condition();
-    $period=' AND d.document_date BETWEEN ? AND ?';
-    $parameters=[$from,$to];
-    if ($documentId!==null) {
-        $period.=' AND d.id=?';
-        $parameters[]=$documentId;
-    }
-    $history=wquery("SELECT w.*,d.document_date,a.document_id IS NOT NULL AS active_approval,
+    $ids=array_keys($transfers);
+    $selection=' AND d.id IN ('.implode(',',array_fill(0,count($ids),'?')).')';
+    $history=wquery("SELECT w.*,a.document_id IS NOT NULL AS active_approval,
             COALESCE(d.payload->>'$.RevocationStatus','')='RevocationAccepted' AS revoked
         FROM diadoc_documents d JOIN diadoc_invoice_workflow w ON w.document_id=d.id
         LEFT JOIN diadoc_invoice_approvals a ON w.document_id=a.document_id AND w.approval_at=a.approved_at
             AND w.source_revision=a.source_revision
-        WHERE $incoming $period
-        ORDER BY w.document_id,w.approval_at DESC,w.id DESC",$parameters);
+        WHERE $incoming $selection
+        ORDER BY w.document_id,w.approval_at DESC,w.id DESC",$ids);
     $states=$archived=[];
     foreach ($history as $row) {
         $id=(int)$row['document_id'];
@@ -38,7 +56,7 @@ function workspace_analytics_diadoc_workflow_rows(string $from,string $to,array 
     $directories=diadoc_invoice_catalog_directories($table);
     $exclusions=diadoc_invoice_exclusions();
     $boxes=$pending=$invoices=[];
-    $docs=wquery(diadoc_invoice_catalog_query(point:true,approval:true).$period,$parameters);
+    $docs=wquery(diadoc_invoice_catalog_query(point:true,approval:true).$selection,$ids);
     foreach ($docs as $doc) {
         $id=(int)$doc['id'];
         if (diadoc_rate_currency_metadata($doc)===false) {
@@ -65,7 +83,7 @@ function workspace_analytics_diadoc_workflow_rows(string $from,string $to,array 
             $invoices[$id]=['state'=>$state]+$current;
             continue;
         }
-        $states[$id]=['state'=>$state,'bucket'=>$bucket,'document_date'=>$doc['document_date']]+$current;
+        $states[$id]=['state'=>$state,'bucket'=>$bucket]+$current;
         $pending[$bucket][]=[$doc,$inn,$name,$exclusion];
     }
     foreach ($pending as $bucket=>$docs) {
@@ -87,8 +105,9 @@ function workspace_analytics_diadoc_workflow_rows(string $from,string $to,array 
             $invoices[$id]=['state'=>'revoked']+(($current['comparison']??null)!==null ? $current : $historical);
         }
     }
-    uksort($invoices,static fn(int $a,int $b): int=>
-        [$invoices[$b]['document_date'],$b]<=>[$invoices[$a]['document_date'],$a]);
+    foreach ($invoices as $id=>&$invoice) $invoice['transferred_at']=$transfers[$id];
+    unset($invoice);
+    uksort($invoices,static fn(int $a,int $b): int=>[$transfers[$b],$b]<=>[$transfers[$a],$a]);
     return $invoices;
 }
 
@@ -177,7 +196,7 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today,?arra
         $lines=array_filter($lines,static fn(array $line): bool=>workspace_analytics_diadoc_line_visible($line,$terminal,$table));
         if (!$lines) continue;
         $status=$decision['state'];
-        $date=$decision['document_date'];
+        $date=workspace_analytics_event_time($decision['transferred_at'])->format('Y-m-d');
         if ($date===$today) $todayCount++;
         $total=count($lines)===$allLineCount
             ? workspace_analytics_diadoc_difference(-array_sum(array_column($lines,'differenceMinor'))) : null;
@@ -194,10 +213,10 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today,?arra
     }
     $count=count($rows);
     $detail=workspace_analytics_table(WORKSPACE_ANALYTICS_REPORTS['diadoc-discrepancies'],
-        ['Дата счёта','Счёт','Поставщик','Категория','Статус','Разница по счёту'],
-        $rows,'Разница по счёту — ожидаемая сумма по рейсам за вычетом суммы по счёту по сверенным начислениям.',
+        WORKSPACE_ANALYTICS_DIADOC_HEADERS,
+        $rows,'Неделя по дате передачи на проверку, МСК. Разница по счёту — ожидаемая сумма по рейсам за вычетом суммы по счёту по сверенным начислениям.',
         [5],['Итого · счетов: '.$count]);
-    $detail['columnKeys']=['c0','c4','c3','c2','c12','c13'];
+    $detail['columnKeys']=WORKSPACE_ANALYTICS_DIADOC_COLUMNS;
     $detail['signedDifferenceColumns']=[5];
     $detail['emptyMessage']='За эту неделю нет входящих счетов с расхождениями.';
     if ($documentId!==null) $detail=$selected??workspace_analytics_diadoc_service_table(null,[],null,$table);

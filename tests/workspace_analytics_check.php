@@ -457,14 +457,18 @@ if (workspace_analytics_activity_page_groups($groups,0,2)!==[['title'=>'Отде
 }
 $diadocFixture=require __DIR__.'/fixtures/diadoc_analytics_decisions.php';
 $diadocDecisions=$diadocFixture(new DateTimeImmutable('2026-12-15',workspace_activity_moscow()));
-$diadocDate=['document_date'=>'2026-12-15'];
+$diadocDate=['document_date'=>'2026-12-09','transferred_at'=>'2026-12-14 21:00:00.000000'];
 $diadocWeek=workspace_analytics_diadoc_reviews([
     ['state'=>'revoked']+$diadocDate+$diadocDecisions[1],
     $diadocDate+$diadocDecisions[0],
 ],'2026-12-15');
 $diadocRows=$diadocWeek['detail']['rows'];
+$diadocHeaders=$diadocWeek['detail']['headers'];
+$diadocColumns=$diadocWeek['detail']['columnKeys'];
+$diadocOldHeaders=array_replace($diadocHeaders,[0=>'Дата счёта']);
 if ($diadocWeek['detail']['footer'][0]!=='Итого · счетов: 2' || $diadocWeek['todayCount']!==2 ||
-    $diadocWeek['detail']['headers']!==['Дата счёта','Счёт','Поставщик','Категория','Статус','Разница по счёту'] ||
+    $diadocHeaders!==['Передан','Счёт','Поставщик','Категория','Статус','Разница по счёту'] ||
+    workspace_analytics_column_shape($diadocHeaders,$diadocColumns)!==workspace_analytics_column_shape($diadocOldHeaders,$diadocColumns) ||
     array_column($diadocRows,3)!==['Терминал','Перевозчик'] ||
     array_column(array_column($diadocRows,1),'text')!==['УЧ-43','УЧ-42'] ||
     $diadocRows[1][1]['query']!==['primary'=>'10042'] ||
@@ -474,7 +478,7 @@ if ($diadocWeek['detail']['footer'][0]!=='Итого · счетов: 2' || $dia
     [$diadocRows[1][4]['text'],$diadocRows[1][4]['statusTone']]!==['Согласован с расхождениями','negative'] ||
     $diadocRows[1][0]!=='15.12.2026' ||
     workspace_analytics_diadoc_reviews([],'2026-12-15')['detail']['rows']!==[]) {
-    throw new RuntimeException('Diadoc status, signed amounts and invoice totals must be calculated independently');
+    throw new RuntimeException('Diadoc must show the Moscow transfer day independently of the invoice date, status and total');
 }
 $diadocPanelInvoice=$diadocDate+$diadocDecisions[0];
 $diadocPanelInvoice['comparison']['lines'][]=[
