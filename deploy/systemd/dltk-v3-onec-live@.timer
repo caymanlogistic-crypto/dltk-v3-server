@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the schedule of DLTK production 1C %i
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+Unit=dltk-v3-onec-live@%i.service
+
+[Install]
+WantedBy=timers.target

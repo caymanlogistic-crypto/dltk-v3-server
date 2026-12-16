@@ -1,0 +1,14 @@
+[Unit]
+Description=Synchronize DLTK production 1C %i into the separate cache
+After=network-online.target mysql.service
+Wants=network-online.target
+ConditionPathExists=/srv/dltk-v3-test/current/tools/sync_onec_%i.php
+
+[Service]
+Type=oneshot
+User=dltk-v3-test
+Group=dltk-v3-test
+Environment=DLTK_CONFIG_FILE=/srv/dltk-v3-test/shared/onec-live-runtime.ini
+ExecStart=/usr/bin/php8.4 /srv/dltk-v3-test/current/tools/sync_onec_%i.php
+UMask=0077
+NoNewPrivileges=true
