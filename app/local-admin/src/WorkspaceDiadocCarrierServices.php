@@ -77,17 +77,80 @@ function diadoc_carrier_rate_proposals(array $reading): array {
         }
         $amounts=$base+$extra;
         if (array_filter($amounts,static fn ($amount) => !is_int($amount) || $amount<=0)) continue;
-        $reading['carrierRates'][]=[
+        diadoc_carrier_store_combined_rate($reading,[
             'container'=>$rate['container'],'date'=>$rate['date'],
             'baseMinor'=>reset($base),'extraMinor'=>array_sum($extra),'amountMinor'=>array_sum($amounts),
             'fields'=>['Y','CW','CX'],'sourceRows'=>array_keys($amounts),
-        ];
-        foreach (array_keys($amounts) as $index) {
-            $reading['services'][$index]['fields']=[];
-            $reading['services'][$index]['type']='part_of_carrier_rate';
-            $reading['services'][$index]['note']='Учтено в общей ставке перевозки';
-            unset($reading['services'][$index]['fieldLabel']);
+        ]);
+    }
+    return $reading;
+}
+
+function diadoc_carrier_store_combined_rate(array &$reading,array $rate,?int $existing=null): void {
+    if ($existing===null) $reading['carrierRates'][]=$rate;
+    else $reading['carrierRates'][$existing]=$rate;
+    foreach ($rate['sourceRows'] as $index) {
+        $reading['services'][$index]['fields']=[];
+        $reading['services'][$index]['type']='part_of_carrier_rate';
+        $reading['services'][$index]['note']='Учтено в общей ставке перевозки';
+        unset($reading['services'][$index]['fieldLabel']);
+    }
+}
+
+function diadoc_carrier_empty_return_rates(array $reading): array {
+    if (($reading['source']??null)!=='invoice' || !empty($reading['missing'])) return $reading;
+    $services=$reading['services']??[];
+    $total=$reading['serviceInvoiceTotal']??null;
+    if (!is_int($total) || $total<=0 || array_sum(array_column($services,'amountMinor'))!==$total) return $reading;
+    $byContainer=$tripContainers=[];
+    foreach ($services as $index=>$line) {
+        if (($line['amountMinor']??null)===0) continue;
+        $container=$line['container']??null;
+        if ($container===null) return $reading;
+        $byContainer[$container][$index]=$line;
+        if (($line['tripResult']['state']??null)==='found' && !empty($line['tripResult']['row'])) {
+            $tripContainers[$line['tripResult']['row']][$container]=true;
         }
+    }
+    foreach ($byContainer as $container=>$lines) {
+        $returns=array_filter($lines,static fn(array $line): bool=>($line['fields']??null)===[]
+            && ($line['type']??null)==='review'
+            && preg_match('/^сдача\h+порожнего(?:\h+контейнера)?\h+([A-Z]{4}\d{7})$/iuD',trim($line['label']??''),$matches)
+            && strtoupper($matches[1])===$container);
+        if (count($returns)!==1 || count($lines)<2) continue;
+        $index=array_key_first($returns);
+        $return=$returns[$index];
+        $trip=$return['tripResult']??[];
+        $date=$return['date']??null;
+        if (($trip['state']??null)!=='found' || empty($trip['row']) || count($tripContainers[$trip['row']])!==1
+            || ($date===null && empty($reading['invoiceDateHint']))) continue;
+        foreach ($lines as $line) {
+            if (($line['source']??null)!=='invoice' || ($line['tripResult']['state']??null)!=='found'
+                || ($line['tripResult']['row']??null)!==$trip['row'] || ($line['date']??null)!==$date
+                || ($line['dateTo']??$date)!==$date || !empty($line['dateConflict'])
+                || !is_int($line['amountMinor']??null) || $line['amountMinor']<=0) continue 2;
+        }
+        $other=array_diff_key($lines,$returns);
+        $otherKeys=array_keys($other);
+        $base=reset($other);
+        $existing=null;
+        if (count($other)===1 && ($base['fields']??null)===['Y','CW','CX']) {
+            $rate=['container'=>$container,'date'=>$date,'baseMinor'=>$base['amountMinor'],'extraMinor'=>0,
+                'amountMinor'=>$base['amountMinor'],'fields'=>['Y','CW','CX'],'tripResult'=>$trip,
+                'label'=>'Ставка с учётом сдачи порожнего','sourceRows'=>$otherKeys];
+        } else {
+            $matches=array_filter($reading['carrierRates']??[],static fn(array $rate): bool=>
+                $rate['container']===$container && $rate['date']===$date && ($rate['tripResult']??[])===$trip
+                && count($rate['sourceRows'])===count($otherKeys) && !array_diff($otherKeys,$rate['sourceRows']));
+            if (count($matches)!==1) continue;
+            $existing=array_key_first($matches);
+            $rate=$matches[$existing];
+            $rate['label']='Общая ставка перевозки';
+        }
+        $rate['extraMinor']+=$return['amountMinor'];
+        $rate['amountMinor']+=$return['amountMinor'];
+        $rate['sourceRows'][]=$index;
+        diadoc_carrier_store_combined_rate($reading,$rate,$existing);
     }
     return $reading;
 }

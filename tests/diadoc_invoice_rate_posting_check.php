@@ -22,6 +22,34 @@ $reading=[
     'carrierRates'=>[['amountMinor'=>103500,'fields'=>['Y','CW','CX'],'tripResult'=>$active,'sourceRows'=>[0,1]]],
 ];
 $input=diadoc_rate_input($document,$row,$reading,false);
+$loaded=diadoc_carrier_service_item('Перевозка груженого ктк ABCD1234567',3025000,'ABCD1234567',null,'invoice')+['tripResult'=>$active];
+$emptyReturn=diadoc_carrier_service_item('Сдача порожнего ABCD1234567',900000,'ABCD1234567',null,'invoice')+['tripResult'=>$active];
+$emptyReading=['source'=>'invoice','invoiceDateHint'=>'2026-12-10','services'=>[$loaded,$emptyReturn],'serviceInvoiceTotal'=>3925000];
+$returned=diadoc_carrier_empty_return_rates($emptyReading);
+$returnInput=diadoc_rate_input($document,$row,$returned,false);
+assert_rate_posting(!$returnInput['messages'] && count($returnInput['groups'])===1
+    && $returnInput['groups'][0]['key']==='transport' && $returnInput['groups'][0]['trip']===199
+    && $returnInput['groups'][0]['incomingMinor']===3925000
+    && array_column($returned['services'],'amountMinor')===[3025000,900000]
+    && array_column($returned['services'],'type')===['part_of_carrier_rate','part_of_carrier_rate'],
+    'A matched returned container is included once in the transport rate while both source positions remain visible');
+foreach ([[array_replace($loaded,['date'=>'2026-12-09']),$emptyReturn],
+    [array_replace($loaded,['tripResult'=>['state'=>'found','row'=>200]]),$emptyReturn],
+    [$loaded,$loaded,$emptyReturn],
+    [$loaded,$emptyReturn,diadoc_carrier_service_item('Простой',100000,'ABCD1234567',null,'invoice')+['tripResult'=>$active]]
+] as $uncertain) {
+    assert_rate_posting(!isset(diadoc_carrier_empty_return_rates(['services'=>$uncertain,
+        'serviceInvoiceTotal'=>array_sum(array_column($uncertain,'amountMinor'))]+$emptyReading)['carrierRates']),
+        'Different dates, different trips or another independent charge prevent grouping');
+}
+assert_rate_posting(!isset(diadoc_carrier_empty_return_rates(['serviceInvoiceTotal'=>3900000]+$emptyReading)['carrierRates']),
+    'An inconsistent invoice total does not generate a combined transport rate');
+$withMkad=diadoc_carrier_service_item('Выезд за МКАД',400000,'ABCD1234567',null,'invoice')+['tripResult'=>$active];
+$mixed=diadoc_carrier_rate_proposals(['services'=>[$loaded,$emptyReturn,$withMkad],'serviceInvoiceTotal'=>4325000]+$emptyReading);
+$mixed['carrierRates'][0]['tripResult']=$active;
+$mixed=diadoc_carrier_empty_return_rates($mixed);
+assert_rate_posting(count($mixed['carrierRates'])===1 && $mixed['carrierRates'][0]['label']==='Общая ставка перевозки'
+    && $mixed['carrierRates'][0]['amountMinor']===4325000,'The verified distance and empty return may contribute to the same single rate');
 $idle=diadoc_carrier_service_item('Простой',91300,'CICU2738350','2026-12-10','invoice')+['tripResult'=>$active];
 $overweight=diadoc_carrier_service_item('Перевес',50000,'CICU2738350','2026-12-10','register')+['tripResult'=>$active];
 $combined=diadoc_carrier_service_item('Простой + перевес',141300,'CICU2738350','2026-12-10','register')+['tripResult'=>$active];
@@ -64,6 +92,53 @@ foreach ([
         'fields'=>$fields,'source'=>'register','registerTripTotalMinor'=>$printed,'tripResult'=>['state'=>'found','row'=>$trip]];
 }
 $registryTotals=diadoc_rate_registry_trip_totals(['services'=>$registry]);
+$aggregate=['label'=>'Итого за рейс по реестру','fields'=>[],'container'=>'ABCD1234567','date'=>'2026-12-10','source'=>'register',
+    'amountMinor'=>14550000,'registerTripTotalMinor'=>14550000,'tripResult'=>$active];
+$readTotals=['source'=>'register','registerTotalChecked'=>true,'serviceInvoiceTotal'=>14550000,'services'=>[$aggregate]];
+$eligibleTotals=diadoc_rate_registry_trip_totals($readTotals);
+assert_rate_posting(count($eligibleTotals)===1 && $eligibleTotals[0]['totalOnly'] && $eligibleTotals[0]['trip']===199
+    && $eligibleTotals[0]['incomingMinor']===14550000 && $eligibleTotals[0]['needsBreakdown']
+    && diadoc_rate_notification_lines(['lines'=>[],'registryTripTotals'=>[$eligibleTotals[0]+['differenceMinor'=>50000]]])===[],
+    'The checked whole trip amount is a comparison-only total');
+assert_rate_posting(diadoc_rate_registry_trip_totals(['registerTotalChecked'=>false]+$readTotals)===[]
+    && diadoc_rate_registry_trip_totals(['services'=>[$aggregate,$aggregate]]+$readTotals)===[],
+    'Unverified totals and duplicate registry charges do not compare');
+$detailed=diadoc_carrier_service_item('Ставка за рейс',2650000,'EFGH7654321','2026-12-11','register')
+    +['registerTripTotalMinor'=>2650000,'tripResult'=>['state'=>'found','row'=>200]];
+$mixedTotals=['services'=>[$aggregate,$detailed],'serviceInvoiceTotal'=>17200000]+$readTotals;
+$confirmedRow=$row+['rate_currency'=>true,'document_metadata'=>wjson([['Key'=>'TotalSum','Value'=>'172000']])];
+$proven=diadoc_rate_input($document,$confirmedRow,$mixedTotals,false);
+assert_rate_posting(!$proven['messages'] && count($proven['registryTripTotals'])===2
+    && $proven['registryTripTotals'][0]['totalOnly'],
+    'A mixed register can compare its aggregate when the verified ruble invoice agrees with all source lines');
+$originalTotal=array_diff_key($mixedTotals,['serviceInvoiceTotal'=>true]);
+foreach ([
+    [$document,$confirmedRow,$originalTotal,'Итог услуг не подтверждён.'],
+    [$document,$confirmedRow,['serviceInvoiceTotal'=>17200001]+$mixedTotals,'Итог услуг не подтверждён.'],
+    [$document,$confirmedRow,['missing'=>1]+$mixedTotals,'Итог услуг не подтверждён.'],
+    [$document,['rate_currency'=>false]+$confirmedRow,$mixedTotals,'Счёт в другой валюте или валюты в источниках расходятся.'],
+    [$document,['rate_currency'=>null]+$confirmedRow,$mixedTotals,'Валюта исходного счёта не подтверждена.'],
+    [$document,['revoked'=>true]+$confirmedRow,$mixedTotals,'Счёт аннулирован.'],
+    [$document,['rate_duplicate'=>true]+$confirmedRow,$mixedTotals,'Есть разные оригиналы счёта с теми же реквизитами. Проверьте покупателя.'],
+    [['archive'=>false]+$document,$confirmedRow,$mixedTotals,'Оригинал счёта ещё не загружен.'],
+] as [$item,$candidate,$source,$warning]) {
+    $pendingAggregate=diadoc_rate_input($item,$candidate,$source,false);
+    assert_rate_posting(count($pendingAggregate['registryTripTotals'])===1 && empty($pendingAggregate['registryTripTotals'][0]['totalOnly'])
+        && count($pendingAggregate['groups'])===2 && in_array($warning,$pendingAggregate['messages'],true),
+        'An unproven aggregate keeps the original rows and warning without suppressing the ordinary detailed comparison');
+}
+$baseOnly=['values'=>['Y'=>'145 000'],'carrierIdle'=>['carrierInn'=>'1234567890','carrierId'=>11,'amountMinor'=>null]];
+assert_rate_posting(diadoc_rate_aggregate_trip_base($baseOnly,'1234567890')===[14500000,null]
+    && diadoc_rate_aggregate_trip_base(array_replace_recursive($baseOnly,['carrierIdle'=>['amountMinor'=>150000],
+        'legacy'=>['overweightPlanMinor'=>50000,'overweightCarrierId'=>11]]),'1234567890')===[14700000,null]
+    && diadoc_rate_aggregate_trip_base(['actual'=>['DM'=>'100']]+$baseOnly,'1234567890')[0]===null
+    && diadoc_rate_aggregate_trip_base($baseOnly,'1234567891')[0]===null,
+    'A registry compares the trip expense and verified same-carrier supplements once; unsupported extra expenses stay on review');
+$separateIdle=array_replace_recursive($baseOnly,['carrierIdle'=>['amountMinor'=>100000],'actual'=>['DM'=>'1 000']]);
+assert_rate_posting(diadoc_rate_aggregate_trip_base($separateIdle,'1234567890')===[14600000,null]
+    && diadoc_rate_aggregate_trip_base(array_replace_recursive($separateIdle,['actual'=>['DM'=>'1 500']]),'1234567890')
+        ===[null,'Расходы по рейсу требуют сверки'],
+    'A nonzero posted supplement is only compatible with an aggregate comparison when separately verified amounts explain it in full');
 assert_rate_posting(array_column($registryTotals,'incomingMinor')===[3016000,3635300]
     && array_sum(array_column($registryTotals,'incomingMinor'))===6651300,
     'PDF register finals include the downtime once and sum to the register total');
