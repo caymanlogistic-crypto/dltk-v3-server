@@ -16,8 +16,14 @@ function diadoc_invoice_summary_manage_allowed(string $bucket): bool {
     return $bucket!=='unclassified' && (diadoc_rate_full_archive_allowed() || diadoc_rate_override_allowed($bucket));
 }
 
-function diadoc_invoice_summary_can_hide(array $item,array $reading): bool {
-    if (!$item['archive'] || ($reading['serviceReview']??null)==='revoked') return false;
+function diadoc_invoice_summary_workflow_blocks_archive(?array $workflow,bool $revoked): bool {
+    return diadoc_invoice_workflow_locks_transfer($workflow) && (!$revoked || ($workflow['state']??null)!=='revoked');
+}
+
+function diadoc_invoice_summary_can_hide(array $item,array $reading,bool $revoked=false): bool {
+    if (!$item['archive']) return false;
+    if ($revoked) return true;
+    if (($reading['serviceReview']??null)==='revoked') return false;
     $results=[...($reading['pairResults']??[]),...array_values($reading['undatedResults']??[]),
         ...array_column($reading['services']??[],'tripResult'),...array_column($reading['carrierRates']??[],'tripResult')];
     return $results!==[] && !array_any($results,static fn(array $result): bool=>
@@ -50,11 +56,12 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
         $current=wquery('SELECT value FROM workspace_meta WHERE `key`=? FOR UPDATE',[$key])->fetchColumn();
         if (($current===wjson($version))===$hidden) return;
         if ($hidden) {
-            if (diadoc_invoice_workflow_locks_transfer(diadoc_invoice_workflow_record($row,true))) {
+            $revoked=!empty($row['revoked']);
+            if (diadoc_invoice_summary_workflow_blocks_archive(diadoc_invoice_workflow_record($row,true),$revoked)) {
                 throw new ApiError('invoice_workflow_in_progress','Счёт уже обрабатывается в Диадоке.',409);
             }
             [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
-            if (!empty($row['revoked']) || !diadoc_invoice_summary_can_hide($item,$reading) || diadoc_rate_receipts([$id])) {
+            if (!diadoc_invoice_summary_can_hide($item,$reading,$revoked) || diadoc_rate_receipts([$id])) {
                 throw new ApiError('invoice_summary_changed','Счёт требует сверки в рабочей сводке.',409);
             }
             wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
@@ -408,8 +415,14 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             $document['rateState']=$comparison['state'];
             $document['rateDifference']=$comparison['hasDifference'];
             $document['rateFullyMatched']=$fullyMatched;
-            if ($bucket==='carriers' && array_filter($comparison['registryTripTotals']??[],static fn(array $total): bool=>
-                !empty($total['totalOnly']) && is_int($total['differenceMinor']))) $document['registryTotalsCompared']=true;
+            if ($bucket==='carriers' && !$document['newServiceCount']) {
+                $comparedTotals=array_filter($comparison['registryTripTotals']??[],static fn(array $total): bool=>
+                    !empty($total['totalOnly']) && $total['trip']!==null && is_int($total['differenceMinor']));
+                if ($comparedTotals) {
+                    $document['newServiceCount']=count($comparedTotals);
+                    $document['newTripCount']=count(array_unique(array_column($comparedTotals,'trip')));
+                }
+            }
         }
         unset($document);
     }
@@ -760,10 +773,11 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         if (!$carrierObserver && diadoc_invoice_summary_manage_allowed($bucket) && $row['archive_version']!==null) {
             $mark=wquery('SELECT value FROM workspace_meta WHERE `key`=?',
                 [DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$id])->fetchColumn();
+            $revoked=!empty($row['revoked']);
             if ($mark===wjson($row['archive_version'])) $item['summaryAction']='restore';
-            elseif (!$saved && empty($row['revoked']) && !diadoc_invoice_workflow_locks_transfer($workflow)
-                && diadoc_invoice_summary_can_hide($item,$reading)) {
-                $item['summaryAction']='hide';
+            elseif (!$saved && !diadoc_invoice_summary_workflow_blocks_archive($workflow,$revoked)
+                && diadoc_invoice_summary_can_hide($item,$reading,$revoked)) {
+                $item['summaryAction']=$revoked ? 'hide-revoked' : 'hide';
             }
         }
     }

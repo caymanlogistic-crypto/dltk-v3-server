@@ -120,6 +120,14 @@ foreach (['found','ambiguous','carrier_mismatch','carrier_unverified'] as $state
 check_invoice_connection(!diadoc_invoice_summary_can_hide(['archive'=>true],['state'=>'pending'])
     && !diadoc_invoice_summary_can_hide(['archive'=>false],$oldReview),
     'An invoice without evidence or an original cannot be hidden');
+check_invoice_connection(diadoc_invoice_summary_can_hide(['archive'=>true],['serviceReview'=>'revoked'],true)
+    && !diadoc_invoice_summary_can_hide(['archive'=>false],['serviceReview'=>'revoked'],true)
+    && !diadoc_invoice_summary_can_hide(['archive'=>true],['serviceReview'=>'revoked']),
+    'Only an externally revoked invoice with an available original qualifies for the archive without trip evidence');
+check_invoice_connection(!diadoc_invoice_summary_workflow_blocks_archive(['state'=>'revoked'],true)
+    && diadoc_invoice_summary_workflow_blocks_archive(['state'=>'revoked'],false)
+    && diadoc_invoice_summary_workflow_blocks_archive(['state'=>'revoke_pending'],true),
+    'A completed external revocation can be archived without bypassing a pending workflow');
 check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-12-09',null,false)===['state'=>'found','row'=>188],
     'Exact date and container show a current flight');
 check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-11-30',null,true)===['state'=>'old_period'],

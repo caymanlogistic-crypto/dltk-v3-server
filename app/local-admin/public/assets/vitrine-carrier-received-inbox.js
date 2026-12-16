@@ -221,10 +221,10 @@
           const reason=tripReviewLabels.get(item.tripReviewReason);
           const revocation=['revoked','revoke_pending'].includes(item.workflow?.state)
             ? window.VitrineDiadocWorkflowLabel(item.workflow) : item.tripReviewReason==='revoked' ? reason : '';
-          if (item.hasTripReview || item.newServiceCount || item.rateState==='posted' || reason || item.registryTotalsCompared) {
+          if (item.hasTripReview || item.newServiceCount || item.rateState==='posted' || reason) {
             const label=revocation || (item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
               ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}`
-              : item.registryTotalsCompared ? 'Итоги по рейсам' : reason ?? 'Проверить рейсы');
+              : reason ?? 'Проверить рейсы');
             const matched=link(label,
               local({document:item.id,before:filters.before,services:'matched'}));
             matched.dataset.diadocInvoiceDocument=item.id;
