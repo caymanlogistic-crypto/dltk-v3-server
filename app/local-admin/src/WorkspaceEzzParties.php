@@ -1,5 +1,26 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/WorkspaceTripEtrnParties.php';
+
+function workspace_ezz_dadata_full_name(array $companies): string {
+    $names=[];
+    foreach ($companies as $company) {
+        $name=trim((string)($company['fullName']??''));
+        if ($name==='' || mb_strlen($name)>1000 || preg_match('/[\x00-\x1F\x7F]/u',$name)) continue;
+        $names[mb_strtolower($name,'UTF-8')]=$name;
+    }
+    return count($names)===1 ? reset($names) : '';
+}
+
+function workspace_ezz_dadata_carrier_name(string $inn,bool $refresh): string {
+    if (!preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) return '';
+    return workspace_trip_etrn_party_lookup('dadata',['full-legal-name',$inn],$refresh,
+        static fn(array $keys): string=>workspace_ezz_dadata_full_name(
+            integration_dadata_find_company($keys['apiKey'],$inn,transport:
+                static fn(string $service,string $url,array $data,array $headers): array=>
+                    integration_http_json($service,$url,$data+(strlen($inn)===10 ? ['branch_type'=>'MAIN'] : []),
+                        $headers,timeout:1),completeWithin:2)));
+}
 
 require_once __DIR__.'/WorkspaceFleetPhones.php';
 
@@ -7,9 +28,9 @@ function workspace_ezz_has_onec_phone_identity(string $inn,string $kpp): bool {
     return preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)===1 && (strlen($inn)!==10 || $kpp!=='');
 }
 
-function workspace_ezz_onec_phone(string $resource,string $inn,string $kpp,?array $rows=null): string {
+function workspace_ezz_onec_phone(string $resource,string $inn,string $kpp): string {
     if (!workspace_ezz_has_onec_phone_identity($inn,$kpp)) return '';
-    $parties=workspace_contract_parties($resource,$inn,$kpp,$rows);
+    $parties=workspace_contract_parties($resource,$inn,$kpp);
     if (count($parties)!==1) return '';
     $phones=[];
     foreach (reset($parties)['КонтактнаяИнформация']??[] as $contact) {
@@ -90,28 +111,42 @@ const WORKSPACE_EZZ_MIRROR_RECIPIENT="LOWER(SUBSTRING_INDEX(SUBSTRING_INDEX(payl
 const WORKSPACE_EZZ_MIRROR_SCOPE="box_id IN (?,?) AND document_type='LogisticsOrderRequest'
     AND document_direction='Outbound' AND payload->>'$.SenderSignatureStatus'='SenderSignatureCheckedAndValid'
     AND COALESCE(payload->>'$.RevocationStatus','RevocationStatusNone')='RevocationStatusNone'
-    AND payload->>'$.Content.Data' IS NOT NULL";
+    AND JSON_CONTAINS_PATH(payload,'one','$.Content.Data')";
+
+function workspace_ezz_mirror_indexes(): array {
+    static $indexes=null;
+    return $indexes??=wquery("SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+        AND TABLE_NAME='diadoc_documents' AND INDEX_NAME IN ('diadoc_ezz_box_type','diadoc_ezz_recipient')")->fetchAll(PDO::FETCH_COLUMN);
+}
 
 function workspace_ezz_mirror_titles(string $senderBox,string $participant): array {
-    $query='SELECT message_id,payload FROM diadoc_documents WHERE '.WORKSPACE_EZZ_MIRROR_SCOPE;
+    $indexes=workspace_ezz_mirror_indexes();
+    $byRecipient=$participant!=='' && in_array('diadoc_ezz_recipient',$indexes,true);
+    $index=$byRecipient ? ' FORCE INDEX (diadoc_ezz_recipient)'
+        : (in_array('diadoc_ezz_box_type',$indexes,true) ? ' FORCE INDEX (diadoc_ezz_box_type)' : '');
+    $query='SELECT message_id,payload FROM diadoc_documents'.$index.' WHERE '.WORKSPACE_EZZ_MIRROR_SCOPE;
     $parameters=[$senderBox,str_replace('-','',$senderBox)];
     if ($participant!=='') {
-        $query.=' AND '.WORKSPACE_EZZ_MIRROR_RECIPIENT.'=?';
+        $query.=' AND '.($byRecipient ? 'ezz_recipient' : WORKSPACE_EZZ_MIRROR_RECIPIENT).'=?';
         $parameters[]=strtolower($participant);
     }
     return wquery($query.' ORDER BY document_date DESC,id DESC LIMIT 25',$parameters)->fetchAll();
 }
 
-function workspace_ezz_mirror_titles_for_grid(string $senderBox,array $participants): array {
-    $titles=[''=>workspace_ezz_mirror_titles($senderBox,'')];
+function workspace_ezz_mirror_titles_for_grid(string $senderBox,array $participants,bool $needsSender): array {
+    $titles=[''=>$needsSender ? workspace_ezz_mirror_titles($senderBox,'') : []];
     if (!$participants) return $titles;
-    $recipient=WORKSPACE_EZZ_MIRROR_RECIPIENT;
+    $indexes=workspace_ezz_mirror_indexes();
+    $indexed=in_array('diadoc_ezz_recipient',$indexes,true);
+    $recipient=$indexed ? 'ezz_recipient' : WORKSPACE_EZZ_MIRROR_RECIPIENT;
     $scope=WORKSPACE_EZZ_MIRROR_SCOPE;
+    $index=$indexed ? ' FORCE INDEX (diadoc_ezz_recipient)'
+        : (in_array('diadoc_ezz_box_type',$indexes,true) ? ' FORCE INDEX (diadoc_ezz_box_type)' : '');
     $marks=implode(',',array_fill(0,count($participants),'?'));
     $rows=wquery("WITH ranked AS (
         SELECT id,$recipient AS recipient,
             ROW_NUMBER() OVER (PARTITION BY $recipient ORDER BY document_date DESC,id DESC) AS position
-        FROM diadoc_documents WHERE $scope AND $recipient IN ($marks)
+        FROM diadoc_documents$index WHERE $scope AND $recipient IN ($marks)
     ) SELECT ranked.recipient,d.message_id,d.payload
         FROM ranked JOIN diadoc_documents d ON d.id=ranked.id
         WHERE ranked.position<=25 ORDER BY ranked.recipient,ranked.position",
