@@ -77,7 +77,7 @@
     if (item.lines.every(line=>line.unique)) return 'Есть предложения';
     return item.lines.some(line=>line.trips.length) ? 'Требуется проверка связей' : 'Рейсы не найдены';
   }
-  function decisionCell(item) {
+  function decisionCell(item,carriers) {
     const excluded=item.exclusion.document || item.exclusion.inn;
     const label=item.exclusion.inn ? 'ИНН исключён · Вернуть'
       : excluded ? 'Счёт исключён · Вернуть' : 'Исключить…';
@@ -86,7 +86,15 @@
     button.id='diadoc-invoice-decision-'+item.id;
     button.setAttribute('aria-haspopup','dialog');
     button.addEventListener('click',()=>openDecision(item,button,excluded));
-    return button;
+    if (!item.canAssignCarrier || !carriers.length) return button;
+    const assign=node('button','Перенести к перевозчикам','vitrine-client-relations-cell vitrine-cell-link');
+    assign.type='button';
+    assign.id='diadoc-invoice-assign-'+item.id;
+    assign.setAttribute('aria-haspopup','dialog');
+    assign.addEventListener('click',()=>openCarrierAssignment(item,assign,carriers));
+    const actions=node('span');
+    actions.append(assign,' · ',button);
+    return actions;
   }
   function openDecision(item,button,restore) {
     const scopes=[];
@@ -105,13 +113,40 @@
       decision.scope=value;
       updateDescription();
     }});
+    showDecision(control,restore ? 'Вернуть в обработку' : 'Исключить из обработки',
+      'Применить к',restore ? 'Вернуть' : 'Исключить');
+    updateDescription();
+  }
+  function openCarrierAssignment(item,button,carriers) {
+    decision={item,button,assign:true,carrierId:''};
+    const save=decisionField('save');
+    const control=window.VitrineSelect.create([{value:'',label:'Выберите перевозчика'},...carriers],'',{
+      searchable:true,showLabels:true,floating:true,onSelect:value=>{
+        decision.carrierId=value;
+        save.disabled=!value;
+      },
+    });
+    control.field.addEventListener('input',()=>{
+      decision.carrierId='';
+      save.disabled=true;
+    });
+    control.field.addEventListener('keydown',event=>{
+      if (event.key==='Enter') event.preventDefault();
+    });
+    showDecision(control,'Перенести к перевозчикам','Перевозчик','Перенести');
+    decisionField('description').textContent='Счёт появится во вкладке «Счета перевозчиков».';
+    control.field.focus();
+  }
+  function showDecision(control,title,scopeLabel,saveLabel) {
+    const {item,assign,carrierId}=decision;
     control.field.setAttribute('aria-labelledby','diadoc-invoice-decision-scope');
     decisionField('options').replaceChildren(control.element);
+    decisionField('scope-label').textContent=scopeLabel;
     decisionField('document').textContent=[item.number || item.title,item.partyName].filter(Boolean).join(' · ');
-    decisionDialog.querySelector('h2').textContent=restore ? 'Вернуть в обработку' : 'Исключить из обработки';
+    decisionDialog.querySelector('h2').textContent=title;
     decisionField('error').hidden=true;
-    decisionField('save').textContent=restore ? 'Вернуть' : 'Исключить';
-    updateDescription();
+    decisionField('save').textContent=saveLabel;
+    decisionField('save').disabled=Boolean(assign && !carrierId);
     decisionDialog.showModal();
     decisionField('cancel').focus();
   }
@@ -120,9 +155,11 @@
   decisionDialog?.addEventListener('close',()=>decision?.button.focus());
   decisionDialog?.querySelector('form')?.addEventListener('submit',async event=>{
     event.preventDefault();
-    if (savingDecision || !decision) return;
+    if (savingDecision || !decision || (decision.assign && !decision.carrierId)) return;
     savingDecision=true;
-    const {item,button,restore,scope}=decision;
+    const {item,button,restore,scope,assign,carrierId}=decision;
+    const payload=assign ? {action:'assign-carrier',document:item.id,carrierId:Number(carrierId),archiveVersion:item.archiveVersion}
+      : {document:item.id,scope,inn:item.sellerInn,excluded:!restore};
     const save=decisionField('save');
     const cancel=decisionField('cancel');
     const errorField=decisionField('error');
@@ -133,11 +170,12 @@
     try {
       const response=await fetchPage(url(root.dataset.endpoint,{}),{method:'POST',
         headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},
-        body:JSON.stringify({document:item.id,scope,inn:item.sellerInn,excluded:!restore})});
+        body:JSON.stringify(payload)});
       const data=await response.json();
       if (!response.ok) throw new Error(data.error?.message||'Не удалось сохранить решение.');
       decisionDialog.close();
-      window.PlanexNotifications?.show({tone:'success',message:restore ? 'Решение отменено.' : 'Решение сохранено.'});
+      window.PlanexNotifications?.show({tone:'success',message:assign ? 'Счёт перенесён к перевозчикам.'
+        : restore ? 'Решение отменено.' : 'Решение сохранено.'});
       await load();
       if (!button.isConnected && document.activeElement===document.body) {
         (document.getElementById(button.id) ?? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]'))?.focus();
@@ -236,7 +274,7 @@
           } else cells.push('—');
           if (Object.hasOwn(item,'responsibleManager')) cells.push(item.responsibleManager);
         }
-        if (decisionDialog) cells.push(decisionCell(item));
+        if (decisionDialog) cells.push(decisionCell(item,data.carrierChoices??[]));
         const entry=row(index,cells);
         return item.transferRevision || item.recallRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }
