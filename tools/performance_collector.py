@@ -100,7 +100,7 @@ def clean(packet):
                 result['reason'] = reason
             if operation != 'analytics_trip':
                 field = packet.get('field')
-                if isinstance(field, str) and re.fullmatch(r'[A-Z]{1,3}', field):
+                if reason != 'invalid_column' and isinstance(field, str) and re.fullmatch(r'(?:[A-Z]{1,3}|U2)', field):
                     result['field'] = field
                 input_kind = packet.get('input_kind')
                 if isinstance(input_kind, str) and input_kind in CONTEXT['inputKinds']:

@@ -228,6 +228,12 @@ class DiagnosticsTest(unittest.TestCase):
                                       reason='cargo-value_out_of_range', field='AH', input_kind='paste'))
         self.assertEqual('cargo-value_out_of_range', range_rejection['reason'])
         self.assertEqual('AH', range_rejection['field'])
+        unavailable_column = clean(event(operation='save_cell', status=404, failure='client',
+                                         reason='invalid_column', field='QQQ'))
+        self.assertNotIn('field', unavailable_column)
+        door_column = clean(event(operation='save_cell', status=409, failure='conflict',
+                                  reason='row_not_visible', field='U2'))
+        self.assertEqual('U2', door_column['field'])
         analytics = clean(event(operation='analytics_trip', status=404, failure='client',
                                 reason='trip_cancelled', field='AH'))
         self.assertEqual('trip_cancelled', analytics['reason'])
