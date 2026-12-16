@@ -82,13 +82,11 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
   <div class="modal-body vitrine-status-body">
     <div role="status" data-diadoc-preview-status></div>
     <button class="btn btn-secondary" type="button" data-diadoc-preview-retry hidden>Повторить загрузку</button>
-    <?php if ($workingInbox): ?>
-    <div role="status" data-diadoc-workflow-status hidden>
+    <div role="status" data-diadoc-workflow-status<?= $workingInbox ? '' : ' data-diadoc-revocation-only' ?> hidden>
       <strong data-diadoc-workflow-state></strong>
       <div data-diadoc-workflow-block hidden></div>
       <div data-diadoc-workflow-comment hidden></div>
     </div>
-    <?php endif; ?>
     <ul class="vitrine-status-list" data-diadoc-preview-files hidden></ul>
     <?php if ($diadocInvoiceTab!=='unclassified') require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>
     <?php if ($diadocInvoiceTab==='carriers' || in_array($diadocInvoiceTab,DIADOC_INVOICE_OVERVIEW_TABS,true)): ?>
@@ -105,6 +103,9 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
     <button class="btn btn-secondary" type="button" data-diadoc-summary-cancel hidden>Отмена</button>
     <button class="btn btn-secondary" type="button" data-diadoc-summary-action hidden>Скрыть из сводки</button>
     <?php if ($workingInbox): ?>
+    <a class="vitrine-cell-link" data-diadoc-revocation-document target="_blank" rel="noopener" hidden>Открыть счёт в Диадоке</a>
+    <a class="vitrine-cell-link" data-diadoc-revocation-document target="_blank" rel="noopener" hidden>Открыть реестр в Диадоке</a>
+    <button class="btn btn-danger" type="button" data-diadoc-workflow-action="revoke" hidden>Аннулировать в Диадоке</button>
     <button class="btn btn-danger" type="button" data-diadoc-workflow-action="reject" hidden>Отклонить в Диадоке</button>
     <button class="btn btn-primary" type="button" data-diadoc-workflow-action="escalate" hidden>Передать на согласование</button>
     <button class="btn btn-primary" type="button" data-diadoc-workflow-action="prepare" hidden>Подготовить к подписи</button>
@@ -125,6 +126,7 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
     </header>
     <div class="modal-body vitrine-status-body">
       <p data-diadoc-workflow-document></p>
+      <p data-diadoc-workflow-revocation-hint hidden>ЛК сохранит решение и покажет ссылки на документы. Предложение нужно подписать в Диадоке.</p>
       <label class="vitrine-editor-field-group" data-diadoc-workflow-reason hidden>
         <span class="field-label" data-diadoc-workflow-reason-label></span>
         <textarea class="field-input vitrine-editor-field" name="comment" rows="3" maxlength="1000"></textarea>

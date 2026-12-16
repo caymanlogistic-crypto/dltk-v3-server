@@ -385,7 +385,9 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $sql=diadoc_invoice_catalog_query(approval:true).($registry ? '' : ' AND a.bucket=?').' AND d.id<? ORDER BY d.id DESC LIMIT '.$chunk;
     do {
         $rows=wquery($sql,$registry ? [$cursor] : [$bucket,$cursor])->fetchAll();
-        $workflows=$seniorCarrierInbox ? diadoc_invoice_workflow_records(array_column($rows,'id')) : [];
+        $workflowRows=$seniorCarrierInbox ? $rows
+            : ($registry ? [] : array_filter($rows,static fn(array $row): bool=>$row['revoked'] || $row['review_revoked']));
+        $workflows=diadoc_invoice_workflow_records(array_column($workflowRows,'id'));
         foreach ($rows as $row) {
             $cursor=(int)$row['id'];
             if ($seniorCarrierInbox && !diadoc_invoice_workflow_carrier_escalated($workflows[$cursor]??null)) continue;
@@ -394,7 +396,8 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $approved=($registry || $party===$bucket) && diadoc_invoice_approval_current($row,$party,$inn);
             if ($registry && $approved) $sentCount++;
             if ($overview ? $party==='unclassified' : $bucket!==$party) continue;
-            if (($sent || !$registry) && !$approved) continue;
+            if (($sent || !$registry) && !$approved
+                && ($registry || !diadoc_invoice_workflow_can_view_revocation($row,$party,$inn,$workflows[$cursor]??null))) continue;
             if ($byCarrier && !diadoc_rate_carrier_allowed($inn,$directories[0],$scope)) continue;
             $isHidden=$row['archive_version']!==null
                 && ($hidden[DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.$cursor]??null)===wjson($row['archive_version']);
@@ -450,11 +453,15 @@ function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,b
         throw new ApiError('not_found','Входящий счёт не найден в этой вкладке.',404);
     }
     $row['resolved_register']=diadoc_invoice_resolve_register($row,$inn);
-    if (!diadoc_rate_full_archive_allowed() && !diadoc_invoice_approval_current($row,$bucket,$inn)) {
+    $registry=diadoc_rate_full_archive_allowed();
+    $workflow=!$registry && ($row['revoked'] || $row['review_revoked'] || diadoc_rate_senior_carrier_inbox($bucket))
+        ? diadoc_invoice_workflow_record($row,$lock) : null;
+    if (!$registry && !diadoc_invoice_approval_current($row,$bucket,$inn)
+        && !diadoc_invoice_workflow_can_view_revocation($row,$bucket,$inn,$workflow)) {
         throw new ApiError('not_found','Входящий счёт не найден в этой вкладке.',404);
     }
     if (diadoc_rate_senior_carrier_inbox($bucket)
-        && !diadoc_invoice_workflow_carrier_escalated(diadoc_invoice_workflow_record($row,$lock))) {
+        && !diadoc_invoice_workflow_carrier_escalated($workflow)) {
         throw new ApiError('not_found','Входящий счёт не найден в этой вкладке.',404);
     }
     return [$row,$inn,$name];
@@ -607,7 +614,8 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         [$comparison,$rates]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table,$saved);
         $workflow=diadoc_invoice_workflow_record($row);
         if ($row['approved_bucket']!==null && diadoc_invoice_workflow_storage_ready()
-            && diadoc_invoice_approval_current($row,$bucket,$inn)) {
+            && (diadoc_invoice_approval_current($row,$bucket,$inn)
+                || diadoc_invoice_workflow_can_view_revocation($row,$bucket,$inn,$workflow,diadoc_rate_full_archive_allowed()))) {
             $item['workflow']=diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$workflow,
                 diadoc_invoice_workflow_documents($row,$item));
             $canPostAccepted=diadoc_invoice_workflow_can_post($workflow,$row,$item,$comparison,$rates);

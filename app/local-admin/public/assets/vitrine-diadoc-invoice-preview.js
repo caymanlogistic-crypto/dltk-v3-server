@@ -14,10 +14,12 @@ const diadocWorkflowStates={
   senior_review:'На согласовании',
   prepare_pending:'Передача на подпись ожидает подтверждения',
   reject_pending:'Отклонение ожидает подтверждения',
+  revoke_pending:'Аннулирование ожидает подтверждения',
   approved:'Согласовано',
   accepted:'Принято бухгалтерией',
   posted:'Разнесён ранее',
   rejected:'Отклонено',
+  revoked:'Аннулировано',
   operation_failed:'Действие в Диадоке не подтверждено'
 };
 
@@ -269,6 +271,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const close=dialog.querySelector('.modal-close');
   const workflowStatus=dialog.querySelector('[data-diadoc-workflow-status]');
   const workflowButtons=[...dialog.querySelectorAll('[data-diadoc-workflow-action]')];
+  const revocationLinks=[...dialog.querySelectorAll('[data-diadoc-revocation-document]')];
   const workflowDialog=root.querySelector('[data-diadoc-workflow-dialog]');
   const workflowField=name=>workflowDialog?.querySelector('[data-diadoc-workflow-'+name+']');
   const workflowForm=workflowDialog?.querySelector('form');
@@ -285,7 +288,9 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   function renderWorkflow(workflow) {
     invoiceWorkflow=workflow;
     if (workflowStatus) {
-      const label=window.VitrineDiadocWorkflowLabel(workflow);
+      const revocationOnly=workflowStatus.hasAttribute('data-diadoc-revocation-only');
+      const label=!revocationOnly || ['revoked','revoke_pending'].includes(workflow?.state)
+        ? window.VitrineDiadocWorkflowLabel(workflow) : '';
       workflowStatus.hidden=!label;
       workflowStatus.querySelector('[data-diadoc-workflow-state]').textContent=label;
       const details=[
@@ -297,7 +302,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         element.textContent=text || '';
         element.hidden=!text;
       }
-      if (workflow?.needsRecheck) {
+      if (label && workflow?.needsRecheck) {
         retry.textContent='Обновить сверку';
         retry.hidden=false;
       } else if (retry.textContent==='Обновить сверку') {
@@ -308,11 +313,22 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       const operation=button.dataset.diadocWorkflowAction;
       button.hidden=!workflow?.actions?.includes(operation);
     }
+    let hasRevocationLinks=false;
+    for (const [index,link] of revocationLinks.entries()) {
+      const url=workflow?.revocationDocuments?.[index];
+      link.hidden=!url;
+      if (url) {
+        link.href=url;
+        hasRevocationLinks=true;
+      } else {
+        link.removeAttribute('href');
+      }
+    }
     if (ratePost) {
       ratePost.hidden=!(comparison?.canPost && (!workflow || workflow.state==='accepted'));
       ratePost.className=comparison?.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
     }
-    if (workflowButtons.some(button=>!button.hidden) || ratePost && !ratePost.hidden) footer.hidden=false;
+    if (hasRevocationLinks || workflowButtons.some(button=>!button.hidden) || ratePost && !ratePost.hidden) footer.hidden=false;
   }
 
   function url(parameters={}) {
@@ -468,20 +484,22 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       workflowTrigger=button;
       workflowNeedsReload=false;
       const withComment=operation!=='prepare';
+      const negativeDecision=['reject','revoke'].includes(operation);
       const reasonLabel=operation==='reject' ? 'Причина'
-        : 'Комментарий (необязательно)';
+        : operation==='revoke' ? 'Причина аннулирования (необязательно)' : 'Комментарий (необязательно)';
       workflowField('title').textContent=button.textContent+'?';
       workflowField('document').textContent=[title.textContent,party.textContent,
         hasWorkflowRegister ? 'Счёт и реестр целиком' : ''].filter(Boolean).join(' · ');
+      workflowField('revocation-hint').hidden=operation!=='revoke';
       workflowField('reason').hidden=!withComment;
       workflowField('reason-label').textContent=reasonLabel;
       workflowComment.disabled=!withComment;
       workflowComment.value=workflowDraft.comment;
       workflowError.hidden=true;
       workflowConfirm.disabled=false;
-      workflowConfirm.classList.toggle('btn-danger',operation==='reject');
-      workflowConfirm.classList.toggle('btn-primary',operation!=='reject');
-      workflowConfirm.textContent=button.textContent;
+      workflowConfirm.classList.toggle('btn-danger',negativeDecision);
+      workflowConfirm.classList.toggle('btn-primary',!negativeDecision);
+      workflowConfirm.textContent=operation==='revoke' ? 'Начать аннулирование' : button.textContent;
       workflowDialog.showModal();
     });
     on(workflowCancel,'click',()=>workflowDialog.close());
