@@ -518,8 +518,11 @@ function trip_billing_present(array $record): array {
     $fixture=trip_billing_fixture_enabled() && !isset($details['demoPayload']);
     $diadocPdf=trip_billing_demo_diadoc_pdf_ready($record,$details);
     $trainingPdf=trip_billing_training_pdf_ready($record,$details);
+    $invoiceDate=$details['invoiceDate']??(isset($details['demoPayload']['Date'])
+        ? substr($details['demoPayload']['Date'],0,10) : null);
     unset($details['demoPayload'],$details['demoDraft']);
     return ['id'=>(int)$record['id'],'revision'=>(int)$record['revision'],'details'=>$details,
+        'invoiceDate'=>$invoiceDate,
         'templateKind'=>$details['templateKind']??((int)$record['template_revision']>0 ? 'individual' : null),
         'totals'=>client_invoice_totals($details['lines']),'onec'=>$record['onec_status'],
         'tripGross'=>(object)($record['onec_status']==='saved' ? array_map('workspace_trip_amount_label',trip_billing_gross_by_record($details)) : []),
@@ -560,6 +563,7 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
     }
     $details=$template['details'];
     if ($group!==null) $details['billingGroup']=$group;
+    if (isset($prior['invoiceDate'])) $details['invoiceDate']=$prior['invoiceDate'];
     $priorSources=array_column($prior['tripSources']??[],null,'key');
     $priorLines=array_combine(array_keys($priorSources),$prior['lines']??[]);
     $partyFields=['buyer','seller','contract','currency'];
@@ -703,6 +707,16 @@ function trip_billing_verify_confirmed_totals(array $record,mixed $confirmed): v
     }
 }
 
+function trip_billing_invoice_date(mixed $value): ?string {
+    if ($value===null) return null;
+    if (!is_string($value) || !preg_match('/^([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})$/D',$value,$parts)
+        || !checkdate((int)$parts[2],(int)$parts[3],(int)$parts[1])) {
+        throw new ApiError('invalid_billing_date','Введите действительную дату счёта в формате ДД.ММ.ГГГГ.',
+            400,['field'=>'invoiceDate']);
+    }
+    return $value;
+}
+
 function trip_billing_prepare_submission(array $client,int $id,array $input,string $provider): array {
     return workspace_transaction(static function() use ($client,$id,$input,$provider): array {
         $record=trip_billing_draft($id,$client['id'],true);
@@ -720,18 +734,20 @@ function trip_billing_prepare_submission(array $client,int $id,array $input,stri
         }
         $field=$provider==='onec' ? 'onec_status' : 'diadoc_status';
         $status=$record[$field];
-        if ($status==='saved') return [$record,null];
+        if ($status==='saved') return [$record,null,null];
         if ($record['busy']) throw new ApiError('billing_pending','Запрос ещё выполняется. Проверьте результат позже.',409);
+        $invoiceDate=null;
         if ($provider==='onec' && in_array($status,['ready','rejected'],true)) {
             if (($input['confirmed']??null)!==true) {
                 throw new ApiError('billing_confirmation','Подтвердите выставление счёта.');
             }
             trip_billing_verify_confirmed_totals($record,$input['confirmedTotals']??null);
+            $invoiceDate=trip_billing_invoice_date($input['invoiceDate']??null);
         }
         $token=bin2hex(random_bytes(16));
         wquery('UPDATE trip_client_billing SET lease_token=?,lease_until=UTC_TIMESTAMP(6)+INTERVAL 90 SECOND
             WHERE draft_id=?',[$token,$id]);
-        return [$record,$token];
+        return [$record,$token,$invoiceDate];
     });
 }
 
@@ -759,8 +775,8 @@ function trip_billing_record_result(array $client,int $id,string $provider,array
     return trip_billing_draft($id,$client['id']);
 }
 
-function trip_billing_dispatch(array $table,array $client,int $id,string $provider,string $token): array {
-    return workspace_transaction(static function() use ($table,$client,$id,$provider,$token): array {
+function trip_billing_dispatch(array $table,array $client,int $id,string $provider,string $token,?string $invoiceDate): array {
+    return workspace_transaction(static function() use ($table,$client,$id,$provider,$token,$invoiceDate): array {
         if ($provider==='onec') wquery('SELECT id FROM catalog_entries WHERE id=? FOR UPDATE',[$client['id']]);
         $record=trip_billing_lease_record($client,$id,$token);
         $lookup=$record[$provider==='onec' ? 'onec_status' : 'diadoc_status']==='pending';
@@ -775,10 +791,9 @@ function trip_billing_dispatch(array $table,array $client,int $id,string $provid
         // A network transport cannot take part in this transaction.
         $details=trip_billing_details($record);
         if ($provider==='onec' && !$lookup) {
-            $stored=json_decode($record['details'],true,64,JSON_THROW_ON_ERROR);
-            if ($stored['lines']!==$details['lines']) {
-                wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
-            }
+            $details['invoiceDate']=$invoiceDate??(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
+            wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
+            $details=trip_billing_details(trip_billing_draft($id,$client['id']));
         }
         $details['onecId']=$record['onec_id'];
         $details['onecNumber']=$record['onec_number'];
@@ -807,8 +822,8 @@ function trip_billing_require_server_act(array $table,array $client,array $detai
     }
 }
 
-function trip_billing_demo_dispatch(array $table,array $client,int $id,string $provider,string $token,?string $pdf): array {
-    [$record,$payload,$lookup,$reconfirm,$box]=workspace_transaction(static function() use ($table,$client,$id,$provider,$token,$pdf): array {
+function trip_billing_demo_dispatch(array $table,array $client,int $id,string $provider,string $token,?string $pdf,?string $invoiceDate): array {
+    [$record,$payload,$lookup,$reconfirm,$box]=workspace_transaction(static function() use ($table,$client,$id,$provider,$token,$pdf,$invoiceDate): array {
         if ($provider==='onec') wquery('SELECT id FROM catalog_entries WHERE id=? FOR UPDATE',[$client['id']]);
         $record=trip_billing_lease_record($client,$id,$token);
         $details=trip_billing_details($record);
@@ -820,7 +835,9 @@ function trip_billing_demo_dispatch(array $table,array $client,int $id,string $p
                 return [trip_billing_draft($id,$client['id']),null,false,true,null];
             }
             trip_billing_reserve($record);
-            $date=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d\TH:i:s');
+            $now=new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow'));
+            $details['invoiceDate']=$invoiceDate??$now->format('Y-m-d');
+            $date=$details['invoiceDate'].$now->format('\TH:i:s');
             $details['demoPayload']=trip_billing_demo_onec_payload($record['request_key'],$date,$details);
             wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
             $details=trip_billing_details(trip_billing_draft($id,$client['id']));
@@ -857,14 +874,14 @@ function trip_billing_demo_dispatch(array $table,array $client,int $id,string $p
 }
 
 function trip_billing_submit_provider(array $table,array $client,int $id,array $input,string $provider): array {
-    [$record,$token]=trip_billing_prepare_submission($client,$id,$input,$provider);
+    [$record,$token,$invoiceDate]=trip_billing_prepare_submission($client,$id,$input,$provider);
     if ($token===null) return $record;
     try {
         if (trip_billing_demo_enabled()) {
             $pdf=$provider==='diadoc' ? trip_billing_demo_pdf($record) : null;
-            [$record,$reconfirm]=trip_billing_demo_dispatch($table,$client,$id,$provider,$token,$pdf);
+            [$record,$reconfirm]=trip_billing_demo_dispatch($table,$client,$id,$provider,$token,$pdf,$invoiceDate);
         } else {
-            [$record,$reconfirm]=trip_billing_dispatch($table,$client,$id,$provider,$token);
+            [$record,$reconfirm]=trip_billing_dispatch($table,$client,$id,$provider,$token,$invoiceDate);
         }
     } catch (IntegrationServiceError $error) {
         wquery('UPDATE trip_client_billing SET lease_token=NULL,lease_until=NULL WHERE draft_id=? AND lease_token=?',[$id,$token]);
