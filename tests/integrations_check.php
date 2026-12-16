@@ -276,6 +276,11 @@ try {
         && integrations_reveal('onec-demo','password',1)==='1234','Live 1C has independent credentials');
     verify($sharedBefore===file_get_contents($directory.'/integrations.enc')
         && is_file($directory.'/onec-live.enc'),'Saving live 1C leaves the legacy encrypted store readable on rollback');
+    $liveStore=file_get_contents($directory.'/onec-live.enc');
+    file_put_contents($directory.'/onec-live.enc','corrupt live store');
+    verify(integrations_read()['onec-demo']['keys']['password']==='1234',
+        'The shared settings remain usable when the separate live 1C store is damaged');
+    file_put_contents($directory.'/onec-live.enc',$liveStore);
     $liveEndpoint=integration_onec_parameters(INTEGRATION_ONEC_LIVE_PROVIDER);
     verify($liveEndpoint['transport']==='direct' && $liveEndpoint['url']!==INTEGRATION_ONEC_URL
         && str_starts_with($liveEndpoint['url'],'https://'),'Live 1C uses its own HTTPS publication independently of demo VPN');

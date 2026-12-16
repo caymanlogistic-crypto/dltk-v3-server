@@ -70,7 +70,7 @@ function integrations_read_encrypted(string $path): array {
     return $state;
 }
 
-function integrations_read(bool $includeLive=true): array {
+function integrations_read(bool $includeLive=false): array {
     $path=private_dir().'/integrations.enc';
     $livePath=private_dir().'/onec-live.enc';
     $empty=['version'=>0,'enabled'=>false,'keys'=>[],'lastCheck'=>null];

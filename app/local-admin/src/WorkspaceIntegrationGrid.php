@@ -41,7 +41,7 @@ function workspace_integration_grid_model(): array {
 
 function workspace_integration_grid_data(?array $requestedRows, bool $complete, bool $ignoreToolbar): array {
     $model=workspace_integration_grid_model();
-    $states=integrations_read();
+    $states=integrations_read(true);
     $search=!$ignoreToolbar && is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,160) : '';
     $rowIds=$rows=[];
     foreach (WORKSPACE_INTEGRATION_ROWS as $id=>$rowType) {
