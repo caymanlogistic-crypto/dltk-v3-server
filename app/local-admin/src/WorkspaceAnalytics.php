@@ -1310,8 +1310,14 @@ function workspace_analytics_report(array $query): array {
         throw new ApiError('analytics_loading_day','Выберите день загрузки в пределах недели.',422);
     }
     $table=workspace_table('vyvoz');
+    $diadocInvoice=null;
+    if ($selected==='diadoc-discrepancies' && array_key_exists('primary',$query)) {
+        $diadocInvoice=filter_var($query['primary'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if ($diadocInvoice===false) throw new ApiError('analytics_invoice','Выберите счёт из отчёта.',422);
+    }
     $diadocReviews=$selected==='diadoc-discrepancies'
-        ? workspace_analytics_diadoc_reviews(workspace_analytics_diadoc_workflow_rows($from,$to,$table),$today,$table) : null;
+        ? workspace_analytics_diadoc_reviews(
+            workspace_analytics_diadoc_workflow_rows($from,$to,$table,$diadocInvoice),$today,$table,$diadocInvoice) : null;
     $canSeeExpenseAttempts=!$scoped && workspace_role_matrix_can('journal.history')
         && workspace_can('field','Y','view',$table['id']);
     if ($selected==='expense-attempts' && !$canSeeExpenseAttempts) {

@@ -466,7 +466,8 @@ $diadocRows=$diadocWeek['detail']['rows'];
 if ($diadocWeek['detail']['footer'][0]!=='Итого · счетов: 2' || $diadocWeek['todayCount']!==2 ||
     $diadocWeek['detail']['headers']!==['Дата счёта','Счёт','Поставщик','Категория','Статус','Разница по счёту'] ||
     array_column($diadocRows,3)!==['Терминал','Перевозчик'] ||
-    array_column($diadocRows,1)!==['УЧ-43','УЧ-42'] ||
+    array_column(array_column($diadocRows,1),'text')!==['УЧ-43','УЧ-42'] ||
+    $diadocRows[1][1]['query']!==['primary'=>'10042'] ||
     $diadocWeek['detail']['signedDifferenceColumns']!==[5] ||
     array_column($diadocRows,5)!==['−0,03 ₽','+300 ₽'] ||
     [$diadocRows[0][4]['text'],$diadocRows[0][4]['statusTone']]!==['Аннулирован','positive'] ||
@@ -474,5 +475,22 @@ if ($diadocWeek['detail']['footer'][0]!=='Итого · счетов: 2' || $dia
     $diadocRows[1][0]!=='15.12.2026' ||
     workspace_analytics_diadoc_reviews([],'2026-12-15')['detail']['rows']!==[]) {
     throw new RuntimeException('Diadoc status, signed amounts and invoice totals must be calculated independently');
+}
+$diadocPanelInvoice=$diadocDate+$diadocDecisions[0];
+$diadocPanelInvoice['comparison']['lines'][]=[
+    'trip'=>106,'recordId'=>200106,'service'=>'Доставка · другой перевозчик','key'=>'transport','compareOnly'=>true,
+    'issue'=>'ИНН перевозчика не совпадает','incomingMinor'=>400000,'baseMinor'=>100000,'differenceMinor'=>300000,
+];
+$diadocPanel=workspace_analytics_diadoc_reviews([$diadocPanelInvoice],'2026-12-15',null,10042)['detail'];
+$otherDiadocPanel=workspace_analytics_diadoc_reviews([$diadocDate+$diadocDecisions[0]],'2026-12-15',null,10043)['detail'];
+if ($diadocPanel['title']!=='Услуги по счёту УЧ-42' ||
+    $diadocPanel['headers']!==['Услуга','Рейс','По счёту','По рейсу','Разница'] ||
+    array_column(array_column($diadocPanel['rows'],0),'text')!==
+        ['Итого по реестру','Перевозка','Перевозка','Простой','Перевозка','Доставка · другой перевозчик'] ||
+    array_column($diadocPanel['rows'],4)!==['+300 ₽','+300 ₽','−503 ₽','+503 ₽',null,null] ||
+    array_slice($diadocPanel['rows'][5],1)!==[null,'4 000 ₽',null,null] ||
+    $diadocPanel['footer'][4]!=='+300 ₽' || $otherDiadocPanel['rows']!==[] ||
+    $otherDiadocPanel['emptyMessage']!=='Счёт недоступен в отчёте за эту неделю.') {
+    throw new RuntimeException('Diadoc drill-down must show the selected invoice services, sharing the verified invoice total');
 }
 echo "Owner analytics coverage, original status, margin rule and Diadoc approvals passed\n";

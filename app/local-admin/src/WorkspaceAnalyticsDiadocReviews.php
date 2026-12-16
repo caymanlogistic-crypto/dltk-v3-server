@@ -7,16 +7,22 @@ function workspace_analytics_diadoc_workflow_available(): bool {
         WHERE table_schema=DATABASE() AND table_name='diadoc_invoice_workflow'")->fetchColumn();
 }
 
-function workspace_analytics_diadoc_workflow_rows(string $from,string $to,array $table): array {
+function workspace_analytics_diadoc_workflow_rows(string $from,string $to,array $table,?int $documentId=null): array {
     require_once __DIR__.'/WorkspaceDiadocInvoiceCatalog.php';
     $incoming=diadoc_original_invoice_candidate_condition();
+    $period=' AND d.document_date BETWEEN ? AND ?';
+    $parameters=[$from,$to];
+    if ($documentId!==null) {
+        $period.=' AND d.id=?';
+        $parameters[]=$documentId;
+    }
     $history=wquery("SELECT w.*,d.document_date,a.document_id IS NOT NULL AS active_approval,
             COALESCE(d.payload->>'$.RevocationStatus','')='RevocationAccepted' AS revoked
         FROM diadoc_documents d JOIN diadoc_invoice_workflow w ON w.document_id=d.id
         LEFT JOIN diadoc_invoice_approvals a ON w.document_id=a.document_id AND w.approval_at=a.approved_at
             AND w.source_revision=a.source_revision
-        WHERE $incoming AND d.document_date BETWEEN ? AND ?
-        ORDER BY w.document_id,w.approval_at DESC,w.id DESC",[$from,$to]);
+        WHERE $incoming $period
+        ORDER BY w.document_id,w.approval_at DESC,w.id DESC",$parameters);
     $states=$archived=[];
     foreach ($history as $row) {
         $id=(int)$row['document_id'];
@@ -32,8 +38,7 @@ function workspace_analytics_diadoc_workflow_rows(string $from,string $to,array 
     $directories=diadoc_invoice_catalog_directories($table);
     $exclusions=diadoc_invoice_exclusions();
     $boxes=$pending=$invoices=[];
-    $docs=wquery(diadoc_invoice_catalog_query(point:true,approval:true).
-        ' AND d.document_date BETWEEN ? AND ?',[$from,$to]);
+    $docs=wquery(diadoc_invoice_catalog_query(point:true,approval:true).$period,$parameters);
     foreach ($docs as $doc) {
         $id=(int)$doc['id'];
         if (diadoc_rate_currency_metadata($doc)===false) {
@@ -108,7 +113,49 @@ function workspace_analytics_diadoc_discrepancy_lines(array $comparison): array 
     return [...array_values($totals),...$services];
 }
 
-function workspace_analytics_diadoc_reviews(array $decisions,string $today,?array $table=null): array {
+function workspace_analytics_diadoc_line_visible(array $line,bool $terminal,?array $table): bool {
+    if ($table===null) return true;
+    if (!empty($line['registryTotal'])) {
+        return terminal_invoice_visible($table,'Y') && terminal_invoice_visible($table,'DM');
+    }
+    $key=$line['key']??null;
+    return $key!==null && terminal_invoice_visible($table,$terminal ? $key : ($key==='transport' ? 'Y' : 'DM'));
+}
+
+function workspace_analytics_diadoc_difference(int $amount): string {
+    return ($amount<0 ? '−' : ($amount>0 ? '+' : '')).workspace_trip_amount_label(abs($amount)).' ₽';
+}
+
+function workspace_analytics_diadoc_service_table(?array $decision,array $differences,?string $total,?array $table): array {
+    $rows=[];
+    $registry=array_filter($differences,static fn(array $line): bool=>!empty($line['registryTotal']));
+    if ($decision!==null) {
+        $terminal=$decision['bucket']==='terminals';
+        foreach ([...$registry,...$decision['comparison']['lines']] as $line) {
+            if (empty($line['service']) || ($line['type']??null)==='part_of_carrier_rate'
+                || !workspace_analytics_diadoc_line_visible($line,$terminal,$table)) continue;
+            $billed=$line['incomingMinor']??null;
+            $matched=empty($line['compareOnly']) && in_array($line['issue']??null,[null,'Расход уже учтён в рейсе.'],true);
+            $expected=$matched ? ($line['baseMinor']??null) : null;
+            $rows[]=[
+                ['text'=>$line['service'],'wrap'=>true],$matched && !empty($line['trip']) ? '№ '.$line['trip'] : null,
+                is_int($billed) ? workspace_trip_amount_label($billed).' ₽' : null,
+                is_int($expected) ? workspace_trip_amount_label($expected).' ₽' : null,
+                is_int($billed) && is_int($expected) ? workspace_analytics_diadoc_difference($expected-$billed) : null,
+            ];
+        }
+    }
+    $number=$decision['comparison']['number']??null;
+    $title=$number===null || $number==='' ? 'Услуги по счёту' : 'Услуги по счёту '.$number;
+    $note=$registry ? 'Итог по реестру уже включает услуги этого рейса.' : '';
+    $detail=workspace_analytics_table($title,['Услуга','Рейс','По счёту','По рейсу','Разница'],$rows,
+        $note,[2,3,4],$total===null ? [] : ['Разница по счёту','','','',$total]);
+    $detail['signedDifferenceColumns']=[4];
+    $detail['emptyMessage']=$decision===null ? 'Счёт недоступен в отчёте за эту неделю.' : 'Нет доступных услуг по этому счёту.';
+    return $detail;
+}
+
+function workspace_analytics_diadoc_reviews(array $decisions,string $today,?array $table=null,?int $documentId=null): array {
     $categories=['carriers'=>'Перевозчик','terminals'=>'Терминал'];
     $statuses=[
         'review'=>'На проверке','senior_review'=>'На согласовании',
@@ -117,36 +164,32 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today,?arra
         'accepted'=>'Принят бухгалтерией','posted'=>'Разнесён ранее','rejected'=>'Отклонён','revoked'=>'Аннулирован',
         'operation_failed'=>'Действие в Диадоке не подтверждено',
     ];
-    $formatDifference=static fn(int $amount): string=>($amount<0 ? '−' : ($amount>0 ? '+' : '')).
-        workspace_trip_amount_label(abs($amount)).' ₽';
     $rows=[];
     $todayCount=0;
-    foreach ($decisions as $decision) {
+    $selected=null;
+    foreach ($decisions as $id=>$decision) {
         $category=$categories[$decision['bucket']];
         $comparison=$decision['comparison'];
         $supplier=$comparison['supplier']??null;
         $lines=workspace_analytics_diadoc_discrepancy_lines($comparison);
         $allLineCount=count($lines);
-        if ($table!==null) {
-            $terminal=$decision['bucket']==='terminals';
-            $lines=array_values(array_filter($lines,static function(array $line) use ($table,$terminal): bool {
-                if (!empty($line['registryTotal'])) {
-                    return terminal_invoice_visible($table,'Y') && terminal_invoice_visible($table,'DM');
-                }
-                $key=$line['key']??null;
-                return $key!==null && terminal_invoice_visible($table,$terminal ? $key : ($key==='transport' ? 'Y' : 'DM'));
-            }));
-        }
+        $terminal=$decision['bucket']==='terminals';
+        $lines=array_filter($lines,static fn(array $line): bool=>workspace_analytics_diadoc_line_visible($line,$terminal,$table));
         if (!$lines) continue;
         $status=$decision['state'];
         $date=$decision['document_date'];
         if ($date===$today) $todayCount++;
+        $total=count($lines)===$allLineCount
+            ? workspace_analytics_diadoc_difference(-array_sum(array_column($lines,'differenceMinor'))) : null;
+        $id=(int)($decision['document_id']??$comparison['documentId']??$id);
+        if ($id===$documentId) $selected=workspace_analytics_diadoc_service_table($decision,$lines,$total,$table);
         $rows[]=[
-            workspace_analytics_date($date),$comparison['number']??null,
+            workspace_analytics_date($date),
+            ['text'=>($comparison['number']??null) ?: 'Без номера','query'=>['primary'=>(string)$id]],
             $supplier===null ? null : ['text'=>$supplier,'wrap'=>true],$category,
             ['text'=>$statuses[$status]??$statuses['review'],'wrap'=>true,
                 'statusTone'=>match($status) {'approved'=>'negative','revoked'=>'positive',default=>null}],
-            count($lines)===$allLineCount ? $formatDifference(-array_sum(array_column($lines,'differenceMinor'))) : null,
+            $total,
         ];
     }
     $count=count($rows);
@@ -157,5 +200,6 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today,?arra
     $detail['columnKeys']=['c0','c4','c3','c2','c12','c13'];
     $detail['signedDifferenceColumns']=[5];
     $detail['emptyMessage']='За эту неделю нет входящих счетов с расхождениями.';
+    if ($documentId!==null) $detail=$selected??workspace_analytics_diadoc_service_table(null,[],null,$table);
     return compact('detail','count','todayCount');
 }
