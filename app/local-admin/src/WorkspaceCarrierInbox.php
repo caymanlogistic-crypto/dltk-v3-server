@@ -348,9 +348,19 @@ function carrier_inbox_trip_index(int $tableId,array $directory,array $container
     return $index;
 }
 
-function carrier_inbox_trip_candidates(int $tableId,array $directory,array $containers): Generator {
+function carrier_inbox_carrier_names(array $directory): array {
     $byName=[];
     foreach ($directory[0] as $id=>$carrier) $byName[vitrine_catalog_key($carrier['name'])][]=$id;
+    return $byName;
+}
+
+function carrier_inbox_trip_carrier_id(int $reference,string $name,array $byName): ?int {
+    $ids=$reference ? [$reference] : ($byName[vitrine_catalog_key($name)]??[]);
+    return count($ids)===1 ? $ids[0] : null;
+}
+
+function carrier_inbox_trip_candidates(int $tableId,array $directory,array $containers): Generator {
+    $byName=carrier_inbox_carrier_names($directory);
     $args=[$tableId];
     $restriction='';
     if ($containers) {
@@ -371,8 +381,8 @@ function carrier_inbox_trip_candidates(int $tableId,array $directory,array $cont
         $container=workspace_carrier_register_container($raw['H']??null);
         $date=workspace_carrier_register_date($raw['F']??null);
         if ($container==='' || $date===null) continue;
-        $ids=$row['entry_id'] ? [(int)$row['entry_id']] : ($byName[vitrine_catalog_key((string)($raw['S']??''))]??[]);
-        yield ['carrierId'=>count($ids)===1 ? $ids[0] : null,'logistId'=>(int)($raw['tripLogistAccountId']??0),
+        $carrierId=carrier_inbox_trip_carrier_id((int)$row['entry_id'],(string)($raw['S']??''),$byName);
+        yield ['carrierId'=>$carrierId,'logistId'=>(int)($raw['tripLogistAccountId']??0),
             'id'=>(int)$row['id'],'row'=>(int)$row['row_num'],'date'=>$date,
             'container'=>$container,'archived'=>(bool)$row['archived']];
     }

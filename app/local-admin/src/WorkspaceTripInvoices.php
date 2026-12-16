@@ -20,8 +20,10 @@ function workspace_trip_invoice_target(array $body,?array $table=null): array {
     return [$table,$number,$group];
 }
 
-function workspace_trip_invoice_version(array $record,string $group,array $sides): string {
-    return hash('sha256',wjson([workspace_table_row_token($record),$group,$sides]));
+function workspace_trip_invoice_version(array $record,string $group,array $sides,?string $carrierInn=null): string {
+    $snapshot=[workspace_table_row_token($record),$group,$sides];
+    if ($carrierInn!==null) $snapshot[]=$carrierInn;
+    return hash('sha256',wjson($snapshot));
 }
 
 function workspace_trip_carrier_idle_plan_ready(): bool {
@@ -30,11 +32,22 @@ function workspace_trip_carrier_idle_plan_ready(): bool {
         AND table_name='trip_carrier_idle_plan'")->fetchColumn();
 }
 
-function workspace_trip_carrier_idle_plans(array $recordIds): array {
+function workspace_trip_carrier_idle_facts(array $recordIds): array {
     if (!$recordIds || !workspace_trip_carrier_idle_plan_ready()) return [];
+    require_once __DIR__.'/WorkspaceCarrierInbox.php';
     $slots=implode(',',array_fill(0,count($recordIds),'?'));
-    return array_map('intval',wquery("SELECT record_id,amount_minor FROM trip_carrier_idle_plan
-        WHERE record_id IN ($slots)",$recordIds)->fetchAll(PDO::FETCH_KEY_PAIR));
+    $directory=carrier_inbox_directory();
+    $byName=carrier_inbox_carrier_names($directory);
+    $facts=[];
+    foreach (wquery("SELECT r.id,r.values_json->>'$.S' AS carrier_name,ref.entry_id,p.carrier_inn,p.amount_minor
+        FROM records r LEFT JOIN record_references ref ON ref.record_id=r.id AND ref.field_key='S'
+        LEFT JOIN trip_carrier_idle_plan p ON p.record_id=r.id WHERE r.id IN ($slots)",$recordIds) as $row) {
+        $carrier=carrier_inbox_trip_carrier_id((int)$row['entry_id'],(string)$row['carrier_name'],$byName);
+        $inn=$directory[0][$carrier]['inn']??null;
+        $facts[(int)$row['id']]=['carrierId'=>$carrier,'carrierInn'=>$inn,
+            'amountMinor'=>$inn!==null && $row['carrier_inn']===$inn ? (int)$row['amount_minor'] : null];
+    }
+    return $facts;
 }
 
 function workspace_trip_invoice_comparison(?int $clientActual,?int $clientExpected,?int $providerActual,?int $providerExpected): array {
@@ -51,7 +64,7 @@ function workspace_trip_invoice_sides_comparison(array $sides): array {
         $sides['provider']['amountMinor'],$sides['provider']['expectedMinor']);
 }
 
-function workspace_trip_invoice_state(array $table,int $number,string $group,array $record,bool $archive): array {
+function workspace_trip_invoice_state(array $table,int $number,string $group,array $record,bool $archive,?array $idle=null): array {
     $definitions=WORKSPACE_TRIP_INVOICE_GROUPS[$group];
     $columns=array_column($table['columns'],null,'letter');
     $canEdit=!$archive && workspace_role_matrix_can('trip.invoices') && workspace_can('table',(string)$table['id'],'edit',$table['id']);
@@ -92,12 +105,16 @@ function workspace_trip_invoice_state(array $table,int $number,string $group,arr
                 && workspace_trip_invoice_field_allowed($definition['amount'],'edit',$table['id']),
         ];
     }
+    $carrierInn=null;
     if ($group==='idle' && $sides['provider']['canViewAmount'] && workspace_trip_carrier_idle_plan_ready()) {
         $id=(int)$record['id'];
-        $sides['provider']+=['canViewAgreedIdle'=>true,'canEditAgreedIdle'=>$sides['provider']['canEditAmount'],
-            'agreedIdleMinor'=>workspace_trip_carrier_idle_plans([$id])[$id]??null];
+        $idle??=workspace_trip_carrier_idle_facts([$id])[$id]??[];
+        $carrierInn=$idle['carrierInn']??null;
+        $sides['provider']+=['canViewAgreedIdle'=>true,
+            'canEditAgreedIdle'=>$sides['provider']['canEditAmount'] && $carrierInn!==null,
+            'agreedIdleMinor'=>$idle['amountMinor']??null];
     }
-    return ['row'=>$number,'group'=>$group,'version'=>workspace_trip_invoice_version($record,$group,$sides),'sides'=>$sides,
+    return ['row'=>$number,'group'=>$group,'version'=>workspace_trip_invoice_version($record,$group,$sides,$carrierInn),'sides'=>$sides,
         'comparison'=>$group==='idle' ? null : workspace_trip_invoice_sides_comparison($sides),'rowVersion'=>$record['updated_at']];
 }
 
@@ -169,7 +186,10 @@ function workspace_trip_invoices_save(array $body,?array $table=null,bool $fromD
         [$table,$number,$group]=workspace_trip_invoice_target($body,$table);
         $record=wquery('SELECT * FROM records WHERE table_id=? AND row_num=? AND archived=FALSE FOR UPDATE',[$table['id'],$number])->fetch();
         if (!$record) throw new ApiError('not_found','Рейс не найден.',404);
-        $state=workspace_trip_invoice_state($table,$number,$group,$record,false);
+        $id=(int)$record['id'];
+        $idle=$group==='idle' ? (workspace_trip_carrier_idle_facts([$id])[$id]??[]) : [];
+        $state=workspace_trip_invoice_state($table,$number,$group,$record,false,$idle);
+        $carrierInn=!empty($state['sides']['provider']['canViewAgreedIdle']) ? ($idle['carrierInn']??null) : null;
         $invoiceFields=$submitted;
         $idlePlanChanged=false;
         if ($group==='idle' && is_array($submitted['provider']??null) && array_key_exists('agreedIdle',$submitted['provider'])) {
@@ -217,9 +237,9 @@ function workspace_trip_invoices_save(array $body,?array $table=null,bool $fromD
         $operation=bin2hex(random_bytes(12));
         $patches=[];
         if ($idlePlanChanged) {
-            if ($minor===null) wquery('DELETE FROM trip_carrier_idle_plan WHERE record_id=?',[$record['id']]);
-            else wquery('INSERT INTO trip_carrier_idle_plan (record_id,amount_minor) VALUES (?,?)
-                ON DUPLICATE KEY UPDATE amount_minor=?',[$record['id'],$minor,$minor]);
+            if ($minor===null) wquery('DELETE FROM trip_carrier_idle_plan WHERE record_id=?',[$id]);
+            else wquery('INSERT INTO trip_carrier_idle_plan (record_id,carrier_inn,amount_minor) VALUES (?,?,?)
+                ON DUPLICATE KEY UPDATE carrier_inn=?,amount_minor=?',[$id,$carrierInn,$minor,$carrierInn,$minor]);
             $state['sides']['provider']['agreedIdleMinor']=$minor;
             workspace_audit(['tableId'=>$table['id'],'recordId'=>$record['id'],'row'=>$number,'column'=>'DM',
                 'label'=>'Согласованный простой перевозчика','category'=>'trip-carrier-idle-plan',
@@ -246,7 +266,7 @@ function workspace_trip_invoices_save(array $body,?array $table=null,bool $fromD
         if ($patches || $idlePlanChanged) {
             wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$record['id']]);
             $record=wquery('SELECT * FROM records WHERE id=?',[$record['id']])->fetch();
-            $state['version']=workspace_trip_invoice_version($record,$group,$state['sides']);
+            $state['version']=workspace_trip_invoice_version($record,$group,$state['sides'],$carrierInn);
             $state['comparison']=$group==='idle' ? null : workspace_trip_invoice_sides_comparison($state['sides']);
             $state['rowVersion']=$record['updated_at'];
             $rowToken=workspace_table_row_token($record);

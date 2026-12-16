@@ -28,6 +28,7 @@ const WORKSPACE_UNDO_TABLES = [
     'record_references'=>['record_id','field_key'],
     'records'=>['id'],
     'roles'=>['id'],
+    'trip_carrier_idle_plan'=>['record_id'],
     'unload_point_contacts'=>['id'],
     'unload_point_origins'=>['record_id'],
     'unload_points'=>['entry_id'],
@@ -87,6 +88,7 @@ function workspace_undo_scope_table_id(int|string $batch): int {
                 case 'record_references':
                 case 'fleet_trip_documents':
                 case 'fleet_trip_origins':
+                case 'trip_carrier_idle_plan':
                 case 'unload_point_origins':
                     $records[(int)$row['record_id']]=true;
                     break;
@@ -291,6 +293,7 @@ function workspace_undo_collect_view_change(array &$impact,array $change,int $ac
         case 'record_references':
         case 'fleet_trip_documents':
         case 'fleet_trip_origins':
+        case 'trip_carrier_idle_plan':
         case 'unload_point_origins':
             $impact['relatedRecords'][(int)$row['record_id']]=true;
             return;

@@ -38,8 +38,14 @@ function diadoc_invoice_workflow_sync_current(array $operation,array $payload,bo
     $boxes=[];
     [$bucket,$inn]=diadoc_invoice_catalog_decision($row,diadoc_invoice_catalog_directories($table),$boxes,diadoc_invoice_exclusions());
     if ($bucket!==$operation['bucket'] || !diadoc_invoice_approval_current($row,$bucket,$inn)) return false;
-    return !$beforeSend || $operation['operation']!=='prepare' || $operation['workflow_state']==='approved'
-        || diadoc_invoice_workflow_comparison_current($row,$payload);
+    if (!$beforeSend || $operation['operation']!=='prepare' || $operation['workflow_state']==='approved') return true;
+    if ($bucket==='carriers') {
+        $snapshot=wquery('SELECT comparison FROM diadoc_invoice_workflow WHERE id=?',[$operation['workflow_id']])->fetchColumn();
+        $comparison=json_decode(is_string($snapshot) ? $snapshot : 'null',true);
+        if (!is_array($comparison) || array_any($comparison['lines']??[],static fn(array $line): bool=>
+            ($line['key']??null)==='idle' && empty($line['supplement']))) return false;
+    }
+    return diadoc_invoice_workflow_comparison_current($row,$payload);
 }
 
 function diadoc_invoice_workflow_sync_result(array $operation,array $payload,array $config,?callable $request): array {
