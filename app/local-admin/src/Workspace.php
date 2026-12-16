@@ -861,10 +861,12 @@ function workspace_api(string $path): never {
         if ($body===null && !$directory && $model['slug']==='vyvoz') {
             $preferences['columns']=[];
             $columns=$model['columns'];
-            if (($model['tripView']??null)==='terminal-expenses' && ($_GET['tripExpensesAllColumns']??null)!=='1') {
+            $view=$model['tripView']??null;
+            if ($view==='terminal-expenses' && ($_GET['tripExpensesAllColumns']??null)!=='1') {
                 $columns=workspace_trip_view_columns($columns,'terminal-expenses',false);
             }
-            foreach (workspace_project_trip_api_columns($columns) as $column) {
+            if ($view!=='ezz') $columns=workspace_project_trip_api_columns($columns);
+            foreach ($columns as $column) {
                 if (workspace_vitrine_field_visible($column,$model['id'])) {
                     $preferences['columns'][]=array_intersect_key($column,array_fill_keys(['letter','label','displayLetter'],true));
                 }
