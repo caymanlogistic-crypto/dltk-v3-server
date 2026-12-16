@@ -270,7 +270,8 @@ function diadoc_invoice_carrier_trip_review_reason(array $reading): ?string {
     return null;
 }
 
-function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,array $directories,bool $allowTransfer): array {
+function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,array $directories,bool $allowTransfer,
+    bool $forDiscrepancies=false): array {
     $lookups=[];
     foreach ($selected as [$row,$inn]) {
         if (((int)$row['register_flags'] & DIADOC_REGISTER_PACKAGE_CHECKED)===0) {
@@ -317,7 +318,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             }
             if ($terminal && $document['archive']) $document+=diadoc_invoice_catalog_terminal_service_summary($row,$reading);
         }
-        if ($document['archive'] && !$hasRegister && !$reviewInCard) {
+        if (!$forDiscrepancies && $document['archive'] && !$hasRegister && !$reviewInCard) {
             $preview=diadoc_invoice_presentation_single($row);
             if ($preview!==null) {
                 $document['previewUrl']=app_url_path('/api/diadoc-invoices?'.http_build_query([
@@ -337,12 +338,12 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$document['sellerInn']]??[]);
         if (!isset($receipts[$id])) {
             $row=$originals[$id];
-            $input=diadoc_rate_input($document,$row,$evidence,$terminal);
+            $input=diadoc_rate_input($document,$row,$evidence,$terminal,$forDiscrepancies);
             // A total-only register needs the same duplicate check as the card before any amounts can be compared.
             if ($bucket==='carriers' && array_filter($input['registryTripTotals'],static fn(array $total): bool=>
                 !empty($total['totalOnly']) && $total['trip']!==null)
                 && diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories)) {
-                $input=diadoc_rate_input($document,['rate_currency'=>true,'rate_duplicate'=>true]+$row,$evidence,$terminal);
+                $input=diadoc_rate_input($document,['rate_currency'=>true,'rate_duplicate'=>true]+$row,$evidence,$terminal,$forDiscrepancies);
             }
             $inputs[$id]=$input;
         }
@@ -385,6 +386,17 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                 }
             }
             $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$saved);
+            if ($forDiscrepancies) {
+                $confirmed=$saved!==null;
+                if (!$confirmed && $comparison['hasDifference'] && !empty($inputs[$id]['confirmedAmounts'])) {
+                    $row=$originals[$id];
+                    $confirmed=diadoc_rate_preview_currency($row,false)===true
+                        && !diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories);
+                }
+                $document['comparison']=$confirmed ? diadoc_invoice_workflow_snapshot($document,$comparison,$rates) : null;
+                $document['rateState']=$comparison['state'];
+                continue;
+            }
             $fullyMatched=diadoc_rate_fully_matched($comparison);
             if ($fullyMatched && $saved===null) {
                 $row=$originals[$id];
