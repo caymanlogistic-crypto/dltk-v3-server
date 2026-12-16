@@ -134,7 +134,8 @@ function workspace_ezz_project_grid(array $data): array {
     $previewAllowed=workspace_ezz_preview_allowed($allowed,$transport);
     $visible=array_fill_keys(array_column($data['columns'],'letter'),true);
     $projected=[];
-    $sender=null;
+    $showReadiness=$previewAllowed && isset($visible['EZS']);
+    $sourcesCache=$showReadiness ? workspace_ezz_grid_sources_cache($data['table'],$trips,$documents) : [];
     foreach ($data['rows'] as $row) {
         $trip=$trips[$row['rowIndex']]??null;
         if ($trip===null) continue;
@@ -145,9 +146,8 @@ function workspace_ezz_project_grid(array $data): array {
         $canPrepare=$restriction==='' && $allowed && $transport && $trip['mayManage'];
         $canPreview=$restriction==='' && $previewAllowed && !array_key_exists($id,$documents);
         $readiness=null;
-        if ($canPreview && isset($visible['EZS'])) {
-            $sender??=workspace_ezz_sender();
-            $sources=workspace_ezz_source_snapshot($data['table'],$trip,$row,$sender);
+        if ($canPreview && $showReadiness) {
+            $sources=workspace_ezz_source_snapshot($data['table'],$trip,$row,$sourcesCache);
             $readiness=workspace_ezz_readiness($sources['data']);
             $label='ЭЗЗ — '.$readiness.'%';
         }
