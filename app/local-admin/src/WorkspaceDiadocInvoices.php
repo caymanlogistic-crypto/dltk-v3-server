@@ -14,6 +14,7 @@ const DIADOC_INVOICE_CONNECTION_TITLE='^[[:space:]]*Сч[её]т([[:space:]_.-]+
     .'|[[:space:]_.-]*№|[[:space:]_.-]+[[:digit:]]|([.]pdf)?[[:space:]]*$)';
 
 const DIADOC_INVOICE_EXCLUSION_PREFIX='diadoc-invoice-ignore:';
+const DIADOC_INVOICE_MANUAL_CARRIER_PREFIX='diadoc-invoice-manual-carrier:';
 
 function carrier_inbox_partner_expr(string $alias='d'): string {
     return "LOWER(REPLACE(SUBSTRING_INDEX($alias.payload->>'$.CounteragentBoxId','@',1),'-',''))";
