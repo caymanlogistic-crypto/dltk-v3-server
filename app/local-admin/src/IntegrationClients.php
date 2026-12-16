@@ -42,7 +42,7 @@ function integration_http_bytes(string $service,string $url,array $headers,?stri
 
 // Adapted from the isolated DLTK API Tests/check-all.php HTTP transport.
 function integration_http_json(string $service, string $url, ?array $payload, array $headers,
-    bool $allowLoopbackHttp=false, bool $multipart=false): array {
+    bool $allowLoopbackHttp=false, bool $multipart=false, int $timeout=10): array {
     if (!function_exists('curl_init')) {
         throw new IntegrationServiceError('unavailable','На сервере недоступен HTTP-клиент интеграций.');
     }
@@ -52,8 +52,8 @@ function integration_http_json(string $service, string $url, ?array $payload, ar
     $options = [
         CURLOPT_FOLLOWLOCATION=>false,
         CURLOPT_PROTOCOLS=>$loopbackHttp ? CURLPROTO_HTTP : CURLPROTO_HTTPS,
-        CURLOPT_CONNECTTIMEOUT=>5,
-        CURLOPT_TIMEOUT=>10,
+        CURLOPT_CONNECTTIMEOUT=>min(5,$timeout),
+        CURLOPT_TIMEOUT=>$timeout,
         CURLOPT_SSL_VERIFYPEER=>true,
         CURLOPT_SSL_VERIFYHOST=>2,
         CURLOPT_WRITEFUNCTION=>static function ($connection, string $chunk) use (&$body): int {
@@ -199,6 +199,7 @@ function integration_dadata_find_company(string $apiKey, string $inn, ?string $k
         if ($completeWithin!==null && !empty($data['invalid'])) return [];
         $companies[]=[
             'name'=>$entry['value']??null,
+            'fullName'=>$data['name']['full_with_opf']??null,
             'inn'=>$data['inn'],
             'kpp'=>$data['kpp']??null,
             'ogrn'=>$data['ogrn']??null,

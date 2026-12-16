@@ -13,10 +13,55 @@ ezz_defaults_assert(workspace_ezz_preview_allowed(true,false)
     && !workspace_ezz_preview_allowed(false,true),
     'Preview on an accessible trip requires preparation rights and an offline transport.');
 
+$readyDraft=[
+    'creator'=>'Отправитель','shipperName'=>'Отправитель','shipperInn'=>'1234567890',
+    'shipperBox'=>'12345678-1234-1234-1234-123456789abc','shipperPhone'=>'+7 900 000 00 01',
+    'carrierName'=>'Перевозчик','carrierInn'=>'2345678901',
+    'carrierBox'=>'23456789-1234-1234-1234-123456789abc','carrierPhone'=>'Не указан',
+    'number'=>'TEST_00001','date'=>'2026-12-16',
+    'supplyAddress'=>'Погрузка','supplyTime'=>'2026-12-16T10:00',
+    'points'=>[['address'=>'Погрузка'],['address'=>'Выгрузка']],
+    'cargoName'=>'Комплектующие','cargoCondition'=>'Новое','cargoPackaging'=>'CN',
+    'cargoPlaces'=>'1','cargoGross'=>'10','cargoVolume'=>'1','cargoLength'=>'1',
+    'cargoWidth'=>'1','cargoHeight'=>'1','weighing'=>'01','distribution'=>'NotPossible',
+    'divisibility'=>'Indivisible','vehicleType'=>'Тягач','vehicleWeight'=>'20','vehicleVolume'=>'67.7',
+    'sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
+];
+ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===100,
+    'A valid draft with no optional values is fully ready.');
+ezz_defaults_assert(workspace_ezz_readiness(array_replace($readyDraft,['carrierPhone'=>'неверно']))===96,
+    'An invalid required value does not count towards readiness.');
+ezz_defaults_assert(!isset(workspace_ezz_validate(array_replace($readyDraft,['carrierPhone'=>'+7 900 000 00 02']))['carrierPhone'])
+    && isset(workspace_ezz_validate(array_replace($readyDraft,['shipperPhone'=>'Не указан']))['shipperPhone']),
+    'Saved carrier numbers remain valid; the explicit unspecified value applies only to the carrier.');
+$titleXml=new DOMDocument();
+$titleXml->loadXML(workspace_ezz_diadoc_xml(workspace_ezz_clean_fields($readyDraft,2)));
+$titleXPath=new DOMXPath($titleXml);
+ezz_defaults_assert($titleXPath->evaluate('string(//Carrier/OrganizationReference/Phones/Phone)')==='Не указан',
+    'The carrier phone is represented by the agreed value in the locally generated title.');
+ezz_defaults_assert(workspace_ezz_slot_start('с 08 до 12 - 12.12.26')==='2026-12-12T08:00'
+    && workspace_ezz_slot_start('0812121226')==='2026-12-12T08:00'
+    && workspace_ezz_slot_start('Слот?')==='' && workspace_ezz_slot_start('12–13/12/26')==='2026-12-12T00:00'
+    && workspace_ezz_slot_start('30/11–01/12/26')==='2026-11-30T00:00'
+    && workspace_ezz_slot_start('31/12/26–01/01/27')==='2026-12-31T00:00'
+    && workspace_ezz_slot_start('с 09 до 21 - 31.02.26')==='',
+    'Supply and loading use the start hour or midnight on the first day of a date range.');
+ezz_defaults_assert(WORKSPACE_EZZ_CARGO_DEFAULTS===['cargoVolume'=>'67','cargoLength'=>'1','cargoWidth'=>'1',
+    'cargoHeight'=>'1','weighing'=>'01','distribution'=>'NotPossible','divisibility'=>'Indivisible'],
+    'The seven cargo defaults match the agreed values.');
+ezz_defaults_assert(workspace_ezz_dadata_full_name([['name'=>'ООО «Пример»','fullName'=>'Общество с ограниченной ответственностью «Пример»']])
+    ==='Общество с ограниченной ответственностью «Пример»'
+    && workspace_ezz_dadata_full_name([['name'=>'ООО «Пример»']])===''
+    && workspace_ezz_dadata_full_name([['fullName'=>'Первая'],['fullName'=>'Вторая']])==='',
+    'DaData uses its full legal name and does not guess among conflicting suggestions.');
+$readyDraft['points'][]=['address'=>''];
+ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===96,
+    'Each unloading point adds its required address to the readiness calculation.');
+
 $cargo=['cargoPackaging'=>'CN','cargoName'=>'Комплектующие для лифтов','cargoGross'=>'20000'];
 $defaults=workspace_ezz_vehicle_defaults($cargo,workspace_container_type_dimensions('40')['volume']);
 ezz_defaults_assert($defaults===['vehicleType'=>'Тягач','other'=>'Отсутствуют','sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
-    'vehicleVolume'=>'67.7','vehicleWeight'=>'20'],'The standard request uses editable equipment requirements.');
+    'vehicleVolume'=>'67.7','vehicleWeight'=>'40'],'The standard request defaults to 40 tonnes.');
 $dimensions=workspace_container_type_dimensions('20',['length'=>'6.1','volume'=>'33.5']);
 $choice=workspace_ezz_container_place_choices('ZZXU0945576','20','1',$dimensions)[0];
 ezz_defaults_assert($choice['fields']['cargoLength']==='6.1'
@@ -24,12 +69,12 @@ ezz_defaults_assert($choice['fields']['cargoLength']==='6.1'
     && !isset(workspace_ezz_vehicle_defaults($cargo)['vehicleVolume']),
     'EZZ reads the saved dimensions and volume of the selected type.');
 foreach (['20000.01',''] as $gross) {
-    ezz_defaults_assert(!isset(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoGross'=>$gross]))['vehicleWeight']),
-        'Unknown or heavier cargo does not get the 20-tonne requirement.');
+    ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoGross'=>$gross]))['vehicleWeight']==='40',
+        'The default is independent of known cargo weight.');
 }
 foreach (['','Мороженые продукты','Стекло, ADR','UN3480','IMO8','Холодовая цепь'] as $name) {
-    ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>$name]))===[],
-        'Unknown or special cargo should not get the standard template.');
+    ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>$name]))===['vehicleWeight'=>'40'],
+        'Unknown or special cargo gets the explicitly agreed capacity but no other standard requirements.');
 }
 $requirements=workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>'Генеральный груз']));
 ezz_defaults_assert($requirements['sanitary']==='Отсутствуют' && $requirements['food']==='Отсутствуют'
@@ -39,8 +84,8 @@ foreach (['Пиво','Вино','Минеральная вода','Консер�
     ezz_defaults_assert(!isset($requirements['sanitary']) && !isset($requirements['food']),
         'Explicitly edible cargo still requires manual sanitary and food conditions.');
 }
-ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoPackaging'=>'BX']))===[],
-    'The container template is limited to container trips.');
+ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoPackaging'=>'BX']))===['vehicleWeight'=>'40'],
+    'Other typical requirements remain limited to container trips.');
 ezz_defaults_assert(workspace_ezz_source_changes(['cargo'=>'same'],['cargo'=>'same','vehicle'=>'new'])===[],
     'Drafts saved before vehicle defaults existed remain usable.');
 ezz_defaults_assert(isset(workspace_ezz_source_changes(['vehicle'=>'old'],['vehicle'=>'new'])['vehicle']),

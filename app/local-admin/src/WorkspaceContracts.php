@@ -7,8 +7,21 @@ const WORKSPACE_CONTRACT_CUSTOMER='СПокупателем';
 const WORKSPACE_CONTRACT_CARRIER='СПоставщиком';
 
 function workspace_contract_parties(string $resource,string $inn,string $kpp=''): array {
+    $expression="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))";
+    $indexFilter='';
+    $parameters=[$resource,$inn];
+    if (in_array($resource,['counterparties','organizations'],true) && preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) {
+        static $indexedInn=null;
+        $indexedInn??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='onec_data_records'
+            AND INDEX_NAME='onec_ezz_party_inn' AND COLUMN_NAME='ezz_party_inn' LIMIT 1")->fetchColumn();
+        if ($indexedInn) {
+            $indexFilter=' AND ezz_party_inn=?';
+            $parameters[]=$inn;
+        }
+    }
     $rows=wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1
-        AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))=?",[$resource,$inn])->fetchAll();
+        AND $expression=?$indexFilter",$parameters);
     $matches=[];
     foreach ($rows as $row) {
         $party=json_decode($row['payload'],true);

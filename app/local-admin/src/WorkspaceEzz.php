@@ -134,6 +134,8 @@ function workspace_ezz_project_grid(array $data): array {
     $previewAllowed=workspace_ezz_preview_allowed($allowed,$transport);
     $visible=array_fill_keys(array_column($data['columns'],'letter'),true);
     $projected=[];
+    $showReadiness=$previewAllowed && isset($visible['EZS']);
+    $sourcesCache=$showReadiness ? workspace_ezz_grid_sources_cache($data['table'],$trips,$documents) : [];
     foreach ($data['rows'] as $row) {
         $trip=$trips[$row['rowIndex']]??null;
         if ($trip===null) continue;
@@ -143,6 +145,12 @@ function workspace_ezz_project_grid(array $data): array {
         $label=WORKSPACE_EZZ_STATUS[$state??'']??$restriction;
         $canPrepare=$restriction==='' && $allowed && $transport && $trip['mayManage'];
         $canPreview=$restriction==='' && $previewAllowed && !array_key_exists($id,$documents);
+        $readiness=null;
+        if ($canPreview && $showReadiness) {
+            $sources=workspace_ezz_source_snapshot($data['table'],$trip,$row,$sourcesCache,readinessOnly:true);
+            $readiness=workspace_ezz_readiness($sources['data']);
+            $label='ЭЗЗ — '.$readiness.'%';
+        }
         if ($label==='') $label=match (true) {
             $canPrepare=>'Подготовить черновик',
             $canPreview=>WORKSPACE_EZZ_PREVIEW_LABEL,
@@ -152,6 +160,7 @@ function workspace_ezz_project_grid(array $data): array {
         $values=array_intersect_key($row['values'],$visible);
         if (array_key_exists('K',$values)) $values['K']=$row['tripUnload']['label']??$values['K'];
         $projected[]=['rowIndex'=>$row['rowIndex'],'recordId'=>$id,'ezzAction'=>$canPrepare || $canPreview || $state!==null,
+            'ezzReadiness'=>$readiness,
             'values'=>['EZR'=>(string)$row['rowIndex'],'EZS'=>$label]+$values];
     }
     $data['rows']=$projected;
@@ -229,7 +238,7 @@ function workspace_ezz_endpoint(string $method): never {
         && $eligible && ($document===null || $document['state']===null || $document['state']==='draft');
     $canPreview=$document===null && $eligible && workspace_ezz_preview_allowed($canPrepare,$transport);
     $showSources=$canEdit || $canPreview;
-    $sources=workspace_ezz_source_snapshot($table,$trip);
+    $sources=workspace_ezz_source_snapshot($table,$trip,refreshCarrierName:$showSources && $document===null);
     $notes=$showSources ? $sources['notes'] : [];
     if ($canPreview && isset($notes['carrierBox'])) {
         $notes['carrierBox']='Ящик из архивной ЭЗЗ. Сверьте его с реквизитами перевозчика.';
@@ -259,9 +268,6 @@ function workspace_ezz_endpoint(string $method): never {
         && !$changes && ($state!=='draft' || !$errors) && $mayManage
         ? workspace_ezz_provider_url($document) : null;
     $label=$pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика'));
-    if (!$saved && $sources['defaultPlace']) {
-        $selectedSources['cargoLength']=['id'=>$sources['defaultPlace']['id'],'keys'=>WORKSPACE_EZZ_PLACE_DIMENSIONS];
-    }
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
     unset($draftSource['contractChoice']);
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
@@ -269,6 +275,7 @@ function workspace_ezz_endpoint(string $method): never {
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
         'context'=>$sources['context'],
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)$errors,
+        'readiness'=>$canPreview ? workspace_ezz_readiness($fields,$errors) : null,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
         'draftSourceStamp'=>$draftSource,'sourceReview'=>$review,
         'sourceData'=>$showSources ? $sources['data'] : null,
@@ -358,10 +365,6 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             if (($input['sourceReview']??null)!==$review) workspace_ezz_check_source_revision($changes);
         }
         $errors=workspace_ezz_validate($payload);
-        if (($initial['vehicleWeight']??'')==='20' && (float)$payload['vehicleWeight']===20.0
-            && (float)$payload['cargoGross']>20000) {
-            $errors['vehicleWeight']='Типовые 20 т меньше массы брутто. Уточните требуемую грузоподъёмность.';
-        }
         if (isset($sources['notes']['carrierBox']) && workspace_ezz_archive_guid($payload['carrierBox'])===$initial['carrierBox']
             && $payload['carrierInn']!==$initial['carrierInn']) {
             $errors['carrierBox']='Ящик из архива принадлежит другому ИНН. Укажите ящик перевозчика.';
