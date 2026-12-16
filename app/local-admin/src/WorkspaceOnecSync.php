@@ -347,9 +347,9 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
     $checks=[];
     $started=hrtime(true);
     try {
+        $provider=onec_sync_provider();
         $documentStart=onec_sync_document_start($initialDate);
         if ($documentStart===null) return 'awaiting_initial_import';
-        $provider=onec_sync_provider();
         $parameters=integration_onec_parameters($provider);
         // Keep only the routing mode and public endpoint in the import journal.
         $journalParameters=array_intersect_key($parameters,array_flip(['url','transport','proxyPort','provider']))
