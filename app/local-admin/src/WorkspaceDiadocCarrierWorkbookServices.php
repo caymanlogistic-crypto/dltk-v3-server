@@ -112,6 +112,13 @@ function diadoc_carrier_workbook_money(mixed $value, bool $idleFormula=false): ?
     return $unit!==null && $total!==null && diadoc_carrier_workbook_quantity_minor($terms[1],$unit)===$total ? $total : null;
 }
 
+function diadoc_numbered_workbook_date(mixed $value): ?string {
+    if (is_string($value) && preg_match('/^(\d{2}\.\d{2}\.\d{4})\h+(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/D',trim($value),$parts)) {
+        return diadoc_transport_numeric_date($parts[1]);
+    }
+    return workspace_carrier_register_date($value);
+}
+
 function diadoc_carrier_workbook_read(array $rows,array $profile,?int $expectedTotal): array {
     $columns=$profile['columns'];
     $meta=['ordinal','container','date','total','net','tax','vehicle','route'];
@@ -122,6 +129,7 @@ function diadoc_carrier_workbook_read(array $rows,array $profile,?int $expectedT
     $declared=[];
     $footer=null;
     $headerTotal=$profile['headerTotal']??null;
+    $numbered=!empty($profile['numberedRegister']);
     $read=0;
     foreach ($rows as $row) {
         $text=diadoc_carrier_workbook_header($row);
@@ -129,6 +137,8 @@ function diadoc_carrier_workbook_read(array $rows,array $profile,?int $expectedT
         $ordinal=isset($columns['ordinal']) ? ($text[$columns['ordinal']]??'') : '';
         $dateValue=$row[$columns['date']]??null;
         if ($container==='' && !ctype_digit($ordinal)) {
+            if ($numbered && $footer!==null && preg_match('/^(?:исполнитель\h*:|заказчик\h*:|генеральный директор\b|должность$|ф\.\s*и\.\s*о\.)/u',$text[0]??'')
+                && !array_any($text,static fn(string $cell): bool=>preg_match('/\d/u',$cell)===1)) continue;
             $totalCell=$row[$columns['total']]??null;
             $label=in_array('итого',$text,true) || in_array('итого:',$text,true);
             $onlyTotal=$totalCell!==null && count(array_filter($text,static fn(string $cell): bool=>$cell!==''))===1;
@@ -151,8 +161,8 @@ function diadoc_carrier_workbook_read(array $rows,array $profile,?int $expectedT
         }
         if ($footer!==null || !preg_match('/^[A-Z]{4}\d{7}$/D',$container)
             || (isset($columns['ordinal']) && (!ctype_digit($ordinal) || (int)$ordinal!==$read+1))) return [];
-        $date=workspace_carrier_register_date($dateValue);
-        if ($date===null && trim((string)$dateValue)!=='') return [];
+        $date=$numbered ? diadoc_numbered_workbook_date($dateValue) : workspace_carrier_register_date($dateValue);
+        if ($date===null && ($numbered || trim((string)$dateValue)!=='')) return [];
         $total=diadoc_carrier_workbook_money($row[$columns['total']]??null);
         if ($total===null || $total<=0) return [];
         $rowSum=0;
@@ -179,7 +189,7 @@ function diadoc_carrier_workbook_read(array $rows,array $profile,?int $expectedT
             $rowSum=$total;
         }
         if ($rowSum!==$total) return [];
-        if ($headerTotal!==null && count($services)===$offset+1 && $services[$offset]['type']==='transport') {
+        if (($numbered || ($headerTotal!==null && count($services)===$offset+1)) && $services[$offset]['type']==='transport') {
             $services[$offset]['registerTripTotalMinor']=$total;
         }
         if (isset($profile['vat']) && (diadoc_carrier_workbook_money($row[$columns['net']]??null)!==$rowNet

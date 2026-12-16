@@ -57,6 +57,69 @@ function diadoc_transport_invoice_facts(string $text): ?array {
         'buyer'=>$buyer,'sellerInn'=>$facts['sellers'][0],'totalMinor'=>$total];
 }
 
+function diadoc_numbered_register_invoice_facts(string $text): ?array {
+    $text=str_replace("\u{00a0}",' ',$text);
+    $references=diadoc_invoice_printed_references($text);
+    $reference=diadoc_package_invoice_register_reference($text);
+    $sellers=diadoc_original_invoice_text($text);
+    $seller=diadoc_transport_invoice_party($text,'поставщик');
+    $buyer=diadoc_transport_invoice_party($text,'покупатель');
+    $total=diadoc_invoice_payable_total($text);
+    if ($sellers['contrary'] || count($sellers['sellers'])!==1 || count($references)!==1
+        || !isset($reference['number']) || !array_key_exists('year',$reference)
+        || $seller==='' || $buyer==='' || $total===null || $total===0) return null;
+    $invoice=reset($references);
+    if ($reference['year']!==null && $reference['year']!==substr($invoice['date'],0,4)) return null;
+    return ['registerNumber'=>$reference['number'],'invoiceNumber'=>$invoice['number'],'invoiceDate'=>$invoice['date'],
+        'seller'=>$seller,'buyer'=>$buyer,'sellerInn'=>$sellers['sellers'][0],'totalMinor'=>$total];
+}
+
+function diadoc_numbered_workbook_facts(array $book): ?array {
+    if (count($book)!==1) return null;
+    $rows=array_values($book[0]['rows']);
+    $facts=[];
+    $patterns=[
+        'invoiceDate'=>'~^дата формирования реестра:\h*(\d{2}\.\d{2}\.\d{4})(?:\h*г\.?)?$~iuD',
+        'registerNumber'=>'~^реестр\h*№\h*('.DIADOC_TRANSPORT_REGISTER_NUMBER.')$~iuD',
+        'invoice'=>'~^к\h+сч[её]т(?:у(?:-фактуре)?|-фактуре)\h*№\h*([\p{L}\d][\p{L}\d./-]{0,79})\h+на\h+сумму:\h*'
+            .'([\d\h]+(?:[,.]\d{1,2})?)\h*руб\.?$~iuD',
+        'seller'=>'~^исполнитель:\h*(.+)$~iuD',
+        'buyer'=>'~^заказчик:\h*(.+)$~iuD',
+    ];
+    $columns=[];
+    foreach ($rows as $offset=>$cells) {
+        if (count($facts)===count($patterns)) {
+            $columns=diadoc_carrier_workbook_columns(diadoc_carrier_workbook_header($cells),[
+                'date'=>['дата и время подачи контейнера'],'container'=>['номер контейнера'],
+                'total'=>['итоговая стоимость перевозки, руб.'],'Ставка за рейс'=>['ставка'],
+                'Пробег за МКАД'=>['пробег, руб.'],'Простой'=>['простой, сверх нормы, руб'],
+                'Перевес'=>['перегруз, руб.'],'Экспедирование'=>['экспедирование, руб.'],
+                'Пломба'=>['пломба, руб.'],'Дополнительный адрес'=>['доп. адреса, руб.'],
+            ]);
+            if (count($columns)===10) break;
+        }
+        $line=trim(implode(' ',$cells));
+        foreach ($patterns as $key=>$pattern) {
+            if (preg_match($pattern,$line,$match)!==1) continue;
+            if (isset($facts[$key])) return null;
+            $facts[$key]=$match;
+        }
+    }
+    if (count($columns)!==10) return null;
+    $date=diadoc_transport_numeric_date($facts['invoiceDate'][1]);
+    $total=diadoc_invoice_register_minor($facts['invoice'][2]);
+    $seller=diadoc_transport_party_name($facts['seller'][1]);
+    $buyer=diadoc_transport_party_name($facts['buyer'][1]);
+    if ($date===null || $total===null || $total===0 || $seller==='' || $buyer==='') return null;
+    $services=diadoc_carrier_workbook_read(array_slice($rows,$offset+1),['columns'=>$columns,'numberedRegister'=>true],$total);
+    $pairs=diadoc_invoice_trip_pairs($services);
+    $tripTotals=array_column($services,'registerTripTotalMinor');
+    if (!$pairs || count($pairs)!==count($tripTotals) || array_sum($tripTotals)!==$total) return null;
+    return ['registerNumber'=>diadoc_transport_register_number($facts['registerNumber'][1]),
+        'invoiceNumber'=>mb_strtoupper($facts['invoice'][1]),'invoiceDate'=>$date,
+        'seller'=>$seller,'buyer'=>$buyer,'totalMinor'=>$total,'rows'=>count($pairs),'pairs'=>$pairs,'services'=>$services];
+}
+
 function diadoc_transport_sheet_total(array $rows,int $header,int $numberColumn,int $amountColumn): ?array {
     $sum=0; $count=0; $total=null;
     foreach (array_slice($rows,$header+1) as $cells) {

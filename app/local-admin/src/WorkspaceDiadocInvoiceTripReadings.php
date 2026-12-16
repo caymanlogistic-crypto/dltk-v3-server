@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocCarrierServices.php';
 require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
 
-const DIADOC_INVOICE_TRIP_READING_VERSION=10;
+const DIADOC_INVOICE_TRIP_READING_VERSION=11;
 const DIADOC_INVOICE_TRIP_SUPPORTED_VERSION=9;
 const DIADOC_INVOICE_XML_TRIP_READING_VERSION=12;
 const DIADOC_INVOICE_TRIP_TOLERANCE_DAYS=7;
@@ -324,6 +324,11 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
         $truncated=false;
         $book=$ext==='xlsx' ? diadoc_invoice_presentation_xlsx($bytes,$truncated)
             : (($workbook=diadoc_invoice_presentation_workbook_stream($bytes))===null ? [] : diadoc_invoice_presentation_xls($workbook,$truncated));
+        if ($register && !$truncated && $ext==='xlsx' && ($numbered=diadoc_numbered_workbook_facts($book))!==null
+            && ($expectedTotal===null || $numbered['totalMinor']===$expectedTotal)) {
+            return ['pairs'=>$numbered['pairs'],'complete'=>true,'missing'=>0,'dateField'=>'Дата и время подачи контейнера',
+                'undated'=>[],'structuredRows'=>true,'services'=>$numbered['services']];
+        }
         $services=$register && !$truncated ? diadoc_carrier_extended_workbook_services($book,$expectedTotal) : [];
         if ($register && !$truncated && !$services && $expectedTotal===null) $services=diadoc_carrier_register_services($book);
         return diadoc_invoice_trip_workbook($book,$truncated)+['services'=>$services];
