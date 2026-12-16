@@ -100,7 +100,8 @@ function diadoc_rate_currency_original(array $row,?int $budgetDeadline=null): ?b
 
 function diadoc_rate_currency_marker_path(array $row): string {
     $metadata=diadoc_rate_currency_metadata($row);
-    return diadoc_invoice_presentation_index_path($row).'.rate-currency-v2-'.($metadata===null ? 'unknown' : (int)$metadata);
+    $version=($row['document_type']??null)==='XmlProformaInvoice' ? 'v3' : 'v2';
+    return diadoc_invoice_presentation_index_path($row).'.rate-currency-'.$version.'-'.($metadata===null ? 'unknown' : (int)$metadata);
 }
 
 function diadoc_rate_currency_marker(array $row): string|false {

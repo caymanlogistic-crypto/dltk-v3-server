@@ -71,6 +71,10 @@ foreach ([str_replace('118.22','118.23',$amountXml),str_replace('643','840',$amo
 }
 check_invoice_connection(diadoc_invoice_trip_xml_services($amountXml,11_823)===[],
     'Line amounts are not used when the XML total conflicts with Diadoc metadata');
+$unknownXml=str_replace('Автоперевозка контейнера ABCD1234567','123',$amountXml);
+$unknown=diadoc_invoice_trip_xml_services($unknownXml,11_822)[0];
+check_invoice_connection($unknown['label']==='123' && $unknown['amountMinor']===11_122 && $unknown['fields']===[],
+    'An unknown description preserves the stated amount for manual review');
 $legacyXml='<Файл><СведТов НаимТов="Перевозка контейнера ABCD1234567"/></Файл>';
 check_invoice_connection(diadoc_invoice_trip_file(['name'=>'invoice.xml','bytes'=>$legacyXml],
     false,hrtime(true)+1_000_000_000)['undated']===['ABCD1234567'],'The previous XML line format remains readable');

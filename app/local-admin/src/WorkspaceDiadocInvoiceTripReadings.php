@@ -298,14 +298,16 @@ function diadoc_invoice_trip_xml_services(string $bytes,?int $expectedTotal): ar
         $names=$xpath->query('@НаимТов | @Name | ./*[local-name()="Name"]',$position);
         $amounts=$xpath->query('@СтТовУчНал | @Total',$position);
         if ($names->length!==1 || $amounts->length!==1) return [];
-        $label=$names->item(0)->nodeValue;
+        $label=trim($names->item(0)->nodeValue);
         $amount=diadoc_invoice_register_minor($amounts->item(0)->nodeValue);
+        if ($label==='' || $amount===null) return [];
         $explicit=diadoc_invoice_trip_explicit_line($label,true);
         $date=$explicit[0]['date']??null;
         if ($date!==null) {
             $label=preg_replace('/[\h,;]+'.DIADOC_INVOICE_TRIP_EXPLICIT_DATE.'\h*$/iuD','',$label)??$label;
         }
-        if ($amount===null || ($service=diadoc_carrier_invoice_described_service($label,$amount))===null) return [];
+        $service=diadoc_carrier_invoice_described_service($label,$amount)
+            ?? diadoc_carrier_service_item($label,$amount,null,null,'invoice');
         $service['date']??=$date;
         $services[]=$service;
     }
