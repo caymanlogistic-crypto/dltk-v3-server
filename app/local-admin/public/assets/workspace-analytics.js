@@ -4,7 +4,7 @@
 
   const tabs = {
     summary: 'Сводка', activity: 'Работа в ЛК', exceptions: 'Исключения по марже',
-    'diadoc-discrepancies': 'Согласовано с разночтениями',
+    'diadoc-discrepancies': 'Входящие счета с расхождениями',
     clients: 'Клиенты', carriers: 'Перевозчики', terminals: 'Терминалы', managers: 'Менеджеры', logists: 'Логисты',
     'expense-attempts': 'Подбор ставки', receivables: 'Дебиторка и лимиты'
   };
@@ -19,8 +19,8 @@
   const freightLoadingSummaryWeights = {
     'Загрузка':165,'Рейсов':72,[freightLoadingSummaryGroup]:151,'Остальные':94,'Доход':77,'Расход':77,'Маржа':77
   };
-  const diadocReviewWidths = [140,161,96,164,72,65,112,144,89,89,85,127];
-  const diadocReviewMinimums = [136,126,93,115,65,62,101,124,83,85,83,113];
+  const diadocReviewWidths = [112,130,179,111,178,142];
+  const diadocReviewMinimums = [105,112,128,110,148,142];
   const columnWeights = {
     'Рейс':9,'Рейсов':10,'Клиентов':11,'Рейсы':10,'Сдано':10,'Операций':8,'Доля, %':14,
     'С расч.':11,'Без расч.':13,'Расчёт ТО':13,'Готово':10,'Без пары':13,'Маржа, %':14,
@@ -314,7 +314,7 @@
           table.append(head);
           detachLayout.push(attachColumns({scope:layoutScope(report,part),wrap,columns:[...columns.children],
             headers:[...header.children],keys:detail.columnKeys,weights,editable:widthScope!=='readonly',
-            ...(diadocReviews ? {minimumTableWidth:1220,minimumColumnWidths:diadocReviewMinimums} : {})}));
+            ...(diadocReviews ? {minimumColumnWidths:diadocReviewMinimums} : {})}));
         }
         function renderRow(row, isFooter = false) {
           const tr = el('tr');
@@ -382,10 +382,12 @@
               const content = value?.text??value;
               td.textContent = duration && value!=null ? activityDuration(value)
                 : content==null || !isFooter && content==='' ? '—' : content;
-              const differenceSign=detail.signedDifferenceColumn===index && typeof value==='string' ? value[0] : '';
+              const differenceSign=detail.signedDifferenceColumns?.includes(index) && typeof value==='string' ? value[0] : '';
               if (differenceSign==='−' || differenceSign==='+') {
                 const tone=differenceSign==='−' ? 'negative' : 'positive';
                 td.replaceChildren(el('strong','invoice-difference--'+tone,value));
+              } else if (['negative','positive'].includes(value?.statusTone)) {
+                td.replaceChildren(el('strong','invoice-difference--'+value.statusTone,value.text));
               } else if (value?.emphasized) td.replaceChildren(el('strong','',value.text));
               if (value?.wrap) td.classList.add('analytics-wrap-text');
               else if (td.textContent && td.textContent!=='—') td.title = td.textContent;
@@ -719,7 +721,7 @@
         const terminal = params.get('direction')==='terminal';
         const directionActive = !headerReports.includes(tab);
         const date = params.get('date');
-        const reportLinks = headerReports.filter(key => ['activity','receivables'].includes(key)
+        const reportLinks = headerReports.filter(key => ['activity','receivables','diadoc-discrepancies'].includes(key)
           ? Object.hasOwn(data.labels,key) : Object.hasOwn(data.cards,key)).map(key => ({
           text:tabs[key],total:data.cards[key] && key!=='activity' ? data.cards[key][0] : undefined,today:data.todayCounts?.[key]??0,
           next:new URLSearchParams({date,report:key}),active:tab===key

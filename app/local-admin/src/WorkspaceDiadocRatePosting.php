@@ -66,12 +66,12 @@ function diadoc_rate_registry_trip_totals(array $reading): array {
         $base=$transport[0];
         $explicit=$base['registerTripTotalMinor']??null;
         // Existing readings and reviewed PDFs retain the printed total as the base, idle and residual.
-        $legacy=($base['label']??null)==='Ставка за рейс' && array_any($lines,static fn(array $line): bool=>
+        $legacy=($base['label']??null)==='Ставка за рейс' && array_filter($lines,static fn(array $line): bool=>
             in_array($line['label']??null,['Доплата без денежной разбивки','Доплаты без денежной разбивки'],true)
             && (($line['source']??null)==='register'
                 || preg_match('/Разница между «Суммой за рейс»\h+\d+\h*₽/u',$line['note']??'')));
         if ($explicit===null && !$legacy) continue;
-        if (array_any($lines,static fn(array $line): bool=>!is_int($line['amountMinor']??null) || $line['amountMinor']<0
+        if (array_filter($lines,static fn(array $line): bool=>!is_int($line['amountMinor']??null) || $line['amountMinor']<0
             || (!in_array($line['fields']??[],[['Y','CW','CX'],['DL','DM']],true)
                 && !in_array($line['label']??null,['Доплата без денежной разбивки','Доплаты без денежной разбивки'],true)))) continue;
         $total=array_sum(array_column($lines,'amountMinor'));
@@ -79,10 +79,11 @@ function diadoc_rate_registry_trip_totals(array $reading): array {
         $result=$base['tripResult']??[];
         $trip=(int)($result['row']??0);
         $issue=diadoc_rate_trip_status($result,!empty($base['dateConflict']));
-        if (!$issue && array_any($lines,static fn(array $line): bool=>($line['tripResult']['row']??null)!==$trip
+        if (!$issue && array_filter($lines,static fn(array $line): bool=>($line['tripResult']['row']??null)!==$trip
             || ($line['tripResult']['state']??null)!=='found')) $issue='Проверьте соответствие строк рейсу';
         $totals[$key]=['container'=>$base['container'],'date'=>$base['date'],'trip'=>$trip ?: null,'incomingMinor'=>$total,
-            'issue'=>$issue,'needsBreakdown'=>array_any($lines,static fn(array $line): bool=>empty($line['fields']) && $line['amountMinor']>0)];
+            'issue'=>$issue,'needsBreakdown'=>(bool)array_filter(
+                $lines,static fn(array $line): bool=>empty($line['fields']) && $line['amountMinor']>0)];
     }
     return array_values($totals);
 }
@@ -104,7 +105,7 @@ function diadoc_rate_supplement_cost(array $line,array $row): array {
     };
 }
 
-function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal): array {
+function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,bool $forDiscrepancies=false): array {
     $positions=[];
     $messages=[];
     $sourceTotal=$reading['serviceInvoiceTotal']??null;
@@ -180,10 +181,15 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal)
         unset($line['serviceLabels']);
     }
     unset($line);
-    return ['groups'=>array_values($groups),'registryTripTotals'=>$terminal ? [] : diadoc_rate_registry_trip_totals($reading),
+    $input=['groups'=>array_values($groups),'registryTripTotals'=>$terminal ? [] : diadoc_rate_registry_trip_totals($reading),
         'messages'=>array_values($messages),'reference'=>$reference,
         'identity'=>$reference!==null && $inn!==null ? hash('sha256',wjson([$inn,$reference])) : null,
         'total'=>$total];
+    if ($forDiscrepancies) {
+        $input['confirmedAmounts']=!array_filter($services,static fn(array $line): bool=>!is_int($line['amountMinor']??null))
+            && !array_intersect_key($messages,array_fill_keys(['identity','archive','register','amount','currency','duplicate','revoked'],true));
+    }
+    return $input;
 }
 
 function diadoc_rate_trip_state(array $table,array $inputs,bool $terminal): array {
