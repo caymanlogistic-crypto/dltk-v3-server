@@ -462,6 +462,14 @@ $diadocWeek=workspace_analytics_diadoc_reviews([
     ['state'=>'revoked']+$diadocDate+$diadocDecisions[1],
     $diadocDate+$diadocDecisions[0],
 ],'2026-12-15');
+$diadocMenu=workspace_analytics_diadoc_reviews([
+    ['state'=>'revoked']+$diadocDate+$diadocDecisions[1],
+    array_replace($diadocDate,['transferred_at'=>'2026-12-14 08:00:00'])+$diadocDecisions[0],
+], '2026-12-15',includeDetail:false);
+if ($diadocMenu!==['count'=>2,'todayCount'=>1] ||
+    workspace_analytics_diadoc_reviews([],'2026-12-15',includeDetail:false)!==['count'=>0,'todayCount'=>0]) {
+    throw new RuntimeException('The navigation badge counts visible invoices by Moscow transfer day without building the detail table');
+}
 $diadocRows=$diadocWeek['detail']['rows'];
 $diadocHeaders=$diadocWeek['detail']['headers'];
 $diadocColumns=$diadocWeek['detail']['columnKeys'];

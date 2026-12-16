@@ -174,7 +174,8 @@ function workspace_analytics_diadoc_service_table(?array $decision,array $differ
     return $detail;
 }
 
-function workspace_analytics_diadoc_reviews(array $decisions,string $today,?array $table=null,?int $documentId=null): array {
+function workspace_analytics_diadoc_reviews(array $decisions,string $today,?array $table=null,?int $documentId=null,
+    bool $includeDetail=true): array {
     $categories=['carriers'=>'Перевозчик','terminals'=>'Терминал'];
     $statuses=[
         'review'=>'На проверке','senior_review'=>'На согласовании',
@@ -184,20 +185,22 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today,?arra
         'operation_failed'=>'Действие в Диадоке не подтверждено',
     ];
     $rows=[];
-    $todayCount=0;
+    $count=$todayCount=0;
     $selected=null;
     foreach ($decisions as $id=>$decision) {
-        $category=$categories[$decision['bucket']];
         $comparison=$decision['comparison'];
-        $supplier=$comparison['supplier']??null;
         $lines=workspace_analytics_diadoc_discrepancy_lines($comparison);
         $allLineCount=count($lines);
         $terminal=$decision['bucket']==='terminals';
         $lines=array_filter($lines,static fn(array $line): bool=>workspace_analytics_diadoc_line_visible($line,$terminal,$table));
         if (!$lines) continue;
-        $status=$decision['state'];
+        $count++;
         $date=workspace_analytics_event_time($decision['transferred_at'])->format('Y-m-d');
         if ($date===$today) $todayCount++;
+        if (!$includeDetail) continue;
+        $category=$categories[$decision['bucket']];
+        $supplier=$comparison['supplier']??null;
+        $status=$decision['state'];
         $total=count($lines)===$allLineCount
             ? workspace_analytics_diadoc_difference(-array_sum(array_column($lines,'differenceMinor'))) : null;
         $id=(int)($decision['document_id']??$comparison['documentId']??$id);
@@ -211,7 +214,7 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today,?arra
             $total,
         ];
     }
-    $count=count($rows);
+    if (!$includeDetail) return compact('count','todayCount');
     $detail=workspace_analytics_table(WORKSPACE_ANALYTICS_REPORTS['diadoc-discrepancies'],
         WORKSPACE_ANALYTICS_DIADOC_HEADERS,
         $rows,'Неделя по дате передачи на проверку, МСК. Разница по счёту — ожидаемая сумма по рейсам за вычетом суммы по счёту по сверенным начислениям.',
