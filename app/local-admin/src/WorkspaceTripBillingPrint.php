@@ -157,7 +157,7 @@ function trip_billing_training_pdf(array $record): array {
             'price'=>workspace_trip_amount_minor($line['price']),'net'=>$amount,'vatRate'=>$vat,'vat'=>$vatAmount];
     }
     $number=$record['onec_number'];
-    $pdf=trip_billing_print_render(['training'=>true,'number'=>$number,'date'=>$record['created_at'],
+    $pdf=trip_billing_print_render(['training'=>true,'number'=>$number,'date'=>$details['invoiceDate']??$record['created_at'],
         'seller'=>['name'=>$details['sellerLabel']]+$emptyParty,
         'buyer'=>array_intersect_key($details['buyerDetails'],array_flip(['name','inn','kpp']))+$emptyParty,
         'director'=>'','accountant'=>'','lines'=>$lines,'net'=>$net,'taxes'=>(object)$taxes,'gross'=>$net+array_sum($taxes)]);
