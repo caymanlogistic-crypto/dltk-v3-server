@@ -292,7 +292,13 @@ function diadoc_rate_compare_registry_totals(array $totals,array $lines,array $r
         }
         $supplements=$expected[$trip]['supplements']??[];
         $supplementIssue=array_values(array_filter(array_column($supplements,'issue')))[0]??null;
-        $missingSupplement=$supplements && array_any($supplements,static fn(array $line): bool=>!is_int($line['baseMinor']??null));
+        $missingSupplement=false;
+        foreach ($supplements as $line) {
+            if (!is_int($line['baseMinor']??null)) {
+                $missingSupplement=true;
+                break;
+            }
+        }
         if ($missingSupplement || !is_int($transport['baseMinor']??null) || !terminal_invoice_visible($table,'DM')) {
             $total['issue']??=$supplementIssue??'Нет стоимости в базе';
             continue;

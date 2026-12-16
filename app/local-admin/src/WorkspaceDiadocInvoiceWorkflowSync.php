@@ -42,8 +42,12 @@ function diadoc_invoice_workflow_sync_current(array $operation,array $payload,bo
     if ($bucket==='carriers') {
         $snapshot=wquery('SELECT comparison FROM diadoc_invoice_workflow WHERE id=?',[$operation['workflow_id']])->fetchColumn();
         $comparison=json_decode(is_string($snapshot) ? $snapshot : 'null',true);
-        if (!is_array($comparison) || array_any($comparison['lines']??[],static fn(array $line): bool=>
-            ($line['key']??null)==='idle' && empty($line['supplement']))) return false;
+        if (!is_array($comparison)) return false;
+        $lines=$comparison['lines']??[];
+        if (!is_array($lines)) return false;
+        foreach ($lines as $line) {
+            if (!is_array($line) || (($line['key']??null)==='idle' && empty($line['supplement']))) return false;
+        }
     }
     return diadoc_invoice_workflow_comparison_current($row,$payload);
 }
