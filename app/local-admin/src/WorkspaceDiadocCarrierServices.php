@@ -305,7 +305,39 @@ function diadoc_carrier_invoice_position_date(string $label,?bool &$ambiguous=nu
     }
     if (preg_match('/^перевозка\h+контейнера\h*:\h*.+?\bпо\h+маршруту\h*:\h*[^;]+,\h*('.$date.')$/iuD',$label,$m)
         && preg_match_all('/(?<!\d)'.$date.'(?!\d)/u',$label)===1) return workspace_carrier_register_date($m[1]);
+    return diadoc_carrier_invoice_dated_route_date($label,$ambiguous);
+}
+
+function diadoc_carrier_invoice_dated_route_date(string $label,?bool &$ambiguous=null): ?string {
+    $ambiguous=false;
+    $datedContainerRoute='/^автоперевозка\h+контейнера\h+[A-Z]{4}\d{7}\h+(\d{2}\.\d{2}\.\d{4})\h*г\.\h+'
+        .'(?!(?:с|по|до)\h+\d)\p{L}[\p{L}\d.()\h]{0,80}\h+[-–—]\h+\p{L}/iu';
+    $numericDates='/(?<!\d)(?:\d{1,2}\.\d{1,2}\.(?:\d{4}|\d{2})|\d{4}-\d{2}-\d{2})(?!\d)/u';
+    $documentReference='/\b(?:э?трн|упд|сч[её]т\p{L}*|накладн\p{L}*|договор\p{L}*|реестр\p{L}*|заявк\p{L}*|акт[ауе]?)\b/iu';
+    if (preg_match($datedContainerRoute,$label,$m) && !preg_match($documentReference,$label)
+        && preg_match_all($numericDates,$label)===1 && count(carrier_inbox_text_trip_lines($label,true))===1) {
+        $explicitDate=workspace_carrier_register_date($m[1]);
+        $ambiguous=$explicitDate===null;
+        return $explicitDate;
+    }
     return null;
+}
+
+function diadoc_carrier_invoice_dated_route_reading(array $reading): array {
+    if (($reading['amountSource']??null)==='xml' || !empty($reading['missing']) || count($reading['services']??[])!==1) return $reading;
+    $service=$reading['services'][0]??[];
+    $total=$reading['serviceInvoiceTotal']??null;
+    $container=$service['container']??null;
+    if ($container===null || ($service['type']??null)!=='transport' || !empty($service['dateTo'])) return $reading;
+    $date=diadoc_carrier_invoice_dated_route_date($service['label']??'');
+    if ($date===null || ($service['date']??$date)!==$date || !is_int($total) || $total<=0 || $total!==($service['amountMinor']??null)) return $reading;
+    $pairs=[['container'=>$container,'date'=>$date]];
+    if ((!empty($reading['pairs']) && $reading['pairs']!==$pairs) || array_diff($reading['undated']??[],[$container])) return $reading;
+    $reading['services'][0]['date']=$date;
+    $reading['pairs']=$pairs;
+    $reading['undated']=[];
+    $reading['state']='ready';
+    return $reading;
 }
 
 function diadoc_carrier_register_services(array $book): array {

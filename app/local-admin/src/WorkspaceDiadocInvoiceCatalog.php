@@ -218,6 +218,7 @@ function diadoc_invoice_catalog_terminal_service_summary(array $invoice,array $r
 
 function diadoc_invoice_catalog_reading(array $row,string $source,?array $saved,array $registers,?array $review,bool $terminal): array {
     $reading=diadoc_invoice_trip_display($row,$source,$saved)+diadoc_invoice_trip_date_hint($row);
+    if (!$terminal && $source==='invoice') $reading=diadoc_carrier_invoice_dated_route_reading($reading);
     $fromXml=($reading['amountSource']??null)==='xml';
     $wrongXmlCurrency=!$terminal && ($fromXml || $row['document_type']==='XmlProformaInvoice')
         && diadoc_rate_currency_metadata($row)===false;

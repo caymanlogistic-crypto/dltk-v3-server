@@ -148,6 +148,45 @@ check_pdf_carrier_services(count($rows)===1 && $rows[0]['amountMinor']===3800000
 check_pdf_carrier_services(diadoc_carrier_invoice_services(str_replace('08.12.2026 по маршруту','08.12.2026 согласно договору',$wrapped))[0]['date']===null,
     'An arbitrary date is not a departure date');
 
+$numberedRouteInvoice=<<<'TEXT'
+Счёт на оплату № 4 от 12.12.2026
+№ Артикул Товары (работы, услуги) Кол-во Ед. Цена Сумма
+1      Автоперевозка контейнера ABCD1234567 11.12.2026г.      шт     45 000,00     45 000,00
+       Терминал - Московская область, деревня Кучино.
+Итого: 45 000,00
+Всего к оплате: 45 000,00
+TEXT;
+$routeRows=diadoc_carrier_invoice_services($numberedRouteInvoice);
+check_pdf_carrier_services(count($routeRows)===1 && $routeRows[0]['container']==='ABCD1234567' && $routeRows[0]['date']==='2026-12-11'
+    && $routeRows[0]['amountMinor']===4500000 && $routeRows[0]['fields']===['Y','CW','CX'],
+    'Read the single container date printed before the route without using the invoice date');
+foreach ([
+    'ABCD1234567',
+    'ABCD1234567 11.12.2026г. по 12.12.26',
+    'ABCD1234567 11.12.2026г. по 12 декабря',
+    'ABCD1234567 11.12.2026г. – 12.12.2026г.',
+    'ABCD1234567 по накладной от 11.12.2026г.',
+    'ABCD1234567 11.12.2026г. ТРН',
+    'ABCD1234567 EFGH7654321 11.12.2026г.',
+    'ABCD1234567 11.12.2026г. EFGH7654321',
+] as $replacement) {
+    $negative=diadoc_carrier_invoice_services(str_replace('ABCD1234567 11.12.2026г.',$replacement,$numberedRouteInvoice));
+    check_pdf_carrier_services(count($negative)===1 && $negative[0]['date']===null && $negative[0]['amountMinor']===4500000,
+        'A header date, period, waybill date or another container cannot supply the position date');
+}
+$statedDate='Автоперевозка контейнера ABCD1234567 11.12.2026г. Терминал - склад, дата перевозки 10.12.2026';
+check_pdf_carrier_services(diadoc_carrier_invoice_position_date($statedDate)==='2026-12-10',
+    'A labelled service date keeps priority over the adjacent-date format');
+$savedRoute=['state'=>'partial','services'=>[array_replace($routeRows[0],['date'=>null])],
+    'pairs'=>[],'undated'=>['ABCD1234567'],'missing'=>0,'serviceInvoiceTotal'=>4500000];
+$viewRoute=diadoc_carrier_invoice_dated_route_reading($savedRoute);
+check_pdf_carrier_services($viewRoute['state']==='ready' && $viewRoute['services'][0]['date']==='2026-12-11'
+    && $viewRoute['pairs']===[['container'=>'ABCD1234567','date'=>'2026-12-11']] && $viewRoute['undated']===[],
+    'A cached invoice row exposes the same date as a fresh original in the overview and card');
+$conflictingRoute=array_replace($savedRoute,['services'=>[array_replace($routeRows[0],['date'=>'2026-12-10'])]]);
+check_pdf_carrier_services(diadoc_carrier_invoice_dated_route_reading($conflictingRoute)===$conflictingRoute,
+    'An existing service date is not overwritten');
+
 $rawVat=<<<'TEXT'
 №
 Товары (работы, услуги)
