@@ -13,6 +13,8 @@
   const fetchPage=scope?.request ?? window.fetch.bind(window);
   const csrf=document.querySelector('meta[name=csrf-token]').content;
   const cutoff='2026-12-09';
+  const tripReviewLabels=new Map([['revoked','Счёт аннулирован'],['trip_not_found','Рейс не найден'],
+    ['register_breakdown','Нужна разбивка услуг']]);
   const date=value=>value?.split('-').reverse().join('.')||'—';
   const message=find('message');
   const decisionDialog=root.querySelector('[data-diadoc-invoice-decision]');
@@ -214,9 +216,10 @@
         if (overview) cells.push(item.bucketLabel);
         if (inboxTab==='carriers') {
           cells.push(tripReadingCell(item,title));
-          if (item.hasTripReview || item.newServiceCount || item.rateState==='posted') {
+          const reason=tripReviewLabels.get(item.tripReviewReason);
+          if (item.hasTripReview || item.newServiceCount || item.rateState==='posted' || reason) {
             const label=item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
-              ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : 'Проверить рейсы';
+              ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : reason ?? 'Проверить рейсы';
             const matched=link(label,
               local({document:item.id,before:filters.before,services:'matched'}));
             matched.dataset.diadocInvoiceDocument=item.id;

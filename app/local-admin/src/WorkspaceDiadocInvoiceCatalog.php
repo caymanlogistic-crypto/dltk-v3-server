@@ -245,6 +245,29 @@ function diadoc_invoice_carrier_responsible(array $carrierIds,array $logistLabel
     return $assigned;
 }
 
+function diadoc_invoice_carrier_trip_review_reason(array $reading): ?string {
+    if (($reading['serviceReview']??null)==='revoked') return 'revoked';
+    if (!empty($reading['missing']) || !empty($reading['undated']) || !empty($reading['carrierRates'])) return null;
+    $current=array_filter($reading['services']??[],static fn(array $line): bool=>
+        ($line['amountMinor']??null)!==0 && ($line['tripResult']['state']??null)!=='old_period');
+    if (!$current) return null;
+    if (array_all($current,static fn(array $line): bool=>!empty($line['container']) && !empty($line['date'])
+        && ($line['tripResult']['state']??null)==='not_found')
+        && array_all($reading['pairResults']??[],static fn(array $pair): bool=>
+            in_array($pair['state']??null,['not_found','old_period'],true))) {
+        return 'trip_not_found';
+    }
+    if (($reading['source']??null)==='register' && array_all($current,static fn(array $line): bool=>
+        ($line['label']??null)==='Итого за рейс по реестру' && ($line['fields']??null)===[]
+        && ($line['registerTripTotalMinor']??null)===($line['amountMinor']??null) && is_int($line['amountMinor']??null)
+        && $line['amountMinor']>0 && ($line['tripResult']['state']??null)==='found')
+        && array_all($reading['pairResults']??[],static fn(array $pair): bool=>
+            in_array($pair['state']??null,['found','old_period'],true))) {
+        return 'register_breakdown';
+    }
+    return null;
+}
+
 function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,array $directories,bool $allowTransfer): array {
     $lookups=[];
     foreach ($selected as [$row,$inn]) {
@@ -317,6 +340,9 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $document['newTripCount']=$summary['tripCount'];
         $document['hasTripReview']=!empty($evidence['services']) || !empty($evidence['pairs']) || !empty($evidence['undated']);
         if ($terminal) continue;
+        if ($bucket==='carriers' && ($reason=diadoc_invoice_carrier_trip_review_reason($evidence))!==null) {
+            $document['tripReviewReason']=$reason;
+        }
         $reading['pairCount']=count($reading['pairs']);
         $reading['pairs']=array_slice($reading['pairs'],0,1);
         $reading['undatedCount']=count($reading['undated']??[]);
@@ -523,7 +549,9 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
         $containers=diadoc_invoice_trip_containers($reading);
         $trips=$inn===null || ($reading['serviceReview']??null)==='revoked' ? []
             : diadoc_invoice_trip_lookup($containers ? [$inn=>$containers] : [],$terminal,$directories);
-        $item[$keyReading]=$evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$inn]??[]);
+        $evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$inn]??[]);
+        if (!$terminal && ($reason=diadoc_invoice_carrier_trip_review_reason($evidence))!==null) $evidence['tripReviewReason']=$reason;
+        $item[$keyReading]=$evidence;
         $item['matchedServices']=diadoc_invoice_trip_matched_services($evidence);
         $item['needsRegister']=$item['needsRegister'] && !$reading['originalComplete'];
     }

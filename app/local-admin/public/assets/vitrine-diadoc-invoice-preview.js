@@ -225,7 +225,9 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     const tripReference=service.container || (service.transportReference ? 'ТРН '+service.transportReference : '');
     const trip=diadocTripNumber(service.tripResult);
     const line=amounts.get(service),total=totals.get(service);
-    const check=sharedAmount && service.tripResult?.state==='found' && !line ? ['Нет сумм по контейнерам','Жёлтый']
+    const check=reading.serviceReview==='revoked' ? ['Счёт аннулирован']
+      : reading.tripReviewReason==='register_breakdown' && service.tripResult?.state==='found' ? ['В реестре только итог за рейс','Жёлтый']
+      : sharedAmount && service.tripResult?.state==='found' && !line ? ['Нет сумм по контейнерам','Жёлтый']
       : service.dateConflict ? ['Даты расходятся','Жёлтый']
       : service.type==='part_of_carrier_rate' && service.tripResult?.state==='found' ? ['В общей ставке']
       : groupedServices.has(service) ? ['Сверка в итоге по услуге']

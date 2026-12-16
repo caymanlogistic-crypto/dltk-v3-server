@@ -462,6 +462,22 @@ foreach (['Автоперевозка и простой','Транспортны
     check_invoice_connection(diadoc_carrier_service_mapping($mixed)['fields']===[],'A mixed amount or a different service requires review');
 }
 $register=['box_id'=>'box','message_id'=>'message','archive_version'=>'register-v1','archive_member'=>5];
+$missingTrip=['container'=>'ABCD1234567','date'=>'2026-12-09','amountMinor'=>150000,'tripResult'=>['state'=>'not_found']];
+check_invoice_connection(diadoc_invoice_carrier_trip_review_reason(['services'=>[$missingTrip]])==='trip_not_found',
+    'A dated container absent from the new table has a specific trip review reason');
+check_invoice_connection(diadoc_invoice_carrier_trip_review_reason(['services'=>[['date'=>null]+$missingTrip]])===null,
+    'An undated service retains the general reason until the date can be checked');
+$aggregate=['label'=>'Итого за рейс по реестру','fields'=>[],'registerTripTotalMinor'=>150000,
+    'tripResult'=>['state'=>'found','row'=>7]]+$missingTrip;
+$oldAggregate=['date'=>'2026-12-08','tripResult'=>['state'=>'old_period']]+$aggregate;
+check_invoice_connection(diadoc_invoice_carrier_trip_review_reason(['source'=>'register','services'=>[$oldAggregate,$aggregate]])==='register_breakdown',
+    'A registry with trip totals only asks for a monetary breakdown when its current trips are found');
+check_invoice_connection(diadoc_invoice_carrier_trip_review_reason(['source'=>'register','services'=>[$aggregate,$missingTrip]])===null,
+    'A separate missing trip prevents a registry breakdown label from masking the mixed review reasons');
+check_invoice_connection(diadoc_invoice_carrier_trip_review_reason(['source'=>'invoice','services'=>[$aggregate]])===null,
+    'Only an aggregate amount published in a register uses the registry breakdown reason');
+check_invoice_connection(diadoc_invoice_carrier_trip_review_reason(['serviceReview'=>'revoked','services'=>[$missingTrip]])==='revoked',
+    'The revoked reason takes precedence over all historical trip evidence');
 $serviceReview=['invoice_archive_version'=>'invoice-v1','register_source'=>diadoc_invoice_service_register_source($register),
     'evidence'=>wjson(['lines'=>[['label'=>'Простой','amountMinor'=>150000,'fields'=>['DL','DM']]],
         'status'=>'recognized','note'=>'Проверен реестр','totalMinor'=>150000])];
