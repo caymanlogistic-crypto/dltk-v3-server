@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceDiadocCommerceMl.php';
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 
 const DIADOC_PRESENTATION_WORKBOOK_BYTES=12_000_000;
@@ -19,10 +20,14 @@ function diadoc_invoice_presentation_xml(string $data): ?DOMElement {
     $xpath=new DOMXPath($xml);
     $invoice=$xpath->query('/*[local-name()="Файл"]/*[local-name()="Документ"]/*[local-name()="СодСч"]'
         .' | /*[local-name()="СчетНаОплату" or local-name()="СчётНаОплату" or local-name()="ProformaInvoice" or local-name()="XmlProformaInvoice"]');
-    return $invoice->length===1 && $invoice->item(0) instanceof DOMElement ? $invoice->item(0) : null;
+    return $invoice->length===1 && $invoice->item(0) instanceof DOMElement ? $invoice->item(0) : diadoc_commerceml_invoice($xml);
 }
 
 function diadoc_invoice_presentation_xml_title(DOMElement $invoice): string {
+    if ($invoice->namespaceURI===DIADOC_COMMERCEML_NAMESPACE) {
+        $number=diadoc_commerceml_invoice_reference($invoice)['number']??null;
+        return $number===null ? 'Счёт на оплату' : 'Счёт на оплату №'.$number;
+    }
     $xpath=new DOMXPath($invoice->ownerDocument);
     $number=trim((string)$xpath->evaluate('string((@НомерДок | @Number | ./*[local-name()="Number"])[1])',$invoice));
     return $number==='' ? 'Счёт на оплату' : 'Счёт на оплату №'.mb_substr($number,0,80);
@@ -120,9 +125,10 @@ function diadoc_invoice_presentation_archive_single(array $row,ZipArchive $zip):
     return $single;
 }
 
-function diadoc_invoice_presentation_prime(array $row,?ZipArchive $zip=null): string {
+function diadoc_invoice_presentation_prime(array $row,?ZipArchive $zip=null,bool $refreshMissing=false): string {
     $path=diadoc_invoice_presentation_index_path($row);
-    if (diadoc_invoice_presentation_index_read($path)!==false) return 'cached';
+    $cached=diadoc_invoice_presentation_index_read($path);
+    if ($cached!==false && (!$refreshMissing || $cached!==null)) return 'cached';
     $owned=$zip===null;
     $zip??=diadoc_invoice_connection_open_archive($row);
     if ($zip===null) return 'unavailable';
@@ -172,6 +178,18 @@ function diadoc_invoice_presentation_table(array $columns,array $rows): string {
 }
 
 function diadoc_invoice_presentation_xml_html(DOMElement $invoice,bool &$truncated=false): string {
+    if ($invoice->namespaceURI===DIADOC_COMMERCEML_NAMESPACE) {
+        $xpath=diadoc_commerceml_xpath($invoice->ownerDocument);
+        $reference=diadoc_commerceml_invoice_reference($invoice);
+        $summary=diadoc_invoice_presentation_summary([
+            'Номер счёта'=>$reference['number']??'','Дата счёта'=>$reference['date']??'',
+            'Валюта'=>diadoc_commerceml_value($xpath,'c:Валюта',$invoice),
+            'Всего к оплате'=>diadoc_commerceml_value($xpath,'c:Сумма',$invoice),
+        ]);
+        $rows=array_map(static fn(array $item): array=>[$item['label'],$item['quantity'],$item['unitPrice'],
+            sprintf('%d.%02d',intdiv($item['amountMinor'],100),$item['amountMinor']%100)],diadoc_commerceml_invoice_items($invoice));
+        return $summary.diadoc_invoice_presentation_table(['Наименование','Количество','Цена','Сумма'],$rows);
+    }
     $xpath=new DOMXPath($invoice->ownerDocument);
     $text=static fn(string $path,DOMNode $element): string=>trim((string)$xpath->evaluate('string('.$path.')',$element));
     $html=diadoc_invoice_presentation_summary([

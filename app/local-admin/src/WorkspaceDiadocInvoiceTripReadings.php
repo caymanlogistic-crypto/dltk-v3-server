@@ -4,8 +4,9 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocCarrierServices.php';
 require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
 
-const DIADOC_INVOICE_TRIP_READING_VERSION=9;
-const DIADOC_INVOICE_XML_TRIP_READING_VERSION=11;
+const DIADOC_INVOICE_TRIP_READING_VERSION=10;
+const DIADOC_INVOICE_TRIP_SUPPORTED_VERSION=9;
+const DIADOC_INVOICE_XML_TRIP_READING_VERSION=12;
 const DIADOC_INVOICE_TRIP_TOLERANCE_DAYS=7;
 const DIADOC_INVOICE_TRIP_DATES=['дата перевозки','дата рейса','дата доставки','дата доставки ктк','дата выгрузки','дата загрузки','дата подачи'];
 const DIADOC_INVOICE_TRIP_CONTAINERS=['номер контейнера','№ контейнера','контейнер','номер ктк','№ ктк'];
@@ -29,7 +30,7 @@ function diadoc_invoice_trip_readings(array $invoiceIds): array {
     return array_column(wquery('SELECT invoice_id,invoice_archive_version,source_key,parser_version,reading
         FROM diadoc_invoice_trip_readings WHERE parser_version BETWEEN ? AND ? AND invoice_id IN ('
             .implode(',',array_fill(0,count($invoiceIds),'?')).')',
-        [DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,...$invoiceIds])->fetchAll(),null,'invoice_id');
+        [DIADOC_INVOICE_TRIP_SUPPORTED_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,...$invoiceIds])->fetchAll(),null,'invoice_id');
 }
 
 function diadoc_invoice_trip_display(array $invoice,string $source,?array $saved): array {
@@ -284,7 +285,12 @@ function diadoc_invoice_trip_text_lines(string $text,bool $register,bool $ocr): 
 function diadoc_invoice_trip_xml_services(string $bytes): array {
     if ($bytes==='' || strlen($bytes)>DIADOC_PRESENTATION_XML_BYTES) return [];
     $invoice=diadoc_invoice_presentation_xml($bytes);
-    if ($invoice===null || $invoice->localName!=='СодСч' || diadoc_rate_currency_xml($invoice)!==true) return [];
+    if ($invoice===null || diadoc_rate_currency_xml($invoice)!==true) return [];
+    if ($invoice->namespaceURI===DIADOC_COMMERCEML_NAMESPACE) {
+        return array_map(static fn(array $item): array=>diadoc_carrier_invoice_described_service($item['label'],$item['amountMinor'])
+            ?? diadoc_carrier_service_item($item['label'],$item['amountMinor'],null,null,'invoice'),diadoc_commerceml_invoice_items($invoice));
+    }
+    if ($invoice->localName!=='СодСч') return [];
 
     $xpath=new DOMXPath($invoice->ownerDocument);
     $totals=$xpath->query('.//*[local-name()="ВсегоОпл"]/@СтТовУчНалВсего',$invoice);
@@ -346,7 +352,7 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
             }
         }
         $incomplete=$ocr || substr_count($text,"\f")>10;
-        $services=$incomplete ? [] : ($register ? diadoc_carrier_pdf_register_services($text) : diadoc_carrier_invoice_services($text));
+        $services=$incomplete ? [] : ($register ? diadoc_carrier_pdf_register_services($text,$expectedTotal) : diadoc_carrier_invoice_services($text));
         if (!$incomplete && !$register && !$services && hrtime(true)<$deadline) {
             $raw=workspace_carrier_register_tool('pdftotext',['-raw','-l','11','-enc','UTF-8',$path,'-'],$deadline);
             if (substr_count($raw,"\f")<=10) $services=diadoc_carrier_invoice_services($raw);
@@ -358,6 +364,7 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
 function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,int $deadline): array {
     $register=!in_array($source,['invoice','awaiting_register'],true);
     $file=null;
+    $verifiedTotal=null;
     if (!$register) $file=diadoc_separate_register_original($invoice,DIADOC_PRESENTATION_WORKBOOK_BYTES);
     elseif ($inn!==null) {
         [$record,$ambiguous]=diadoc_invoice_resolve_register($invoice,$inn);
@@ -365,12 +372,16 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
             try {
                 $index=(int)$record['archive_member'];
                 $member=diadoc_invoice_connection_members($record,$zip,DIADOC_PRESENTATION_WORKBOOK_BYTES)[$index]??null;
-                if ($member && ($bytes=$zip->getFromIndex($index))!==false) $file=['name'=>$member[1],'bytes'=>$bytes];
+                if ($member && ($bytes=$zip->getFromIndex($index))!==false) {
+                    $file=['name'=>$member[1],'bytes'=>$bytes];
+                    $verified=$record['verified_total']??null;
+                    if (is_string($verified) && ctype_digit($verified)) $verifiedTotal=(int)$verified;
+                }
             } finally { $zip->close(); }
         }
     }
     $reading=$file===null ? ['pairs'=>[],'complete'=>false,'missing'=>0]
-        : diadoc_invoice_trip_file($file,$register,$deadline,diadoc_invoice_register_meta_total($invoice));
+        : diadoc_invoice_trip_file($file,$register,$deadline,diadoc_invoice_register_meta_total($invoice)??$verifiedTotal);
     $services=$reading['services']??[];
     $undated=array_diff(array_unique($reading['undated']??[]),array_column($services,'transportReference'));
     if (empty($reading['structuredRows'])) $undated=array_diff($undated,array_column($reading['pairs'],'container'));
@@ -379,6 +390,10 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
     $result=['state'=>$state,'source'=>$register ? 'register' : 'invoice','pairs'=>$reading['pairs'],'undated'=>$undated,
         'missing'=>$reading['missing'],'dateField'=>$reading['dateField']??null,'services'=>$services]
         +(!$register && $services ? ['serviceInvoiceTotal'=>array_sum(array_column($services,'amountMinor'))] : []);
+    if ($register && $verifiedTotal!==null && $services && array_sum(array_column($services,'amountMinor'))===$verifiedTotal) {
+        $result['serviceInvoiceTotal']=$verifiedTotal;
+        $result['registerTotalChecked']=true;
+    }
     if (isset($reading['amountSource'])) $result['amountSource']=$reading['amountSource'];
     return $register ? diadoc_invoice_trip_check_register_total($invoice,$result,$deadline) : $result;
 }

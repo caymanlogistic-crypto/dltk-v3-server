@@ -87,4 +87,26 @@ check_terminal(terminal_invoice_service_mapping($rail,'7700000002')['operation']
     && terminal_invoice_service_mapping($rail.' в составе контейнерного поезда','7700000002')['displayField']==='CO',
     'Generic railway reception and explicitly named container train retain different granularity');
 
+$train='Комплексная услуга по приему контейнера по железной дороге в составе контейнерного поезда';
+$wagon='Комплексная услуга по приему контейнера по железной дороге в повагонной отправке';
+check_terminal(terminal_invoice_service_mapping($wagon,'7700000002')['operation']==='wagon',
+    'The registry can describe a wagon dispatch in the prepositional case');
+$book=[['rows'=>[
+    ['Реестр от 10.12.2026'],
+    ['Заказчик: ООО Тест ИНН 7700000001'],
+    ['Номер контейнера','Артикул услуги','Описание услуги','Оказана','Кол-во','Цена, руб','Ставка НДС, %','Сумма, руб'],
+    ['TEST1234567','2.1.1.',$train,'10.12.2026','1.00','100','22','100'],
+    [6=>'Итого'],
+]]];
+$excel=terminal_invoice_registry_workbook_keys($book,'7700000002','7700000001',10000);
+$parsed=['container'=>'TEST1234567','article'=>'2.1.1','serviceFrom'=>'2026-12-10','serviceTo'=>'2026-12-10',
+    'quantity'=>'1','unitMinor'=>10000,'actualMinor'=>10000,'vatPercent'=>22,'service'=>$train,
+    'mapping'=>terminal_invoice_service_mapping($train,'7700000002')];
+check_terminal($excel!==null && $excel===terminal_invoice_registry_comparison_keys([$parsed]),'Equal quantities compare exactly');
+$parsed['quantity']='1.00000000000000001';
+check_terminal(terminal_invoice_registry_comparison_keys([$parsed])===null,'Rounding cannot turn a quantity mismatch into equivalence');
+$book[0]['rows'][4]=['','2.1.1.',$train,'10.12.2026','1','10','22','10'];
+check_terminal(terminal_invoice_registry_workbook_keys($book,'7700000002','7700000001',10000)===null,
+    'An extra charge without a container prevents equivalence');
+
 echo "Terminal invoice matching and bounded original evidence checks passed.\n";

@@ -29,6 +29,31 @@ function diadoc_carrier_workbook_profile(array $header,array $next): ?array {
         return ['columns'=>$standard,'start'=>1];
     }
 
+    $itemized=diadoc_carrier_workbook_columns($header,[
+        'ordinal'=>['№ п.п.'],'container'=>['контейнер'],'date'=>['дата подачи'],'total'=>['итоговая сумма'],
+        'Ставка за рейс'=>['ставка'],'Простой'=>['простой'],'Экспедирование'=>['экспедирование'],
+        'Дополнительный адрес'=>['второй адрес'],'Сдача контейнера'=>['расход на сдачу'],'Перевес'=>['перегруз'],
+    ]);
+    if (isset($itemized['ordinal'],$itemized['container'],$itemized['date'],$itemized['total'],
+        $itemized['Ставка за рейс'],$itemized['Простой'],$itemized['Сдача контейнера'],$itemized['Перевес'])) {
+        foreach (['Простой'=>'час','Сдача контейнера'=>'км','Перевес'=>'тонн'] as $name=>$unit) {
+            $column=$itemized[$name];
+            if (($next[$column]??'')!==$unit || !in_array($next[$column+1]??'',['руб','руб.'],true)) return null;
+            $itemized[$name]=$column+1;
+        }
+        return ['columns'=>$itemized,'start'=>2];
+    }
+
+    $roadTotal=diadoc_carrier_workbook_columns($header,[
+        'container'=>['№ контейнера'],'date'=>['дата погрузки ктк'],'total'=>['итого'],
+        'Ставка за рейс'=>['ставка ктк'],'Пробег'=>['стоимость пробега'],'Простой'=>['сумма за простой'],
+        'Перевес'=>['перегруз, руб'],'Дополнительный адрес'=>['доп. адрес'],
+    ]);
+    if (isset($roadTotal['container'],$roadTotal['date'],$roadTotal['total'],$roadTotal['Ставка за рейс'],
+        $roadTotal['Пробег'],$roadTotal['Простой'],$roadTotal['Перевес'])) {
+        return ['columns'=>$roadTotal,'start'=>1,'totalBeforeHeader'=>true];
+    }
+
     $vat=diadoc_carrier_workbook_columns($header,[
         'ordinal'=>['№ п/п'],'container'=>['контейнер'],'date'=>['дата подачи'],'total'=>['сумма с ндс'],
         'net'=>['сумма'],'tax'=>['ндс 5%'],'Ставка за рейс'=>['согл.став'],
@@ -96,6 +121,7 @@ function diadoc_carrier_workbook_read(array $rows,array $profile,?int $expectedT
     $subtotalNet=0;
     $declared=[];
     $footer=null;
+    $headerTotal=$profile['headerTotal']??null;
     $read=0;
     foreach ($rows as $row) {
         $text=diadoc_carrier_workbook_header($row);
@@ -131,6 +157,7 @@ function diadoc_carrier_workbook_read(array $rows,array $profile,?int $expectedT
         if ($total===null || $total<=0) return [];
         $rowSum=0;
         $rowNet=0;
+        $offset=count($services);
         foreach ($charges as $name=>$column) {
             $minor=diadoc_carrier_workbook_money($row[$column]??null,$name==='Простой');
             if ($minor===null) return [];
@@ -145,7 +172,16 @@ function diadoc_carrier_workbook_read(array $rows,array $profile,?int $expectedT
             $rowSum+=$minor;
             $services[]=diadoc_carrier_service_item($name,$minor,$container,$date,'register');
         }
+        if ($rowSum===0 && $headerTotal!==null && $date!==null) {
+            // This sheet prints a per-container total instead of an itemized rate.
+            $services[]=diadoc_carrier_service_item('Итого за рейс по реестру',$total,$container,$date,'register')
+                +['registerTripTotalMinor'=>$total,'note'=>'В реестре есть только общая сумма за рейс'];
+            $rowSum=$total;
+        }
         if ($rowSum!==$total) return [];
+        if ($headerTotal!==null && count($services)===$offset+1 && $services[$offset]['type']==='transport') {
+            $services[$offset]['registerTripTotalMinor']=$total;
+        }
         if (isset($profile['vat']) && (diadoc_carrier_workbook_money($row[$columns['net']]??null)!==$rowNet
             || diadoc_carrier_workbook_money($row[$columns['tax']]??null)!==$total-$rowNet)) return [];
         $subtotal+=$total;
@@ -153,7 +189,9 @@ function diadoc_carrier_workbook_read(array $rows,array $profile,?int $expectedT
         $read++;
     }
     if ($declared && (($declared['сумма']??null)!==$subtotalNet || ($declared['ндс 5%']??null)!==$subtotal-$subtotalNet)) return [];
-    return $footer!==null && $subtotal===$footer && ($expectedTotal===null || $expectedTotal===$footer) ? $services : [];
+    $proved=$footer??$headerTotal;
+    return $proved!==null && ($headerTotal===null || $headerTotal===$proved) && $subtotal===$proved
+        && ($expectedTotal===null || $expectedTotal===$proved) ? $services : [];
 }
 
 function diadoc_carrier_extended_workbook_services(array $book,?int $expectedTotal=null): array {
@@ -169,5 +207,15 @@ function diadoc_carrier_extended_workbook_services(array $book,?int $expectedTot
     }
     if ($match===null) return [];
     [$rows,$offset,$profile]=$match;
+    if (!empty($profile['totalBeforeHeader'])) {
+        $totals=[];
+        foreach (array_slice($rows,0,$offset) as $row) {
+            $cells=array_filter(diadoc_carrier_workbook_header($row),static fn(string $cell): bool=>$cell!=='');
+            $column=$profile['columns']['total'];
+            if (count($cells)===1 && isset($cells[$column])) $totals[]=diadoc_invoice_register_minor($cells[$column]);
+        }
+        if (count($totals)!==1 || $totals[0]===null || $totals[0]<=0) return [];
+        $profile['headerTotal']=$totals[0];
+    }
     return diadoc_carrier_workbook_read(array_slice($rows,$offset+$profile['start']),$profile,$expectedTotal);
 }
