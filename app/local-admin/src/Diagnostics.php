@@ -166,8 +166,8 @@ final class DiagnosticsRequest {
         }
     }
 
-    public function setField(mixed $field): void {
-        if (is_string($field) && preg_match('/^[A-Z]{1,3}$/D', $field)) $this->field = $field;
+    public function setField(string $field): void {
+        if (preg_match('/^(?:[A-Z]{1,3}|U2)$/D', $field)) $this->field = $field;
     }
 
     public function writerAcquired(): void {
@@ -190,7 +190,6 @@ final class DiagnosticsRequest {
             default => ($body['column'] ?? null) === 'F' && !isset($_GET['catalog']) ? 'save_date' : $this->operation,
         };
         if (in_array($classified, ['save_cell', 'save_date'], true)) {
-            $this->setField($body['column'] ?? null);
             $this->inputKind = match (true) {
                 ($body['reset'] ?? null) === true => 'reset',
                 isset($body['paste']) || ($body['editAction'] ?? null) === 'paste' => 'paste',
