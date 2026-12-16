@@ -252,18 +252,19 @@ function diadoc_invoice_carrier_trip_review_reason(array $reading): ?string {
     $current=array_filter($reading['services']??[],static fn(array $line): bool=>
         ($line['amountMinor']??null)!==0 && ($line['tripResult']['state']??null)!=='old_period');
     if (!$current) return null;
-    if (array_all($current,static fn(array $line): bool=>!empty($line['container']) && !empty($line['date'])
-        && ($line['tripResult']['state']??null)==='not_found')
-        && array_all($reading['pairResults']??[],static fn(array $pair): bool=>
-            in_array($pair['state']??null,['not_found','old_period'],true))) {
+    $currentCount=count($current);
+    $pairStates=array_map(static fn(array $pair)=>$pair['state']??null,$reading['pairResults']??[]);
+    $missingTrips=array_filter($current,static fn(array $line): bool=>!empty($line['container']) && !empty($line['date'])
+        && ($line['tripResult']['state']??null)==='not_found');
+    if (count($missingTrips)===$currentCount && !array_diff($pairStates,['not_found','old_period'])) {
         return 'trip_not_found';
     }
-    if (($reading['source']??null)==='register' && array_all($current,static fn(array $line): bool=>
+    if (($reading['source']??null)!=='register') return null;
+    $aggregateTrips=array_filter($current,static fn(array $line): bool=>
         ($line['label']??null)==='Итого за рейс по реестру' && ($line['fields']??null)===[]
         && ($line['registerTripTotalMinor']??null)===($line['amountMinor']??null) && is_int($line['amountMinor']??null)
-        && $line['amountMinor']>0 && ($line['tripResult']['state']??null)==='found')
-        && array_all($reading['pairResults']??[],static fn(array $pair): bool=>
-            in_array($pair['state']??null,['found','old_period'],true))) {
+        && $line['amountMinor']>0 && ($line['tripResult']['state']??null)==='found');
+    if (count($aggregateTrips)===$currentCount && !array_diff($pairStates,['found','old_period'])) {
         return 'register_breakdown';
     }
     return null;
