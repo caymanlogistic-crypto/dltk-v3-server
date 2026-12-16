@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 function diadoc_carrier_service_mapping(string $label): array {
     $name=mb_strtolower(trim($label));
-    if (preg_match('/^(?:сверхнормативный\s+)?простой(?:\s+(?:контейнера|автомобиля|транспортного средства))?$/uD',$name)) {
+    if ($name==='сверхнормативный простой контейнер'
+        || preg_match('/^(?:сверхнормативный\s+)?простой(?:\s+(?:контейнера|автомобиля|транспортного средства))?$/uD',$name)) {
         return ['type'=>'idle','fields'=>['DL','DM']];
     }
     if (preg_match('/^(?:перевес(?:\s+контейнера)?|простой\s*(?:\+|и)\s*перевес)$/uD',$name)) {
@@ -210,6 +211,10 @@ function diadoc_carrier_invoice_position(string $position,string $unit,string $m
     }
     $amount=diadoc_carrier_invoice_position_amount($match);
     if ($amount===null) return null;
+    return diadoc_carrier_invoice_described_service($label,$amount);
+}
+
+function diadoc_carrier_invoice_described_service(string $label,int $amount): ?array {
     $label=trim(preg_replace('/\s+/u',' ',$label)??$label);
     if (!preg_match('/\p{L}/u',$label)) return null;
     preg_match_all('/(?<![\p{L}\d])[A-ZА-Я]{4}[\h-]*\d{7}(?![\p{L}\d])/iu',$label,$codes);

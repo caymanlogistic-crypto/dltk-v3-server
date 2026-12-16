@@ -54,6 +54,41 @@ check_invoice_connection($xmlReading['pairs']===[['container'=>'EFGH2345678','da
     'Proforma XML reads only invoice lines and uses only explicitly stated transport dates');
 check_invoice_connection(carrier_inbox_xml($xml)['lines']===[],
     'Proforma XML lines are enabled only in the Diadoc invoice recognition path');
+$amountXml='<Файл><Документ><СодСч><ДенИзм><КодОКВ>643</КодОКВ></ДенИзм>'
+    .'<СведТовЦенПок НаимТов="Автоперевозка контейнера ABCD1234567" ЦенаТов="91.16" СтТовБезНДС="91.16" СтТовУчНал="111.22"/>'
+    .'<СведТовЦенПок НаимТов="Сверхнормативный простой контейнер ABCD1234567, дата подачи 12.12.2026" СтТовУчНал="7"/>'
+    .'<ВсегоОпл СтТовУчНалВсего="118.22"/></СодСч></Документ></Файл>';
+$amountReading=diadoc_invoice_trip_file(['name'=>'invoice.xml','bytes'=>$amountXml],false,hrtime(true)+1_000_000_000,11_822);
+$items=$amountReading['services'];
+check_invoice_connection(count($items)===2 && $items[0]['amountMinor']===11_122 && $items[0]['date']===null
+    && $items[0]['fields']===['Y','CW','CX'] && $items[1]['amountMinor']===700
+    && $items[1]['fields']===['DL','DM'] && $items[1]['date']==='2026-12-12',
+    'Proforma gross amounts use ordinary transport and idle mappings, preserving explicit and missing service dates');
+foreach ([str_replace('118.22','118.23',$amountXml),str_replace('643','840',$amountXml),
+    str_replace('СтТовУчНал="7"','СтТовУчНал="-"',$amountXml),
+    str_replace('СтТовУчНал="7"','Total="7"',$amountXml)] as $unconfirmedXml) {
+    check_invoice_connection(diadoc_invoice_trip_xml_services($unconfirmedXml)===[],
+        'Unbalanced, non-ruble or incomplete XML does not create rate evidence');
+}
+$unknownXml=str_replace('Автоперевозка контейнера ABCD1234567','123',$amountXml);
+$unknown=diadoc_invoice_trip_xml_services($unknownXml)[0];
+check_invoice_connection($unknown['label']==='123' && $unknown['amountMinor']===11_122 && $unknown['fields']===[],
+    'An unknown description preserves the stated amount for manual review');
+$invoiceCurrency=['archive_version'=>'a','document_type'=>'XmlProformaInvoice',
+    'document_metadata'=>'[{"Key":"CurrencyCode","Value":"840"}]'];
+$savedAmounts=['invoice_archive_version'=>'a','source_key'=>'invoice',
+    'reading'=>wjson($amountReading+['serviceInvoiceTotal'=>11_822])];
+$conflicting=diadoc_invoice_catalog_reading($invoiceCurrency,'invoice',$savedAmounts,[],null,false);
+check_invoice_connection($conflicting['services']===[] && !isset($conflicting['serviceInvoiceTotal']) && $conflicting['pairs']!==[],
+    'A saved XML reading keeps its trip evidence when a currency conflict blocks ruble comparisons');
+$invoiceTotal=array_replace($invoiceCurrency,['document_metadata'=>'[{"Key":"TotalSum","Value":"118.23"}]']);
+$conflicting=diadoc_invoice_catalog_reading($invoiceTotal,'invoice',$savedAmounts,[],null,false);
+check_invoice_connection(!$conflicting['originalComplete'] && $conflicting['services']===[] && $conflicting['pairs']!==[],
+    'A saved XML reading uses the current metadata total and keeps trip evidence when the amounts conflict');
+$reconciled=diadoc_invoice_catalog_reading(array_replace($invoiceTotal,['document_metadata'=>'[{"Key":"TotalSum","Value":"118.22"}]']),
+    'invoice',$savedAmounts,[],null,false);
+check_invoice_connection(count($reconciled['services'])===2 && $reconciled['serviceInvoiceTotal']===11_822,
+    'Corrected metadata restores XML amount evidence without waiting for another read of the archive');
 $legacyXml='<Файл><СведТов НаимТов="Перевозка контейнера ABCD1234567"/></Файл>';
 check_invoice_connection(diadoc_invoice_trip_file(['name'=>'invoice.xml','bytes'=>$legacyXml],
     false,hrtime(true)+1_000_000_000)['undated']===['ABCD1234567'],'The previous XML line format remains readable');
@@ -125,6 +160,11 @@ $supplier='0100000001';
 $terminal='0300000001';
 $known=[[1=>['name'=>'Перевозчик']],[$supplier=>[1]]];
 $directories=[$known,[$terminal=>[2=>'Терминал']],[]];
+check_invoice_connection(diadoc_invoice_carrier_responsible([1,2],[1=>'Один сотрудник',2=>'Один сотрудник'])==='Один сотрудник'
+    && diadoc_invoice_carrier_responsible([],[])===null
+    && diadoc_invoice_carrier_responsible([1,2],[1=>'Первый',2=>'Второй'])===null
+    && diadoc_invoice_carrier_responsible([1,2],[1=>'Первый'])===null,
+    'Invoice responsibility uses the same unambiguous carrier assignment as the receiving scope');
 $row=['seller_inn'=>$supplier,'seller_conflict'=>false,'sender_name'=>null,'box_id'=>'','partner'=>null];
 $boxes=[];
 check_invoice_connection(diadoc_invoice_catalog_party($row,$directories,$boxes)===['carriers',$supplier,'Перевозчик'],

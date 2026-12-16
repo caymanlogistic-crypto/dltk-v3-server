@@ -226,6 +226,7 @@
             window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
             cells.push(matched);
           } else cells.push('—');
+          if (Object.hasOwn(item,'responsibleManager')) cells.push(item.responsibleManager);
         }
         if (decisionDialog) cells.push(decisionCell(item));
         const entry=row(index,cells);
