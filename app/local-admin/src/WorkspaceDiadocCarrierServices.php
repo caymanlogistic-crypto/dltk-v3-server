@@ -304,9 +304,7 @@ function diadoc_carrier_invoice_position(string $position,string $unit,string $m
 function diadoc_carrier_invoice_described_service(string $label,int $amount): ?array {
     $label=trim(preg_replace('/\s+/u',' ',$label)??$label);
     if (!preg_match('/\p{L}/u',$label)) return null;
-    preg_match_all('/(?<![\p{L}\d])[A-ZА-Я]{4}[\h-]*\d{7}(?![\p{L}\d])/iu',$label,$codes);
-    $containers=array_values(array_unique(array_filter(array_map('workspace_carrier_register_container',$codes[0]),
-        static fn(string $code): bool=>preg_match('/^[A-Z]{4}\d{7}$/D',$code)===1)));
+    $containers=diadoc_carrier_invoice_position_containers($label);
     if (count($containers)>1) {
         return ['label'=>$label,'amountMinor'=>$amount,'container'=>null,'date'=>null,'source'=>'invoice','type'=>'review','fields'=>[],
             'note'=>'Одна общая сумма за несколько контейнеров; в счёте нет сумм по каждому контейнеру.'];
@@ -322,6 +320,12 @@ function diadoc_carrier_invoice_described_service(string $label,int $amount): ?a
     $item=diadoc_carrier_service_item($clean==='' ? $label : $clean,$amount,$containers[0]??null,$date,'invoice');
     if (!in_array($item['type'],['idle','overweight'],true) && !diadoc_carrier_mkad_service($clean)) $item['label']=$label;
     return $item;
+}
+
+function diadoc_carrier_invoice_position_containers(string $label): array {
+    preg_match_all('/(?<![\p{L}\d])[A-ZА-Я]{4}[\h-]*\d{7}(?![\p{L}\d])/iu',$label,$codes);
+    return array_values(array_unique(array_filter(array_map('workspace_carrier_register_container',$codes[0]),
+        static fn(string $code): bool=>preg_match('/^[A-Z]{4}\d{7}$/D',$code)===1)));
 }
 
 function diadoc_carrier_invoice_position_amount(array $match): ?int {

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocSeparateRegisterFacts.php';
 require_once __DIR__.'/WorkspaceDiadocPackageRegisterFacts.php';
+require_once __DIR__.'/WorkspaceDiadocReferencedPdfRegister.php';
 
 const DIADOC_SEPARATE_REGISTER_CHECK_VERSION=6;
 const DIADOC_NUMBERED_PDF_REGISTER_FILENAME='^(?:[A-Z]{2,5}-){3}[0-9]{2}-[0-9]{3}_ot_[0-9]{2}[.][0-9]{2}[.][0-9]{4}[.]pdf$';
@@ -56,6 +57,7 @@ function diadoc_package_register_candidates(array $invoice): array {
             $result['bills']++;
         } elseif ($row['document_type']==='Nonformalized' && (diadoc_invoice_register_attachment_name($row['title'])
             || diadoc_invoice_register_attachment_name($row['filename'])
+            || diadoc_referenced_pdf_register_filename($row['filename'])!==null
             || preg_match('~'.DIADOC_NUMBERED_PDF_REGISTER_FILENAME.'~iD',$row['filename'])===1)) {
             $result['registers'][]=$row+['archive_version'=>$invoice['archive_version']];
         } elseif ($row['document_type']==='Nonformalized' && !$row['is_invoice']
@@ -103,13 +105,31 @@ function diadoc_package_register_evaluate(array $invoice,array $package,int $dea
     $facts=null;
     if ($extension==='pdf' && str_starts_with($original['bytes'],'%PDF-')) {
         $registry=diadoc_register_pdf_text($original['bytes'],'-layout',10,$deadline);
-        $numbered=diadoc_package_numbered_pdf_register($registry);
-        if ($numbered!==null) {
-            if ($numbered['seller']!==diadoc_transport_invoice_party($text,'поставщик')
-                || $numbered['buyer']!==diadoc_transport_invoice_party($text,'покупатель')) return ['reason'=>'package_register_parties_conflict'];
-            unset($numbered['services'],$numbered['seller'],$numbered['buyer']);
+        if (diadoc_referenced_pdf_register_filename($original['name'])!==null) {
+            $bbox=diadoc_register_pdf_text($original['bytes'],'-bbox',2,$deadline);
+            if ($bbox==='' || $registry==='') return ['reason'=>hrtime(true)>=$deadline ? 'time_limit' : 'retry_pdf_coordinates'];
+            $facts=diadoc_referenced_pdf_register_facts($original['name'],$registry,$bbox);
+            if ($facts!==null) {
+                $buyer=diadoc_referenced_pdf_register_party($text,'покупатель');
+                $seller=diadoc_referenced_pdf_register_party($text,'поставщик');
+                if ($seller!==$facts['sellerInn'] || $buyer!==$facts['buyerInn']) {
+                    return ['reason'=>'package_register_parties_conflict'];
+                }
+                if (!diadoc_referenced_pdf_register_matches($facts,$reference,$expected) || diadoc_rate_currency_text($text)!==true) {
+                    return ['reason'=>'package_register_facts_conflict'];
+                }
+                unset($facts['services'],$facts['sellerInn'],$facts['buyerInn']);
+                $facts['referencedPdfVersion']=DIADOC_REFERENCED_PDF_REGISTER_VERSION;
+            }
+        } else {
+            $numbered=diadoc_package_numbered_pdf_register($registry);
+            if ($numbered!==null) {
+                if ($numbered['seller']!==diadoc_transport_invoice_party($text,'поставщик')
+                    || $numbered['buyer']!==diadoc_transport_invoice_party($text,'покупатель')) return ['reason'=>'package_register_parties_conflict'];
+                unset($numbered['services'],$numbered['seller'],$numbered['buyer']);
+            }
+            $facts=$numbered??diadoc_package_pdf_register_facts($registry)??diadoc_package_period_register_facts($registry,$total);
         }
-        $facts=$numbered??diadoc_package_pdf_register_facts($registry)??diadoc_package_period_register_facts($registry,$total);
     } elseif (in_array($extension,['xls','xlsx'],true)) {
         $book=$extension==='xlsx' ? diadoc_invoice_presentation_xlsx($original['bytes'],$truncated)
             : (($stream=diadoc_invoice_presentation_workbook_stream($original['bytes']))===null
@@ -294,7 +314,12 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
         $numbered=$invoice['has_separate'] && !$candidates && $package===null ? diadoc_separate_numbered_workbooks($invoice) : [];
         $signatureParts=[DIADOC_SEPARATE_REGISTER_CHECK_VERSION,$invoice['fingerprint'],$invoice['archive_version'],
             $invoice['seller_inn'],$invoice['invoice_title'],$candidates];
-        if ($package!==null) $signatureParts[]=['package',$package];
+        if ($package!==null) {
+            $signatureParts[]=['package',$package];
+            if (array_any($package['registers'],static fn(array $row): bool=>diadoc_referenced_pdf_register_filename($row['filename'])!==null)) {
+                $signatureParts[]=['referenced_pdf',DIADOC_REFERENCED_PDF_REGISTER_VERSION];
+            }
+        }
         if ($numbered) $signatureParts[]=['numbered_workbook',$numbered];
         $signature=hash('sha256',wjson($signatureParts));
         if ($signature===$invoice['input_signature']) continue;
@@ -304,6 +329,7 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
         if ($package!==null && $check['reason']!=='time_limit') {
             $packageCheck=diadoc_package_register_evaluate($invoice,$package,$deadline);
             if ($packageCheck['reason']==='time_limit') break;
+            if ($packageCheck['reason']==='retry_pdf_coordinates') continue;
             if ($check['reason']==='linked' && $packageCheck['reason']==='linked'
                 && !hash_equals($check['registerDigest'],$packageCheck['registerDigest'])) {
                 $check=['reason'=>'competing_registers'];
@@ -365,7 +391,8 @@ function diadoc_separate_register_matches(array $requests): array {
     $sourcePartner=carrier_inbox_partner_expr('source');
     $registerPartner=carrier_inbox_partner_expr();
     return array_column(wquery("SELECT s.invoice_id,d.id,d.box_id,d.message_id,d.entity_id,s.register_archive_version AS archive_version,s.archive_member,
-            s.evidence->>'$.facts.totalMinor' AS verified_total,s.evidence->>'$.scope' AS register_scope
+            s.evidence->>'$.facts.totalMinor' AS verified_total,s.evidence->>'$.scope' AS register_scope,
+            s.evidence->>'$.facts.referencedPdfVersion' AS referenced_pdf_version
         FROM JSON_TABLE(?, '$[*]' COLUMNS (invoice_id BIGINT UNSIGNED PATH '$.id',
             invoice_version CHAR(64) PATH '$.version',seller_inn VARCHAR(12) PATH '$.inn')) AS q
         JOIN diadoc_invoice_separate_registers s ON s.invoice_id=q.invoice_id
