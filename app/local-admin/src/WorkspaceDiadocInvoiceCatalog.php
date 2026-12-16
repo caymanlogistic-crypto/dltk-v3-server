@@ -225,6 +225,10 @@ function diadoc_invoice_catalog_manual_carrier(array $row,array $carriers,array 
     return diadoc_invoice_exclusion_state($exclusions,(int)$row['id'],$carriers[$carrierId]['inn'])['inn'] ? null : $carrierId;
 }
 
+function diadoc_invoice_catalog_matches_archive_version(array $row): bool {
+    return isset($row['archive_version']) && ($row['archive_mark']??null)===wjson($row['archive_version']);
+}
+
 function diadoc_invoice_catalog_assign_carrier(array $body): void {
     $id=filter_var($body['document']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $carrierId=filter_var($body['carrierId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -242,7 +246,7 @@ function diadoc_invoice_catalog_assign_carrier(array $body): void {
             throw new ApiError('archive_changed','Архив обновился. Откройте счёт заново.',409);
         }
         $archive=diadoc_invoice_connection_archive_path($row);
-        if ($row['revoked'] || $row['review_revoked'] || $row['archive_mark']!==null || $row['approved_bucket']!==null
+        if ($row['revoked'] || $row['review_revoked'] || diadoc_invoice_catalog_matches_archive_version($row) || $row['approved_bucket']!==null
             || $archive===null || !is_file($archive) || diadoc_rate_receipts([$id])
             || diadoc_invoice_workflow_locks_transfer(diadoc_invoice_workflow_record($row,true))) {
             throw new ApiError('invoice_category_changed','Счёт сейчас недоступен для переноса.',409);
@@ -388,7 +392,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         if ($bucket==='unclassified') {
             $document['exclusion']=$state;
             $document['canAssignCarrier']=$document['archive'] && !$row['revoked'] && !$row['review_revoked']
-                && empty($row['archive_pending']) && ($row['archive_mark']??null)===null && $row['approved_bucket']===null
+                && empty($row['archive_pending']) && !diadoc_invoice_catalog_matches_archive_version($row) && $row['approved_bucket']===null
                 && !$state['document'] && !$state['inn'];
         }
         $flags=(int)$row['register_flags'];
@@ -574,7 +578,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             $approved=$row['current_recognition'] && ($registry || $party===$bucket) && diadoc_invoice_approval_current($row,$party,$inn);
             if ($registry && $approved) $sentCount++;
             $mark=$row['archive_mark']??null;
-            $matchesArchiveVersion=$row['archive_version']!==null && $mark===wjson($row['archive_version']);
+            $matchesArchiveVersion=diadoc_invoice_catalog_matches_archive_version($row);
             $archivePending=$archiveTab && $mark!==null
                 && (!$row['current_recognition'] || ($party==='unclassified' && $matchesArchiveVersion));
             if ($overview ? ($party==='unclassified' && !$archivePending) : $bucket!==$party) continue;
