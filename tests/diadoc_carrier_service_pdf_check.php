@@ -10,6 +10,42 @@ function check_pdf_carrier_services(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+$layoutLine=static function(array $columns): string {
+    $line='';
+    foreach ($columns as $start=>$value) $line.=str_repeat(' ',$start-mb_strlen($line)).$value;
+    return $line;
+};
+$numberedRegister=implode("\r\n",[
+    'Реестр перевозок № АБВ-ГДЕ-ЖЗИ-12-123 от 10.12.2026',
+    'Между ООО "Перевозчик" и ООО "Заказчик"',
+    $layoutLine([80=>'Базовая',92=>'Км за',101=>'Ставка',112=>'Сумма',123=>'Простой,',137=>'Ставка',150=>'Сумма за',
+        173=>'Ставка за',185=>'Сумма за',199=>'Иные доп.',232=>'Сумма всего,']),
+    $layoutLine([0=>'№ п/п',9=>'КТК',21=>'№ КТК',38=>'Дата подачи',81=>'ставка',92=>'МКАД',100=>'км, руб.',
+        111=>'км, руб.',134=>'час, руб.',151=>'простой,',163=>'Перегруз, т',176=>'перегруз,',
+        185=>'тоннаж,',199=>'расходы,',215=>'Примечание',233=>'руб.']),
+    $layoutLine([2=>'1',10=>'40',20=>'ABCD1234567',38=>'08.12.2026',82=>'12000',114=>'0',155=>'0',195=>'0',236=>'12 000,0']),
+    $layoutLine([2=>'2',10=>'40',20=>'EFGH7654321',38=>'10.12.2026',82=>'30000',114=>'0',155=>'0',195=>'0',236=>'30 000,0']),
+    $layoutLine([219=>'Итого, руб.',236=>'42 000,00']),
+    $layoutLine([210=>'Всего к оплате, руб.',236=>'42 000,00']),
+]);
+$numbered=diadoc_package_numbered_pdf_register($numberedRegister);
+check_pdf_carrier_services($numbered!==null && $numbered['number']==='АБВ-ГДЕ-ЖЗИ-12-123'
+    && $numbered['date']==='2026-12-10' && $numbered['seller']==='оооперевозчик' && $numbered['buyer']==='ооозаказчик'
+    && $numbered['totalMinor']===4200000 && array_column($numbered['services'],'amountMinor')===[1200000,3000000]
+    && array_column($numbered['services'],'date')===['2026-12-08','2026-12-10']
+    && $numbered['containers']===['ABCD1234567','EFGH7654321'],
+    'A numbered truck register can prove the parties and each dated charge from the printed table');
+foreach ([
+    ['42 000,00','42 001,00'],
+    ['30 000,0','30 100,0'],
+    ['ABCD1234567','ABCD123456X'],
+    ['08.12.2026','11.12.2026'],
+    ['Реестр перевозок №','Таблица перевозок №'],
+] as [$from,$to]) {
+    check_pdf_carrier_services(diadoc_package_numbered_pdf_register(str_replace($from,$to,$numberedRegister))===null,
+        'An incomplete or inconsistent numbered truck register cannot prove the services');
+}
+
 $datedTransportReference=<<<'TEXT'
 № Товары (работы, услуги) Кол-во Ед. Цена Сумма
   1 Оказание транспортных услуг на основании реестра № 07/30 от 27.11.2026 1,000 Рейс 41 000,00 41 000,00

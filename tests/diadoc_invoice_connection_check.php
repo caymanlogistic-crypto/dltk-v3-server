@@ -7,6 +7,22 @@ function check_invoice_connection(bool $value,string $message): void {
     if (!$value) throw new RuntimeException($message);
 }
 
+$invoiceEntity=['EntityId'=>str_repeat('a',32),'EntityType'=>'Attachment','Content'=>['Size'=>7]];
+$registerEntity=['EntityId'=>str_repeat('b',32),'EntityType'=>'Attachment','AttachmentType'=>'Nonformalized',
+    'ParentEntityId'=>$invoiceEntity['EntityId']];
+$receiptEntity=['EntityId'=>str_repeat('c',32),'EntityType'=>'Attachment','AttachmentType'=>'InvoiceReceipt',
+    'ParentEntityId'=>$invoiceEntity['EntityId'],'Content'=>['Size'=>7]];
+$originals=static fn(array $entities,array $content): ?array=>diadoc_archive_originals(['Entities'=>$entities],
+    static fn(int $index): ?string=>isset($content[$index]) ? hash('sha256',$content[$index]) : null);
+$originalsBefore=$originals([$invoiceEntity,$registerEntity],['invoice','register']);
+check_invoice_connection(count($originalsBefore)===2
+    && $originalsBefore===$originals([$receiptEntity,$registerEntity,$invoiceEntity],['receipt','register','invoice']),
+    'Reordered files and a new receipt preserve the archived originals');
+check_invoice_connection($originalsBefore!==$originals([$invoiceEntity,$registerEntity],['invoice','changed register'])
+    && $originalsBefore!==$originals([$invoiceEntity,['ParentEntityId'=>str_repeat('d',32)]+$registerEntity],['invoice','register'])
+    && $originals([$invoiceEntity,$registerEntity],[1=>'register'])===null,
+    'Embedded replacements without Size, changed links, and missing originals invalidate the old archive evidence');
+
 $approvalInn='1234567890';
 $invoiceForApproval=['approved_bucket'=>null,'approved_inn'=>null,'approved_revision'=>null,
     'recognition_revision'=>str_repeat('a',64),'resolved_register'=>[null,false],'revoked'=>false,'review_revoked'=>false];
