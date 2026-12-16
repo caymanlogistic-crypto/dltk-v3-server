@@ -320,6 +320,37 @@ check_invoice_connection($sheet($wrongTotal)===null,'Sheet subtotal must match a
 $lateLine=[...$transportRows,['3',3=>'IJKL1234567',20=>'25']];
 check_invoice_connection($sheet($lateLine)===null,'A stray charge beyond the total is not silently discarded');
 
+$numberedRows=[
+    ['Дата формирования реестра: 15.12.2026г'],
+    ['Реестр','№ 55'],
+    ['К счет-фактуре №ABC/26 на сумму: 1 800руб.'],
+    ['Исполнитель: ООО «Перевозчик»'],
+    ['Заказчик: ООО «Покупатель»'],
+    ['Дата и время подачи контейнера',3=>'Номер контейнера',7=>'Ставка',
+        9=>'Пробег, руб.',11=>'Простой, сверх нормы, руб',13=>'Перегруз, руб.',
+        15=>'Экспедирование, руб.',16=>'Пломба, руб.',17=>'Доп. адреса, руб.',
+        18=>'Итоговая стоимость перевозки, руб.'],
+    ['07.12.2026 09:00:00',3=>'ABCD1234567',7=>'400',18=>'400'],
+    ['08.12.2026 17:30:00',3=>'EFGH1234567',7=>'1200',11=>'200',18=>'1400'],
+    [18=>'1800'],
+    ['Должность',7=>'подпись'],
+];
+$numberedBook=static fn(array $rows): ?array=>diadoc_numbered_workbook_facts([['name'=>'Реестр № 1','rows'=>$rows]]);
+$numbered=$numberedBook($numberedRows);
+check_invoice_connection($numbered!==null && $numbered['registerNumber']==='55' && $numbered['invoiceNumber']==='ABC/26'
+    && $numbered['invoiceDate']==='2026-12-15' && $numbered['totalMinor']===180000
+    && $numbered['pairs']===[['container'=>'ABCD1234567','date'=>'2026-12-07'],['container'=>'EFGH1234567','date'=>'2026-12-08']]
+    && array_column($numbered['services'],'amountMinor')===[40000,120000,20000],
+    'A numbered workbook verifies its printed invoice, dated containers, rate, idle and total');
+$missingDate=$numberedRows;
+unset($missingDate[6][0]);
+check_invoice_connection($numberedBook($missingDate)===null,'A missing date blocks a numbered workbook link');
+$unbalanced=$numberedRows;
+$unbalanced[7][11]='199,99';
+check_invoice_connection($numberedBook($unbalanced)===null,'A numbered workbook must balance each trip');
+check_invoice_connection($numberedBook([...$numberedRows,['Должность',7=>'20']])===null,
+    'A signature block cannot hide an extra amount after the workbook total');
+
 $datedRegister=[['name'=>'Реестр','rows'=>[
     ['№ п/п',2=>'Контейнер',3=>'Дата подачи'],
     ['1',2=>'ABCD1234567',3=>'02.12.2026'],
