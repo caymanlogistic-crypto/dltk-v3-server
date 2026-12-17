@@ -377,7 +377,7 @@
     });
     const restoreLabel = () => {
       const current = choices.find(option => option.value === (contractChoice ?? state.details.contract));
-      picker.field.value = current?.label || '';
+      picker.field.value = current?.display || '';
     };
     picker.field.dataset.billingContract = '';
     picker.field.setAttribute('aria-label','Договор');
@@ -390,7 +390,6 @@
       picker.open();
     });
     field.className = 'vitrine-invoice-field';
-    field.style.flexBasis = '220px';
     field.lastChild.replaceWith(picker.element);
     return field;
   }
