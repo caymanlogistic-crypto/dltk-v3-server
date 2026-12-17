@@ -182,7 +182,13 @@ function trip_billing_composition_sources(array $chosen,array $manual,array $opt
         }
         $businessGroup=$parent!==null ? $chosen[$parent]['group'] : trip_billing_group_for_service($service,$details['billingGroups']??[]);
         $preset=$option['preset'];
-        $line=array_replace($preset,['quantity'=>'1','price'=>
+        $printed=trip_billing_print_text($preset['text']??'',$rows[$record]['printValues']??[]);
+        if ($printed['missing'] || mb_strlen($printed['text'])>1000) {
+            $message=$printed['missing'] ? 'Для текста ручной услуги заполните '.implode(', ',$printed['missing'])
+                : 'Сократите текст ручной услуги до 1 000 знаков';
+            throw new ApiError('invalid_billing',$message,409,['row'=>$record]);
+        }
+        $line=array_replace($preset,['text'=>$printed['text'],'quantity'=>'1','price'=>
             workspace_trip_amount_label(workspace_trip_gross_to_net_minor($amount,(int)$preset['vat']))]);
         $manualSources[$key]=['record'=>$record,'row'=>$rows[$record]['row'],
             'service'=>$parent===null ? $service : $chosen[$parent]['service'],'group'=>$businessGroup,

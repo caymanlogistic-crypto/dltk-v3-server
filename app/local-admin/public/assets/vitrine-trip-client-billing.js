@@ -58,6 +58,7 @@
   let editing = false;
   let confirming = false;
   let confirmingRollback = false;
+  let contractChoice = null;
   let busy = false;
   let refreshRequired = false;
   let scheduleFilteredSearch;
@@ -175,6 +176,7 @@
     lines.inert = value;
     manual.inert = value;
     groupChoice.inert = value;
+    requisites.inert = value;
     dateField.inert = value;
     if (value) dateCalendar.close();
     primary.disabled = value;
@@ -244,6 +246,18 @@
     if (error.field === 'invoiceDate') {
       dateInput.setAttribute('aria-invalid','true');
       dateInput.focus();
+    } else if (error.field === 'contract') {
+      if (confirming && editing) {
+        confirming = false;
+        render();
+      }
+      const field = requisites.querySelector('[data-billing-contract]');
+      if (field) {
+        field.setAttribute('aria-invalid','true');
+        field.focus();
+      } else {
+        title.focus();
+      }
     } else if (error.field && Number.isInteger(error.line)) {
       const activeRows = invoiceRows.filter(line => !line.manual && isIncluded(line));
       const field = activeRows[error.line]?.element.querySelector('[data-billing-field="' + CSS.escape(error.field) + '"]');
@@ -661,14 +675,47 @@
     groupChoice.append(picker.box);
   }
 
+  function renderContract() {
+    const choices = state.contractChoices || [];
+    const contract = contractChoice ?? state.details.contract;
+    const selected = choices.find(option => option.value === contract);
+    const field = label('Договор',selected?.label || state.details.contractLabel);
+    if (!editing || confirming || !choices.some(option => option.value !== state.details.contract)) return field;
+
+    const picker = window.VitrineSelect.create(choices,selected?.value ?? '',{
+      searchable:true, showLabels:true, floating:true,
+      onSelect:value=>{
+        contractChoice = value === state.details.contract ? null : value;
+        picker.field.removeAttribute('aria-invalid');
+      }
+    });
+    const restoreLabel = () => {
+      const current = choices.find(option => option.value === (contractChoice ?? state.details.contract));
+      picker.field.value = current?.display || '';
+    };
+    picker.field.dataset.billingContract = '';
+    picker.field.setAttribute('aria-label','Договор');
+    picker.field.placeholder = 'Выберите договор';
+    picker.field.addEventListener('blur',restoreLabel);
+    picker.field.addEventListener('keydown',event=>{
+      if (event.key === 'Escape' && event.defaultPrevented) restoreLabel();
+      if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      picker.open();
+    });
+    field.className = 'vitrine-invoice-field';
+    field.lastChild.replaceWith(picker.element);
+    return field;
+  }
+
   function render() {
-    const {buyerDetails = {}, sellerLabel, contractLabel, currencyLabel} = state.details;
+    const {buyerDetails = {}, sellerLabel, currencyLabel} = state.details;
     title.textContent = state.onecNumber ? 'Счёт ' + state.onecNumber
       : 'Черновик счёта' + (state.id ? ' №' + state.id : '');
     requisites.replaceChildren(
       label('Покупатель 1С', [buyerDetails.name, buyerDetails.inn, buyerDetails.kpp && 'КПП ' + buyerDetails.kpp].filter(Boolean).join(' · ')),
       label('Поставщик', sellerLabel),
-      label('Договор', contractLabel),
+      renderContract(),
       label('Валюта', currencyLabel)
     );
     const templateNames = {base:'Базовый', individual:'Индивидуальный', history:'По истории 1С'};
@@ -765,11 +812,12 @@
       manualAdd.focus();
       return false;
     }
-    if (state.id && !edits.size && !compositionChanged) return;
+    if (state.id && !edits.size && !compositionChanged && contractChoice === null) return;
     const trips = draftRecords();
     const values = {
       action:'save', id:state.id, revision:state.revision, request:state.id ? null : resume.request,
-      trips, edits:Object.fromEntries(edits), billingGroup
+      trips, edits:Object.fromEntries(edits), billingGroup,
+      contract:contractChoice ?? undefined
     };
     if (state.composition) {
       values.selectedKeys = [...compositionSelection];
@@ -782,8 +830,10 @@
       values.edits = Object.fromEntries([...edits].filter(([key]) => compositionSelection.has(key)));
     }
     state = await request(values);
+    const replayed = Boolean(state.replayed);
     if (values.selectedKeys && !state.composition) state = await request({action:'preview',id:state.id});
     edits.clear();
+    contractChoice = null;
     restoreComposition();
     resume.id = state.id;
     resume.revision = state.revision;
@@ -792,6 +842,12 @@
     remember();
     setPageDraft(state.id);
     refreshRequired = true;
+    if (replayed) {
+      render();
+      notices('Черновик уже сохранён. Проверьте состав перед выставлением.','warning');
+      title.focus();
+      return false;
+    }
   }
 
   function activate(documentState, opener, fromSelection = false) {
@@ -800,6 +856,7 @@
     dateInput.removeAttribute('aria-invalid');
     source = opener;
     edits.clear();
+    contractChoice = null;
     manual.open = false;
     restoreComposition();
     confirming = false;
@@ -885,8 +942,14 @@
       const trips = [...chosen];
       const saved = new Set(resume.draftTrips ?? []);
       const id = saved.size === trips.length && trips.every(trip => saved.has(trip)) ? resume.id : null;
-      const documentState = await request(id ? {action:'preview',id}
-        : {action:'preview',trips,billingGroup});
+      let documentState;
+      try {
+        documentState = id ? await draftForEditing(id) : await request({action:'preview',trips,billingGroup});
+      } catch (error) {
+        if (!id || !['rolled_back_invoice','not_found'].includes(error.code)) throw error;
+        resume = {};
+        documentState = await request({action:'preview',trips,billingGroup});
+      }
       if (!documentState.id && !resume.request) {
         resume.request = makeRequestId();
         remember();
@@ -897,15 +960,21 @@
     } finally { setBusy(false); }
   });
 
+  async function draftForEditing(id) {
+    const documentState = await request(null,id);
+    if (!documentState.canPrepare || !['ready','rejected'].includes(documentState.onec)) return documentState;
+    try { return await request({action:'preview',id}); }
+    catch (error) {
+      if (error.field !== 'contract') throw error;
+      return documentState;
+    }
+  }
+
   async function open(id, opener) {
     if (busy) return;
     setBusy(true);
     try {
-      let documentState = await request(null,id);
-      if (documentState.canPrepare && ['ready','rejected'].includes(documentState.onec)) {
-        documentState = await request({action:'preview',id});
-      }
-      activate(documentState,opener);
+      activate(await draftForEditing(id),opener);
     }
     catch (error) {
       if (filteredClient && client !== filteredClient) switchClient(filteredClient);

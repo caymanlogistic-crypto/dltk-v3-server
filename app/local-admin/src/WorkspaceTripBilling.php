@@ -159,7 +159,34 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
         ORDER BY $order$lock",$args)->fetchAll();
 }
 
-function trip_billing_template(array $client,?array $queue=null,?array $previous=null): array {
+function trip_billing_contract_refs(array $details,array $refs): array {
+    $seller=$details['seller']??'';
+    $currency=$details['currency']??'';
+    return array_filter($refs['contractInfo'],static fn(array $info): bool=>
+        $seller!=='' && $currency!=='' && $info['seller']===$seller
+        && (!$info['currency'] || $info['currency']===$currency));
+}
+
+function trip_billing_contract_choices(array $details): array {
+    $refs=client_invoice_references($details['buyer']??null);
+    $options=[];
+    foreach (trip_billing_contract_refs($details,$refs) as $ref=>$info) {
+        $name=$refs['contracts'][$ref];
+        $date=$info['date']==='' ? '' : implode('.',array_reverse(explode('-',$info['date'])));
+        $number=$info['number'];
+        $identity=implode(' · ',array_filter([$number,$date],static fn(string $part): bool=>$part!==''));
+        $label=$identity==='' ? $name : ($name==='' || $name===$number ? $identity : $identity.' · '.$name);
+        $options[]=['value'=>$ref,'label'=>$label,'display'=>$identity ?: $name,'search'=>$name];
+    }
+    $counts=array_count_values(array_column($options,'display'));
+    foreach ($options as &$option) {
+        if ($counts[$option['display']]>1) $option['display']=$option['label'];
+    }
+    unset($option);
+    return $options;
+}
+
+function trip_billing_template(array $client,?array $queue=null,?array $previous=null,?string $contract=null): array {
     $state=client_invoice_state($client,tripBilling:true,queue:$queue,applyPreferred:true);
     $individual=$state['templateKind']==='individual';
     $details=$individual ? $state['template'] : $state['initial'];
@@ -170,11 +197,28 @@ function trip_billing_template(array $client,?array $queue=null,?array $previous
     if ($previous && (int)$previous['template_revision']===$state['revision']) {
         $prior=trip_billing_details($previous);
         $details['contract']=$prior['contract']??'';
+        // Validate an already saved selection even if the viewer lost access to the contract catalog.
+        if (!workspace_role_matrix_can('catalog.contracts') && !isset($refs['contracts'][$details['contract']])) {
+            $saved=client_invoice_scope_contracts(client_invoice_references($details['buyer']??null),$prior);
+            $refs['contracts']=$saved['contracts'];
+            $refs['contractInfo']=$saved['contractInfo'];
+        }
     } elseif (!$individual && empty($details['contract']) && count($refs['contracts'])===1) {
         $details['contract']=array_key_first($refs['contracts']);
     }
+    $templateContract=$details['contract']??'';
+    if ($contract!==null) {
+        if (!isset(trip_billing_contract_refs($details,$refs)[$contract])) {
+            throw new ApiError('invalid_billing_contract','Выберите действующий договор для покупателя, поставщика и валюты счёта.',
+                422,['field'=>'contract']);
+        }
+        $details['contract']=$contract;
+    } elseif ($previous && $templateContract!=='' && !isset($refs['contracts'][$templateContract])) {
+        throw new ApiError('invalid_billing_contract','Договор в черновике больше недоступен. Выберите действующий договор.',
+            409,['field'=>'contract']);
+    }
     $details=client_invoice_validate_billing_requisites($client,$details,(array)$state['buyers'],$refs);
-    return ['revision'=>$state['revision'],'details'=>$details];
+    return ['revision'=>$state['revision'],'details'=>$details,'templateContract'=>$templateContract];
 }
 
 function trip_billing_claims(array $ids): array {
@@ -286,13 +330,15 @@ function trip_billing_projection(array $table,array $records,bool $includeDrafts
 }
 
 function trip_billing_rows(array $table,array $client,array $records,?int $draftId=null,?string $group=null,
-    ?array $projection=null,?array $queue=null,?array $mapping=null,?array $previous=null,bool $useSourceQuantity=false): array {
+    ?array $projection=null,?array $queue=null,?array $mapping=null,?array $previous=null,?string $contract=null,
+    bool $useSourceQuantity=false): array {
     [$values,$claims,$saved,$issuedAmounts]=$projection??trip_billing_projection($table,$records,$draftId===null);
     $mapping??=trip_billing_effective_mapping(trip_billing_mapping(),trip_billing_source_overrides());
     $templateError='';
     try {
-        $template=trip_billing_template($client,$queue,$previous);
+        $template=trip_billing_template($client,$queue,$previous,$contract);
     } catch (ApiError $error) {
+        if ($contract!==null || $error->publicCode==='invalid_billing_contract') throw $error;
         $template=null;
         $templateError=$error->publicMessage;
     }
@@ -353,7 +399,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             $serviceAmounts[$column]=$amounts[$key]??null;
         }
         $otherClaims=array_filter($allClaims,static fn(array $claim): bool=>(int)$claim['draft_id']!==$draftId);
-        $legacySaved=(bool)array_filter($otherClaims,static fn(array $claim): bool=>$claim['onec_status']==='saved' && !$claim['partial']);
+        $legacySaved=(bool)array_filter($otherClaims,static fn(array $claim): bool=>$claim['onec_status']==='saved' && empty($claim['partial']));
         $hasManual=false;
         foreach ($manualProducts as $product=>$item) {
             if (!isset($otherClaims[trip_billing_manual_service($product)]) && workspace_expense_vat_rate($item['vat']??null)!==null) {
@@ -445,8 +491,8 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
                 'sourceQuantity'=>$sourceQuantity,'basis'=>hash('sha256',wjson([$preset,$amount])),
                 'line'=>trip_billing_source_gross_line($preset,$amount,$sourceQuantity)];
         }
-        $documents=array_values(array_column(array_filter($allClaims,static fn(array $claim): bool=>
-            (int)$claim['actor_id']===$actor || in_array($claim['onec_status'],['pending','saved'],true)),null,'draft_id'));
+        $documents=array_column(array_filter($allClaims,static fn(array $claim): bool=>
+            (int)($claim['actor_id']??0)===$actor || in_array($claim['onec_status'],['pending','saved'],true)),null,'draft_id');
         if (!$lines && !$hasManual && !$documents && !$legacy && !$reason) $report('Нет услуг к выставлению','trip',$group==='terminal' ? 'BL' : 'X');
         $ready=!$reason && ((bool)$lines || $hasManual);
         $totals=$ready ? client_invoice_totals(array_column($lines,'line')) : null;
@@ -459,14 +505,15 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         };
         $keepIssued=array_key_exists($id,$issuedAmounts) && ($legacySaved || (!$amounts && !$hasManual));
         if ($keepIssued) $legacy=array_diff($legacy,array_column($documents,'onec_number'));
-        if ($group===null && !$keepIssued && isset($saved[$id])) $documents[]=$saved[$id];
+        if ($group===null && !$keepIssued && isset($saved[$id])) $documents[$saved[$id]['draft_id']]??=$saved[$id];
         $rows[$id]=['id'=>$id,'row'=>$number,'date'=>$v['F']??'','container'=>$v['H']??'','client'=>$client['name'],
             'ready'=>$ready && !$keepIssued,'eligible'=>$hasActDate && !$legacySaved && (!$issued || (bool)$amounts || $hasManual)
                 && !$cancelled,'keptIssued'=>$keepIssued,
             'status'=>$keepIssued ? 'Счёт выставлен' : $state,'reason'=>$keepIssued ? [] : array_values(array_unique($reason)),
             'gross'=>$keepIssued ? $issuedAmounts[$id] : workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
-            'documents'=>$documents,'lines'=>$lines,'serviceAmounts'=>$serviceAmounts,'repairs'=>$keepIssued ? [] : array_values($repairs),
-            'otherClaims'=>$otherClaims,
+            'documents'=>array_values($documents),'lines'=>$lines,'serviceAmounts'=>$serviceAmounts,
+            'repairs'=>$keepIssued ? [] : array_values($repairs),'otherClaims'=>$otherClaims,
+            'printValues'=>$useSourceQuantity ? $printValues : [],
             'individual'=>($template['details']['templateKind']??null)==='individual'];
     }
     return [$rows,$template];
@@ -539,6 +586,9 @@ function trip_billing_present(array $record): array {
     $invoiceDate=$details['invoiceDate']??(isset($details['demoPayload']['Date'])
         ? substr($details['demoPayload']['Date'],0,10) : null);
     unset($details['demoPayload'],$details['demoDraft']);
+    $canPrepare=trip_billing_can_edit($record);
+    $contractChoices=$canPrepare && in_array($record['onec_status'],['ready','rejected'],true)
+        && workspace_role_matrix_can('catalog.contracts') ? trip_billing_contract_choices($details) : [];
     return ['id'=>(int)$record['id'],'revision'=>(int)$record['revision'],'details'=>$details,
         'invoiceDate'=>$invoiceDate,
         'templateKind'=>$details['templateKind']??((int)$record['template_revision']>0 ? 'individual' : null),
@@ -549,7 +599,7 @@ function trip_billing_present(array $record): array {
         'trainingPdf'=>$trainingPdf,
         'rollback'=>$details['rollback']??null,
         'busy'=>(bool)$record['busy'],'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
-        'canPrepare'=>trip_billing_can_edit($record),
+        'canPrepare'=>$canPrepare,'contractChoices'=>$contractChoices,
         'transport'=>$demo || $fixture,'demoTransport'=>$demo];
 }
 
@@ -563,8 +613,8 @@ function trip_billing_revision(array $record,array $input): void {
     }
 }
 
-function trip_billing_build(array $table,array $client,array $ids,array $edits,?array $previous,?string $requestedGroup=null,
-    array $compositionInput=[],bool $preview=false): array {
+function trip_billing_build(array $table,array $client,array $ids,array $edits,?array $previous,
+    ?string $requestedGroup=null,?string $contract=null,array $compositionInput=[],bool $preview=false): array {
     trip_billing_require_source_access($table);
     $records=trip_billing_records($table,$client,['ids'=>$ids,'lock'=>!$preview]);
     if (count($records)!==count($ids)) throw new ApiError('not_found','В отборе есть недоступный рейс или рейс другого клиента.',404);
@@ -573,7 +623,7 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
     $partitioned=array_key_exists('selectedKeys',$compositionInput) || ($prior['partialBilling']??false)===true;
     $mapping=trip_billing_effective_mapping(trip_billing_mapping(),trip_billing_source_overrides());
     [$rows,$template]=trip_billing_rows($table,$client,$records,$previous ? (int)$previous['id'] : null,$group,
-        mapping:$mapping,previous:$previous,useSourceQuantity:$partitioned || ($preview && !$previous));
+        mapping:$mapping,previous:$previous,contract:$contract,useSourceQuantity:$partitioned || ($preview && !$previous));
     if (count($rows)!==count($ids)) throw new ApiError('not_found','Не удалось получить расчёт всех выбранных рейсов.',404);
     $sources=$claims=[];
     foreach ($rows as $row) {
@@ -616,7 +666,7 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
     $priorLines=array_combine(array_keys($priorSources),$prior['lines']??[]);
     $partyFields=['buyer','seller','contract','currency'];
     $party=static fn(array $data): array=>array_map(static fn(string $key): mixed=>$data[$key]??null,$partyFields);
-    if ($previous && $party($details)!==$party($prior)) {
+    if ($previous && $party(array_replace($details,['contract'=>$template['templateContract']]))!==$party($prior)) {
         throw new ApiError('invalid_billing','Реквизиты шаблона изменились. Подготовьте новый черновик.',409);
     }
     uasort($sources,static fn(array $a,array $b): int=>[$a['row'],$a['service']!=='X',$a['service']]
@@ -658,15 +708,24 @@ function trip_billing_preview(array $table,array $client,array $input): array {
     $trips=$input['trips']??$prior['compositionTrips']??array_values(array_unique(array_column($prior['tripSources']??[],'record')));
     $ids=trip_billing_ids($trips);
     $group=($input['billingGroup']??null)==='terminal' ? 'terminal' : null;
-    [, $details,$composition]=trip_billing_build($table,$client,$ids,[], $record,$group,$input,true);
+    [, $details,$composition]=trip_billing_build($table,$client,$ids,[],$record,$group,trip_billing_input_contract($input),$input,true);
     $result=$record ? trip_billing_present($record) : ['id'=>null,'revision'=>0,'onec'=>'ready','diadoc'=>'ready',
         'invoiceDate'=>null,'busy'=>false,'canPrepare'=>true,'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
         'transport'=>trip_billing_demo_enabled() || trip_billing_fixture_enabled(),'demoTransport'=>trip_billing_demo_enabled()];
     $result['details']=$details;
     $result['templateKind']=$details['templateKind'];
+    $result['contractChoices']=workspace_role_matrix_can('catalog.contracts') ? trip_billing_contract_choices($details) : [];
     $result['totals']=client_invoice_totals($details['lines']);
     $result['composition']=$composition;
     return $result;
+}
+
+function trip_billing_input_contract(array $input): ?string {
+    if (!array_key_exists('contract',$input)) return null;
+    workspace_role_matrix_require('catalog.contracts');
+    $contract=onec_data_guid($input['contract']);
+    if ($contract===null) throw new ApiError('invalid_billing_contract','Выберите договор из списка.',422,['field'=>'contract']);
+    return $contract;
 }
 
 function trip_billing_save(array $table,array $client,array $input): array {
@@ -709,7 +768,8 @@ function trip_billing_save(array $table,array $client,array $input): array {
             if ($record['busy']) throw new ApiError('billing_pending','Запрос ещё выполняется. Проверьте результат позже.',409);
         }
         $group=($input['billingGroup']??null)==='terminal' ? 'terminal' : null;
-        [$templateRevision,$details,$composition]=trip_billing_build($table,$client,$ids,$edits,$record,$group,$input);
+        [$templateRevision,$details,$composition]=trip_billing_build($table,$client,$ids,$edits,$record,$group,
+            trip_billing_input_contract($input),$input);
         $details['requestComposition']=$record ? (trip_billing_details($record)['requestComposition']??null)
             : trip_billing_request_composition($input,$ids);
         if ($record===null) {
@@ -1155,7 +1215,8 @@ function trip_billing_api(string $method): never {
     $id=filter_var($input['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if ($method==='GET') {
         $record=trip_billing_draft($id?:0,$clientId);
-        if (in_array($record['onec_status'],['ready','rejected'],true) && !trip_billing_can_edit($record)) {
+        if (in_array($record['onec_status'],['ready','rejected'],true)
+            && (int)$record['actor_id']!==(int)workspace_current_user()['id']) {
             throw new ApiError('not_found','Черновик недоступен.',404);
         }
         if ((trip_billing_details($record)['discarded']??false)===true) {

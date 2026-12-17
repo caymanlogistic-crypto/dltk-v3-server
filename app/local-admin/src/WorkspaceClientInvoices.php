@@ -298,7 +298,8 @@ function client_invoice_references_for_contexts(array $contexts): array {
             if ($currency && !isset($issuer['currencies'][$currency])) continue;
             $key=workspace_contract_key($buyer,$choice['org'],$choice['kind']);
             $owned[$buyer][$ref]=trim($p['Description']??'') ?: ($p['Номер']??'');
-            $info[$buyer][$ref]=['seller'=>$choice['org'],'currency'=>$currency,'preferred'=>($defaults[$key]??null)===$ref];
+            $info[$buyer][$ref]=['seller'=>$choice['org'],'currency'=>$currency,'preferred'=>($defaults[$key]??null)===$ref,
+                'number'=>trim((string)($p['Номер']??'')),'date'=>workspace_contract_date($p['Дата']??null)];
         }
     }
     $result=[];
@@ -952,7 +953,8 @@ function client_invoice_save_billing_groups(array $client,int $revision,mixed $i
             throw new ApiError('forbidden','У вас нет доступа к выбранному начислению.',403);
         }
     }
-    client_invoice_store_template($client,$revision,client_invoice_json($row),billingGroups:$groups);
+    $details=json_decode($row['details'],true,64,JSON_THROW_ON_ERROR);
+    client_invoice_store_template($client,$revision,$details,billingGroups:$groups);
     return ['state'=>client_invoice_state($client)];
 }
 
