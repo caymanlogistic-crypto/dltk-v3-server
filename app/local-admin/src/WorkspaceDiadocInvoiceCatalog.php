@@ -85,7 +85,7 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
         .max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,
             DIADOC_HISTORICAL_UPD_READING_VERSION,DIADOC_SIGNED_CARRIER_TRIP_READING_VERSION).','
         .DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.',trips.parser_version)';
-    $approvedIndexVersion='IF(r.recognition_version BETWEEN 8 AND 9,8,r.recognition_version)';
+    $approvedIndexVersion='IF(r.recognition_version BETWEEN 8 AND 10,8,r.recognition_version)';
     $approvalColumns=$approval ? ",a.bucket AS approved_bucket,a.seller_inn AS approved_inn,
         a.source_revision AS approved_revision,a.approved_at,a.notify_recipient,recall.value AS recall_generation,
         COALESCE(services.evidence->>'$.status'='revoked',0) AS review_revoked,
