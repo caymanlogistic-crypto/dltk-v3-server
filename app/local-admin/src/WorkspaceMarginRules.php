@@ -183,33 +183,47 @@ function workspace_trip_expense_require_income(array $values): int {
         ?? throw new ApiError('expense_income_required','Сначала заполните X «Доход», затем введите Y «Расход».',409);
 }
 
-function workspace_margin_rule_check_expense(int $tableId,array $values,string $expense,int $clientId=0): bool {
-    $income=workspace_trip_expense_require_income($values);
+function workspace_margin_rule_trip_client_id(int $catalogId,string $name,?int $recordId=null): int {
+    if ($recordId) {
+        $reference=wquery('SELECT e.id FROM record_references rr
+            JOIN catalog_entries e ON e.id=rr.entry_id AND e.catalog_id=?
+            WHERE rr.record_id=? AND rr.field_key=?',[$catalogId,$recordId,'B'])->fetchColumn();
+        if ($reference!==false) return (int)$reference;
+    }
+    return (int)(vitrine_find_catalog_entry($catalogId,$name,true)['id']??0);
+}
+
+function workspace_margin_rule_expense_limit(int $tableId,array $values,int $clientId=0): ?array {
+    $rules=workspace_margin_rule_editions($tableId);
+    if (!$rules) return null;
+    $date=workspace_margin_trip_group_date($values);
+    if ($date===null) throw new ApiError('margin_rule_missing_date','Для проверки минимальной маржи рейс должен быть в разделе с датой.');
+    $rule=workspace_margin_rule_for_date($rules,$date,$clientId);
+    $income=workspace_trip_income_net_minor($values['X']??null);
+    if ($rule===null || $income===null) return null;
+    $profile=workspace_margin_rule_tier($income,$rule['profile']);
+    $minimum=workspace_margin_rule_minimum($income,$rule['profile']);
+    return ['date'=>$rule['starts'],'profile'=>$profile,'minimum'=>$minimum,'limit'=>$income-$minimum];
+}
+
+// True means an otherwise rejected expense was allowed as an exception.
+function workspace_margin_rule_check_expense(int $tableId,array $values,string $expense,?array &$rule=null,int $clientId=0): bool {
+    workspace_trip_expense_require_income($values);
     $cost=workspace_trip_expense_net_minor($expense,$values['tripExpenseVatRate']??null);
     if ($cost===null) {
         throw new ApiError('expense_vat_confirmation_required','Откройте «Расход» и подтвердите сумму в редакторе.',409);
     }
-    $rules=workspace_margin_rule_editions($tableId);
-    if (!$rules) return false;
-    $date=workspace_margin_trip_group_date($values);
-    if ($date===null) throw new ApiError('margin_rule_missing_date','Для проверки минимальной маржи рейс должен быть в разделе с датой.');
-    $rule=workspace_margin_rule_for_date($rules,$date,$clientId);
-    if ($rule!==null) {
-        $profile=workspace_margin_rule_tier($income,$rule['profile']);
-        $minimum=workspace_margin_rule_minimum($income,$rule['profile']);
-        $max=$income-$minimum;
-        if ($cost<=$max) return false;
-        if (workspace_trip_can_override_minimum_margin()) return true;
-        $formatted=number_format($minimum/100,$minimum%100 ? 2 : 0,',',' ');
-        $percent=isset($profile['basis']) ? workspace_margin_rule_percent_label($profile['basis']).'%' : null;
-        $threshold=number_format($profile['rubles'],0,',',' ').' ₽';
-        $minimumLabel=$percent===null ? $threshold : ($profile['rubles'] ? $percent.', но не менее '.$threshold : $percent);
-        $ruleDate=workspace_margin_rule_date_label($rule['starts']);
-        $reason='По правилу от '.$ruleDate.' минимальная маржа — '.$minimumLabel.'. Для этого рейса нужно сохранить '.$formatted.' ₽ маржи.';
-        if ($max<0) {
-            throw new ApiError('margin_rule_rejected',$reason.' Доход ниже минимума.');
-        }
-        throw new ApiError('margin_rule_rejected',$reason.' Максимальный расход без НДС — '.workspace_trip_amount_label($max).' ₽.');
-    }
-    return false;
+    $rule=workspace_margin_rule_expense_limit($tableId,$values,$clientId);
+    if ($rule===null) return false;
+    ['date'=>$date,'profile'=>$profile,'minimum'=>$minimum,'limit'=>$max]=$rule;
+    if ($cost<=$max) return false;
+    if (workspace_trip_can_override_minimum_margin()) return true;
+    $formatted=number_format($minimum/100,$minimum%100 ? 2 : 0,',',' ');
+    $percent=isset($profile['basis']) ? workspace_margin_rule_percent_label($profile['basis']).'%' : null;
+    $threshold=number_format($profile['rubles'],0,',',' ').' ₽';
+    $minimumLabel=$percent===null ? $threshold : ($profile['rubles'] ? $percent.', но не менее '.$threshold : $percent);
+    $ruleDate=workspace_margin_rule_date_label($date);
+    $reason='По правилу от '.$ruleDate.' минимальная маржа — '.$minimumLabel.'. Для этого рейса нужно сохранить '.$formatted.' ₽ маржи.';
+    if ($max<0) throw new ApiError('margin_rule_rejected',$reason.' Доход ниже минимума.');
+    throw new ApiError('margin_rule_rejected',$reason.' Максимальный расход без НДС — '.workspace_trip_amount_label($max).' ₽.');
 }
