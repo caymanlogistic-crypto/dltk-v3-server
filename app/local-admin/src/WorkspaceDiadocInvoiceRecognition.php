@@ -5,7 +5,7 @@ require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRegisters.php';
 
-const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=9;
+const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=10;
 const DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION=5;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
 const DIADOC_ORIGINAL_INVOICE_HEADING='~^\h*(сч[её]т[ .:\t]*(?:на\h+оплату\b|(?:№|N(?:o\.?)?)\h*'
