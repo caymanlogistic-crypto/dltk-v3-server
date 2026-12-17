@@ -53,6 +53,17 @@ function workspace_ezz_onec_contract_option(array $contract,string $organization
     ]];
 }
 
+function workspace_ezz_contract_choice(array $row,string $organization,array $defaults): ?array {
+    $contract=json_decode($row['payload'],true);
+    if (!is_array($contract)) return null;
+    $supplier=onec_data_guid($contract['Owner_Key']??null);
+    $reference=onec_data_guid($row['ref_key']);
+    $option=workspace_ezz_onec_contract_option($contract,$organization);
+    if ($supplier===null || $reference===null || $option===null) return null;
+    return ['id'=>hash('sha256',$reference),'preferred'=>($defaults[$supplier]??null)===$reference,
+        'identity'=>['party'=>$supplier,'org'=>$organization,'kind'=>WORKSPACE_CONTRACT_CARRIER,'ref'=>$reference]]+$option;
+}
+
 function workspace_ezz_contract_options(string $organization,array $suppliers,array $defaults): array {
     if (!$suppliers) return [];
     static $indexedOwner=null;
@@ -64,18 +75,11 @@ function workspace_ezz_contract_options(string $organization,array $suppliers,ar
     $options=[];
     foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
         AND $owner IN ($marks)$indexFilter ORDER BY ref_key",$indexedOwner ? [...$suppliers,...$suppliers] : $suppliers) as $row) {
-        $contract=json_decode($row['payload'],true);
-        if (!is_array($contract)) continue;
-        $supplier=onec_data_guid($contract['Owner_Key']??null);
-        $reference=onec_data_guid($row['ref_key']);
-        $option=workspace_ezz_onec_contract_option($contract,$organization);
-        if ($supplier===null || $reference===null || $option===null) continue;
-        $preferred=($defaults[$supplier]??null)===$reference;
+        $option=workspace_ezz_contract_choice($row,$organization,$defaults);
+        if ($option===null) continue;
+        $supplier=$option['identity']['party'];
         $index=wjson([$option['fields'],$option['expires']]);
-        if (!isset($options[$supplier][$index]) || $preferred) {
-            $options[$supplier][$index]=['id'=>hash('sha256',$reference),'preferred'=>$preferred,
-                'identity'=>['party'=>$supplier,'org'=>$organization,'kind'=>WORKSPACE_CONTRACT_CARRIER,'ref'=>$reference]]+$option;
-        }
+        if (!isset($options[$supplier][$index]) || $option['preferred']) $options[$supplier][$index]=$option;
     }
     foreach ($options as &$choices) {
         usort($choices,static fn(array $a,array $b): int=>
@@ -119,10 +123,23 @@ function workspace_ezz_grid_contracts(array $sender,array $carriers,string $date
         $reference=onec_data_guid($default['ref']??null);
         if ($party!==null && $reference!==null) $defaults[$party]=$reference;
     }
-    $options=workspace_ezz_contract_options($organization,array_values(array_unique($suppliers)),$defaults);
+    $defaultRefs=array_values(array_unique(array_intersect_key($defaults,array_fill_keys($suppliers,true))));
+    $selected=[];
+    if ($defaultRefs) {
+        $marks=implode(',',array_fill(0,count($defaultRefs),'?'));
+        foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='contracts'
+            AND source_present=1 AND ref_key IN ($marks)",$defaultRefs) as $row) {
+            $option=workspace_ezz_contract_choice($row,$organization,$defaults);
+            if ($option!==null && $option['preferred'] && workspace_ezz_contract_covers($option,$date)) {
+                $selected[$option['identity']['party']]=$option;
+            }
+        }
+    }
+    $remaining=array_values(array_diff(array_unique($suppliers),array_keys($selected)));
+    $options=workspace_ezz_contract_options($organization,$remaining,$defaults);
     $results=[];
     foreach ($suppliers as $id=>$supplier) {
-        $option=workspace_ezz_pick_contract($options[$supplier]??[],$date);
+        $option=$selected[$supplier]??workspace_ezz_pick_contract($options[$supplier]??[],$date);
         if ($option!==null) $results[$id]=$option+['previousRef'=>$defaults[$supplier]??null];
     }
     return $results;
