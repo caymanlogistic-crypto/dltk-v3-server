@@ -6,6 +6,7 @@ require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 require_once __DIR__.'/../app/local-admin/src/Vitrine.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceClientInvoices.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripEtrn.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTripBilling.php';
 
 function check_contract(bool $ok,string $why): void {
     if (!$ok) throw new RuntimeException($why);
@@ -40,6 +41,16 @@ check_contract(client_invoice_apply_contract(['seller'=>'A','currency'=>'CNY'],$
 $onlySaved=client_invoice_scope_contracts($refs+['contracts'=>['one'=>'1','two'=>'2']],['contract'=>'one']);
 check_contract($onlySaved['contracts']===['one'=>'1'] && array_keys($onlySaved['contractInfo'])===['one']
     && !$onlySaved['contractInfo']['one']['preferred'],'Read only saved contract without directory access');
+$draftRefs=$refs;
+$draftRefs['contractInfo']['foreignCurrency']=['seller'=>'A','currency'=>'CNY','preferred'=>false];
+$draftRefs['contractInfo']['noCurrency']=['seller'=>'A','currency'=>null,'preferred'=>false];
+check_contract(array_keys(trip_billing_contract_refs(['seller'=>'A','currency'=>'RUB'],$draftRefs))===['one','old','noCurrency'],
+    'An invoice can use another contract for the same seller and compatible currency');
+check_contract(trip_billing_contract_refs(['seller'=>'A','currency'=>''],$draftRefs)===[],
+    'An invoice without currency does not suggest contracts');
+check_contract(array_keys(trip_billing_contract_refs(['seller'=>'A','currency'=>'RUB'],$onlySaved))===['one'],
+    'Scoped references do not offer another contract');
+
 foreach ([['seller'=>'B','currency'=>'RUB'],['seller'=>'A','currency'=>'CNY']] as $wrong) {
     try {
         client_invoice_check_contract($wrong+['contract'=>'one'],$refs);
