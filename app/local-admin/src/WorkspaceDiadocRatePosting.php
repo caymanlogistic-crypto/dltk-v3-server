@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocRateAccess.php';
 require_once __DIR__.'/WorkspaceDiadocRateProof.php';
+require_once __DIR__.'/WorkspaceDiadocPendingRegistryDifference.php';
 require_once __DIR__.'/WorkspaceTripInvoices.php';
 require_once __DIR__.'/WorkspaceTripExpenseMax.php';
 
@@ -131,7 +132,8 @@ function diadoc_rate_supplement_cost(array $line,array $row): array {
     };
 }
 
-function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,bool $forDiscrepancies=false): array {
+function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,bool $forDiscrepancies=false,
+    bool $checkPackageAmounts=false): array {
     $positions=[];
     $messages=[];
     $sourceTotal=$reading['serviceInvoiceTotal']??null;
@@ -142,7 +144,14 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,
     if ($reference===null || $inn===null) $messages['identity']='Нет номера, даты или ИНН в счёте.';
     if (!$item['archive']) $messages['archive']='Оригинал счёта ещё не загружен.';
     if (($reading['serviceReview']??null)==='revoked' || !empty($row['revoked'])) $messages['revoked']='Счёт аннулирован.';
-    if ($item['needsRegister']) $messages['register']='Нужен реестр.';
+    if ($item['needsRegister']) {
+        $messages['register']='Нужен реестр.';
+        $difference=$checkPackageAmounts && !$terminal && $item['archive'] && $reference!==null
+            ? diadoc_pending_register_difference($row,$reference,$total) : null;
+        if ($difference!==null) $messages['registerAmounts']='По счёту '.workspace_trip_amount_label($difference['invoice']).' ₽. По строкам реестра '
+                .workspace_trip_amount_label($difference['items']).' ₽. Расхождение '
+                .workspace_trip_amount_label(abs($difference['difference'])).' ₽.';
+    }
     $currency=array_key_exists('rate_currency',$row) ? $row['rate_currency'] : diadoc_rate_currency_metadata($row);
     if ($currency===false) $messages['currency']='Счёт в другой валюте или валюты в источниках расходятся.';
     elseif (array_key_exists('rate_currency',$row) && $currency!==true) $messages['currency']='Валюта исходного счёта не подтверждена.';

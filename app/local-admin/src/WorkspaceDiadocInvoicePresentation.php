@@ -177,7 +177,7 @@ function diadoc_invoice_presentation_table(array $columns,array $rows): string {
     return $html.'</tbody></table></div>';
 }
 
-function diadoc_invoice_presentation_xml_html(DOMElement $invoice,bool &$truncated=false): string {
+function diadoc_invoice_presentation_xml_html(DOMElement $invoice,bool &$truncated=false,bool $upd=false): string {
     if ($invoice->namespaceURI===DIADOC_COMMERCEML_NAMESPACE) {
         $xpath=diadoc_commerceml_xpath($invoice->ownerDocument);
         $reference=diadoc_commerceml_invoice_reference($invoice);
@@ -193,8 +193,10 @@ function diadoc_invoice_presentation_xml_html(DOMElement $invoice,bool &$truncat
     $xpath=new DOMXPath($invoice->ownerDocument);
     $text=static fn(string $path,DOMNode $element): string=>trim((string)$xpath->evaluate('string('.$path.')',$element));
     $html=diadoc_invoice_presentation_summary([
-        'Номер счёта'=>$text('(@НомерДок | @Number | ./*[local-name()="Number"])[1]',$invoice),
-        'Дата счёта'=>$text('(@ДатаДок | @Date | ./*[local-name()="Date"])[1]',$invoice),
+        ($upd?'Номер УПД':'Номер счёта')=>$text($upd ? '(*[local-name()="СвСчФакт"]/@НомерДок)[1]'
+            : '(@НомерДок | @Number | ./*[local-name()="Number"])[1]',$invoice),
+        ($upd?'Дата УПД':'Дата счёта')=>$text($upd ? '(*[local-name()="СвСчФакт"]/@ДатаДок)[1]'
+            : '(@ДатаДок | @Date | ./*[local-name()="Date"])[1]',$invoice),
         'Валюта'=>$text('(.//*[local-name()="ДенИзм"]/@НаимОКВ | @Currency | ./*[local-name()="Currency"])[1]',$invoice),
         'Назначение платежа'=>$text('(.//*[local-name()="ДопСв"]/@НазнПл | ./*[local-name()="PaymentPurpose"])[1]',$invoice),
     ]);
@@ -213,7 +215,8 @@ function diadoc_invoice_presentation_xml_html(DOMElement $invoice,bool &$truncat
         ]);
         if ($details!=='') $html.='<section><h2>'.diadoc_invoice_presentation_escape($label).'</h2>'.$details.'</section>';
     }
-    $services=$xpath->query('.//*[local-name()="СведТовЦенПок" or local-name()="LineItem"]',$invoice);
+    $services=$xpath->query($upd ? './*[local-name()="ТаблСчФакт"]/*[local-name()="СведТов"]'
+        : './/*[local-name()="СведТовЦенПок" or local-name()="LineItem"]',$invoice);
     $rows=[];
     foreach ($services as $service) {
         if (count($rows)>=DIADOC_PRESENTATION_ROW_LIMIT) {
@@ -682,7 +685,8 @@ function diadoc_invoice_presentation_html(string $name,string $html): string {
         .$html.'</main></body></html>';
 }
 
-function diadoc_invoice_presentation_send(array $row,string $bucket,int $index,?string $version,?string $downloadUrl=null): never {
+function diadoc_invoice_presentation_send(array $row,string $bucket,int $index,?string $version,?string $downloadUrl=null,
+    ?array $supportKind=null): never {
     if (!is_string($row['archive_version']) || $version===null || !hash_equals($row['archive_version'],$version)) {
         throw new ApiError('archive_changed','Архив обновился. Откройте карточку заново.',409);
     }
@@ -690,13 +694,15 @@ function diadoc_invoice_presentation_send(array $row,string $bucket,int $index,?
     if (!$zip) throw new ApiError('not_found','Архив оригинала недоступен.',404);
     try {
         $member=diadoc_invoice_connection_members($row,$zip)[$index]??null;
-        $kind=$member ? diadoc_invoice_presentation_kind($zip,$index,$member) : null;
+        $kind=$member ? ($supportKind??diadoc_invoice_presentation_kind($zip,$index,$member)) : null;
         if ($kind===null) throw new ApiError('not_found','Файл для просмотра не найден.',404);
         $name=$kind['title']??$member[1];
         $html='';
         if ($kind['mime']===null) {
             $truncated=false;
             if (isset($kind['invoice'])) $html=diadoc_invoice_presentation_xml_html($kind['invoice'],$truncated);
+            elseif (isset($kind['upd'])) $html=diadoc_invoice_presentation_xml_html($kind['upd'],$truncated,true);
+            elseif (isset($kind['supportSummary'])) $html=diadoc_invoice_presentation_summary($kind['supportSummary']);
             else {
                 if ($kind['format']==='XLSX') {
                     $data=$zip->getFromIndex($index);
