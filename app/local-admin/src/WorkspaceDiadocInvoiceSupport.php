@@ -258,6 +258,7 @@ function diadoc_invoice_support_send(array $row,string $bucket,int $index,?strin
             diadoc_invoice_connection_attachment($stream,$filename,$size);
         }
     } finally { $zip->close(); }
+    if ($download) exit;
     $url=app_url_path('/api/diadoc-invoices?'.http_build_query(diadoc_invoice_support_query($row,$bucket,$index)+['download'=>1]));
     diadoc_invoice_presentation_send($file['row'],$bucket,$index,$version,$url,$file['preview']);
 }
