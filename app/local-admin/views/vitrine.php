@@ -428,7 +428,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-billing-repair-route.js?v=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($billingView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=35&confirm-gross=1&row-number=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=36&confirm-gross=1&row-number=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=3')) ?>"></script>

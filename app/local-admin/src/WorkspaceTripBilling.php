@@ -405,7 +405,8 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         $legacySaved=(bool)array_filter($otherClaims,static fn(array $claim): bool=>$claim['onec_status']==='saved' && empty($claim['partial']));
         $hasManual=false;
         foreach ($manualProducts as $product=>$item) {
-            if (!isset($otherClaims[trip_billing_manual_service($product)]) && workspace_expense_vat_rate($item['vat']??null)!==null) {
+            if (!isset($legacy['terminal']) && !isset($otherClaims[trip_billing_manual_service($product)])
+                && workspace_expense_vat_rate($item['vat']??null)!==null) {
                 $hasManual=true;
                 break;
             }
@@ -515,8 +516,8 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             'status'=>$keepIssued ? 'Счёт выставлен' : $state,'reason'=>$keepIssued ? [] : array_values(array_unique($reason)),
             'gross'=>$keepIssued ? $issuedAmounts[$id] : workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
             'documents'=>array_values($documents),'lines'=>$lines,'serviceAmounts'=>$serviceAmounts,
-            'repairs'=>$keepIssued ? [] : array_values($repairs),'otherClaims'=>$otherClaims,
-            'printValues'=>$useSourceQuantity ? $printValues : [],
+            'repairs'=>$keepIssued ? [] : array_values($repairs),'otherClaims'=>$otherClaims,'legacyGroups'=>$legacy,
+            'printValues'=>$printValues,
             'individual'=>($template['details']['templateKind']??null)==='individual'];
     }
     return [$rows,$template];
@@ -624,9 +625,10 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
     $records=trip_billing_records($table,$client,['ids'=>$ids,'lock'=>!$preview,'group'=>$group]);
     if (count($records)!==count($ids)) throw new ApiError('not_found','В отборе есть недоступный рейс или рейс другого клиента.',404);
     $partitioned=array_key_exists('selectedKeys',$compositionInput) || ($prior['partialBilling']??false)===true;
+    $calculatedQuantities=$previous ? ($prior['sourceCalculatedQuantities']??$prior['partialBilling']??false) : true;
     $mapping=trip_billing_effective_mapping(trip_billing_mapping(),trip_billing_source_overrides());
     [$rows,$template]=trip_billing_rows($table,$client,$records,$previous ? (int)$previous['id'] : null,$group,
-        mapping:$mapping,previous:$previous,contract:$contract,useSourceQuantity:$partitioned || ($preview && !$previous));
+        mapping:$mapping,previous:$previous,contract:$contract,useSourceQuantity:($partitioned || $preview) && $calculatedQuantities);
     if (count($rows)!==count($ids)) throw new ApiError('not_found','Не удалось получить расчёт всех выбранных рейсов.',404);
     $sources=$claims=[];
     foreach ($rows as $row) {
@@ -658,6 +660,7 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
         $sources=trip_billing_composition_sources($chosen,$manual,$options,$rows,$claims,$details);
         if ($partitioned) {
             $details['partialBilling']=true;
+            $details['sourceCalculatedQuantities']=$calculatedQuantities;
             $details['selectedKeys']=$selection;
             $details['manualRows']=array_values($manual);
             $details['compositionTrips']=$ids;
@@ -679,12 +682,23 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
         $canonicalLine=$line=$source['line'];
         unset($source['line']);
         $source['key']=$key;
-        if (($priorSources[$key]['basis']??null)===$source['basis']) {
-            if (!is_array($edits[$key]??[])) throw new ApiError('invalid_billing','Проверьте правку услуги.');
-            $line=array_replace($priorLines[$key],array_intersect_key($edits[$key]??[],array_fill_keys(['text','quantity','price','vat'],true)));
-        } elseif ($partitioned && !$previous && isset($edits[$key])) {
-            if (!is_array($edits[$key])) throw new ApiError('invalid_billing','Проверьте правку услуги.');
-            $line=array_replace($line,array_intersect_key($edits[$key],array_fill_keys(['text','quantity','price','vat'],true)));
+        $previousSource=$priorSources[$key]??null;
+        $currentBasis=$source['inputBasis']??$source['basis'];
+        $priorBasis=$previousSource['inputBasis']??$previousSource['basis']??$currentBasis;
+        $edit=$edits[$key]??[];
+        if (!is_array($edit)) throw new ApiError('invalid_billing','Проверьте правку услуги.');
+        if ($edit && ($priorBasis!==$currentBasis || (isset($compositionInput['editBases'][$key])
+                && $compositionInput['editBases'][$key]!==$currentBasis))) {
+            throw new ApiError('stale_invoice','Начисление изменилось. Сверьте исходную сумму перед сохранением.',409,
+                ['row'=>$source['record']]);
+        }
+        if (($previousSource['basis']??null)===$source['basis']) {
+            $line=$priorLines[$key];
+        } elseif ($previousSource && $priorBasis===$currentBasis) {
+            $line['text']=$priorLines[$key]['text'];
+        }
+        if ($partitioned || ($previousSource['basis']??null)===$source['basis']) {
+            $line=array_replace($line,array_intersect_key($edit,array_fill_keys(['text','quantity','price','vat'],true)));
         }
         if (!empty($source['split']) || !empty($source['manual'])) {
             $line=array_replace($line,array_intersect_key($canonicalLine,array_fill_keys(['quantity','price','vat'],true)));
@@ -697,6 +711,9 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
     foreach ($lines as &$line) $line['unit']=client_invoice_service_unit($line['unit'],$line['code']);
     unset($line);
     $details['lines']=trip_billing_source_gross_lines($lines,$details['tripSources']);
+    if ($composition!==null) {
+        $composition=trip_billing_refresh_composition_lines($composition,$details['tripSources'],$details['lines']);
+    }
     return [$template['revision'],$details,$composition];
 }
 
