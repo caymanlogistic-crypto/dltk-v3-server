@@ -32,6 +32,16 @@ foreach (['000000009'=>'000000009','0000000010'=>'00 00 000010','ab 0000011'=>'A
     trip_documents_check(workspace_fleet_passport_format((string)$input),$expected,'Passport format: '.$input);
 }
 
+$passportInputCases=['TJK000000137'=>'000000137','tjk - 000000137'=>'000000137',
+    'TJK00000137'=>null,'TJK0000000137'=>null,'TJK00000013A'=>null,'ABC000000137'=>null];
+foreach ($passportInputCases as $input=>$expected) {
+    trip_documents_check(workspace_fleet_passport_format($input,allowCountryCode:true),$expected,'Passport entry: '.$input);
+}
+trip_documents_check(workspace_fleet_passport_format('TJK000000137'),null,'Reading historical formats does not strip a stored prefix.');
+$previous=array_fill_keys(array_values(workspace_fleet_document_fields()),null);
+$saved=workspace_fleet_validate_documents($previous,['J'=>'TJK000000137'],passportInputName:'G');
+trip_documents_check($saved['passport_number'],'000000137','New driver saves only the number with leading zeros.');
+
 $domestic=workspace_fleet_legacy_trip_documents('00 00 000003 выдан Учебным отделом, дата выдачи 7.8.2020 · ВУ 0000 000004, выдано 09.10.2021');
 trip_documents_check([$domestic['values']['J'],$domestic['values']['N'],$domestic['values']['O'],
     $domestic['values']['L'],$domestic['remaining']],
