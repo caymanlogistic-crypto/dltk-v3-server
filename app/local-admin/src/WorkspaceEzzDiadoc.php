@@ -61,7 +61,7 @@ function workspace_ezz_diadoc_xml(array $data): string {
     }
     if ($data['contractNumber']!=='') {
         $contract=workspace_ezz_xml_element($title,'TransportContract',
-            ['DocumentNumber'=>$data['contractNumber'],'DocumentDate'=>$date($data['contractDate'])]);
+            ['DocumentName'=>$data['contractName']??'','DocumentNumber'=>$data['contractNumber'],'DocumentDate'=>$date($data['contractDate'])]);
         $parties=workspace_ezz_xml_element($contract,'PartiesRequisites');
         foreach (['shipper','carrier'] as $side) {
             workspace_ezz_xml_element($parties,'PartiesRequisite',['Inn'=>$data[$side.'Inn'],'OrgName'=>$data[$side.'Name']]);

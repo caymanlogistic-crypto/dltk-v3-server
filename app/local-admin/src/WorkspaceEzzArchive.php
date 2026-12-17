@@ -9,6 +9,46 @@ function workspace_ezz_archived_trips(array $ids): array {
     return array_intersect_key(workspace_ezz_archive_sources()['trips']??[],array_fill_keys($ids,true));
 }
 
+function workspace_ezz_duplicate_match(string $candidate,string $number,?string $container): ?string {
+    $candidate=trim($candidate);
+    if ($number!=='' && mb_strtolower($candidate)===mb_strtolower($number)) return 'number';
+    if ($container && preg_match('/^'.preg_quote($container,'/').'(?:[_-][0-9]+)?$/iD',$candidate)) return 'container';
+    return null;
+}
+
+function workspace_ezz_duplicate(array $trip,string $number,array $sender): ?string {
+    $number=trim($number);
+    if (mb_strlen($number)>WORKSPACE_EZZ_NUMBER_LENGTH || preg_match('/[\x00-\x1F\x7F]/u',$number)) $number='';
+    $container=vitrine_container_input((string)($trip['values']['H']??''));
+    $senderBox=workspace_ezz_archive_guid($sender['boxId']??null);
+    if ($senderBox===null || ($number==='' && !$container)) return null;
+    $match=null;
+    $local=wquery("SELECT COALESCE(payload_json->>'$.number',payload_json->>'$.data.number') AS number
+        FROM trip_ezz_documents WHERE record_id<>? AND box_id IN (?,?) AND message_id IS NOT NULL AND state IS NOT NULL",
+        [(int)$trip['id'],$senderBox,str_replace('-','',$senderBox)]);
+    foreach ($local as $document) {
+        $found=workspace_ezz_duplicate_match((string)$document['number'],$number,$container);
+        if ($found==='number') return $found;
+        $match??=$found;
+    }
+    $container??='';
+    // The indexed number is truncated by sync. Confirm exact matches with the full number from the payload.
+    $rows=wquery("SELECT COALESCE(NULLIF(payload->>'$.DocumentNumber',''),document_number) AS number FROM diadoc_documents
+        WHERE box_id=? AND document_type='LogisticsOrderRequest' AND document_direction='Outbound'
+        AND (document_number IN (?,?) OR document_number LIKE ? ESCAPE '!' OR document_number LIKE ? ESCAPE '!')
+        AND payload->>'$.FileName' LIKE 'ON!_ZAKZVGO!_%' ESCAPE '!'
+        AND COALESCE(payload->>'$.RevocationStatus','RevocationStatusNone')='RevocationStatusNone'
+        AND COALESCE(payload->>'$.IsDeleted','false')='false' AND COALESCE(payload->>'$.IsTest','false')='false'",
+        [str_replace('-','',$senderBox),mb_substr($number,0,255),$container,
+            $container==='' ? '' : $container.'!_%',$container==='' ? '' : $container.'-%']);
+    foreach ($rows as $document) {
+        $found=workspace_ezz_duplicate_match($document['number'],$number,$container);
+        if ($found==='number') return $found;
+        $match??=$found;
+    }
+    return $match;
+}
+
 function workspace_ezz_require_unissued(int $id): void {
     if (isset(workspace_ezz_archived_trips([$id])[$id])) {
         throw new ApiError('ezz_archived','На этот рейс уже оформлена ЭЗЗ. Откройте её статус для сведений об архивной заявке.',409);

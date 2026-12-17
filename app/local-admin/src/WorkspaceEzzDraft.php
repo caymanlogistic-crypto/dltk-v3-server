@@ -16,7 +16,8 @@ const WORKSPACE_EZZ_SOURCE_GROUPS=[
 ];
 const WORKSPACE_EZZ_CARRIER_FIELDS=['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'];
 const WORKSPACE_EZZ_SHIPPER_FIELDS=['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'];
-const WORKSPACE_EZZ_CARRIER_CONTRACT=['contractNumber','contractDate'];
+const WORKSPACE_EZZ_CARRIER_CONTRACT=['contractName','contractNumber','contractDate'];
+const WORKSPACE_EZZ_NUMBER_LENGTH=1000;
 const WORKSPACE_EZZ_PLACE_DIMENSIONS=['cargoLength','cargoWidth','cargoHeight'];
 const WORKSPACE_EZZ_POINT_FIELDS=['address','owner','ownerInn','time'];
 const WORKSPACE_EZZ_CARGO_FIELDS=['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'];
@@ -57,15 +58,16 @@ function workspace_ezz_grid_sources_cache(array $table,array $trips,array $docum
     if ($senderBox!==null && (string)($sender['inn']??'')!=='' && ($participants || $senderParticipant==='')) {
         $cache['gridTitles']=workspace_ezz_mirror_titles_for_grid($senderBox,array_keys($participants),$senderParticipant==='');
     }
+    $cache['contracts']=workspace_ezz_grid_contracts($sender,$cache['carrier']??[]);
     return $cache;
 }
 
 function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null,?array &$sourcesCache=null,
     bool $refreshCarrierName=false,bool $readinessOnly=false): array {
-    $row??=vitrine_data([(int)$trip['row_num']],false,table:$table,includeViewOptions:false)['rows'][0]??[];
+    $row??=vitrine_data([(int)$trip['row_num']],false,table:$table,includeViewOptions:false,ezzOnly:true)['rows'][0]??[];
     // The grid reuses directory reads within its batch. Card and save calls take a fresh snapshot.
     $sourcesCache??=[];
-    $visible=array_fill_keys(array_filter([...WORKSPACE_EZZ_COLUMNS,'B'],
+    $visible=array_fill_keys(array_filter(WORKSPACE_EZZ_COLUMNS,
         static fn(string $field): bool=>workspace_can('field',$field,'view',$table['id'])),true);
     $unloadCatalog=vitrine_catalog_links($table)['K']['id']??null;
     $canReadUnload=isset($visible['K']) && $unloadCatalog && workspace_can('catalog',(string)$unloadCatalog,'view',$table['id']);
@@ -98,7 +100,11 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     $archiveCarrierFields=array_keys($notes);
     $vehicleDefaults=workspace_ezz_vehicle_defaults($data,$containerDimensions['volume']??'');
     $data+=$vehicleDefaults;
-    if ($readinessOnly) return ['data'=>$data];
+    if ($readinessOnly) {
+        $contract=$sourcesCache['contracts'][$carrierId]??null;
+        if ($contract!==null && workspace_ezz_contract_covers($contract,$data['date'])) $data+=$contract['fields'];
+        return ['data'=>$data];
+    }
     $containerPlaces=isset($visible['AJ']) ? workspace_ezz_container_place_choices(vitrine_container_input((string)($values['H']??'')),
         $containerType,trim((string)($values['AJ']??'')),$containerDimensions) : [];
     if (isset($vehicleDefaults['vehicleType'])) $notes['vehicleType']='Типовые требования из отправленных ЭЗЗ. Сверьте с условиями рейса.';
@@ -420,10 +426,11 @@ function workspace_ezz_field_definitions(array $data): array {
             'recipientParticipant'=>['Идентификатор ЭДО получателя','participant',46,false],
         ],
         'Заказ-заявка'=>[
-            'number'=>['Номер ЭЗЗ','text',1000],
+            'number'=>['Номер ЭЗЗ','text',WORKSPACE_EZZ_NUMBER_LENGTH],
             'date'=>['Дата составления','date',10],
-            'contractNumber'=>['Номер договора перевозки','text',1000,false],
-            'contractDate'=>['Дата договора перевозки','date',10,false],
+            'contractName'=>['Название договора перевозки','text',255],
+            'contractNumber'=>['Номер договора перевозки','text',255],
+            'contractDate'=>['Дата договора перевозки','date',10],
         ],
         'Маршрут и сроки'=>[
             'supplyAddress'=>['Адрес подачи автомобиля','text',1000],
@@ -561,5 +568,5 @@ function workspace_ezz_readiness(array $data,?array $errors=null): int {
         $total++;
         if (!isset($errors[$field['key']])) $filled++;
     }
-    return intdiv(100*$filled,$total);
+    return min($errors ? 99 : 100,intdiv(100*$filled,$total));
 }

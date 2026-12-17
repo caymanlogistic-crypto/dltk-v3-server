@@ -37,7 +37,11 @@
     shipper:['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'],
     vehicle:['vehicleType','vehicleWeight','vehicleVolume','sanitary','food','other']
   };
-  const carrierContract = ['contractNumber','contractDate'];
+  const carrierContract = ['contractName','contractNumber','contractDate'];
+  const duplicateLabels = {
+    number:'Заявка с этим номером уже есть в загруженных данных.',
+    container:'По этому контейнеру найдена заявка с другим номером. Сверьте перевозку.'
+  };
   const placeDimensions = ['cargoLength','cargoWidth','cargoHeight'];
   const reviewHint = 'Сверьте обновлённое поле.';
   const requiredHint = 'Заполните поле.';
@@ -78,7 +82,7 @@
   function showState(dialog, model, opening = false) {
     const label = model.state || model.pendingRemote ? model.label : '';
     if (opening || !controls.get(dialog).sourceChanges || !model.editable) {
-      const message = model.preview ? 'Предпросмотр · Ввод действует до закрытия'
+      const message = model.preview ? ['Предпросмотр · Ввод действует до закрытия',duplicateLabels[model.duplicate]].filter(Boolean).join(' · ')
         : [label, model.reason, model.sourceMessage].filter(Boolean).join(' · ');
       setStatus(dialog, message);
     }
@@ -94,9 +98,9 @@
     if (model.state) for (const button of tripButtons(model.recordId)) showDocumentStatus(button, model.label);
     if (model.preview && Number.isInteger(model.readiness)) {
       for (const button of tripButtons(model.recordId)) {
-        const label = 'ЭЗЗ — ' + model.readiness + '%';
+        const label = model.readiness + '%';
         button.textContent = label;
-        button.setAttribute('aria-label', label + ', открыть предпросмотр');
+        button.setAttribute('aria-label', 'Готовность ЭЗЗ ' + label + ', открыть предпросмотр');
         button.toggleAttribute('data-ezz-complete', model.readiness === 100);
       }
     }
@@ -111,22 +115,27 @@
   }
 
   function updateProgress(dialog) {
-    const {fields, sections, model} = controls.get(dialog);
-    const counts = new Map([...sections.keys()].map(group => [group, {filled:0, total:0}]));
+    const {fields, sections, model, validationGroups} = controls.get(dialog);
+    const counts = new Map([...sections.keys()].map(group => [group, {filled:0, total:0, invalidOptional:false}]));
     for (const {group, required, read, hint} of fields.values()) {
-      if (!required) continue;
       const count = counts.get(group);
+      const invalid = hint.textContent && hint.textContent !== reviewHint;
+      if (!required) {
+        if (invalid) count.invalidOptional = true;
+        continue;
+      }
       count.total += 1;
-      const issue = hint.textContent;
-      if (String(read() ?? '').trim() && (!issue || issue === reviewHint)) count.filled += 1;
+      if (String(read() ?? '').trim() && !invalid) count.filled += 1;
     }
     for (const [group, {indicator}] of sections) {
-      const {filled,total} = counts.get(group);
-      const complete = filled === total;
-      const percent = complete ? 100 : Math.floor(100 * filled / total);
+      const {filled,total,invalidOptional} = counts.get(group);
+      const checking = validationGroups?.has(group);
+      const complete = filled === total && !invalidOptional && !checking;
+      const percent = complete ? 100 : total ? Math.min(99, Math.floor(100 * filled / total)) : 99;
       indicator.hidden = !canChangeForm(model);
       indicator.textContent = percent + '%';
-      indicator.setAttribute('aria-label', 'Заполнено ' + filled + ' из ' + total + ' обязательных полей, ' + percent + '%');
+      indicator.setAttribute('aria-label', 'Заполнено ' + filled + ' из ' + total + ' обязательных полей, ' + percent + '%' +
+        (checking ? ', проверка полей' : invalidOptional ? ', проверьте необязательные поля' : ''));
       indicator.classList.toggle('is-complete', complete);
     }
   }
@@ -273,7 +282,7 @@
       hint.className = 'vitrine-invoice-difference';
       const id = 'ezz-' + key;
       caption.htmlFor = id;
-      caption.textContent = label + (required && editableFields ? ' *' : '');
+      caption.textContent = label + (editableFields ? (required ? ' *' : ' (необязательно)') : '');
       hint.id = id + '-error';
       const sourceValue = fieldValue(model.sourceData ?? {}, key);
       const boxConfirmed = key === 'carrierBox' && model.state && (!model.sourceReview
@@ -328,7 +337,7 @@
       appendSourcePicker(dialog,'cargoLength','Грузовое место по маркировке контейнера',model.containerPlaceChoices,
         () => ['', '1'].includes(value('cargoPlaces')) && value('cargoPackaging') === 'CN');
     }
-    renderErrors(dialog, model.editable ? model.errors : {});
+    renderErrors(dialog, canChangeForm(model) ? model.errors : {});
     const saveButton=dialog.querySelector('[data-ezz-save]');
     saveButton.hidden = model.preview || (!model.editable && !model.pendingRemote);
     saveButton.textContent = model.pendingRemote ? 'Проверить сохранение' : 'Сохранить черновик';
@@ -411,6 +420,32 @@
       else data.points[index][fieldName] = read();
     }
     return data;
+  }
+
+  function schedulePreviewValidation(dialog, control, group, numberChanged) {
+    (control.validationGroups ??= new Set()).add(group);
+    control.checkDuplicate ||= numberChanged;
+    clearTimeout(control.validationTimer);
+    const revision = control.validationRevision = (control.validationRevision ?? 0) + 1;
+    const isCurrent = () => dialog.open && controls.get(dialog) === control && control.validationRevision === revision;
+    control.validationTimer = setTimeout(async () => {
+      if (!isCurrent()) return;
+      try {
+        const checkDuplicate = control.checkDuplicate;
+        const result = await request(dialog.dataset.endpoint, {recordId:control.id, action:'validatePreview',
+          data:readFields(control), checkDuplicate});
+        if (!isCurrent()) return;
+        control.validationGroups.clear();
+        control.checkDuplicate = false;
+        renderErrors(dialog, result.errors);
+        if (checkDuplicate) {
+          control.model.duplicate = result.duplicate;
+          showState(dialog, control.model);
+        }
+      } catch (error) {
+        if (isCurrent()) notify(error.message);
+      }
+    }, 250);
   }
 
   async function refreshSources(dialog, control, data) {
@@ -681,6 +716,7 @@
     if (item.field.matches('input:not([role="combobox"])')) item.field.title = input.length > 35 ? input : '';
     if (item.required && !input && !item.hint.hidden) setFieldError(item, requiredHint);
     else if (item.hint.textContent === requiredHint || item.hint.textContent === reviewHint) setFieldError(item, '');
+    if (control.model.preview) schedulePreviewValidation(dialog, control, item.group, key === 'number');
     updateProgress(dialog);
     for (const sync of control.sourcePickers) sync();
   }
@@ -690,6 +726,7 @@
     if (!event.target.matches('[data-ezz-dialog]')) return;
     const control = controls.get(event.target);
     if (!control) return;
+    clearTimeout(control.validationTimer);
     const opener = control.button.isConnected ? control.button : tripButtons(control.id)[0];
     (opener ?? document.querySelector('#workspace'))?.focus({preventScroll:true});
     controls.delete(event.target);

@@ -6,7 +6,7 @@ require_once __DIR__.'/WorkspaceEzzFixture.php';
 require_once __DIR__.'/WorkspaceEzzCarrierReply.php';
 require_once __DIR__.'/WorkspaceEzzDiadoc.php';
 
-const WORKSPACE_EZZ_COLUMNS=['EZR','F','H','I','E','K','S','EZS','C','G','AI','AJ','AK'];
+const WORKSPACE_EZZ_COLUMNS=['EZR','A','B','F','H','I','E','K','S','EZS','C','G','AI','AJ','AK'];
 const WORKSPACE_EZZ_PREVIEW_LABEL='Предпросмотр ЭЗЗ';
 const WORKSPACE_EZZ_STATUS=[
     'draft'=>'Черновик в Контуре',
@@ -31,13 +31,14 @@ function workspace_ezz_can_view(array $table): bool {
     return true;
 }
 
-function workspace_ezz_columns(array $columns): array {
+function workspace_ezz_columns(array $columns,bool $includeAdditional=true): array {
     $byLetter=array_column($columns,null,'letter');
     $labels=['EZR'=>'Рейс','F'=>'Дата загрузки','H'=>'Контейнер','I'=>'Тип КТК','E'=>'Постановка',
         'K'=>'Выгрузка','EZS'=>'Статус ЭЗЗ'];
     $widths=['EZR'=>66,'F'=>112,'H'=>124,'I'=>66,'E'=>105,'K'=>176,'S'=>142,'EZS'=>172];
     $result=[];
-    foreach (WORKSPACE_EZZ_COLUMNS as $letter) {
+    $order=$includeAdditional ? array_unique([...WORKSPACE_EZZ_COLUMNS,...array_keys($byLetter)]) : WORKSPACE_EZZ_COLUMNS;
+    foreach ($order as $letter) {
         $source=$byLetter[$letter]??null;
         $computed=in_array($letter,['EZR','EZS'],true);
         if (!$source && !$computed) continue;
@@ -102,6 +103,7 @@ function workspace_ezz_manifest(array $table,bool $archive): array {
 
 function workspace_ezz_allowed_rows(array $table,bool $ignoreToolbar=false): array {
     $ids=workspace_manifest($table,false,fullPeriod:true,ignoreToolbar:$ignoreToolbar);
+    if (array_intersect(['superadmin','directory_senior_logist'],workspace_current_role_codes())) return $ids;
     return array_values(array_intersect($ids,array_keys(workspace_ezz_trips($table,$ids))));
 }
 
@@ -119,9 +121,9 @@ function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {
     return $canPrepare && !$transport;
 }
 
-function workspace_ezz_project_grid(array $data): array {
+function workspace_ezz_project_grid(array $data,?array $trips=null): array {
     $ids=array_column($data['rows'],'rowIndex');
-    $trips=workspace_ezz_trips($data['table'],$ids);
+    $trips??=workspace_ezz_trips($data['table'],$ids);
     $documents=[];
     if ($trips) {
         $recordIds=array_column($trips,'id');
@@ -134,7 +136,8 @@ function workspace_ezz_project_grid(array $data): array {
     $previewAllowed=workspace_ezz_preview_allowed($allowed,$transport);
     $visible=array_fill_keys(array_column($data['columns'],'letter'),true);
     $projected=[];
-    $showReadiness=$previewAllowed && isset($visible['EZS']);
+    $showReadiness=$previewAllowed && isset($visible['EZS']) &&
+        !in_array('EZS',$data['preferences']['settings']['hidden']??[],true);
     $sourcesCache=$showReadiness ? workspace_ezz_grid_sources_cache($data['table'],$trips,$documents) : [];
     foreach ($data['rows'] as $row) {
         $trip=$trips[$row['rowIndex']]??null;
@@ -149,7 +152,7 @@ function workspace_ezz_project_grid(array $data): array {
         if ($canPreview && $showReadiness) {
             $sources=workspace_ezz_source_snapshot($data['table'],$trip,$row,$sourcesCache,readinessOnly:true);
             $readiness=workspace_ezz_readiness($sources['data']);
-            $label='ЭЗЗ — '.$readiness.'%';
+            $label=$readiness.'%';
         }
         if ($label==='') $label=match (true) {
             $canPrepare=>'Подготовить черновик',
@@ -212,6 +215,19 @@ function workspace_ezz_endpoint(string $method): never {
     if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
     $canPrepare=workspace_role_matrix_can('trip.ezz.prepare');
     $mayManage=$canPrepare && $trip['mayManage'];
+    if ($method==='POST' && ($input['action']??null)==='validatePreview') {
+        if (!workspace_ezz_preview_allowed($canPrepare,workspace_ezz_transport_enabled()) || workspace_ezz_restriction($trip)!=='') {
+            throw new ApiError('forbidden','Для этого действия нет доступа.',403);
+        }
+        $points=$input['data']['points']??null;
+        if (!is_array($points) || !array_is_list($points)) throw new ApiError('ezz_fields','Проверьте точки маршрута.');
+        $data=workspace_ezz_clean_fields($input['data'],count($points));
+        $result=['errors'=>(object)workspace_ezz_validate($data)];
+        if (($input['checkDuplicate']??false)===true) {
+            $result['duplicate']=workspace_ezz_duplicate($trip,$data['number'],workspace_ezz_sender());
+        }
+        json_response($result);
+    }
     if ($method==='POST') {
         workspace_role_matrix_require('trip.ezz.prepare');
         workspace_ezz_require_manageable($trip);
@@ -276,6 +292,8 @@ function workspace_ezz_endpoint(string $method): never {
         'context'=>$sources['context'],
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)$errors,
         'readiness'=>$canPreview ? workspace_ezz_readiness($fields,$errors) : null,
+        'duplicate'=>$showSources && !$saved
+            ? workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']]) : null,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
         'draftSourceStamp'=>$draftSource,'sourceReview'=>$review,
         'sourceData'=>$showSources ? $sources['data'] : null,

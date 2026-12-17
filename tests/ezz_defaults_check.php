@@ -19,6 +19,7 @@ $readyDraft=[
     'carrierName'=>'Перевозчик','carrierInn'=>'2345678901',
     'carrierBox'=>'23456789-1234-1234-1234-123456789abc','carrierPhone'=>'Не указан',
     'number'=>'TEST_00001','date'=>'2026-12-16',
+    'contractName'=>'Договор перевозки','contractNumber'=>'У-1','contractDate'=>'2026-01-12',
     'supplyAddress'=>'Погрузка','supplyTime'=>'2026-12-16T10:00',
     'points'=>[['address'=>'Погрузка'],['address'=>'Выгрузка']],
     'cargoName'=>'Комплектующие','cargoCondition'=>'Новое','cargoPackaging'=>'CN',
@@ -29,7 +30,9 @@ $readyDraft=[
 ];
 ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===100,
     'A valid draft with no optional values is fully ready.');
-ezz_defaults_assert(workspace_ezz_readiness(array_replace($readyDraft,['carrierPhone'=>'неверно']))===96,
+ezz_defaults_assert(workspace_ezz_readiness(array_replace($readyDraft,['cargoNet'=>'11']))===99,
+    'An invalid optional value prevents full readiness when supplied.');
+ezz_defaults_assert(workspace_ezz_readiness(array_replace($readyDraft,['carrierPhone'=>'неверно']))===97,
     'An invalid required value does not count towards readiness.');
 ezz_defaults_assert(!isset(workspace_ezz_validate(array_replace($readyDraft,['carrierPhone'=>'+7 900 000 00 02']))['carrierPhone'])
     && isset(workspace_ezz_validate(array_replace($readyDraft,['shipperPhone'=>'Не указан']))['shipperPhone']),
@@ -39,6 +42,24 @@ $titleXml->loadXML(workspace_ezz_diadoc_xml(workspace_ezz_clean_fields($readyDra
 $titleXPath=new DOMXPath($titleXml);
 ezz_defaults_assert($titleXPath->evaluate('string(//Carrier/OrganizationReference/Phones/Phone)')==='Не указан',
     'The carrier phone is represented by the agreed value in the locally generated title.');
+ezz_defaults_assert($titleXPath->evaluate('string(//TransportContract/@DocumentName)')==='Договор перевозки',
+    'An Application title has the contract name, number and date.');
+$noContract=array_diff_key($readyDraft,array_fill_keys(WORKSPACE_EZZ_CARRIER_CONTRACT,true));
+ezz_defaults_assert(workspace_ezz_readiness($noContract)<100
+    && !array_diff(WORKSPACE_EZZ_CARRIER_CONTRACT,array_keys(workspace_ezz_validate($noContract))),
+    'An Application cannot reach 100% without all required contract details.');
+ezz_defaults_assert(workspace_ezz_duplicate_match('nepu4580443_00001','NEPU4580443_00001','NEPU4580443')==='number'
+    && workspace_ezz_duplicate_match('NEPU4580443_00017','NEPU4580443_00001','NEPU4580443')==='container'
+    && workspace_ezz_duplicate_match('NEPU45804430_00001','NEPU4580443_00001','NEPU4580443')===null,
+    'Exact and container-only matches are distinguished, without prefix collisions.');
+$longNumber=str_repeat('Я',WORKSPACE_EZZ_NUMBER_LENGTH);
+ezz_defaults_assert(workspace_ezz_duplicate_match(str_repeat('я',WORKSPACE_EZZ_NUMBER_LENGTH),$longNumber,null)==='number'
+    && workspace_ezz_duplicate_match(mb_substr($longNumber,0,255),$longNumber,null)===null,
+    'Match the full title number including Cyrillic, without accepting a mirror prefix.');
+ezz_defaults_assert(in_array('B',WORKSPACE_EZZ_COLUMNS,true)
+    && in_array('K',WORKSPACE_EZZ_COLUMNS,true)
+    && in_array('Q',array_column(workspace_ezz_columns([['letter'=>'Q','label'=>'Дополнительно']]),'letter'),true),
+    'Source columns are shared defaults and other authorized fields are available in settings.');
 ezz_defaults_assert(workspace_ezz_slot_start('с 08 до 12 - 12.12.26')==='2026-12-12T08:00'
     && workspace_ezz_slot_start('0812121226')==='2026-12-12T08:00'
     && workspace_ezz_slot_start('Слот?')==='' && workspace_ezz_slot_start('12–13/12/26')==='2026-12-12T00:00'
@@ -55,7 +76,7 @@ ezz_defaults_assert(workspace_ezz_dadata_full_name([['name'=>'ООО «Прим�
     && workspace_ezz_dadata_full_name([['fullName'=>'Первая'],['fullName'=>'Вторая']])==='',
     'DaData uses its full legal name and does not guess among conflicting suggestions.');
 $readyDraft['points'][]=['address'=>''];
-ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===96,
+ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===97,
     'Each unloading point adds its required address to the readiness calculation.');
 
 $cargo=['cargoPackaging'=>'CN','cargoName'=>'Комплектующие для лифтов','cargoGross'=>'20000'];
