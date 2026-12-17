@@ -151,12 +151,13 @@ function integration_max_get_me(string $token, ?callable $transport=null): array
     return ['id'=>$bot['user_id'],'username'=>$username];
 }
 
-function integration_max_send_message(string $token, int $chatId, string $text, bool $notify=true, ?callable $transport=null, array $attachments=[]): string {
+function integration_max_send_message(string $token, int $chatId, string $text, bool $notify=true, ?callable $transport=null, array $attachments=[], ?string $format=null): string {
     if ($chatId===0 || trim($text)==='' || mb_strlen($text,'UTF-8')>4000) {
         throw new IntegrationServiceError('input','Укажите чат MAX и текст до 4000 символов.');
     }
     $payload=['text'=>$text,'notify'=>$notify];
     if ($attachments) $payload['attachments']=$attachments;
+    if ($format!==null) $payload['format']=$format;
     $result=integration_max_request($token,'/messages?chat_id='.$chatId,$payload,$transport);
     $id=$result['message']['body']['mid']??null;
     if (($result['message']['recipient']['chat_id']??null)!==$chatId || !is_string($id) || $id==='') {
