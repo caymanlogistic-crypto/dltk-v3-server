@@ -265,12 +265,13 @@ function workspace_fleet_document_text_limits(): array {
 }
 
 function workspace_fleet_passport_format_hint(): string {
-    return 'Введите 9 или 10 цифр, одну букву и 8 цифр либо две буквы и 7 цифр номера паспорта.';
+    return 'Введите 9 или 10 цифр, одну букву и 8 цифр либо две буквы и 7 цифр. Можно вставить TJK и 9 цифр. Сохранится номер без кода страны.';
 }
 
-function workspace_fleet_passport_format(string $value): ?string {
+function workspace_fleet_passport_format(string $value,bool $allowCountryCode=false): ?string {
     $key=preg_replace('/[\s-]+/u','',mb_strtoupper(trim($value)));
     if ($key==='') return '';
+    if ($allowCountryCode && preg_match('/^TJK([0-9]{9})$/D',$key,$parts)) return $parts[1];
     if (preg_match('/^([0-9]{2})([0-9]{2})([0-9]{6})$/D',$key,$parts)) return "$parts[1] $parts[2] $parts[3]";
     if (preg_match('/^(\p{L}{2})([0-9]{7})$/uD',$key,$parts)) return "$parts[1] $parts[2]";
     return preg_match('/^(?:[0-9]{9}|\p{L}[0-9]{8})$/uD',$key) ? $key : null;
@@ -375,7 +376,7 @@ function workspace_fleet_validate_documents(array $previous,array $values,?strin
             }
             if ($field==='passport_number') {
                 $original=(string)($previous[$field]??'');
-                $normalized=workspace_fleet_passport_format($value);
+                $normalized=workspace_fleet_passport_format($value,allowCountryCode:true);
                 if ($value===(workspace_fleet_passport_format($original)??$original)) $value=$original;
                 elseif ($normalized!==null) $value=$normalized;
                 else throw new ApiError('invalid_documents',workspace_fleet_passport_format_hint(),400,

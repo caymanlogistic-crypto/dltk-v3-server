@@ -38,7 +38,7 @@ function preview_document_date(string $input,string $type): string {
 }
 
 function preview_passport(string $value): string {
-    $formatted=workspace_fleet_passport_format(workspace_unload_text($value,50));
+    $formatted=workspace_fleet_passport_format(workspace_unload_text($value,50),allowCountryCode:true);
     if ($formatted!==null) return $formatted;
     preview_error(workspace_fleet_passport_format_hint());
 }
