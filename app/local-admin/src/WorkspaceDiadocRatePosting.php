@@ -132,8 +132,17 @@ function diadoc_rate_supplement_cost(array $line,array $row): array {
     };
 }
 
+function diadoc_rate_pending_register_difference(array $item,array $row,array $reading,bool $terminal): ?array {
+    if ($terminal || !$item['needsRegister'] || !$item['archive'] || ($row['seller_inn']??null)!==DIADOC_PROMTEH_SELLER_INN
+        || ($reference=diadoc_rate_reference($row))===null) return null;
+    $readTotal=$reading['serviceInvoiceTotal']??null;
+    $metadataTotal=diadoc_invoice_register_meta_total($row);
+    if ($readTotal!==null && $metadataTotal!==null && $readTotal!==$metadataTotal) return null;
+    return diadoc_pending_register_difference($row,$reference,$readTotal??$metadataTotal);
+}
+
 function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,bool $forDiscrepancies=false,
-    bool $checkPackageAmounts=false): array {
+    ?array $difference=null): array {
     $positions=[];
     $messages=[];
     $sourceTotal=$reading['serviceInvoiceTotal']??null;
@@ -145,9 +154,7 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,
     if (!$item['archive']) $messages['archive']='Оригинал счёта ещё не загружен.';
     if (($reading['serviceReview']??null)==='revoked' || !empty($row['revoked'])) $messages['revoked']='Счёт аннулирован.';
     if ($item['needsRegister']) {
-        $messages['register']='Нужен реестр.';
-        $difference=$checkPackageAmounts && !$terminal && $item['archive'] && $reference!==null
-            ? diadoc_pending_register_difference($row,$reference,$total) : null;
+        $messages['register']=$difference===null ? 'Нужен реестр.' : 'Нужен исправленный реестр.';
         if ($difference!==null) $messages['registerAmounts']='По счёту '.workspace_trip_amount_label($difference['invoice']).' ₽. По строкам реестра '
                 .workspace_trip_amount_label($difference['items']).' ₽. Расхождение '
                 .workspace_trip_amount_label(abs($difference['difference'])).' ₽.';
