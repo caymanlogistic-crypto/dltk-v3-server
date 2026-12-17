@@ -79,7 +79,14 @@ function workspace_ezz_contract_options(string $organization,array $suppliers,ar
         if ($option===null) continue;
         $supplier=$option['identity']['party'];
         $index=wjson([$option['fields'],$option['expires']]);
-        if (!isset($options[$supplier][$index]) || $option['preferred']) $options[$supplier][$index]=$option;
+        $previous=$options[$supplier][$index]??null;
+        if ($previous===null) {
+            $options[$supplier][$index]=$option;
+            continue;
+        }
+        $displayed=$option['preferred'] ? $option : $previous;
+        $displayed['ambiguous']=!empty($previous['ambiguous']) || $previous['id']!==$option['id'];
+        $options[$supplier][$index]=$displayed;
     }
     foreach ($options as &$choices) {
         usort($choices,static fn(array $a,array $b): int=>
@@ -94,7 +101,7 @@ function workspace_ezz_pick_contract(array $choices,string $date): ?array {
     foreach ($eligible as $choice) {
         if ($choice['preferred']) return $choice;
     }
-    return count($eligible)===1 ? $eligible[0] : null;
+    return count($eligible)===1 && empty($eligible[0]['ambiguous']) ? $eligible[0] : null;
 }
 
 function workspace_ezz_grid_contracts(array $sender,array $carriers,string $date): array {
