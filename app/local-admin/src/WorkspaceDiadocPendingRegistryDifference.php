@@ -4,15 +4,18 @@ declare(strict_types=1);
 const DIADOC_PROMTEH_SELLER_INN='7842045245';
 
 function diadoc_pending_register_difference(array $invoice,array $reference,?int $expectedTotal): ?array {
-    if (($invoice['seller_inn']??null)!==DIADOC_PROMTEH_SELLER_INN || ($invoice['document_type']??null)!=='Nonformalized'
-        || !empty($invoice['revoked']) || !empty($invoice['archive_pending']) || !empty($invoice['seller_conflict'])) return null;
+    if (($invoice['seller_inn']??null)!==DIADOC_PROMTEH_SELLER_INN) return null;
     $zip=diadoc_invoice_connection_open_archive($invoice);
     if ($zip===null) return null;
     try { return diadoc_promteh_register_difference($invoice,$zip,$reference,$expectedTotal,hrtime(true)+3_000_000_000); }
     finally { $zip->close(); }
 }
 
-function diadoc_promteh_register_difference(array $invoice,ZipArchive $zip,array $reference,?int $expectedTotal,int $deadline): ?array {
+function diadoc_promteh_register_difference(
+    array $invoice,ZipArchive $zip,array $reference,?int $expectedTotal,int $deadline,?string $pdfText=null
+): ?array {
+    if (($invoice['seller_inn']??null)!==DIADOC_PROMTEH_SELLER_INN || ($invoice['document_type']??null)!=='Nonformalized'
+        || !empty($invoice['revoked']) || !empty($invoice['archive_pending']) || !empty($invoice['seller_conflict'])) return null;
     $manifest=$zip->getFromName('diadoc-message.json',2_000_000);
     $data=is_string($manifest) ? json_decode($manifest,true) : null;
     $message=$invoice['message_id'];
@@ -44,16 +47,19 @@ function diadoc_promteh_register_difference(array $invoice,ZipArchive $zip,array
             $roots['register']['name'],$filename)) return null;
 
     $files=[];
+    $members=[];
     foreach ($roots as $kind=>$root) {
         $rootFiles=array_filter(diadoc_invoice_connection_members(['entity_id'=>$root['id']]+$invoice,$zip,DIADOC_PRESENTATION_WORKBOOK_BYTES),
             static fn(array $member): bool=>$member[2]);
         if (count($rootFiles)!==1) return null;
-        $bytes=$zip->getFromIndex(array_key_first($rootFiles));
+        $index=array_key_first($rootFiles);
+        $bytes=$zip->getFromIndex($index);
         if (!is_string($bytes) || $bytes==='') return null;
         $files[$kind]=$bytes;
+        $members[$kind]=['index'=>$index,'member'=>$rootFiles[$index]];
     }
     if (!str_starts_with($files['invoice'],'%PDF-')) return null;
-    $pdf=diadoc_register_pdf_text($files['invoice'],'-raw',1,$deadline);
+    $pdf=$pdfText??diadoc_register_pdf_text($files['invoice'],'-raw',1,$deadline);
     $bills=array_values(diadoc_invoice_printed_references($pdf));
     $registry=diadoc_package_invoice_register_reference($pdf);
     if (count($bills)!==1 || $bills[0]['number']!==$reference['number'] || $bills[0]['date']!==$reference['date']
@@ -73,7 +79,8 @@ function diadoc_promteh_register_difference(array $invoice,ZipArchive $zip,array
     $book=diadoc_invoice_presentation_xlsx($files['register'],$truncated);
     $amounts=$truncated ? null : diadoc_promteh_registry_amounts($book,$registry);
     if ($amounts===null || $amounts['declared']!==$total || $amounts['items']===$total || hrtime(true)>=$deadline) return null;
-    return ['invoice'=>$total,'items'=>$amounts['items'],'difference'=>$total-$amounts['items']];
+    return ['invoice'=>$total,'items'=>$amounts['items'],'difference'=>$total-$amounts['items'],
+        'register'=>$members['register']+['entityId'=>$roots['register']['id'],'number'=>$registry['number']]];
 }
 
 function diadoc_promteh_registry_amounts(array $book,array $reference): ?array {

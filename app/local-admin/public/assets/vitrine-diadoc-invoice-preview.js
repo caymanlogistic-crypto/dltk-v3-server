@@ -466,7 +466,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         approve.hidden=false;
         footer.hidden=false;
       }
-      const registerNotice=item.needsRegister && !comparison?.messages?.includes('Нужен реестр.');
+      const registerNotice=item.needsRegister && !comparison?.messages?.some(message=>
+        message==='Нужен реестр.' || message==='Нужен исправленный реестр.');
       status.textContent=item.recognitionMessage || (registerNotice ? 'Нужен реестр.' : (!item.needsRegister && files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : ''));

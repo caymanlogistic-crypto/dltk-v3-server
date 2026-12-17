@@ -220,6 +220,17 @@ function diadoc_invoice_support_candidates(array $row,ZipArchive $zip): array {
         $name=$kind.' №'.mb_substr($facts['number'],0,80);
         $files[$index]=['name'=>$name,'row'=>$child,'member'=>$member,'preview'=>['title'=>$name]+$preview];
     }
+    if ($holder['seller']===DIADOC_PROMTEH_SELLER_INN && !empty($files) && $register!==null) {
+        $reference=diadoc_rate_reference($row);
+        $difference=$reference===null ? null
+            : diadoc_promteh_register_difference($row,$zip,$reference,$holder['total'],$deadline,$holder['description']);
+        if ($difference!==null) {
+            $workbook=$difference['register'];
+            $name='Реестр №'.$workbook['number'].' (требует уточнения)';
+            $files[$workbook['index']]=['name'=>$name,'row'=>['entity_id'=>$workbook['entityId']]+$row,
+                'member'=>$workbook['member'],'preview'=>['title'=>$name,'format'=>'XLSX','mime'=>null]];
+        }
+    }
     return $files;
 }
 

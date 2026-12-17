@@ -145,9 +145,9 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,
     if (!$item['archive']) $messages['archive']='Оригинал счёта ещё не загружен.';
     if (($reading['serviceReview']??null)==='revoked' || !empty($row['revoked'])) $messages['revoked']='Счёт аннулирован.';
     if ($item['needsRegister']) {
-        $messages['register']='Нужен реестр.';
         $difference=$checkPackageAmounts && !$terminal && $item['archive'] && $reference!==null
             ? diadoc_pending_register_difference($row,$reference,$total) : null;
+        $messages['register']=$difference===null ? 'Нужен реестр.' : 'Нужен исправленный реестр.';
         if ($difference!==null) $messages['registerAmounts']='По счёту '.workspace_trip_amount_label($difference['invoice']).' ₽. По строкам реестра '
                 .workspace_trip_amount_label($difference['items']).' ₽. Расхождение '
                 .workspace_trip_amount_label(abs($difference['difference'])).' ₽.';
