@@ -173,13 +173,12 @@ function trip_billing_contract_choices(array $details): array {
     $refs=client_invoice_references($details['buyer']??null);
     $options=[];
     foreach (trip_billing_contract_refs($details,$refs) as $ref=>$info) {
-        $label=$refs['contracts'][$ref];
+        $name=$refs['contracts'][$ref];
         $date=$info['date']==='' ? '' : implode('.',array_reverse(explode('-',$info['date'])));
         $number=$info['number'];
-        $labelParts=[$label];
-        if ($number!=='' && !str_contains($label,$number)) $labelParts[]='№ '.$number;
-        if ($date!=='' && !str_contains($label,$date)) $labelParts[]=$date;
-        $options[]=['value'=>$ref,'label'=>implode(' · ',array_filter($labelParts))];
+        $labelParts=[$number,$date,$name===$number ? '' : $name];
+        $options[]=['value'=>$ref,'label'=>implode(' · ',array_filter($labelParts,static fn(string $part): bool=>$part!=='')),
+            'search'=>$name];
     }
     return $options;
 }
