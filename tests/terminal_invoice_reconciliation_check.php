@@ -109,4 +109,21 @@ $book[0]['rows'][4]=['','2.1.1.',$train,'10.12.2026','1','10','22','10'];
 check_terminal(terminal_invoice_registry_workbook_keys($book,'7700000002','7700000001',10000)===null,
     'An extra charge without a container prevents equivalence');
 
+$storage=[
+    1=>[2=>'Приложение к УПД №Т-001 от 10.12.2026'],
+    2=>[0=>'Номер контейнера',4=>'Дата закрытия таможенного транзита (размещение на СВХ)',
+        6=>'Дата выпуска груза в свободное обращение',18=>'Услуга (НДС 22% в том числе), руб'],
+    3=>[18=>'Ставка за хранение груженого контейнера на складе'],
+    4=>[0=>'TEST1234567',4=>'08.12.2026',6=>'10.12.2026',12=>'999',18=>'6 100,00'],
+    5=>[18=>'6 100,00'],
+];
+$upd=['totalMinor'=>610000,'items'=>[['service'=>'Хранение груженого КТК TEST1234567']]];
+$storageLines=terminal_invoice_lubertsy_workbook($storage,'Т-001','2026-12-10',$upd);
+check_terminal(array_column($storageLines??[],'actualMinor')===[610000] && $storageLines[0]['mapping']['field']==='BF'
+    && $storageLines[0]['serviceFrom']==='2026-12-08' && $storageLines[0]['serviceTo']==='2026-12-10',
+    'Storage uses the final gross column and preserves the documented service interval');
+$storage[4][0]='TEST0000000';
+check_terminal(terminal_invoice_lubertsy_workbook($storage,'Т-001','2026-12-10',$upd)===null,
+    'An equal amount for a different container cannot establish a matching register');
+
 echo "Terminal invoice matching and bounded original evidence checks passed.\n";

@@ -185,7 +185,8 @@ function diadoc_invoice_package_document_ids(array $documents,string $message): 
     return array_keys($entities);
 }
 
-function diadoc_invoice_package_upd_register(array $invoice,array $manifest,string $inn,?int $total,?Closure $equivalent=null): array {
+function diadoc_invoice_package_upd_register(array $invoice,array $manifest,string $inn,?int $total,?Closure $equivalent=null,
+    ?Closure $verifiedWorkbook=null): array {
     if (integration_diadoc_id($manifest['MessageId']??null)!==$invoice['message_id']) return [false,null,false];
     $byId=[];
     foreach ($manifest['Entities']??[] as $entity) {
@@ -224,22 +225,23 @@ function diadoc_invoice_package_upd_register(array $invoice,array $manifest,stri
     }
     $id=($source[0]===$invoice['entity_id'] ? $source[1] : $source[0]);
     $register=$byId[$id]??[];
-    if (!diadoc_invoice_package_register_file($register,$invoice['message_id'],$initial)) return [true,null,false];
+    if (!diadoc_invoice_package_register_file($register,$invoice['message_id'],$initial,false)) return [true,null,false];
     $title=(string)($register['DocumentInfo']['Title']??'');
     $explicit=diadoc_invoice_register_reference($title);
     if ($explicit!==null && $explicit!==diadoc_invoice_document_reference($invoice)) return [true,null,false];
     $sellers=diadoc_original_invoice_metadata_sellers($upd['DocumentInfo']);
     $updTotal=diadoc_invoice_metadata_total($upd['DocumentInfo']);
     if (($sellers && $sellers!==[$inn]) || ($total!==null && $updTotal!==null && $total!==$updTotal)) return [true,null,false];
-    return [true,$id,false];
+    $knownWorkbook=$verifiedWorkbook!==null && $verifiedWorkbook($id,$upd,$updTotal);
+    return [true,$knownWorkbook || diadoc_invoice_package_register_file($register,$invoice['message_id'],$initial) ? $id : null,false];
 }
 
-function diadoc_invoice_package_register_file(array $entity,string $message,array $initial): bool {
+function diadoc_invoice_package_register_file(array $entity,string $message,array $initial,bool $requireName=true): bool {
     $links=$entity['DocumentInfo']['InitialDocumentIds']??[];
     if (($entity['EntityType']??null)!=='Attachment' || ($entity['AttachmentType']??null)!=='Nonformalized'
         || !empty($entity['ParentEntityId']) || !is_array($links)
         || diadoc_invoice_package_document_ids($links,$message)!==$initial) return false;
-    return diadoc_invoice_register_attachment_name((string)($entity['FileName']??''))
+    return !$requireName || diadoc_invoice_register_attachment_name((string)($entity['FileName']??''))
         || diadoc_invoice_register_attachment_name((string)($entity['DocumentInfo']['Title']??''));
 }
 
@@ -310,11 +312,21 @@ function diadoc_invoice_package_register(array $invoice,string $inn,?int $total,
         $manifest=is_string($data) ? json_decode($data,true) : null;
         if (!is_array($manifest)) return [false,null,false];
         $deadline??=hrtime(true)+4_000_000_000;
+        $terminalWorkbook=null;
+        $verifyWorkbook=null;
+        if (in_array($inn,['5009089644','7731179571'],true)) {
+            require_once __DIR__.'/WorkspaceTerminalInvoiceServiceRecognition.php';
+            $verifyWorkbook=static function(string $id,array $upd,?int $updTotal) use ($invoice,$zip,$inn,$deadline,&$terminalWorkbook): bool {
+                $terminalWorkbook=terminal_invoice_linked_workbook($invoice,$zip,$id,$upd,$inn,$updTotal,$deadline);
+                return $terminalWorkbook!==null;
+            };
+        }
         [$found,$id,$ambiguous]=diadoc_invoice_package_upd_register($invoice,$manifest,$inn,$total,
             static fn(array $candidates,?int $updTotal): ?string=>
-                diadoc_invoice_package_equivalent_terminal_register($invoice,$zip,$candidates,$inn,$total,$updTotal,$deadline));
+                diadoc_invoice_package_equivalent_terminal_register($invoice,$zip,$candidates,$inn,$total,$updTotal,$deadline),$verifyWorkbook);
         if ($id===null) return [$found,null,$ambiguous];
         $register=['entity_id'=>$id]+$invoice;
+        if ($terminalWorkbook!==null) return [true,$terminalWorkbook+$register,false];
         foreach (diadoc_invoice_connection_members($register,$zip) as $index=>$member) {
             if ($member[2] && diadoc_invoice_presentation_kind($zip,$index,$member)!==null) {
                 return [true,['archive_member'=>$index]+$register,false];
