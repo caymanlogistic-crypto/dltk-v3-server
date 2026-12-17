@@ -5,6 +5,7 @@ require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
 require_once __DIR__.'/WorkspaceDiadocConfirmedCarrier.php';
 require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceSupport.php';
 require_once __DIR__.'/WorkspaceCarrierRegisters.php';
 require_once __DIR__.'/WorkspaceTerminalReceived.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceTripReadings.php';
@@ -683,6 +684,7 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
     $key=$bucket==='terminals' ? 'id' : 'document';
     [$related,$ambiguous]=diadoc_invoice_catalog_register($row,$inn);
     $item=diadoc_invoice_catalog_item($row,$inn,$name)+($files ? diadoc_invoice_presentation_files($row) : []);
+    if ($files && $item['archive']) array_push($item['previews'],...diadoc_invoice_support_previews($row,$bucket));
     $review=!$related && isset(diadoc_package_register_reviews([$row])[$id]);
     $item['needsRegister']=!$related && ($ambiguous || $review || ((int)$row['register_flags'] & DIADOC_REGISTER_REQUESTED));
     $evidence=[];
@@ -723,7 +725,7 @@ function diadoc_invoice_catalog_rate_comparison(
         $row['rate_currency']=diadoc_rate_preview_currency($row,true);
         $row['rate_duplicate']=$row['rate_currency']===true && diadoc_rate_conflicting_original($row,$item['sellerInn'],$directories);
     }
-    $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal,true) : [];
+    $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal,true,true) : [];
     $registerVerified=!empty($reading['registerTotalChecked'])
         && is_int($reading['serviceInvoiceTotal']??null)
         && diadoc_invoice_trip_complete_register_positions($reading);
@@ -789,18 +791,22 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     $key=$bucket==='terminals' ? 'id' : 'document';
     $file=$_GET['file']??null;
     $preview=$_GET['preview']??null;
+    $support=$_GET['support']??null;
     $archive=($_GET['archive']??null)==='1';
     $register=$_GET['register']??null;
     $bundle=$_GET['bundle']??null;
     $download=($_GET['download']??null)==='1';
-    if (!array_key_exists($key,$_GET) && $file===null && $preview===null && !$archive && $register===null && $bundle===null && !$download) {
+    if (!array_key_exists($key,$_GET) && $file===null && $preview===null && $support===null && !$archive && $register===null && $bundle===null && !$download) {
         json_response(diadoc_invoice_catalog_list($bucket,$_GET,$directories));
     }
     $id=filter_var($_GET[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if (!$id || ($file!==null && (!is_string($file) || !ctype_digit($file)))
         || ($preview!==null && (!is_string($preview) || !ctype_digit($preview) || $file!==null || $archive))
+        || ($support!==null && (!is_string($support) || !ctype_digit($support) || $file!==null || $preview!==null
+            || $archive || $register!==null || $bundle!==null))
         || ($register!==null && ($register!=='1' || $file!==null || $archive || $preview!==null || $bundle!==null))
-        || ($bundle!==null && ($bundle!=='1' || $file!==null || $archive || $preview!==null)) || ($download && $register===null)) {
+        || ($bundle!==null && ($bundle!=='1' || $file!==null || $archive || $preview!==null))
+        || ($download && $register===null && $support===null)) {
         throw new ApiError('not_found','Входящий счёт не найден.',404);
     }
     [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,archivedRead:true);
@@ -814,7 +820,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     if ($preview!==null) diadoc_invoice_presentation_send($row,$bucket,(int)$preview,
         is_string($_GET['version']??null) ? $_GET['version'] : null);
     if (!$row['current_recognition']) {
-        if ($register!==null || $bundle!==null) {
+        if ($register!==null || $bundle!==null || $support!==null) {
             throw new ApiError('recognition_pending','Счёт переобрабатывается. Обновите карточку позже.',409);
         }
         $item=diadoc_invoice_catalog_item($row,$inn,$name)+diadoc_invoice_presentation_files($row);
@@ -827,6 +833,8 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         $item['rateComparison']=$comparison;
         json_response($bucket==='terminals' ? $item : ['document'=>$item]);
     }
+    if ($support!==null) diadoc_invoice_support_send($row,$bucket,(int)$support,
+        is_string($_GET['version']??null) ? $_GET['version'] : null,$download);
     if ($register!==null || $bundle!==null) {
         [$related]=diadoc_invoice_catalog_register($row,$inn);
         $version=is_string($_GET['version']??null) ? $_GET['version'] : '';
