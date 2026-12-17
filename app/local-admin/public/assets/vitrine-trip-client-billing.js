@@ -45,6 +45,7 @@
   let editing = false;
   let confirming = false;
   let confirmingRollback = false;
+  let contractChoice = null;
   let busy = false;
   let refreshRequired = false;
   let scheduleFilteredSearch;
@@ -156,6 +157,7 @@
   function setBusy(value) {
     busy = value;
     lines.inert = value;
+    requisites.inert = value;
     dateField.inert = value;
     if (value) dateCalendar.close();
     primary.disabled = value;
@@ -223,6 +225,18 @@
     if (error.field === 'invoiceDate') {
       dateInput.setAttribute('aria-invalid','true');
       dateInput.focus();
+    } else if (error.field === 'contract') {
+      if (confirming && editing) {
+        confirming = false;
+        render();
+      }
+      const field = requisites.querySelector('[data-billing-contract]');
+      if (field) {
+        field.setAttribute('aria-invalid','true');
+        field.focus();
+      } else {
+        title.focus();
+      }
     } else if (error.field && Number.isInteger(error.line)) {
       const field = lines.rows[error.line]?.querySelector('[data-billing-field="' + CSS.escape(error.field) + '"]');
       field?.setAttribute('aria-invalid','true');
@@ -347,13 +361,46 @@
     updateAmounts();
   }
 
+  function renderContract() {
+    const choices = state.contractChoices || [];
+    const contract = contractChoice ?? state.details.contract;
+    const selected = choices.find(option => option.value === contract);
+    const field = label('Договор',selected?.label || state.details.contractLabel);
+    if (!editing || confirming || !choices.some(option => option.value !== state.details.contract)) return field;
+
+    const picker = window.VitrineSelect.create(choices,selected?.value ?? '',{
+      searchable:true, showLabels:true, floating:true,
+      onSelect:value=>{
+        contractChoice = value === state.details.contract ? null : value;
+        picker.field.removeAttribute('aria-invalid');
+      }
+    });
+    const restoreLabel = () => {
+      const current = choices.find(option => option.value === (contractChoice ?? state.details.contract));
+      picker.field.value = current?.display || '';
+    };
+    picker.field.dataset.billingContract = '';
+    picker.field.setAttribute('aria-label','Договор');
+    picker.field.placeholder = 'Выберите договор';
+    picker.field.addEventListener('blur',restoreLabel);
+    picker.field.addEventListener('keydown',event=>{
+      if (event.key === 'Escape' && event.defaultPrevented) restoreLabel();
+      if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      picker.open();
+    });
+    field.className = 'vitrine-invoice-field';
+    field.lastChild.replaceWith(picker.element);
+    return field;
+  }
+
   function render() {
-    const {buyerDetails, sellerLabel, contractLabel, currencyLabel} = state.details;
+    const {buyerDetails, sellerLabel, currencyLabel} = state.details;
     title.textContent = (state.onecNumber ? 'Счёт ' + state.onecNumber : 'Черновик счёта №' + state.id);
     requisites.replaceChildren(
       label('Покупатель 1С', [buyerDetails.name, buyerDetails.inn, buyerDetails.kpp && 'КПП ' + buyerDetails.kpp].filter(Boolean).join(' · ')),
       label('Поставщик', sellerLabel),
-      label('Договор', contractLabel),
+      renderContract(),
       label('Валюта', currencyLabel)
     );
     const templateNames = {base:'Базовый', individual:'Индивидуальный', history:'По истории 1С'};
@@ -422,7 +469,8 @@
   }
 
   async function saveDraft(id, revision, requestId, tripIds) {
-    return request({action:'save', id, revision, request:requestId, trips:tripIds, edits:Object.fromEntries(edits), billingGroup});
+    return request({action:'save',id,revision,request:requestId,trips:tripIds,edits:Object.fromEntries(edits),billingGroup,
+      contract:contractChoice ?? undefined});
   }
 
   function activate(documentState, opener, fromSelection = false) {
@@ -431,6 +479,7 @@
     dateInput.removeAttribute('aria-invalid');
     source = opener;
     edits.clear();
+    contractChoice = null;
     confirming = false;
     confirmingRollback = false;
     activity.hidden = true;
@@ -580,7 +629,7 @@
     }
     setBusy(true);
     try {
-      if (editing && edits.size) {
+      if (editing && (edits.size || contractChoice !== null)) {
         const ids = [...new Set(state.details.tripSources.map(line => line.record))];
         state = await saveDraft(state.id,state.revision,null,ids);
       }
@@ -656,10 +705,11 @@
         return;
       }
       if (['ready','rejected'].includes(state.onec) && !confirming) {
-        if (edits.size) {
+        if (edits.size || contractChoice !== null) {
           const ids = [...new Set(state.details.tripSources.map(line => line.record))];
           state = await saveDraft(state.id,state.revision,null,ids);
           edits.clear();
+          contractChoice = null;
         }
         if (!dateInput.value) dateInput.value = formatDate(window.VitrineCalendar.todayKey());
         confirming = true;
