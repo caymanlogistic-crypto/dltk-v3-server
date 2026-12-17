@@ -157,6 +157,24 @@ function terminal_invoice_trip_matches(array $trip,array $line,bool $automatic):
     return $distance<=14;
 }
 
+function terminal_invoice_client_bill_amounts(array $details): array {
+    $amounts=$primary=$aliases=[];
+    foreach ($details['tripSources']??[] as $index=>$source) {
+        if (!isset($source['record'],$source['service'],$details['lines'][$index])) continue;
+        $id=(int)$source['record'];
+        $key=$id.':'.$source['service'];
+        $total=client_invoice_totals([$details['lines'][$index]]);
+        $gross=workspace_trip_amount_minor($total['gross']??null);
+        $fragment=($source['splitParent']??null)===$key;
+        if (!array_key_exists($key,$amounts)) $amounts[$key]=0;
+        if ($gross===null || (!$fragment && isset($primary[$key]))) $amounts[$key]=null;
+        elseif ($amounts[$key]!==null) $amounts[$key]+=$gross;
+        if (!$fragment) $primary[$key]=true;
+        foreach ($source['extraClaims']??[] as $alias) $aliases[$id.':'.$alias]=true;
+    }
+    return [array_intersect_key($amounts,$primary),array_diff_key($aliases,$primary)];
+}
+
 function terminal_invoice_client_bills(array $table,array $ids): array {
     if (!$ids || !workspace_role_matrix_can('trip.billing.view')
         || !(terminal_invoice_visible($table,'CY') || terminal_invoice_visible($table,'CZ'))) return [];
@@ -179,16 +197,11 @@ function terminal_invoice_client_bills(array $table,array $ids): array {
         $slots=implode(',',array_fill(0,count($ids),'?'));
         foreach (wquery("SELECT id,details FROM client_invoice_drafts WHERE id IN ($slots) ORDER BY id DESC",$ids) as $draft) {
             $details=json_decode($draft['details'],true,64,JSON_THROW_ON_ERROR);
-            $amounts=[];
-            foreach ($details['tripSources']??[] as $index=>$source) {
-                if (!isset($source['record'],$source['service'],$details['lines'][$index])) continue;
-                $total=client_invoice_totals([$details['lines'][$index]]);
-                $key=(int)$source['record'].':'.$source['service'];
-                $amounts[$key]=array_key_exists($key,$amounts) ? null : workspace_trip_amount_minor($total['gross']??null);
-            }
+            [$amounts,$aliases]=terminal_invoice_client_bill_amounts($details);
             foreach ($claimsByDraft[(int)$draft['id']] as $claim) {
                 $id=(int)$claim['record_id'];
                 $key=$id.':'.$claim['service_key'];
+                if (isset($aliases[$key])) continue;
                 $bills[$id]??=['numbers'=>[],'known'=>true,'amount'=>0,'url'=>app_url_path('/vitrine?'.http_build_query(
                     ['table'=>'vyvoz','tripView'=>'client-billing','billingClient'=>(int)$claim['client_id'],'bill'=>(int)$draft['id']]))];
                 $bills[$id]['numbers'][$claim['onec_number']]=true;
