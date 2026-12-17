@@ -220,17 +220,6 @@ function diadoc_invoice_support_candidates(array $row,ZipArchive $zip): array {
         $name=$kind.' №'.mb_substr($facts['number'],0,80);
         $files[$index]=['name'=>$name,'row'=>$child,'member'=>$member,'preview'=>['title'=>$name]+$preview];
     }
-    if ($holder['seller']===DIADOC_PROMTEH_SELLER_INN && !empty($files) && $register!==null) {
-        $reference=diadoc_rate_reference($row);
-        $difference=$reference===null ? null
-            : diadoc_promteh_register_difference($row,$zip,$reference,$holder['total'],$deadline,$holder['description']);
-        if ($difference!==null) {
-            $workbook=$difference['register'];
-            $name='Реестр №'.$workbook['number'].' (требует уточнения)';
-            $files[$workbook['index']]=['name'=>$name,'row'=>['entity_id'=>$workbook['entityId']]+$row,
-                'member'=>$workbook['member'],'preview'=>['title'=>$name,'format'=>'XLSX','mime'=>null]];
-        }
-    }
     return $files;
 }
 
@@ -239,14 +228,22 @@ function diadoc_invoice_support_query(array $row,string $bucket,int $index): arr
         'support'=>$index,'version'=>$row['archive_version']];
 }
 
+function diadoc_invoice_support_pending_register_name(array $register): string {
+    return 'Реестр №'.$register['number'].' (требует уточнения)';
+}
+
+function diadoc_invoice_support_preview(array $row,string $bucket,int $index,string $name,string $format): array {
+    return ['name'=>$name,'original'=>false,'format'=>$format,
+        'previewUrl'=>app_url_path('/api/diadoc-invoices?'.http_build_query(diadoc_invoice_support_query($row,$bucket,$index)))];
+}
+
 function diadoc_invoice_support_previews(array $row,string $bucket): array {
     $zip=diadoc_invoice_connection_open_archive($row);
     if ($zip===null) return [];
     try {
         $previews=[];
         foreach (diadoc_invoice_support_candidates($row,$zip) as $index=>$file) {
-            $previews[]=['name'=>$file['name'],'original'=>false,'format'=>$file['preview']['format'],
-                'previewUrl'=>app_url_path('/api/diadoc-invoices?'.http_build_query(diadoc_invoice_support_query($row,$bucket,$index)))];
+            $previews[]=diadoc_invoice_support_preview($row,$bucket,$index,$file['name'],$file['preview']['format']);
         }
         return $previews;
     } finally { $zip->close(); }
@@ -260,6 +257,17 @@ function diadoc_invoice_support_send(array $row,string $bucket,int $index,?strin
     if ($zip===null) throw new ApiError('not_found','Архив оригинала недоступен.',404);
     try {
         $file=diadoc_invoice_support_candidates($row,$zip)[$index]??null;
+        if ($file===null && $bucket==='carriers' && ($row['seller_inn']??null)===DIADOC_PROMTEH_SELLER_INN
+            && ($reference=diadoc_rate_reference($row))!==null) {
+            $difference=diadoc_promteh_register_difference($row,$zip,$reference,diadoc_invoice_register_meta_total($row),
+                hrtime(true)+3_000_000_000);
+            $register=$difference['register']??null;
+            if (($register['index']??null)===$index) {
+                $name=diadoc_invoice_support_pending_register_name($register);
+                $file=['name'=>$name,'row'=>['entity_id'=>$register['entityId']]+$row,'member'=>$register['member'],
+                    'preview'=>['title'=>$name,'format'=>'XLSX','mime'=>null]];
+            }
+        }
         if ($file===null) throw new ApiError('not_found','Документ в комплекте счёта не найден.',404);
         if ($download) {
             $stream=$zip->getStreamIndex($index);

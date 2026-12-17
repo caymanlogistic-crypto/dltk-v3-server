@@ -725,7 +725,8 @@ function diadoc_invoice_catalog_rate_comparison(
         $row['rate_currency']=diadoc_rate_preview_currency($row,true);
         $row['rate_duplicate']=$row['rate_currency']===true && diadoc_rate_conflicting_original($row,$item['sellerInn'],$directories);
     }
-    $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal,true,true) : [];
+    $registerDifference=$saved===null ? diadoc_rate_pending_register_difference($item,$row,$reading,$terminal) : null;
+    $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal,true,$registerDifference) : [];
     $registerVerified=!empty($reading['registerTotalChecked'])
         && is_int($reading['serviceInvoiceTotal']??null)
         && diadoc_invoice_trip_complete_register_positions($reading);
@@ -737,7 +738,7 @@ function diadoc_invoice_catalog_rate_comparison(
         && !array_filter($reading['services']??[],static fn(array $line): bool=>$line['amountMinor']<0);
     unset($input['confirmedAmounts']);
     $rates=diadoc_rate_trip_state($table,$input ? [$input] : [],$terminal);
-    return [diadoc_rate_comparison($item,$input,$rates,$table,$bucket,$saved),$rates,$originalVerified];
+    return [diadoc_rate_comparison($item,$input,$rates,$table,$bucket,$saved),$rates,$originalVerified,$registerDifference];
 }
 
 function diadoc_invoice_catalog_api(string $bucket): never {
@@ -853,10 +854,12 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     }
     $ratesOnly=$bucket!=='unclassified' && ($_GET['rates']??null)==='1';
     [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,!$ratesOnly);
+    $registerDifference=null;
     if ($bucket!=='unclassified' && ($ratesOnly || ($_GET['comparison']??null)==='1')) {
         $saved=diadoc_rate_receipts([$id])[$id]??null;
         $table=workspace_table('vyvoz');
-        [$comparison,$rates,$originalVerified]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table,$saved);
+        [$comparison,$rates,$originalVerified,$registerDifference]=diadoc_invoice_catalog_rate_comparison(
+            $row,$item,$reading,$bucket,$directories,$table,$saved);
         $workflow=diadoc_invoice_workflow_record($row);
         $carrierObserver=$bucket==='carriers' && !diadoc_rate_full_archive_allowed()
             && (workspace_role_matrix_can('diadoc.inbox.carriers.all') || diadoc_invoice_workflow_all_approval_allowed())
@@ -909,6 +912,13 @@ function diadoc_invoice_catalog_api(string $bucket): never {
                 $item['summaryAction']=$revoked ? 'hide-revoked' : 'hide';
             }
         }
+    } elseif ($bucket==='carriers') {
+        $registerDifference=diadoc_rate_pending_register_difference($item,$row,$reading,false);
+    }
+    if ($registerDifference!==null) {
+        $register=$registerDifference['register'];
+        $item['previews'][]=diadoc_invoice_support_preview($row,$bucket,$register['index'],
+            diadoc_invoice_support_pending_register_name($register),'XLSX');
     }
     json_response($bucket==='terminals' ? $item : ['document'=>$item]);
 }

@@ -11,18 +11,18 @@ function diadoc_pending_register_difference(array $invoice,array $reference,?int
     finally { $zip->close(); }
 }
 
-function diadoc_promteh_register_difference(
-    array $invoice,ZipArchive $zip,array $reference,?int $expectedTotal,int $deadline,?string $pdfText=null
-): ?array {
+function diadoc_promteh_register_difference(array $invoice,ZipArchive $zip,array $reference,?int $expectedTotal,int $deadline): ?array {
     if (($invoice['seller_inn']??null)!==DIADOC_PROMTEH_SELLER_INN || ($invoice['document_type']??null)!=='Nonformalized'
         || !empty($invoice['revoked']) || !empty($invoice['archive_pending']) || !empty($invoice['seller_conflict'])) return null;
     $manifest=$zip->getFromName('diadoc-message.json',2_000_000);
     $data=is_string($manifest) ? json_decode($manifest,true) : null;
     $message=$invoice['message_id'];
-    if (integration_diadoc_id($data['MessageId']??null)!==$message || !is_array($data['Entities']??null)) return null;
-    $roots=[];
     $partner=integration_diadoc_id($invoice['partner']??null);
-    if ($partner===null) return null;
+    if ($partner===null || integration_diadoc_id($data['MessageId']??null)!==$message
+        || integration_diadoc_id($data['FromBoxId']??null)!==$partner
+        || integration_diadoc_id($data['ToBoxId']??null)!==($invoice['box_id']??null)
+        || !is_array($data['Entities']??null)) return null;
+    $roots=[];
     foreach ($data['Entities'] as $entry) {
         if (($entry['EntityType']??null)!=='Attachment' || !empty($entry['ParentEntityId'])) continue;
         $type=$entry['AttachmentType']??null;
@@ -35,7 +35,8 @@ function diadoc_promteh_register_difference(
         };
         if ($kind===null) continue;
         $sender=integration_diadoc_id(explode('@',(string)($info['CounteragentBoxId']??''),2)[0]);
-        if ($sender!==$partner || !in_array($info['IsDeleted']??null,[null,false,0,'0','false'],true)
+        if ($sender!==$partner || ($info['DocumentDirection']??null)!=='Inbound'
+            || !in_array($info['IsDeleted']??null,[null,false,0,'0','false'],true)
             || !in_array($info['IsTest']??null,[null,false,0,'0','false'],true)
             || !in_array($info['RevocationStatus']??null,[null,'RevocationStatusNone'],true)) return null;
         $id=integration_diadoc_id($entry['EntityId']??null);
@@ -59,7 +60,7 @@ function diadoc_promteh_register_difference(
         $members[$kind]=['index'=>$index,'member'=>$rootFiles[$index]];
     }
     if (!str_starts_with($files['invoice'],'%PDF-')) return null;
-    $pdf=$pdfText??diadoc_register_pdf_text($files['invoice'],'-raw',1,$deadline);
+    $pdf=diadoc_register_pdf_text($files['invoice'],'-raw',1,$deadline);
     $bills=array_values(diadoc_invoice_printed_references($pdf));
     $registry=diadoc_package_invoice_register_reference($pdf);
     if (count($bills)!==1 || $bills[0]['number']!==$reference['number'] || $bills[0]['date']!==$reference['date']
