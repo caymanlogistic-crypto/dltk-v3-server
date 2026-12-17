@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/VitrineClipboard.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripBilling.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceTerminalInvoices.php';
 
 $chargeDays=['terminalItems'=>['clientStorageDays'=>['BC'=>'4','BE'=>'0']]];
 $quantity=trip_billing_calculated_quantity('BF_SVH',$chargeDays,[]);
@@ -36,12 +37,34 @@ if (array_column($sources,'original')!==[1600000,740000,5944000]
     throw new RuntimeException('A manual line split must preserve the source amount and deduplicate claims.');
 }
 
+[$ledger,$ledgerAliases]=terminal_invoice_client_bill_amounts(['tripSources'=>array_values($sources),
+    'lines'=>array_column($sources,'line')]);
+if ($ledger!==['319:BJ'=>7544000,'319:BG'=>740000] || $ledgerAliases!==[$manualKey=>true]) {
+    throw new RuntimeException('Settlement must combine fragments by source and ignore the repeat-prevention claim.');
+}
+
+$composition=trip_billing_composition_view($amounts,$amounts,[],$manual,$groups,[319=>['id'=>319,'row'=>319]]);
+$storedLines=array_column($sources,'line');
+$storedLines[0]['text']='Досмотр · точное название';
+$storedLines[1]=array_replace($storedLines[1],['text'=>'Крановые работы · точное название','price'=>'6 500']);
+unset($storedLines[1]['sourceGross']);
+$lineSources=[];
+foreach ($sources as $key=>$source) $lineSources[]=$source+['key'=>$key];
+$editor=trip_billing_refresh_composition_lines($composition,$lineSources,$storedLines);
+if ($editor['rows'][0]['line']['text']!=='Досмотр · точное название'
+    || $editor['rows'][0]['line']['price']!==$amounts[$parentKey]['line']['price']
+    || $editor['rows'][1]['line']!==$storedLines[1]) {
+    throw new RuntimeException('The composer must show saved edits without reducing the split base twice.');
+}
+
 foreach ([
-    [[$manualKey=>array_replace($manual[$manualKey],['gross'=>'75 440'])],[]],
-    [$manual,[319=>[substr($manualKey,4)=>['draft_id'=>1]]]],
-] as [$invalid,$claims]) {
+    [[$manualKey=>array_replace($manual[$manualKey],['gross'=>'75 440'])],[],[319=>['row'=>319]]],
+    [$manual,[319=>[substr($manualKey,4)=>['draft_id'=>1]]],[319=>['row'=>319]]],
+    [[$manualKey=>array_replace($manual[$manualKey],['sourceKey'=>null])],[],
+        [319=>['row'=>319,'legacyGroups'=>['terminal'=>'legacy fixture']]]],
+] as [$invalid,$claims,$rows]) {
     try {
-        trip_billing_composition_sources($amounts,$invalid,$manualOption,[319=>['row'=>319]],$claims,[]);
+        trip_billing_composition_sources($amounts,$invalid,$manualOption,$rows,$claims,[]);
         throw new RuntimeException('An invalid or previously issued manual line was unexpectedly accepted.');
     } catch (ApiError $error) {
         if ($error->getMessage()==='') throw $error;

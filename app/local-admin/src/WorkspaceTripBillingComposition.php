@@ -48,9 +48,11 @@ function trip_billing_request_composition(array $input,array $ids): ?string {
     if (!array_key_exists('selectedKeys',$input)) return null;
     $keys=trip_billing_composition_keys($input['selectedKeys']);
     $manual=trip_billing_composition_manual_input($input['manualRows']??[]);
+    $edits=$input['edits']??[];
     sort($keys,SORT_STRING);
     ksort($manual,SORT_STRING);
-    return hash('sha256',wjson([$ids,$keys,$manual,$input['billingGroup']??null,$input['contract']??null]));
+    ksort($edits,SORT_STRING);
+    return hash('sha256',wjson([$ids,$keys,$manual,$edits,$input['billingGroup']??null,$input['contract']??null]));
 }
 
 function trip_billing_composition_manual_input(mixed $input): array {
@@ -134,7 +136,7 @@ function trip_billing_composition_view(array $sources,array $selected,array $opt
     $rows=[];
     $sumSources=[];
     foreach ($sources as $key=>$source) {
-        $row=array_intersect_key($source,array_fill_keys(['record','row','service','group','line','original','sourceQuantity'],true))
+        $row=array_intersect_key($source,array_fill_keys(['record','row','service','group','line','original','sourceQuantity','basis'],true))
             +['key'=>$key];
         $rows[]=$row+['selected'=>isset($selected[$key])];
         $sumSources[]=array_intersect_key($row,array_fill_keys(['key','record','row','group'],true))
@@ -145,6 +147,22 @@ function trip_billing_composition_view(array $sources,array $selected,array $opt
         'groups'=>array_values(array_map(static fn(array $group): array=>array_intersect_key($group,['id'=>true,'label'=>true]),$groups)),
         'manualOptions'=>array_values(array_map(static fn(array $option): array=>array_diff_key($option,['preset'=>true]),$options)),
         'manualRows'=>array_values($manual)];
+}
+
+function trip_billing_refresh_composition_lines(array $composition,array $sources,array $lines): array {
+    $sourcesByKey=array_combine(array_column($sources,'key'),$sources);
+    $linesByKey=array_combine(array_keys($sourcesByKey),$lines);
+    foreach ($composition['rows'] as &$row) {
+        $key=$row['key'];
+        if (!isset($linesByKey[$key])) continue;
+        if (!empty($sourcesByKey[$key]['split'])) {
+            $row['line']['text']=$linesByKey[$key]['text'];
+        } else {
+            $row['line']=$linesByKey[$key];
+        }
+    }
+    unset($row);
+    return $composition;
 }
 
 function trip_billing_composition_options(array $details,array $mapping,int $clientId): array {
@@ -169,7 +187,8 @@ function trip_billing_composition_sources(array $chosen,array $manual,array $opt
         $option=$options[$spec['templateKey']]??null;
         $parent=$spec['sourceKey'];
         $service=trip_billing_manual_service($spec['templateKey']);
-        if (!$option || !isset($rows[$record]) || isset($claims[$record][$service])) {
+        if (!$option || !isset($rows[$record]) || isset($claims[$record][$service])
+            || ($parent===null && isset($rows[$record]['legacyGroups'][trip_billing_service_group($service)]))) {
             throw new ApiError('invalid_billing','Ручная услуга больше недоступна на выбранном рейсе.',409,['row'=>$record]);
         }
         $amount=workspace_trip_amount_minor($spec['gross']);

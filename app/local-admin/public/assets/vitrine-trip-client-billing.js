@@ -59,6 +59,8 @@
   let confirming = false;
   let confirmingRollback = false;
   let contractChoice = null;
+  let removedDraft = false;
+  let queueFocusAfterRefresh = null;
   let busy = false;
   let refreshRequired = false;
   let scheduleFilteredSearch;
@@ -308,8 +310,12 @@
       && current.vat === base.vat;
     let gross = savedGross;
     if (editing && !confirming && (!sameBasis || savedGross === null)) {
-      gross = original > 0n && price === (original * 100n + factor / 2n) / factor
-        ? (original * count + 500n) / 1000n : null;
+      const sourceQuantity = asDecimal(sourceLine.sourceQuantity ?? '',3);
+      const sourceNet = (original * 100n + factor / 2n) / factor;
+      const unitPrice = sourceQuantity ? (sourceNet * 1000n + sourceQuantity / 2n) / sourceQuantity : sourceNet;
+      if (original <= 0n || price !== unitPrice) gross = null;
+      else if (!sourceQuantity) gross = (original * count + 500n) / 1000n;
+      else gross = count === sourceQuantity ? original : null;
     }
     const allocation = editingComposition() ? allocatedGross(key) : 0n;
     if (allocation > 0n) {
@@ -828,6 +834,8 @@
         return false;
       }
       values.edits = Object.fromEntries([...edits].filter(([key]) => compositionSelection.has(key)));
+      values.editBases = Object.fromEntries(state.composition.rows.filter(row => row.key in values.edits)
+        .map(row => [row.key,row.basis]));
     }
     state = await request(values);
     const replayed = Boolean(state.replayed);
@@ -855,6 +863,7 @@
     dateInput.value = state.invoiceDate ? formatDate(state.invoiceDate) : '';
     dateInput.removeAttribute('aria-invalid');
     source = opener;
+    removedDraft = false;
     edits.clear();
     contractChoice = null;
     manual.open = false;
@@ -1072,6 +1081,7 @@
     try {
       await request({action:'discard',id:state.id,revision:state.revision});
       if (resume.id === state.id) resume = {};
+      removedDraft = true;
       refreshRequired = true;
       discardDialog.close();
       dialog.close();
@@ -1089,15 +1099,32 @@
     event.preventDefault();
     returnToSelection();
   });
+
+  function focusQueue(record,bill,excludedBill=null) {
+    const row = record ? grid.querySelector('[data-trip-billing-row="' + record + '"]') : null;
+    const exactBill = bill && row?.querySelector('[data-billing-open="' + bill + '"]');
+    const openers = [...(row?.querySelectorAll('[data-billing-open]') ?? [])]
+      .filter(button => button.dataset.billingOpen !== excludedBill);
+    const target = [exactBill,row?.querySelector('[data-billing-select]'),...openers,prepare,search]
+      .find(element => element?.isConnected && !element.disabled && !element.hidden);
+    target?.focus({preventScroll:true});
+    return target;
+  }
+
   dialog.addEventListener('close',()=>{
     setPageDraft(null);
     if (filteredClient && client !== filteredClient) {
       switchClient(filteredClient);
       remember();
     }
-    if (source?.isConnected && !source.disabled) source.focus();
-    else if (source === prepare && chosen.size) prepare.focus();
-    else (grid.querySelector('[data-billing-open="' + state.id + '"]') || search).focus({preventScroll:true});
+    const record = source?.closest('[data-trip-billing-row]')?.dataset.tripBillingRow ?? draftRecords()[0];
+    const excludedBill = removedDraft || state.rollback === 'done' ? String(state.id) : null;
+    const bill = !excludedBill ? source?.dataset.billingOpen : null;
+    if (!refreshRequired && source?.isConnected && !source.disabled && !excludedBill) source.focus();
+    else {
+      const focus = focusQueue(record,bill,excludedBill);
+      if (refreshRequired) queueFocusAfterRefresh = {focus,record,bill,excludedBill};
+    }
     if (refreshRequired) applySearch();
     else scheduleFilteredSearch?.();
   });
@@ -1237,6 +1264,8 @@
       if (!result) throw new Error('Не удалось обновить список рейсов.');
       if (!isCurrent() || busy || dialog.open) return;
       const active = document.activeElement;
+      const queuedFocus = queueFocusAfterRefresh?.focus === active ? queueFocusAfterRefresh : null;
+      queueFocusAfterRefresh = null;
       const activeRow = active?.closest('[data-trip-billing-row]')?.dataset.tripBillingRow;
       const activeBill = active?.dataset.billingOpen;
       const rows = [...result.rows];
@@ -1257,12 +1286,8 @@
       syncGroupWidths();
       history.replaceState(history.state,'',url);
       refreshRequired = false;
-      if (activeRow) {
-        const row = grid.querySelector('[data-trip-billing-row="' + activeRow + '"]');
-        const target = activeBill && row?.querySelector('[data-billing-open="' + activeBill + '"]')
-          || row?.querySelector('[data-billing-select],[data-billing-open]') || search;
-        target.focus({preventScroll:true});
-      }
+      if (queuedFocus) focusQueue(queuedFocus.record,queuedFocus.bill,queuedFocus.excludedBill);
+      else if (activeRow) focusQueue(activeRow,activeBill);
     } catch (error) {
       if (isCurrent()) {
         search.value = originalQuery;
