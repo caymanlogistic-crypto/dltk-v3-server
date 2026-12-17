@@ -640,8 +640,8 @@ function diadoc_invoice_catalog_search(string $text): string {
 
 function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,bool $lock=false,bool $archivedRead=false,
     bool $manualAssignment=false): array {
-    if ($lock && diadoc_rate_carrier_read_only($bucket)) {
-        throw new ApiError('forbidden','Счета перевозчиков доступны для просмотра.',403);
+    if ($lock && diadoc_rate_read_only($bucket)) {
+        throw new ApiError('forbidden','Счета доступны для просмотра.',403);
     }
     $registry=diadoc_rate_full_archive_allowed();
     $seniorCarrierInbox=diadoc_rate_senior_carrier_inbox($bucket,$lock);
@@ -750,8 +750,8 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         json_response(['saved'=>true]);
     }
     if ($method==='POST') {
-        if (diadoc_rate_carrier_read_only($bucket)) {
-            throw new ApiError('forbidden','Счета перевозчиков доступны для просмотра.',403);
+        if (diadoc_rate_read_only($bucket)) {
+            throw new ApiError('forbidden','Счета доступны для просмотра.',403);
         }
         $body=wbody();
         if (($body['action']??null)==='invoice-workflow') {
@@ -840,8 +840,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         [$comparison,$rates]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table,$saved);
         $workflow=diadoc_invoice_workflow_record($row);
         $carrierObserver=$bucket==='carriers' && !diadoc_rate_full_archive_allowed() && workspace_role_matrix_can('diadoc.inbox.carriers.all')
-            && (diadoc_rate_carrier_read_only($bucket)
-                || !diadoc_rate_carrier_allowed($inn,$directories[0],diadoc_rate_carrier_scope($table,true))
+            && (!diadoc_rate_carrier_allowed($inn,$directories[0],diadoc_rate_carrier_scope($table,true))
                 || (diadoc_rate_senior_carrier_inbox($bucket,true) && !diadoc_invoice_workflow_carrier_escalated($workflow)));
         if ($row['approved_bucket']!==null && diadoc_invoice_workflow_storage_ready()
             && (diadoc_invoice_approval_current($row,$bucket,$inn)
@@ -855,7 +854,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
             }
             $comparison['canPost']=$comparison['canPost'] && $canPostAccepted;
         }
-        if ($carrierObserver) {
+        if (diadoc_rate_read_only($bucket) || $carrierObserver) {
             $comparison['canPost']=false;
             $comparison['readOnly']=true;
             if (isset($item['workflow'])) {

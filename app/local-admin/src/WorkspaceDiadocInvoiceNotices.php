@@ -45,7 +45,8 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
     $carrierScope=in_array('carriers',$tabs,true) ? diadoc_rate_carrier_scope($table) : null;
     $seniorCarrierInbox=in_array('carriers',$tabs,true) && diadoc_rate_senior_carrier_inbox('carriers');
     $carrierOverview=in_array('carriers',$tabs,true) && workspace_role_matrix_can('diadoc.inbox.carriers.all');
-    $carrierReadOnly=$carrierOverview && diadoc_rate_carrier_read_only('carriers');
+    $carrierReadOnly=$carrierOverview && diadoc_rate_read_only('carriers');
+    $terminalReadOnly=in_array('terminals',$tabs,true) && diadoc_rate_read_only('terminals');
     $carrierWorkScope=$carrierOverview && !$carrierReadOnly ? diadoc_rate_carrier_scope($table,true) : null;
     $carrierWorkEscalated=$carrierOverview && diadoc_rate_senior_carrier_inbox('carriers',true);
     $slots=implode(',',array_fill(0,count($tabs),'?'));
@@ -90,6 +91,7 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
         $versions[$bucket][]=$version;
         $result['total']++;
         if (isset($posted[$id])) continue;
+        if ($bucket==='terminals' && $terminalReadOnly) continue;
         if ($bucket==='carriers' && ($carrierReadOnly
             || !diadoc_rate_carrier_allowed($inn,$directories[0],$carrierWorkScope)
             || ($carrierWorkEscalated && !diadoc_invoice_workflow_carrier_escalated($workflow)))) continue;
