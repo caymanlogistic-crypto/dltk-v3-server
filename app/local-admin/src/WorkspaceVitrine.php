@@ -825,7 +825,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
                     'terminal'=>array_map('workspace_trip_amount_minor',array_intersect_key($projection,$fields)),
                 ];
                 if ($clientStorage!==null && isset($projection['DC'],$visibleFields['BF'],$clientItems['BF'])) {
-                    [$projectedRow['terminalItems']['clientStorage']]=workspace_trip_storage_adjusted_parts($clientStorage,$storageOverrides,'client');
+                    [$projectedRow['terminalItems']['clientStorage'],$projectedRow['terminalItems']['clientStorageDays']]=
+                        workspace_trip_storage_adjusted_parts($clientStorage,$storageOverrides,'client');
                 }
             }
             $rows[]=$projectedRow;

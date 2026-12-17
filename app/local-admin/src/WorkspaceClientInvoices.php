@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceOnecPages.php';
 require_once __DIR__.'/WorkspaceContracts.php';
 require_once __DIR__.'/WorkspaceClientInvoiceSources.php';
+require_once __DIR__.'/WorkspaceTripBillingComposition.php';
 
 const CLIENT_INVOICE_BASE_HISTORY_START='2026-11-01';
 const CLIENT_INVOICE_DEFAULT_UNIT='усл.';
@@ -679,6 +680,8 @@ function client_invoice_saved_state(array $client): array {
         $buyers=empty($buyerDetails['inn']) ? client_invoice_buyers($client['inn'],$buyer) : [$buyer=>$buyerDetails];
     }
     return ['client'=>$client,'revision'=>(int)$row['revision'],'template'=>$template,'invoiceLines'=>$lines,
+        'billingGroupSources'=>$id!==0 && !empty($client['canEdit']) && workspace_role_matrix_can('trip.billing.view')
+            ? trip_billing_group_source_options() : [],
         'archived'=>$archived,'buyers'=>(object)$buyers,
         'references'=>$references,'initial'=>['lines'=>[]],'vatOptions'=>WORKSPACE_EXPENSE_VAT_OPTIONS];
 }
@@ -772,12 +775,15 @@ function client_invoice_state(array $client,mixed $requestedBuyer=null,bool $tri
     $templateKind=$id===0 || isset($base['lines']) ? 'base' : 'history';
     if ($individual) $templateKind='individual';
     return ['client'=>$client,'revision'=>$revision,'template'=>$template,'invoiceLines'=>$invoiceLines,
+        'billingGroupSources'=>!$tripBilling && $id!==0 && !empty($client['canEdit']) && workspace_role_matrix_can('trip.billing.view')
+            ? trip_billing_group_source_options() : [],
         'templateKind'=>$templateKind,'archived'=>$archived,'buyers'=>(object)$buyers,'canChooseContract'=>$canChooseContract,
         'references'=>array_map(static fn(array $items): object=>(object)$items,$references),
         'initial'=>$initial,'defaults'=>$defaults,'vatOptions'=>WORKSPACE_EXPENSE_VAT_OPTIONS];
 }
 
-function client_invoice_store_template(array $client,int $revision,array $details,?array $sourceColumns=null,?array $lineOrder=null): int {
+function client_invoice_store_template(array $client,int $revision,array $details,?array $sourceColumns=null,?array $lineOrder=null,
+    ?array $billingGroups=null): int {
     $id=$client['id'];
     if ($id===0) {
         $overrides=trip_billing_source_overrides(true);
@@ -794,6 +800,9 @@ function client_invoice_store_template(array $client,int $revision,array $detail
         if ($sourceColumns) $details['tripSourceColumns']=$sourceColumns;
         $lineOrder??=$previous['lineOrder']??[];
         if ($lineOrder) $details['lineOrder']=$lineOrder;
+        $billingGroups??=$previous['billingGroups']??[];
+        if ($billingGroups) $details['billingGroups']=$billingGroups;
+        else unset($details['billingGroups']);
     }
     if ($revision>0 && $previous==$details) return $revision;
     $next=client_invoice_write_template($id,$revision,$details);
@@ -902,10 +911,11 @@ function client_invoice_api(string $method): never {
     $deletingTemplate=$id!==0 && $action==='deleteTemplate';
     $savingBillingRequisites=$id!==0 && $action==='billingRequisites';
     $savingBillingService=$id!==0 && $action==='billingService';
+    $savingBillingGroups=$id!==0 && $action==='saveBillingGroups';
     $reorderingTemplates=$id===0 && $action==='reorderTemplates';
     $savingTemplate=($action==='template' || $savingBillingRequisites) && is_array($input['details']??null);
     if (!$creatingTemplate && !$reorderingTemplates && (!is_int($input['revision']??null)
-        || !($deletingTemplate || $savingTemplate || $savingBillingService))) {
+        || !($deletingTemplate || $savingTemplate || $savingBillingService || $savingBillingGroups))) {
         throw new ApiError('invalid_invoice','Проверьте данные счёта.');
     }
     $db=workspace_db();
@@ -920,6 +930,7 @@ function client_invoice_api(string $method): never {
             $deletingTemplate=>client_invoice_delete_individual($client,$input['revision']),
             $savingBillingRequisites=>client_invoice_save_billing_requisites($client,$input['revision'],$input['details']),
             $savingBillingService=>client_invoice_save_billing_service($client,$input),
+            $savingBillingGroups=>client_invoice_save_billing_groups($client,$input['revision'],$input['billingGroups']??null),
             default=>client_invoice_save_template($client,$input['revision'],$input['details']),
         };
         $db->commit();
@@ -928,6 +939,21 @@ function client_invoice_api(string $method): never {
         throw $error;
     }
     json_response($result);
+}
+
+function client_invoice_save_billing_groups(array $client,int $revision,mixed $input): array {
+    workspace_role_matrix_require('trip.billing.view');
+    $row=client_invoice_template($client['id']);
+    if ($revision===0) throw new ApiError('invalid_invoice','Сначала создайте индивидуальный шаблон.',409);
+    $groups=trip_billing_validate_groups($input);
+    $sourceKeys=array_column(trip_billing_group_source_options(),'code');
+    foreach ($groups as $group) {
+        if (array_diff($group['services'],$sourceKeys)) {
+            throw new ApiError('forbidden','У вас нет доступа к выбранному начислению.',403);
+        }
+    }
+    client_invoice_store_template($client,$revision,client_invoice_json($row),billingGroups:$groups);
+    return ['state'=>client_invoice_state($client)];
 }
 
 function client_invoice_save_billing_requisites(array $client,int $revision,array $input): array {

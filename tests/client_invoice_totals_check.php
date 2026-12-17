@@ -5,6 +5,49 @@ require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/VitrineClipboard.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripBilling.php';
 
+$chargeDays=['terminalItems'=>['clientStorageDays'=>['BC'=>'4','BE'=>'0']]];
+$quantity=trip_billing_calculated_quantity('BF_SVH',$chargeDays,[]);
+$storagePrice=trip_billing_price_for_quantity(2865000,22,$quantity);
+$storageLine=trip_billing_source_gross_line(['included'=>true,'quantity'=>$quantity,'price'=>$storagePrice,'vat'=>'22'],2865000,$quantity);
+if ($quantity!=='4' || $storageLine['sourceGross']!==2865000
+    || workspace_trip_amount_minor(client_invoice_totals([$storageLine])['gross'])!==2865000
+    || trip_billing_calculated_quantity('BO',[],['BM'=>'2,5'])!=='2.5'
+    || trip_billing_calculated_quantity('BF_TERMINAL',$chargeDays,[])!==null) {
+    throw new RuntimeException('Calculated billing quantities must preserve the exact source amount.');
+}
+
+$groups=trip_billing_validate_groups([['id'=>'inspection','label'=>'Досмотр','services'=>['BJ','BG']]]);
+$parentKey='319:BJ';
+$manualProduct='12345678-0000-4000-8000-000000000001';
+$manualKey='319:'.trip_billing_manual_service($manualProduct);
+$base=['included'=>true,'quantity'=>'1','vat'=>'22'];
+$amounts=[$parentKey=>['record'=>319,'row'=>319,'service'=>'BJ','group'=>'inspection','original'=>7544000,
+    'basis'=>'inspection-fixture','line'=>$base+['price'=>trip_billing_price_for_quantity(7544000,22,null)]],
+    '319:BG'=>['record'=>319,'row'=>319,'service'=>'BG','group'=>'inspection','original'=>740000,
+        'basis'=>'crane-fixture','line'=>$base+['price'=>trip_billing_price_for_quantity(740000,22,null)]]];
+$manual=trip_billing_composition_manual_input([['record'=>319,'templateKey'=>$manualProduct,'gross'=>'59440','sourceKey'=>$parentKey]]);
+$manualOption=[$manualProduct=>['preset'=>$base]];
+$sources=trip_billing_composition_sources($amounts,$manual,$manualOption,[319=>['row'=>319]],[],['billingGroups'=>$groups]);
+$inspectionTotals=client_invoice_totals(array_column($sources,'line'));
+if (array_column($sources,'original')!==[1600000,740000,5944000]
+    || workspace_trip_amount_minor($inspectionTotals['gross'])!==8284000
+    || array_column(trip_billing_unique_claim_sources($sources),'service')!==['BJ','BG',substr($manualKey,4)]
+    || trip_billing_group_for_service('BJ',$groups)!=='inspection') {
+    throw new RuntimeException('A manual line split must preserve the source amount and deduplicate claims.');
+}
+
+foreach ([
+    [[$manualKey=>array_replace($manual[$manualKey],['gross'=>'75 440'])],[]],
+    [$manual,[319=>[substr($manualKey,4)=>['draft_id'=>1]]]],
+] as [$invalid,$claims]) {
+    try {
+        trip_billing_composition_sources($amounts,$invalid,$manualOption,[319=>['row'=>319]],$claims,[]);
+        throw new RuntimeException('An invalid or previously issued manual line was unexpectedly accepted.');
+    } catch (ApiError $error) {
+        if ($error->getMessage()==='') throw $error;
+    }
+}
+
 $acts = [
     ['15.12.2026', true],
     [' 29.02.2028 ', true],
