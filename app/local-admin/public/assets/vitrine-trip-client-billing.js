@@ -20,6 +20,14 @@
   const meter = activity.querySelector('progress');
   const elapsed = activity.querySelector('[data-billing-elapsed]');
   const lines = dialog.querySelector('[data-billing-lines]');
+  const selectionColumns = dialog.querySelectorAll('[data-billing-selection-column]');
+  const groupChoice = dialog.querySelector('[data-billing-group-choice]');
+  const manual = dialog.querySelector('[data-billing-manual]');
+  const manualFields = manual.querySelector('[data-billing-manual-fields]');
+  const manualAdd = manual.querySelector('[data-billing-manual-add]');
+  const saveButton = dialog.querySelector('[data-billing-save]');
+  const templateLink = dialog.querySelector('[data-billing-template]');
+  const templatePath = templateLink?.getAttribute('href');
   const requisites = dialog.querySelector('[data-billing-requisites]');
   const dateField = dialog.querySelector('[data-billing-invoice-date]');
   const dateInput = dateField.querySelector('input');
@@ -32,6 +40,11 @@
   const close = dialog.querySelector('[data-billing-close]');
   const primary = dialog.querySelector('[data-billing-primary]');
   const rollback = dialog.querySelector('[data-billing-rollback]');
+  const discard = dialog.querySelector('[data-billing-discard]');
+  const discardDialog = document.querySelector('#trip-client-billing-discard');
+  const discardDescription = discardDialog.querySelector('[data-billing-discard-description]');
+  const discardCancel = discardDialog.querySelector('[data-billing-discard-cancel]');
+  const discardSubmit = discardDialog.querySelector('[type="submit"]');
   const resultActions = dialog.querySelector('[data-billing-result-actions]');
   const diadocPdf = dialog.querySelector('[data-billing-diadoc-pdf]');
   const prepare = filter.querySelector('[data-trip-billing-prepare]');
@@ -52,6 +65,10 @@
   let searchPending = false;
   let resume = {};
   let chosen = new Set();
+  let compositionSelection = new Set();
+  let manualRows = [];
+  let compositionChanged = false;
+  let invoiceRows = [];
   const edits = new Map();
   const notices = (message, tone = 'danger') => window.PlanexNotifications.show({message, tone});
 
@@ -157,13 +174,17 @@
   function setBusy(value) {
     busy = value;
     lines.inert = value;
+    manual.inert = value;
+    groupChoice.inert = value;
     requisites.inert = value;
     dateField.inert = value;
     if (value) dateCalendar.close();
     primary.disabled = value;
+    saveButton.disabled = value;
     close.disabled = value;
     back.disabled = value;
     rollback.disabled = value;
+    discard.disabled = value;
     diadocPdf.inert = value;
     remember();
     if (!value && !dialog.open) {
@@ -238,7 +259,8 @@
         title.focus();
       }
     } else if (error.field && Number.isInteger(error.line)) {
-      const field = lines.rows[error.line]?.querySelector('[data-billing-field="' + CSS.escape(error.field) + '"]');
+      const activeRows = invoiceRows.filter(line => !line.manual && isIncluded(line));
+      const field = activeRows[error.line]?.element.querySelector('[data-billing-field="' + CSS.escape(error.field) + '"]');
       field?.setAttribute('aria-invalid','true');
       field?.focus();
     } else if (error.row) {
@@ -257,35 +279,66 @@
     return (minor / 100n).toLocaleString('ru-RU') + ',' + (minor % 100n).toString().padStart(2,'0');
   }
 
+  const editingComposition = () => editing && !confirming && Boolean(state.composition);
+  const isIncluded = item => !editingComposition() || (item.manual
+    ? !item.sourceKey || compositionSelection.has(item.sourceKey)
+    : compositionSelection.has(item.key));
+
+  function allocatedGross(key) {
+    return manualRows.reduce((sum, item) => item.sourceKey === key ? sum + asDecimal(item.gross, 2) : sum, 0n);
+  }
+
+  function lineAmounts(item) {
+    if (item.manual) {
+      const gross = asDecimal(item.gross, 2);
+      const factor = 100n + BigInt(Number(item.option.vat) || 0);
+      const net = (gross * 100n + factor / 2n) / factor;
+      return {net, vat:gross - net, gross};
+    }
+    const {base, sourceLine, key} = item;
+    const current = {...base, ...edits.get(key)};
+    const price = asDecimal(current.price, 2);
+    const count = asDecimal(current.quantity, 3);
+    if (price === null || !count || !current.vat) return null;
+    const rate = BigInt(Number(current.vat) || 0);
+    const factor = 100n + rate;
+    const savedGross = Number.isSafeInteger(base.sourceGross) ? BigInt(base.sourceGross) : null;
+    const original = Number.isSafeInteger(sourceLine.original) ? BigInt(sourceLine.original) : 0n;
+    const sameBasis = price === asDecimal(base.price,2) && count === asDecimal(base.quantity,3)
+      && current.vat === base.vat;
+    let gross = savedGross;
+    if (editing && !confirming && (!sameBasis || savedGross === null)) {
+      gross = original > 0n && price === (original * 100n + factor / 2n) / factor
+        ? (original * count + 500n) / 1000n : null;
+    }
+    const allocation = editingComposition() ? allocatedGross(key) : 0n;
+    if (allocation > 0n) {
+      if (gross === null) return null;
+      gross -= allocation;
+      if (gross <= 0n) return null;
+    }
+    const net = gross === null ? (price * count + 500n) / 1000n : (gross * 100n + factor / 2n) / factor;
+    const tax = gross === null ? (net * rate + 50n) / 100n : gross - net;
+    return {net, vat:tax, gross:net + tax};
+  }
+
   function updateAmounts() {
     let gross = 0n;
     let vat = 0n;
     let valid = true;
-    state.details.lines.forEach((base, index) => {
-      const row = lines.rows[index];
-      const sourceLine = state.details.tripSources[index];
-      const current = {...base, ...edits.get(sourceLine.key)};
-      const price = asDecimal(current.price, 2);
-      const count = asDecimal(current.quantity, 3);
-      if (price === null || !count || !current.vat) {
-        row.lastElementChild.textContent = '—';
-        valid = false;
-        return;
+    for (const item of invoiceRows) {
+      const included = isIncluded(item);
+      const amount = lineAmounts(item);
+      item.element.lastElementChild.textContent = amount ? formatMinor(amount.gross) : '—';
+      if (item.manual) item.element.cells[0].textContent = included ? 'Да' : '—';
+      for (const field of item.element.querySelectorAll('[data-billing-field]')) field.disabled = !included;
+      if (!included) continue;
+      if (!amount) valid = false;
+      else {
+        vat += amount.vat;
+        gross += amount.gross;
       }
-      const rate = BigInt(Number(current.vat) || 0);
-      const factor = 100n + rate;
-      let sourceGross = Number.isSafeInteger(base.sourceGross) ? BigInt(base.sourceGross) : null;
-      if (editing && !confirming) {
-        const original = Number.isSafeInteger(sourceLine.original) ? BigInt(sourceLine.original) : 0n;
-        sourceGross = original > 0n && price === (original * 100n + factor / 2n) / factor
-          ? (original * count + 500n) / 1000n : null;
-      }
-      const net = sourceGross === null ? (price * count + 500n) / 1000n : (sourceGross * 100n + factor / 2n) / factor;
-      const tax = sourceGross === null ? (net * rate + 50n) / 100n : sourceGross - net;
-      row.lastElementChild.textContent = formatMinor(net + tax);
-      vat += tax;
-      gross += net + tax;
-    });
+    }
     const saved = state.totals;
     total.textContent = (!editing || confirming) && saved
       ? 'Итого ' + saved.gross + ' ₽ · НДС ' + saved.vat + ' ₽'
@@ -313,52 +366,313 @@
     return control;
   }
 
+  function selectionBox(label, change) {
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = 'ui-checkbox';
+    box.setAttribute('aria-label', label);
+    box.addEventListener('change', () => change(box.checked));
+    return box;
+  }
+
+  function setIncluded(keys, included) {
+    for (const key of keys) {
+      if (included) compositionSelection.add(key);
+      else compositionSelection.delete(key);
+    }
+    refreshSelections();
+  }
+
+  function refreshSelections() {
+    compositionChanged = true;
+    for (const {key, checkbox} of invoiceRows) {
+      if (checkbox) checkbox.checked = compositionSelection.has(key);
+    }
+    for (const group of lines.querySelectorAll('[data-billing-group-toggle]')) {
+      const members = invoiceRows.filter(line => !line.manual && line.group === group.dataset.billingGroupToggle);
+      const selected = members.filter(line => compositionSelection.has(line.key)).length;
+      group.checked = selected === members.length;
+      group.indeterminate = selected > 0 && selected < members.length;
+    }
+    updateAmounts();
+  }
+
+  function renderInvoiceLine(item, index) {
+    const {base, sourceLine, key} = item;
+    const line = {...base, ...edits.get(key)};
+    const row = item.element = lines.insertRow();
+    if (editingComposition()) {
+      item.checkbox = selectionBox('В счёт: ' + line.text + ', рейс ' + sourceLine.row,
+        included => setIncluded([key], included));
+      item.checkbox.checked = isIncluded(item);
+      row.insertCell().append(item.checkbox);
+    }
+    const service = row.insertCell();
+    const trip = row.insertCell();
+    const quantity = row.insertCell();
+    const price = row.insertCell();
+    const vat = row.insertCell();
+    const sum = row.insertCell();
+    const number = index + 1;
+    const code = document.createElement('small');
+    code.className = 'vitrine-trip-tariff-source';
+    code.textContent = [line.code, line.unit].filter(Boolean).join(' · ');
+    trip.textContent = String(sourceLine.row);
+    sum.className = price.className = 'registry-ui-number';
+    if (editing && !confirming) {
+      service.append(entry('text', line.text, key, number), code);
+    } else {
+      service.append(document.createTextNode(line.text), code);
+    }
+    const split = editingComposition() && allocatedGross(key) > 0n;
+    if (editing && !confirming && !split) {
+      quantity.append(entry('quantity', line.quantity, key, number, 'decimal'));
+      price.append(entry('price', line.price, key, number, 'decimal'));
+      const options = Object.entries(vatOptions).map(([value, label]) => ({value, label}));
+      const select = window.VitrineSelect.create(options,line.vat,{
+        showLabels:true, floating:true, onSelect:value=>{
+          select.field.removeAttribute('aria-invalid');
+          edit(key,'vat',value);
+        }
+      });
+      select.field.dataset.billingField = 'vat';
+      select.field.setAttribute('aria-label','НДС, строка ' + number);
+      select.field.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.defaultPrevented) {
+          event.preventDefault();
+          select.open();
+        }
+      });
+      vat.append(select.element);
+    } else {
+      quantity.textContent = split ? '1' : line.quantity;
+      const amount = split ? lineAmounts(item) : null;
+      price.textContent = amount ? formatMinor(amount.net) : line.price;
+      vat.textContent = vatOptions[line.vat] || '—';
+    }
+  }
+
+  function renderManualLine(item) {
+    const row = item.element = lines.insertRow();
+    row.insertCell().textContent = isIncluded(item) ? 'Да' : '—';
+    const service = row.insertCell();
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn btn-secondary';
+    remove.textContent = 'Удалить';
+    remove.setAttribute('aria-label','Удалить услугу: ' + item.option.label);
+    remove.addEventListener('click', () => {
+      manualRows = manualRows.filter(entry => entry !== item.entry);
+      compositionChanged = true;
+      renderLines();
+      manual.querySelector('summary').focus();
+    });
+    const label = document.createElement('div');
+    label.textContent = item.option.label;
+    service.append(label,remove);
+    row.insertCell().textContent = item.row;
+    row.insertCell().textContent = '1';
+    row.insertCell().textContent = formatMinor(lineAmounts(item).net);
+    row.insertCell().textContent = vatOptions[item.option.vat] || '—';
+    row.insertCell();
+  }
+
   function renderLines() {
     lines.replaceChildren();
-    state.details.lines.forEach((base, index) => {
-      const sourceLine = state.details.tripSources[index];
-      const line = {...base, ...edits.get(sourceLine.key)};
-      const row = lines.insertRow();
-      const service = row.insertCell();
-      const trip = row.insertCell();
-      const quantity = row.insertCell();
-      const price = row.insertCell();
-      const vat = row.insertCell();
-      const sum = row.insertCell();
-      const number = index + 1;
-      const code = document.createElement('small');
-      code.className = 'vitrine-trip-tariff-source';
-      code.textContent = [line.code, line.unit].filter(Boolean).join(' · ');
-      trip.textContent = String(sourceLine.row);
-      sum.className = price.className = 'registry-ui-number';
-      if (editing && !confirming) {
-        service.append(entry('text', line.text, sourceLine.key, number), code);
-        quantity.append(entry('quantity', line.quantity, sourceLine.key, number, 'decimal'));
-        price.append(entry('price', line.price, sourceLine.key, number, 'decimal'));
-        const options = Object.entries(vatOptions).map(([value, label]) => ({value, label}));
-        const select = window.VitrineSelect.create(options,line.vat,{
-          showLabels:true, floating:true, onSelect:value=>{
-            select.field.removeAttribute('aria-invalid');
-            edit(sourceLine.key,'vat',value);
-          }
-        });
-        select.field.dataset.billingField = 'vat';
-        select.field.setAttribute('aria-label','НДС, строка ' + number);
-        select.field.addEventListener('keydown', event => {
-          if (event.key === 'Enter' && !event.defaultPrevented) {
-            event.preventDefault();
-            select.open();
-          }
-        });
-        vat.append(select.element);
-      } else {
-        service.append(document.createTextNode(line.text), code);
-        quantity.textContent = line.quantity;
-        price.textContent = line.price;
-        vat.textContent = vatOptions[line.vat] || '—';
+    if (!editingComposition()) {
+      invoiceRows = state.details.lines.map((base, index) => {
+        const sourceLine = state.details.tripSources[index];
+        return {base, sourceLine, key:sourceLine.key};
+      });
+      invoiceRows.forEach(renderInvoiceLine);
+      updateAmounts();
+      return;
+    }
+    const composition = state.composition;
+    const services = composition.rows.map(item => ({
+      base:item.line,
+      sourceLine:item,
+      key:item.key,
+      group:item.group
+    }));
+    const rowsByRecord = new Map(services.map(service => [service.sourceLine.record, service.sourceLine.row]));
+    const options = new Map(composition.manualOptions.map(option => [option.key, option]));
+    const manualServices = manualRows.map(entry => ({
+      ...entry, entry, manual:true,
+      row:rowsByRecord.get(entry.record) ?? entry.record,
+      option:options.get(entry.templateKey) ?? {label:entry.templateKey},
+      group:services.find(item => item.key === entry.sourceKey)?.group ?? 'other'
+    }));
+    const groups = new Map(composition.groups.map(group => [group.id, group.label]));
+    invoiceRows = [];
+    for (const group of new Set([
+      ...groups.keys(), ...services.map(item => item.group), ...manualServices.map(item => item.group)
+    ])) {
+      const members = services.filter(item => item.group === group);
+      const manualMembers = manualServices.filter(item => item.group === group);
+      if (members.length === 0 && manualMembers.length === 0) continue;
+      const heading = document.createElement('th');
+      heading.colSpan = 7;
+      heading.scope = 'row';
+      const label = document.createElement('label');
+      label.className = 'checkbox-inline';
+      const groupLabel = groups.get(group) ?? 'Прочие расходы';
+      if (members.length > 0) {
+        const box = selectionBox('В счёт: ' + groupLabel, included => setIncluded(members.map(item => item.key), included));
+        const selected = members.filter(isIncluded).length;
+        box.checked = selected === members.length;
+        box.indeterminate = selected > 0 && selected < members.length;
+        box.dataset.billingGroupToggle = group;
+        label.append(box);
+      }
+      label.append(groupLabel);
+      heading.append(label);
+      lines.insertRow().append(heading);
+      for (const item of members) {
+        renderInvoiceLine(item, invoiceRows.length);
+        invoiceRows.push(item);
+      }
+      manualMembers.forEach(renderManualLine);
+      invoiceRows.push(...manualMembers);
+    }
+    updateAmounts();
+  }
+
+  function manualPicker(caption, options, value, onSelect) {
+    const box = document.createElement('div');
+    box.className = 'field';
+    const label = document.createElement('span');
+    label.className = 'field-label';
+    label.textContent = caption;
+    const select = window.VitrineSelect.create(options,value,{
+      showLabels:true, floating:true, onSelect
+    });
+    select.field.setAttribute('aria-label',caption);
+    select.field.addEventListener('keydown',event => {
+      if (event.key === 'Enter' && !event.defaultPrevented) {
+        event.preventDefault();
+        select.open();
       }
     });
-    updateAmounts();
+    box.append(label,select.element);
+    return {box, field:select.field};
+  }
+
+  function renderManualPicker() {
+    manual.hidden = !editingComposition() || state.composition.manualOptions.length === 0;
+    if (manual.hidden) {
+      manualFields.replaceChildren();
+      return;
+    }
+    const {rows, sources, manualOptions} = state.composition;
+    const records = new Map((state.composition.records ?? rows).map(item => [item.record, item.row]));
+    let record = records.size === 1 ? records.keys().next().value : null;
+    let templateKey = '';
+    let sourceKey = '';
+    const amount = document.createElement('input');
+    amount.className = 'field-input';
+    amount.inputMode = 'decimal';
+    amount.autocomplete = 'off';
+    amount.dataset.billingManualAmount = '';
+    amount.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        manualAdd.focus();
+      }
+    });
+    const amountField = document.createElement('label');
+    amountField.className = 'field';
+    const amountLabel = document.createElement('span');
+    amountLabel.className = 'field-label';
+    amountLabel.textContent = 'Сумма с НДС';
+    amountField.append(amountLabel,amount);
+    const choose = {value:'',label:'Выберите'};
+    const separate = '@separate';
+    const sourceField = document.createElement('div');
+    let sourcePicker;
+    function renderSources() {
+      const options = sources.filter(item => item.record === record).map(item => ({
+        value:item.key,
+        label:(rows.find(line => line.key === item.key)?.line.text ?? item.key) + ' · ' + item.original + ' ₽'
+      }));
+      sourcePicker = manualPicker('Источник суммы',[
+        choose, {value:separate,label:'Отдельная услуга'}, ...options
+      ],sourceKey,value => { sourceKey = value; });
+      sourcePicker.field.disabled = !record;
+      sourceField.replaceChildren(sourcePicker.box);
+    }
+    const trip = manualPicker('Рейс',[
+      choose, ...Array.from(records, ([value, row]) => ({value:String(value),label:'Рейс ' + row}))
+    ],String(record ?? ''), value => {
+      record = Number(value) || null;
+      sourceKey = '';
+      renderSources();
+    });
+    const service = manualPicker('Услуга из шаблона',[
+      choose, ...manualOptions.map(option => ({value:option.key,label:option.label}))
+    ],templateKey,value => { templateKey = value; });
+    renderSources();
+    manualFields.replaceChildren(trip.box,service.box,sourceField,amountField);
+    manualAdd.onclick = () => {
+      if (!record || !templateKey || !sourceKey) {
+        notices('Выберите рейс, услугу и источник суммы.');
+        (!record ? trip.field : !templateKey ? service.field : sourcePicker.field).focus();
+        return;
+      }
+      const gross = asDecimal(amount.value,2);
+      if (!gross) {
+        notices('Укажите сумму услуги с НДС больше нуля.');
+        amount.focus();
+        return;
+      }
+      if (manualRows.some(item => item.record === record && item.templateKey === templateKey)) {
+        notices('Эта ручная услуга уже есть в счёте для выбранного рейса.');
+        service.field.focus();
+        return;
+      }
+      if (sourceKey !== separate) {
+        const source = rows.find(item => item.key === sourceKey);
+        const original = Number.isSafeInteger(source?.line.sourceGross) ? BigInt(source.line.sourceGross) : null;
+        if (original === null || allocatedGross(sourceKey) + gross >= original) {
+          notices('После выделения ручной строки должна остаться положительная сумма исходной услуги.');
+          amount.focus();
+          return;
+        }
+        const text = edits.get(sourceKey)?.text;
+        if (text === undefined) edits.delete(sourceKey);
+        else edits.set(sourceKey,{text});
+        compositionSelection.add(sourceKey);
+      }
+      manualRows.push({
+        record, templateKey, gross:formatMinor(gross), ...(sourceKey === separate ? {} : {sourceKey})
+      });
+      compositionChanged = true;
+      renderLines();
+      amount.value = '';
+      amount.focus();
+    };
+  }
+
+  function renderGroupChoice() {
+    const composition = state.composition;
+    const byId = new Map(composition?.groups.map(group => [group.id,group.label]) ?? []);
+    const activeGroups = new Set(composition?.rows.map(item => item.group));
+    const groupIds = [...new Set([...byId.keys(),...activeGroups])].filter(id => activeGroups.has(id));
+    groupChoice.hidden = !editingComposition() || groupIds.length < 2;
+    groupChoice.replaceChildren();
+    if (groupChoice.hidden) return;
+    const picker = manualPicker('Быстрый выбор услуг',[
+      {value:'',label:'Выберите группу'}, {value:'@all',label:'Все услуги'},
+      ...groupIds.map(value => ({value,label:byId.get(value) ?? 'Прочие расходы'}))
+    ],'',value => {
+      if (!value) return;
+      compositionSelection = new Set(composition.rows.filter(row => value === '@all' || row.group === value)
+        .map(row => row.key));
+      refreshSelections();
+      renderGroupChoice();
+      groupChoice.querySelector('input')?.focus();
+    });
+    groupChoice.append(picker.box);
   }
 
   function renderContract() {
@@ -395,8 +709,9 @@
   }
 
   function render() {
-    const {buyerDetails, sellerLabel, currencyLabel} = state.details;
-    title.textContent = (state.onecNumber ? 'Счёт ' + state.onecNumber : 'Черновик счёта №' + state.id);
+    const {buyerDetails = {}, sellerLabel, currencyLabel} = state.details;
+    title.textContent = state.onecNumber ? 'Счёт ' + state.onecNumber
+      : 'Черновик счёта' + (state.id ? ' №' + state.id : '');
     requisites.replaceChildren(
       label('Покупатель 1С', [buyerDetails.name, buyerDetails.inn, buyerDetails.kpp && 'КПП ' + buyerDetails.kpp].filter(Boolean).join(' · ')),
       label('Поставщик', sellerLabel),
@@ -405,6 +720,13 @@
     );
     const templateNames = {base:'Базовый', individual:'Индивидуальный', history:'По истории 1С'};
     requisites.append(label('Шаблон счёта', templateNames[state.templateKind]));
+    if (templateLink) {
+      templateLink.hidden = !editing || confirming;
+      const url = new URL(templatePath, location.href);
+      if (state.templateKind === 'individual') url.searchParams.set('client',client);
+      else url.searchParams.set('tab','base');
+      templateLink.href = url.href;
+    }
     dateField.hidden = !confirming;
     if (dateField.hidden) dateCalendar.close();
     if (dateField.hidden && state.invoiceDate) requisites.append(label('Дата счёта',formatDate(state.invoiceDate)));
@@ -438,7 +760,11 @@
     ];
     stage.hidden = false;
     stage.textContent = status.filter(Boolean).join(' ');
+    for (const column of selectionColumns) column.hidden = !editingComposition();
     renderLines();
+    renderGroupChoice();
+    renderManualPicker();
+    saveButton.hidden = !editingComposition();
     back.hidden = !editing && !confirming && !confirmingRollback;
     close.hidden = editing || confirming || confirmingRollback;
     rollback.hidden = !state.canIssue || !state.transport || state.onec !== 'saved' || state.diadoc === 'pending'
@@ -452,7 +778,8 @@
       const format = state.trainingPdf ? 'training-pdf' : 'diadoc-pdf';
       diadocPdf.href = endpoint + '?' + new URLSearchParams({client, id:state.id, format});
     }
-    resultActions.hidden = rollback.hidden && diadocPdf.hidden;
+    discard.hidden = !state.id || !editing || confirming || confirmingRollback;
+    resultActions.hidden = rollback.hidden && diadocPdf.hidden && discard.hidden;
     primary.hidden = !state.canIssue || !state.transport || (!confirmingRollback && (state.diadoc === 'saved' || state.rollback));
     primary.classList.toggle('btn-primary',!confirmingRollback);
     primary.classList.toggle('btn-danger',confirmingRollback);
@@ -468,9 +795,59 @@
     else back.textContent = 'К отбору';
   }
 
-  async function saveDraft(id, revision, requestId, tripIds) {
-    return request({action:'save',id,revision,request:requestId,trips:tripIds,edits:Object.fromEntries(edits),billingGroup,
-      contract:contractChoice ?? undefined});
+  function restoreComposition() {
+    compositionSelection = new Set(state.composition?.rows.filter(item => item.selected).map(item => item.key));
+    manualRows = state.composition?.manualRows ?? [];
+    compositionChanged = false;
+  }
+
+  function draftRecords() {
+    return [...new Set((state.composition?.records ?? state.composition?.rows ?? state.details.tripSources)
+      .map(line => line.record))];
+  }
+
+  async function persistDraft() {
+    if (manual.open && manualFields.querySelector('[data-billing-manual-amount]')?.value.trim()) {
+      showError(new Error('Добавьте заполненную ручную услугу в счёт или очистите её сумму.'));
+      manualAdd.focus();
+      return false;
+    }
+    if (state.id && !edits.size && !compositionChanged && contractChoice === null) return;
+    const trips = draftRecords();
+    const values = {
+      action:'save', id:state.id, revision:state.revision, request:state.id ? null : resume.request,
+      trips, edits:Object.fromEntries(edits), billingGroup,
+      contract:contractChoice ?? undefined
+    };
+    if (state.composition) {
+      values.selectedKeys = [...compositionSelection];
+      values.manualRows = manualRows.filter(item => !item.sourceKey || compositionSelection.has(item.sourceKey));
+      if (values.selectedKeys.length === 0 && values.manualRows.length === 0) {
+        showError(new Error('Отметьте хотя бы одну услугу для счёта.'));
+        lines.querySelector('input[type="checkbox"]')?.focus();
+        return false;
+      }
+      values.edits = Object.fromEntries([...edits].filter(([key]) => compositionSelection.has(key)));
+    }
+    state = await request(values);
+    const replayed = Boolean(state.replayed);
+    if (values.selectedKeys && !state.composition) state = await request({action:'preview',id:state.id});
+    edits.clear();
+    contractChoice = null;
+    restoreComposition();
+    resume.id = state.id;
+    resume.revision = state.revision;
+    resume.draftTrips = trips;
+    delete resume.request;
+    remember();
+    setPageDraft(state.id);
+    refreshRequired = true;
+    if (replayed) {
+      render();
+      notices('Черновик уже сохранён. Проверьте состав перед выставлением.','warning');
+      title.focus();
+      return false;
+    }
   }
 
   function activate(documentState, opener, fromSelection = false) {
@@ -480,18 +857,21 @@
     source = opener;
     edits.clear();
     contractChoice = null;
+    manual.open = false;
+    restoreComposition();
     confirming = false;
     confirmingRollback = false;
     activity.hidden = true;
     editing = state.canPrepare && ['ready','rejected'].includes(state.onec);
-    if (fromSelection || editing) {
+    if (state.id && (fromSelection || editing)) {
       resume.id = state.id;
       resume.revision = state.revision;
+      resume.draftTrips = draftRecords();
     }
     if (editing) {
       const visible = new Set(checks.filter(check=>check.isConnected && rowClient(check)===client)
         .map(check=>Number(check.value)));
-      chosen = new Set(state.details.tripSources.map(line=>line.record).filter(id=>visible.has(id)));
+      chosen = new Set(draftRecords().filter(id=>visible.has(id)));
       remember();
     }
     setPageDraft(state.id);
@@ -509,7 +889,7 @@
       delete resume.request;
     }
     const newIssue = ['ready','rejected'].includes(previousStatus);
-    if (state.onec === 'saved' && previousStatus !== 'saved') refreshRequired = true;
+    if (newIssue || (state.onec === 'saved' && previousStatus !== 'saved')) refreshRequired = true;
     const diadocStates = {ready:'Ожидает',pending:'Проверяем результат',rejected:'Ошибка сохранения',saved:'Сохранён'};
     for (const id of new Set(state.details.tripSources.map(line => line.record))) {
       if (newIssue || state.onec === 'saved') chosen.delete(id);
@@ -559,19 +939,20 @@
     if (busy || searchPending) return;
     setBusy(true);
     try {
-      if (!resume.request) {
-        resume.request = makeRequestId();
-        remember();
-      }
+      const trips = [...chosen];
+      const saved = new Set(resume.draftTrips ?? []);
+      const id = saved.size === trips.length && trips.every(trip => saved.has(trip)) ? resume.id : null;
       let documentState;
       try {
-        documentState = await saveDraft(resume.id,resume.revision,resume.request,[...chosen]);
+        documentState = id ? await draftForEditing(id) : await request({action:'preview',trips,billingGroup});
       } catch (error) {
-        if (error.code !== 'rolled_back_invoice') throw error;
-        resume = {request:makeRequestId()};
-        edits.clear();
+        if (!id || !['rolled_back_invoice','not_found'].includes(error.code)) throw error;
+        resume = {};
+        documentState = await request({action:'preview',trips,billingGroup});
+      }
+      if (!documentState.id && !resume.request) {
+        resume.request = makeRequestId();
         remember();
-        documentState = await saveDraft(null,null,resume.request,[...chosen]);
       }
       activate(documentState,prepare,true);
     } catch (error) {
@@ -579,10 +960,22 @@
     } finally { setBusy(false); }
   });
 
+  async function draftForEditing(id) {
+    const documentState = await request(null,id);
+    if (!documentState.canPrepare || !['ready','rejected'].includes(documentState.onec)) return documentState;
+    try { return await request({action:'preview',id}); }
+    catch (error) {
+      if (error.field !== 'contract') throw error;
+      return documentState;
+    }
+  }
+
   async function open(id, opener) {
     if (busy) return;
     setBusy(true);
-    try { activate(await request(null,id),opener); }
+    try {
+      activate(await draftForEditing(id),opener);
+    }
     catch (error) {
       if (filteredClient && client !== filteredClient) switchClient(filteredClient);
       showError(error);
@@ -629,14 +1022,8 @@
     }
     setBusy(true);
     try {
-      if (editing && (edits.size || contractChoice !== null)) {
-        const ids = [...new Set(state.details.tripSources.map(line => line.record))];
-        state = await saveDraft(state.id,state.revision,null,ids);
-      }
-      if (editing) {
-        resume.id = state.id;
-        resume.revision = state.revision;
-        remember();
+      if (editing && state.id && await persistDraft() === false) {
+        return;
       }
       dialog.close();
     } catch (error) { showError(error); }
@@ -645,12 +1032,58 @@
 
   back.addEventListener('click',returnToSelection);
   close.addEventListener('click',returnToSelection);
+  saveButton.addEventListener('click',async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (await persistDraft() === false) {
+        return;
+      }
+      render();
+      notices('Черновик сохранён.','success');
+      saveButton.focus();
+    } catch (error) { showError(error); }
+    finally { setBusy(false); }
+  });
   rollback.addEventListener('click',() => {
     if (busy || rollback.hidden) return;
     activity.hidden = true;
     confirmingRollback = true;
     render();
     back.focus();
+  });
+  discard.addEventListener('click', () => {
+    if (busy || discard.hidden) return;
+    discardDescription.textContent = 'Удаляется черновик №' + state.id + '. Его услуги снова будут доступны для выставления.';
+    discardDialog.showModal();
+  });
+  discardCancel.addEventListener('click',() => discardDialog.close());
+  discardDialog.addEventListener('close',() => {
+    if (dialog.open) discard.focus();
+  });
+  discardDialog.addEventListener('cancel',event => {
+    if (busy) event.preventDefault();
+  });
+  discardDialog.querySelector('form').addEventListener('submit',async event => {
+    event.preventDefault();
+    if (busy || !state.id) return;
+    setBusy(true);
+    discardSubmit.disabled = discardCancel.disabled = true;
+    try {
+      await request({action:'discard',id:state.id,revision:state.revision});
+      if (resume.id === state.id) resume = {};
+      refreshRequired = true;
+      discardDialog.close();
+      dialog.close();
+      notices('Черновик удалён.','success');
+    } catch (error) {
+      showError(error);
+      discardSubmit.disabled = false;
+      discardSubmit.focus();
+    } finally {
+      discardSubmit.disabled = discardCancel.disabled = false;
+      setBusy(false);
+    }
   });
   dialog.addEventListener('cancel',event=>{
     event.preventDefault();
@@ -705,11 +1138,8 @@
         return;
       }
       if (['ready','rejected'].includes(state.onec) && !confirming) {
-        if (edits.size || contractChoice !== null) {
-          const ids = [...new Set(state.details.tripSources.map(line => line.record))];
-          state = await saveDraft(state.id,state.revision,null,ids);
-          edits.clear();
-          contractChoice = null;
+        if (await persistDraft() === false) {
+          return;
         }
         if (!dateInput.value) dateInput.value = formatDate(window.VitrineCalendar.todayKey());
         confirming = true;
