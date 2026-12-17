@@ -63,6 +63,7 @@ $second=array_replace($sole,['id'=>'second']);
 $expired=array_replace($second,['preferred'=>true,'expires'=>'2026-12-16']);
 ezz_defaults_assert(workspace_ezz_pick_contract([$sole,$expired],'2026-12-17')===$sole
     && workspace_ezz_pick_contract([$sole,$second],'2026-12-17')===null
+    && workspace_ezz_pick_contract([$sole+['ambiguous'=>true]],'2026-12-17')===null
     && workspace_ezz_pick_contract([$sole,array_replace($second,['preferred'=>true])],'2026-12-17')['id']==='second'
     && workspace_ezz_pick_contract([$sole],'2026-03-26')===null,
     'Only a dated, unambiguous contract or an existing valid preference is selected.');
