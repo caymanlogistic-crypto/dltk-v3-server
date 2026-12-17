@@ -51,6 +51,17 @@ try {
     if ($original===diadoc_invoice_workflow_content_hash($replaced)) {
         throw new RuntimeException('A changed register must invalidate the source package');
     }
+    $review=['state'=>'review','lines'=>[['key'=>'idle','supplement'=>'idle','issue'=>'Нет суммы простоя в рейсе','old'=>false]]];
+    if (diadoc_invoice_workflow_block_reason($review,[$unsigned])===null
+        || diadoc_invoice_workflow_block_reason($review,[$unsigned],true)!==null
+        || diadoc_invoice_workflow_block_reason($review,[],true)===null
+        || diadoc_invoice_workflow_block_reason($review+['registryTripTotals'=>[['needsBreakdown'=>true]]],[$unsigned],true)===null
+        || !diadoc_invoice_workflow_carrier_supplements_identified($review['lines'])
+        || diadoc_invoice_workflow_carrier_supplements_identified([['key'=>'idle']])
+        || diadoc_invoice_workflow_carrier_supplements_identified([['key'=>'idle','supplement'=>'combined']])
+        || diadoc_invoice_workflow_carrier_supplements_identified([['key'=>'idle','supplement'=>'unallocated']])) {
+        throw new RuntimeException('Senior approval from the original still requires the source package and identified charges');
+    }
     $item=['id'=>1,'sellerInn'=>'7712345678'];
     $comparison=['lines'=>[['trip'=>9,'incomingMinor'=>500,'baseMinor'=>400,'differenceMinor'=>100]]];
     $rates=[9=>['record'=>['id'=>90,'archived'=>0,'updated_at'=>'2026-12-15 12:00:00',
