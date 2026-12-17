@@ -393,15 +393,15 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=analytics-margin-popup&terminal-pickup-filter=1&terminal-invoices=1&carrier-registers=1&trip-billing-search=1')) ?>"></script>
   <?php if (isset($diadocInvoiceTab)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=46&idle-comparison=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=47&idle-comparison=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($carrierRegisterView && workspace_carrier_register_tab()==='incoming'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=41')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=42')) ?>"></script>
   <?php elseif ($carrierRegisterView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=carrier-invoices-18&shared-amounts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalInvoiceView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=30')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=31')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalTariffs !== null): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog&discounts=1&undo-scopes=1')) ?>"></script>

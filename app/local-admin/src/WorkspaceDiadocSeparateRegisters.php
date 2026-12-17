@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocSeparateRegisterFacts.php';
 require_once __DIR__.'/WorkspaceDiadocPackageRegisterFacts.php';
 require_once __DIR__.'/WorkspaceDiadocReferencedPdfRegister.php';
+require_once __DIR__.'/WorkspaceDiadocChasovskikhRegister.php';
 
 const DIADOC_SEPARATE_REGISTER_CHECK_VERSION=6;
 const DIADOC_NUMBERED_PDF_REGISTER_FILENAME='^(?:[A-Z]{2,5}-){3}[0-9]{2}-[0-9]{3}_ot_[0-9]{2}[.][0-9]{2}[.][0-9]{4}[.]pdf$';
@@ -135,6 +136,14 @@ function diadoc_package_register_evaluate(array $invoice,array $package,int $dea
             : (($stream=diadoc_invoice_presentation_workbook_stream($original['bytes']))===null
                 ? [] : diadoc_invoice_presentation_xls($stream,$truncated));
         $facts=diadoc_package_workbook_register_facts($book)??diadoc_package_dated_workbook_facts($book,$total);
+        if ($facts===null && !$truncated && $extension==='xlsx' && $invoice['seller_inn']===DIADOC_CHASOVSKIKH_REGISTER_INN
+            && isset($expected['number'],$expected['date']) && diadoc_rate_currency_text($text)===true) {
+            $parts=diadoc_chasovskikh_workbook_facts($book,$total);
+            if ($parts!==null && diadoc_chasovskikh_register_link($invoice,$register)) {
+                unset($parts['services']);
+                $facts=$parts+['chasovskikhWorkbookVersion'=>DIADOC_CHASOVSKIKH_REGISTER_VERSION];
+            }
+        }
     }
     if (hrtime(true)>=$deadline) return ['reason'=>'time_limit'];
     if (isset($expected['number']) && array_key_exists('year',$expected) && $expected['year']===null) {
@@ -316,6 +325,9 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
             $invoice['seller_inn'],$invoice['invoice_title'],$candidates];
         if ($package!==null) {
             $signatureParts[]=['package',$package];
+            if ($invoice['seller_inn']===DIADOC_CHASOVSKIKH_REGISTER_INN) {
+                $signatureParts[]=['chasovskikh_workbook',DIADOC_CHASOVSKIKH_REGISTER_VERSION];
+            }
             if (array_any($package['registers'],static fn(array $row): bool=>diadoc_referenced_pdf_register_filename($row['filename'])!==null)) {
                 $signatureParts[]=['referenced_pdf',DIADOC_REFERENCED_PDF_REGISTER_VERSION];
             }
@@ -392,7 +404,8 @@ function diadoc_separate_register_matches(array $requests): array {
     $registerPartner=carrier_inbox_partner_expr();
     return array_column(wquery("SELECT s.invoice_id,d.id,d.box_id,d.message_id,d.entity_id,s.register_archive_version AS archive_version,s.archive_member,
             s.evidence->>'$.facts.totalMinor' AS verified_total,s.evidence->>'$.scope' AS register_scope,
-            s.evidence->>'$.facts.referencedPdfVersion' AS referenced_pdf_version
+            s.evidence->>'$.facts.referencedPdfVersion' AS referenced_pdf_version,
+            s.evidence->>'$.facts.chasovskikhWorkbookVersion' AS chasovskikh_workbook_version
         FROM JSON_TABLE(?, '$[*]' COLUMNS (invoice_id BIGINT UNSIGNED PATH '$.id',
             invoice_version CHAR(64) PATH '$.version',seller_inn VARCHAR(12) PATH '$.inn')) AS q
         JOIN diadoc_invoice_separate_registers s ON s.invoice_id=q.invoice_id
