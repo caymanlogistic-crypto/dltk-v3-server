@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceTerminalInvoiceImport.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceCatalog.php';
+require_once __DIR__.'/WorkspaceTerminalInvoiceWorkbook.php';
 
 function terminal_invoice_service_mapping(string $service,string $inn,?string $article=null): ?array {
     $name=mb_strtolower(str_replace('ё','е',$service));
@@ -140,6 +141,10 @@ function terminal_invoice_pdf_parties(string $text,string $inn): ?array {
     $text=preg_replace('/\R/u',"\n",$text)??$text;
     $facts=diadoc_original_invoice_text($text);
     $total=diadoc_invoice_payable_total($text);
+    if ($total===null && $inn==='5009089644'
+        && preg_match_all('/^\h*Итого с НДС\h*:\h*([\d\h]+[.,]\d{2})\h*$/miu',$text,$amount)===1) {
+        $total=diadoc_invoice_register_minor($amount[1][0]);
+    }
     $buyer='/^\h*(?:покупатель|заказчик)\b(?:(?!^\h*(?:основание|№\h+товары)).)*?\bИНН\h*[:№]?\h*(\d{10}|\d{12})(?!\d)/msiu';
     return $facts['sellers']===[$inn] && $total!==null && preg_match($buyer,mb_substr($text,0,5000),$buyerInn)
         ? ['totalMinor'=>$total,'buyerInn'=>$buyerInn[1]] : null;
@@ -232,14 +237,18 @@ function terminal_invoice_recognition_document(int $id,?int $deadline=null,?arra
     if (str_starts_with($original['bytes'],'%PDF-')) {
         $text=terminal_invoice_import_text($original['bytes'],'application/pdf',$deadline);
         $header=terminal_invoice_pdf_parties($text,$inn);
+        if ($header===null && $inn==='5009089644') {
+            $raw=diadoc_register_pdf_text($original['bytes'],'-raw',1,$deadline);
+            $header=terminal_invoice_pdf_parties($raw,$inn);
+        }
         $main=$header===null ? null : $header+['items'=>terminal_invoice_recognition_pdf($text,$inn)];
     } else $main=terminal_invoice_recognition_xml($original['bytes'],$inn);
     if (hrtime(true)>=$deadline) throw new ApiError('terminal_recognition_timeout','Распознавание займёт больше времени.',503);
     if ($main===null) throw new ApiError('terminal_recognition_header','Реквизиты счёта требуют проверки оригинала.',409);
 
     [$register,$ambiguous]=diadoc_invoice_resolve_register($invoice,$inn);
-    $items=null;
-    if ($register!==null && ($zip=diadoc_invoice_connection_open_archive($register))!==null) {
+    $items=$register['terminalWorkbookItems']??null;
+    if ($items===null && $register!==null && ($zip=diadoc_invoice_connection_open_archive($register))!==null) {
         try {
             $member=(int)$register['archive_member'];
             $eligible=diadoc_invoice_connection_members($register,$zip,TERMINAL_INVOICE_FILE_LIMIT)[$member]??null;
