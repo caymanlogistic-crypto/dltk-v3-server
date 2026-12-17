@@ -142,6 +142,7 @@ function workspace_role_matrix_rows(): array {
                 'diadoc.rates.carriers'=>['Диадок · сверка и разнесение счетов перевозчиков',['logist','directory_senior_logist']],
                 'diadoc.inbox.carriers.all'=>['Диадок · просмотр всех переданных счетов перевозчиков',['directory_senior_manager']],
                 'diadoc.rates.terminals'=>['Диадок · сверка и разнесение счетов терминалов',['manager','directory_senior_manager']],
+                'diadoc.inbox.terminals.all'=>['Диадок · просмотр всех переданных счетов терминалов',[]],
                 'trip.billing.prepare'=>['Готовить счета клиентам',$billing],
                 'trip.billing.issue'=>['Выставлять счета клиентам',$billing],
             ],
