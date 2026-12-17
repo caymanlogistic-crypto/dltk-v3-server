@@ -334,13 +334,16 @@ function workspace_ezz_endpoint(string $method): never {
 }
 
 function workspace_ezz_remember_sole_contracts(array $table,mixed $recordIds): never {
-    workspace_role_matrix_require('trip.ezz.prepare');
-    workspace_role_matrix_require('catalog.contracts');
     if (!is_array($recordIds) || !array_is_list($recordIds) || !$recordIds || count($recordIds)>100
         || array_filter($recordIds,static fn(mixed $id): bool=>!is_int($id) || $id<1)) {
         throw new ApiError('ezz_trip','Укажите от 1 до 100 рейсов.');
     }
     workspace_transaction(static function () use ($table,$recordIds): void {
+        workspace_current_role_codes(true);
+        workspace_role_matrix_state(true);
+        workspace_ezz_require($table);
+        workspace_role_matrix_require('trip.ezz.prepare');
+        workspace_role_matrix_require('catalog.contracts');
         $trips=array_filter(workspace_ezz_trips($table,$recordIds,true,true),static fn(array $trip): bool=>$trip['mayManage']);
         $trips=workspace_ezz_unprepared_trips($trips,workspace_ezz_grid_documents($trips));
         $carriers=workspace_ezz_grid_carrier_sources($table,$trips)['carrier']??[];
