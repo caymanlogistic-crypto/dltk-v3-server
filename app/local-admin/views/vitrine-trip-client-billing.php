@@ -177,6 +177,10 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
         </label>
       </div>
       <p data-billing-stage role="status" hidden></p>
+      <?php if ($billing['canRepairTemplate']): ?>
+        <a class="vitrine-cell-link" data-billing-template href="<?= $escape($templateUrl(['tab'=>'individual'])) ?>" hidden target="_blank" rel="noopener">Открыть шаблон счёта</a>
+      <?php endif; ?>
+      <div class="vitrine-invoice-party-fields" data-billing-group-choice hidden></div>
       <div class="vitrine-billing-progress" data-billing-progress hidden>
         <strong data-billing-operation role="status"></strong>
         <progress value="0" max="2" aria-label="Ход операции"></progress>
@@ -184,9 +188,10 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
       </div>
       <div class="vitrine-client-relations-scroll" tabindex="0" role="region" aria-label="Строки счёта">
         <table class="vitrine-service-rates" aria-label="Услуги счёта">
-          <colgroup><col><col class="vitrine-service-rate-column"><col class="vitrine-service-rate-column">
+          <colgroup><col class="vitrine-service-rate-column" data-billing-selection-column hidden><col><col class="vitrine-service-rate-column"><col class="vitrine-service-rate-column">
             <col class="vitrine-service-amount-column"><col class="vitrine-service-rate-column"><col class="vitrine-service-amount-column"></colgroup>
           <thead><tr>
+            <th scope="col" data-billing-selection-column hidden>В счёт</th>
             <?php foreach (['Услуга','Рейсы-источники','Количество','Цена без НДС','НДС','Сумма'] as $label): ?>
             <th scope="col"><?= $escape($label) ?></th>
             <?php endforeach; ?>
@@ -194,19 +199,37 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
           <tbody data-billing-lines></tbody>
         </table>
       </div>
+      <details data-billing-manual hidden>
+        <summary>Добавить ручную услугу из шаблона</summary>
+        <div class="vitrine-invoice-party-fields" data-billing-manual-fields></div>
+        <button class="btn btn-secondary" type="button" data-billing-manual-add>Добавить услугу</button>
+      </details>
     </div>
     <footer class="modal-foot">
       <div class="vitrine-services-footer-actions" data-billing-result-actions hidden>
         <a class="btn btn-success-solid" data-billing-diadoc-pdf target="_blank" rel="noopener" hidden>Посмотреть счёт в Диадоке</a>
         <button class="btn btn-danger" type="button" data-billing-rollback hidden>Откатить счёт</button>
+        <button class="btn btn-danger" type="button" data-billing-discard hidden aria-haspopup="dialog"
+          aria-controls="trip-client-billing-discard">Удалить черновик</button>
       </div>
       <div data-billing-totals role="status"></div>
       <div class="vitrine-catalog-actions vitrine-services-footer-actions">
         <button class="btn btn-secondary" type="button" data-billing-back>К отбору</button>
+        <button class="btn btn-secondary" type="button" data-billing-save hidden>Сохранить черновик</button>
         <button class="btn btn-primary" type="submit" data-billing-primary>Выставить счёт</button>
         <button class="btn btn-secondary" type="button" data-billing-close>Закрыть</button>
       </div>
     </footer>
+  </form>
+</dialog>
+<dialog class="vitrine-status-dialog" id="trip-client-billing-discard" aria-labelledby="trip-client-billing-discard-title">
+  <form method="dialog">
+    <header class="modal-head"><h2 class="modal-title" id="trip-client-billing-discard-title">Удалить черновик?</h2></header>
+    <div class="modal-body" data-billing-discard-description></div>
+    <footer class="modal-foot"><div class="modal-foot-actions">
+      <button class="btn btn-danger" type="submit">Удалить</button>
+      <button class="btn btn-secondary" type="button" data-billing-discard-cancel autofocus>Отмена</button>
+    </div></footer>
   </form>
 </dialog>
 <?php if ($billing['canRepairTemplate']): ?>

@@ -422,14 +422,14 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&audit-v1=1&shared-row-operations=1&cancelled-status=3&static-rows=2&transit-draft-status=1&invoice-template-menu=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($invoiceTemplatesView || $billingView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=13&invoice-tokens=1&billing-repair=5&unit=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=13&invoice-tokens=1&billing-repair=5&unit=1&groups=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$billingView && !$directory && workspace_role_matrix_can('trip.billing.view')
       && workspace_role_matrix_can('trip.billing.prepare')): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-billing-repair-route.js?v=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($billingView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=30&confirm-gross=1&row-number=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=34&confirm-gross=1&row-number=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=3')) ?>"></script>
