@@ -151,6 +151,7 @@ function workspace_trip_etrn_enrich_observers(array &$observers,array $cards,boo
 
 function workspace_trip_etrn_address_key(string $value): string {
     $value=mb_strtolower(trim($value));
+    $value=preg_replace('/^(?:россия|рф)\s*,\s*/u','',$value);
     $value=preg_replace('/^\d{6}[\s,]+/u','',$value);
     $value=preg_replace('/^(?:россия|рф)\s*,\s*/u','',$value);
     $value=preg_replace('/^(?:ооо|ао|пао|зао|оао)\s+(?:«[^»]+»|"[^"]+")[\s,]*/u','',$value);
@@ -163,7 +164,10 @@ function workspace_trip_etrn_address_key(string $value): string {
 
 function workspace_trip_etrn_address_details(string $address,array $suggestions): array {
     $key=workspace_trip_etrn_address_key($address);
-    preg_match('/^\s*(\d{6})(?:\D|$)/u',$address,$zip);
+    $raw=mb_strtolower($address);
+    preg_match('/^\s*(?:(?:россия|рф)\s*,\s*)?(\d{6})(?:\D|$)/u',$raw,$zip);
+    $houseTail='[0-9]+[\p{L}0-9\/-]*(?:[,\h]+(?:к(?:орпус|орп)?|стр(?:оение)?)\.?\h*[0-9]+[\p{L}0-9\/-]*)*\h*$';
+    $withoutHousePrefix=preg_match('/,\h*'.$houseTail.'/uD',$raw)===1;
     $matches=[];
     foreach ($suggestions as $item) {
         if ((string)$item['fias_level']!=='8'
@@ -176,11 +180,17 @@ function workspace_trip_etrn_address_details(string $address,array $suggestions)
         }
         $elements=array_filter(explode(',',$item['address']),static fn(string $part): bool=>
             !isset($extra[workspace_trip_etrn_address_key($part)]));
-        if ($key!==workspace_trip_etrn_address_key(implode(',',$elements))) continue;
+        $formatted=implode(',',$elements);
+        $keys=[workspace_trip_etrn_address_key($formatted)];
+        if ($withoutHousePrefix) {
+            $numberOnly=preg_replace('/,\h*(?:д(?:ом)?|зд(?:ание)?)\.?\h+(?='.$houseTail.')/iuD',', ',$formatted);
+            $keys[]=workspace_trip_etrn_address_key($numberOnly);
+        }
+        if (!in_array($key,$keys,true)) continue;
         $city=implode(', ',array_values(array_unique(array_filter([$item['city'],$item['settlement']]))));
         $block=empty($item['block']) ? '' : ' '.trim(($item['block_type']??'').' '.$item['block']);
         $parts=array_filter(['Zip'=>(string)$item['postal_code'],'Region'=>$region[1],
-            'City'=>$city,'Street'=>$item['street']??$item['settlement_area']??'', 'Building'=>$item['house'].$block]);
+            'City'=>$city,'Street'=>($item['street']??'') ?: ($item['settlement_area']??''), 'Building'=>$item['house'].$block]);
         $matches[wjson([$item['fias_id'],$parts])]=$parts;
     }
     return count($matches)===1 ? reset($matches) : [];
@@ -190,7 +200,7 @@ function workspace_trip_etrn_enrich_addresses(array $sources,bool $refresh,array
     foreach (['origin','destination'] as $name) {
         $address=$sources[$name];
         if ($address==='' || mb_strlen($address)>300) continue;
-        $cached=workspace_trip_etrn_party_lookup('dadata',['address-v1',$address],$refresh,
+        $cached=workspace_trip_etrn_party_lookup('dadata',['address-v2',$address],$refresh,
             static function(array $keys) use($address): string {
                 $fields=workspace_trip_etrn_address_details($address,integration_dadata_suggest_addresses($keys['apiKey'],$address));
                 return $fields ? wjson($fields) : '';
