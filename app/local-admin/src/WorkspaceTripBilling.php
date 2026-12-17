@@ -158,7 +158,30 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
         ORDER BY $order$lock",$args)->fetchAll();
 }
 
-function trip_billing_template(array $client,?array $queue=null,?array $previous=null): array {
+function trip_billing_contract_refs(array $details,array $refs): array {
+    $seller=$details['seller']??'';
+    $currency=$details['currency']??'';
+    return array_filter($refs['contractInfo'],static fn(array $info): bool=>
+        $seller!=='' && $currency!=='' && $info['seller']===$seller
+        && (!$info['currency'] || $info['currency']===$currency));
+}
+
+function trip_billing_contract_choices(array $details): array {
+    $refs=client_invoice_references($details['buyer']??null);
+    $options=[];
+    foreach (trip_billing_contract_refs($details,$refs) as $ref=>$info) {
+        $label=$refs['contracts'][$ref];
+        $date=$info['date']==='' ? '' : implode('.',array_reverse(explode('-',$info['date'])));
+        $number=$info['number'];
+        $labelParts=[$label];
+        if ($number!=='' && !str_contains($label,$number)) $labelParts[]='№ '.$number;
+        if ($date!=='' && !str_contains($label,$date)) $labelParts[]=$date;
+        $options[]=['value'=>$ref,'label'=>implode(' · ',array_filter($labelParts))];
+    }
+    return $options;
+}
+
+function trip_billing_template(array $client,?array $queue=null,?array $previous=null,?string $contract=null): array {
     $state=client_invoice_state($client,tripBilling:true,queue:$queue,applyPreferred:true);
     $individual=$state['templateKind']==='individual';
     $details=$individual ? $state['template'] : $state['initial'];
@@ -169,11 +192,28 @@ function trip_billing_template(array $client,?array $queue=null,?array $previous
     if ($previous && (int)$previous['template_revision']===$state['revision']) {
         $prior=trip_billing_details($previous);
         $details['contract']=$prior['contract']??'';
+        // Validate an already saved selection even if the viewer lost access to the contract catalog.
+        if (!workspace_role_matrix_can('catalog.contracts') && !isset($refs['contracts'][$details['contract']])) {
+            $saved=client_invoice_scope_contracts(client_invoice_references($details['buyer']??null),$prior);
+            $refs['contracts']=$saved['contracts'];
+            $refs['contractInfo']=$saved['contractInfo'];
+        }
     } elseif (!$individual && empty($details['contract']) && count($refs['contracts'])===1) {
         $details['contract']=array_key_first($refs['contracts']);
     }
+    $templateContract=$details['contract']??'';
+    if ($contract!==null) {
+        if (!isset(trip_billing_contract_refs($details,$refs)[$contract])) {
+            throw new ApiError('invalid_billing_contract','Выберите действующий договор для покупателя, поставщика и валюты счёта.',
+                422,['field'=>'contract']);
+        }
+        $details['contract']=$contract;
+    } elseif ($previous && $templateContract!=='' && !isset($refs['contracts'][$templateContract])) {
+        throw new ApiError('invalid_billing_contract','Договор в черновике больше недоступен. Выберите действующий договор.',
+            409,['field'=>'contract']);
+    }
     $details=client_invoice_validate_billing_requisites($client,$details,(array)$state['buyers'],$refs);
-    return ['revision'=>$state['revision'],'details'=>$details];
+    return ['revision'=>$state['revision'],'details'=>$details,'templateContract'=>$templateContract];
 }
 
 function trip_billing_claims(array $ids): array {
@@ -284,13 +324,14 @@ function trip_billing_projection(array $table,array $records,bool $includeDrafts
 }
 
 function trip_billing_rows(array $table,array $client,array $records,?int $draftId=null,?string $group=null,
-    ?array $projection=null,?array $queue=null,?array $mapping=null,?array $previous=null): array {
+    ?array $projection=null,?array $queue=null,?array $mapping=null,?array $previous=null,?string $contract=null): array {
     [$values,$claims,$saved,$issuedAmounts]=$projection??trip_billing_projection($table,$records,$draftId===null);
     $mapping??=trip_billing_effective_mapping(trip_billing_mapping(),trip_billing_source_overrides());
     $templateError='';
     try {
-        $template=trip_billing_template($client,$queue,$previous);
+        $template=trip_billing_template($client,$queue,$previous,$contract);
     } catch (ApiError $error) {
+        if ($contract!==null || $error->publicCode==='invalid_billing_contract') throw $error;
         $template=null;
         $templateError=$error->publicMessage;
     }
@@ -518,6 +559,9 @@ function trip_billing_present(array $record): array {
     $invoiceDate=$details['invoiceDate']??(isset($details['demoPayload']['Date'])
         ? substr($details['demoPayload']['Date'],0,10) : null);
     unset($details['demoPayload'],$details['demoDraft']);
+    $canPrepare=trip_billing_can_edit($record);
+    $contractChoices=$canPrepare && in_array($record['onec_status'],['ready','rejected'],true)
+        && workspace_role_matrix_can('catalog.contracts') ? trip_billing_contract_choices($details) : [];
     return ['id'=>(int)$record['id'],'revision'=>(int)$record['revision'],'details'=>$details,
         'invoiceDate'=>$invoiceDate,
         'templateKind'=>$details['templateKind']??((int)$record['template_revision']>0 ? 'individual' : null),
@@ -528,7 +572,7 @@ function trip_billing_present(array $record): array {
         'trainingPdf'=>$trainingPdf,
         'rollback'=>$details['rollback']??null,
         'busy'=>(bool)$record['busy'],'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
-        'canPrepare'=>trip_billing_can_edit($record),
+        'canPrepare'=>$canPrepare,'contractChoices'=>$contractChoices,
         'transport'=>$demo || $fixture,'demoTransport'=>$demo];
 }
 
@@ -542,13 +586,15 @@ function trip_billing_revision(array $record,array $input): void {
     }
 }
 
-function trip_billing_build(array $table,array $client,array $ids,array $edits,?array $previous,?string $requestedGroup=null): array {
+function trip_billing_build(array $table,array $client,array $ids,array $edits,?array $previous,
+    ?string $requestedGroup=null,?string $contract=null): array {
     trip_billing_require_source_access($table);
     $records=trip_billing_records($table,$client,['ids'=>$ids,'lock'=>true]);
     if (count($records)!==count($ids)) throw new ApiError('not_found','В отборе есть недоступный рейс или рейс другого клиента.',404);
     $prior=$previous ? trip_billing_details($previous) : [];
     $group=$previous ? ($prior['billingGroup']??null) : $requestedGroup;
-    [$rows,$template]=trip_billing_rows($table,$client,$records,$previous ? (int)$previous['id'] : null,$group,previous:$previous);
+    [$rows,$template]=trip_billing_rows($table,$client,$records,$previous ? (int)$previous['id'] : null,$group,
+        previous:$previous,contract:$contract);
     if (count($rows)!==count($ids)) throw new ApiError('not_found','Не удалось получить расчёт всех выбранных рейсов.',404);
     $sources=[];
     foreach ($rows as $row) {
@@ -565,7 +611,7 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
     $priorLines=array_combine(array_keys($priorSources),$prior['lines']??[]);
     $partyFields=['buyer','seller','contract','currency'];
     $party=static fn(array $data): array=>array_map(static fn(string $key): mixed=>$data[$key]??null,$partyFields);
-    if ($previous && $party($details)!==$party($prior)) {
+    if ($previous && $party(array_replace($details,['contract'=>$template['templateContract']]))!==$party($prior)) {
         throw new ApiError('invalid_billing','Реквизиты шаблона изменились. Подготовьте новый черновик.',409);
     }
     uasort($sources,static fn(array $a,array $b): int=>[$a['row'],$a['service']!=='X',$a['service']]
@@ -615,8 +661,14 @@ function trip_billing_save(array $table,array $client,array $input): array {
             }
             if ($record['busy']) throw new ApiError('billing_pending','Запрос ещё выполняется. Проверьте результат позже.',409);
         }
+        $contract=null;
+        if (array_key_exists('contract',$input)) {
+            workspace_role_matrix_require('catalog.contracts');
+            $contract=onec_data_guid($input['contract']);
+            if ($contract===null) throw new ApiError('invalid_billing_contract','Выберите договор из списка.',422,['field'=>'contract']);
+        }
         $group=($input['billingGroup']??null)==='terminal' ? 'terminal' : null;
-        [$templateRevision,$details]=trip_billing_build($table,$client,$ids,$edits,$record,$group);
+        [$templateRevision,$details]=trip_billing_build($table,$client,$ids,$edits,$record,$group,$contract);
         if ($record===null) {
             wquery('INSERT INTO client_invoice_drafts (client_id,template_revision,request_key,details) VALUES (?,?,?,?)',
                 [$client['id'],$templateRevision,$request,wjson($details)]);

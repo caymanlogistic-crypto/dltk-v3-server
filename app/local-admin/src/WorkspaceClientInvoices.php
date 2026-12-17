@@ -297,7 +297,8 @@ function client_invoice_references_for_contexts(array $contexts): array {
             if ($currency && !isset($issuer['currencies'][$currency])) continue;
             $key=workspace_contract_key($buyer,$choice['org'],$choice['kind']);
             $owned[$buyer][$ref]=trim($p['Description']??'') ?: ($p['Номер']??'');
-            $info[$buyer][$ref]=['seller'=>$choice['org'],'currency'=>$currency,'preferred'=>($defaults[$key]??null)===$ref];
+            $info[$buyer][$ref]=['seller'=>$choice['org'],'currency'=>$currency,'preferred'=>($defaults[$key]??null)===$ref,
+                'number'=>trim((string)($p['Номер']??'')),'date'=>workspace_contract_date($p['Дата']??null)];
         }
     }
     $result=[];
