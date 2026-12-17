@@ -202,7 +202,7 @@
   const columns = originalOrder.map(letter=>{
     const header=headersByColumn.get(letter);
     return {letter,displayLetter:displayLetterForHeader(header),
-      label:header.querySelector('.vitrine-column-label').textContent};
+      label:header.dataset.columnSettingsLabel??header.querySelector('.vitrine-column-label').textContent};
   });
   const freezeColumns = table.hasAttribute('data-freeze-columns');
   const layout = window.VitrineGridLayout;
