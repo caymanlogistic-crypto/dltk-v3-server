@@ -208,7 +208,28 @@ $individualUrl=$invoiceUrl(['tab'=>'individual']+($editorClient!==null ? $return
 <section class="vitrine-catalog-toolbar" aria-label="Действия с шаблоном">
   <button type="button" class="btn btn-secondary" data-invoice-requisites-open
     aria-haspopup="dialog" aria-controls="invoice-template-requisites">Реквизиты</button>
+  <?php if ($canEdit): ?>
+    <button type="button" class="btn btn-secondary" data-invoice-groups-open
+      aria-haspopup="dialog" aria-controls="invoice-template-groups">Группы услуг</button>
+  <?php endif; ?>
 </section>
+<?php if ($canEdit): ?>
+<dialog class="vitrine-editor vitrine-catalog-dialog vitrine-trip-services-dialog" id="invoice-template-groups"
+  aria-labelledby="invoice-template-groups-title">
+  <form novalidate>
+    <header class="modal-head"><h2 class="modal-title" id="invoice-template-groups-title" tabindex="-1">Группы услуг</h2></header>
+    <div class="modal-body">
+      <div class="vitrine-invoice-party-fields" data-invoice-groups-fields></div>
+    </div>
+    <footer class="modal-foot">
+      <div class="vitrine-catalog-actions">
+        <button class="btn btn-secondary" type="button" data-invoice-groups-close>Отмена</button>
+        <button class="btn btn-primary" type="submit">Сохранить</button>
+      </div>
+    </footer>
+  </form>
+</dialog>
+<?php endif; ?>
 <?php endif; ?>
 <div id="invoice-row-menu" class="ctx-menu vitrine-directory-row-menu" data-directory-row-actions data-static-row-menu
   role="menu" aria-label="Действия со строкой" tabindex="-1" hidden>

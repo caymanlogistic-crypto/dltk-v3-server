@@ -16,9 +16,10 @@
   }
   const invoiceTextTokens=new Set(JSON.parse(list.dataset.invoiceTextTokens));
   const templateRequisites=document.getElementById('invoice-template-requisites');
+  const templateGroups=document.getElementById('invoice-template-groups');
   const deleteDialog=document.getElementById('invoice-template-delete-dialog');
   let companyPicker, pendingDelete;
-  const registerBusy=()=>templateRequisites?.open || deleteDialog?.open || Boolean(companyPicker)
+  const registerBusy=()=>templateRequisites?.open || templateGroups?.open || deleteDialog?.open || Boolean(companyPicker)
     || list.dataset.invoiceBaseBusy==='1' || list.dataset.invoiceBaseEditing==='1' || list.dataset.invoiceStatusBusy==='1';
   async function loadRegister(url,signal) {
     const response=await fetch(url,{credentials:'same-origin',signal});
@@ -611,6 +612,68 @@
         toolbar.removeAttribute('aria-busy');
         if (!activeEditor) list.dispatchEvent(new Event('invoice-base-edit-end'));
       }
+    }
+
+    if (templateGroups) {
+      const opener=document.querySelector('[data-invoice-groups-open]');
+      const fields=templateGroups.querySelector('[data-invoice-groups-fields]');
+      const submit=templateGroups.querySelector('[type="submit"]');
+      const cancel=templateGroups.querySelector('[data-invoice-groups-close]');
+      templateGroups.style.setProperty('--vitrine-editor-left','0px');
+      templateGroups.style.setProperty('--vitrine-editor-top','0px');
+      const standardGroups=[
+        {id:'transport-processing',label:'Автоперевозка и ТО'},
+        {id:'storage-before',label:'Хранение до выпуска'},
+        {id:'storage-after',label:'Хранение после выпуска'},
+        {id:'inspection',label:'Досмотр и КФК'},
+        {id:'idle',label:'Сверхнормативный простой'},
+        {id:'other',label:'Прочие расходы'}
+      ];
+      let labels, assigned, revision;
+      on(opener,'click',() => {
+        if (registerBusy()) return;
+        const snapshot=base();
+        revision=snapshot.revision;
+        const groups=snapshot.template.billingGroups ?? [];
+        const sources=snapshot.billingGroupSources ?? [];
+        labels=Object.fromEntries([...standardGroups,...groups].map(group => [group.id,group.label]));
+        assigned=new Map(groups.flatMap(group => group.services.map(code => [code,group.id])));
+        fields.replaceChildren(...sources.map(source => {
+          const control=picker(source.label,labels,assigned.get(source.code) ?? '',value => {
+            if (value) assigned.set(source.code,value);
+            else assigned.delete(source.code);
+          },'Без группы');
+          return namedField(source.label,control.element);
+        }));
+        submit.disabled=sources.length===0;
+        if (submit.disabled) fields.textContent='Нет доступных начислений для настройки.';
+        templateGroups.showModal();
+        templateGroups.querySelector('h2').focus();
+      });
+      on(cancel,'click',() => templateGroups.close());
+      on(templateGroups,'close',() => opener.focus());
+      on(templateGroups,'cancel',event => {
+        if (cancel.disabled) event.preventDefault();
+      });
+      on(templateGroups.querySelector('form'),'submit',async event => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        const billingGroups=Object.entries(labels).map(([id,label]) => ({
+          id,label,services:[...assigned].filter(([,group]) => group === id).map(([code]) => code)
+        })).filter(group => group.services.length > 0);
+        submit.disabled=cancel.disabled=true;
+        fields.inert=true;
+        try {
+          await saveBase({action:'saveBillingGroups',revision,billingGroups},() => {
+            templateGroups.close();
+            notice('Группы услуг сохранены.','success');
+          },() => {});
+        } finally {
+          fields.inert=false;
+          submit.disabled=cancel.disabled=false;
+          if (templateGroups.open) submit.focus();
+        }
+      });
     }
 
     function saveDetails(change,restore,failure) {
