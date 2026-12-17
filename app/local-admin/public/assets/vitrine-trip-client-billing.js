@@ -390,6 +390,7 @@
       picker.open();
     });
     field.className = 'vitrine-invoice-field';
+    field.style.flexBasis = '220px';
     field.lastChild.replaceWith(picker.element);
     return field;
   }
