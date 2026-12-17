@@ -173,10 +173,15 @@ function trip_billing_contract_choices(array $details): array {
         $name=$refs['contracts'][$ref];
         $date=$info['date']==='' ? '' : implode('.',array_reverse(explode('-',$info['date'])));
         $number=$info['number'];
-        $labelParts=[$number,$date,$name===$number ? '' : $name];
-        $options[]=['value'=>$ref,'label'=>implode(' · ',array_filter($labelParts,static fn(string $part): bool=>$part!=='')),
-            'search'=>$name];
+        $identity=implode(' · ',array_filter([$number,$date],static fn(string $part): bool=>$part!==''));
+        $label=$identity==='' ? $name : ($name==='' || $name===$number ? $identity : $identity.' · '.$name);
+        $options[]=['value'=>$ref,'label'=>$label,'display'=>$identity ?: $name,'search'=>$name];
     }
+    $counts=array_count_values(array_column($options,'display'));
+    foreach ($options as &$option) {
+        if ($counts[$option['display']]>1) $option['display']=$option['label'];
+    }
+    unset($option);
     return $options;
 }
 
