@@ -64,13 +64,27 @@ $refs=incoming_invoice_onec_export($nextPlan,$refs,$transport,$checkpoint);
 check_incoming_onec(count($remote)===3 && count($files)===2,'Late UPD duplicated a receipt or missed an attachment');
 check_incoming_onec($remote['vatInvoice']['posted'] && $remote['receipt']['posted'],'Missing post verification');
 
-$part=incoming_invoice_onec_payment_totals($invoice,$lines,3333);
+$part=incoming_invoice_onec_payment_totals($invoice,3333);
+$proportional=incoming_invoice_onec_trip_allocation($invoice,$lines,[['amountMinor'=>3333]]);
 check_incoming_onec($part['paymentStatus']==='partial' && $part['balanceMinor']===6668
-    && array_sum(array_column($part['trips'],'paidMinor'))===3333,'Cent conservation');
-$full=incoming_invoice_onec_payment_totals($invoice,$lines,10001);
-check_incoming_onec($full['paymentStatus']==='paid' && array_sum(array_column($full['trips'],'balanceMinor'))===0,'Full payment');
-$corrected=incoming_invoice_onec_payment_totals($invoice,$lines,0);
-check_incoming_onec($corrected['paymentStatus']==='unpaid' && $corrected['balanceMinor']===10001,'Payment correction');
-$unknown=incoming_invoice_onec_payment_totals($invoice,[['tripId'=>10,'grossMinor'=>900]],500);
-check_incoming_onec($unknown['trips']===[] && $unknown['paidMinor']===500,'Incomplete trip split must only update the invoice');
-echo "Incoming 1C: plan, exact matched invoice, idempotency, late UPD, and payment allocation OK\n";
+    && array_sum(array_column($proportional,'paidMinor'))===3333,'Cent conservation');
+$full=incoming_invoice_onec_payment_totals($invoice,10001);
+check_incoming_onec($full['paymentStatus']==='paid' && $full['balanceMinor']===0,'Full payment');
+$exact=incoming_invoice_onec_trip_allocation($invoice,$lines,[['amountMinor'=>3333,'tripAmounts'=>[12=>3333]]]);
+check_incoming_onec(array_column($exact,'paidMinor')===[0,3333],'Explicit trip allocation must prevail');
+$mixed=incoming_invoice_onec_trip_allocation($invoice,$lines,
+    [['amountMinor'=>3333,'tripAmounts'=>[12=>3333]],['amountMinor'=>6668]]);
+check_incoming_onec(array_column($mixed,'paidMinor')===[3000,7001],'The other payment uses residual trip debt');
+try {
+    incoming_invoice_onec_trip_allocation($invoice,$lines,[['amountMinor'=>3333,'tripAmounts'=>[33=>3333]]]);
+    throw new RuntimeException('Unexpected 1C trip must prevent projection');
+} catch (IncomingInvoiceOnecReview $error) {
+    check_incoming_onec($error->getMessage()==='payment_trip_split','Unexpected trip problem');
+}
+$corrected=incoming_invoice_onec_payment_totals($invoice,0);
+$correctedTrips=incoming_invoice_onec_trip_allocation($invoice,$lines,[]);
+check_incoming_onec($corrected['paymentStatus']==='unpaid' && $corrected['balanceMinor']===10001
+    && array_column($correctedTrips,'paidMinor')===[0,0],'Payment correction');
+$unknown=incoming_invoice_onec_trip_allocation($invoice,[['tripId'=>10,'grossMinor'=>900]],[['amountMinor'=>500]]);
+check_incoming_onec($unknown===[],'Incomplete trip split must only update the invoice');
+echo "Incoming 1C: plan, matched invoice, idempotency, late UPD, exact and proportional allocations, correction OK\n";

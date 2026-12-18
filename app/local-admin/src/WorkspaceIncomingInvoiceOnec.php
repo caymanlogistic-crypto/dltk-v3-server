@@ -138,38 +138,89 @@ function incoming_invoice_onec_cancel(string $source,string $sourceId): bool {
     }
 }
 
-function incoming_invoice_onec_payment_totals(array $invoice,array $lines,int $paid): array {
-    $amount=max(0,(int)($invoice['amountMinor']??0));
+function incoming_invoice_onec_trip_payment_storage_ready(): bool {
+    static $ready=null;
+    return $ready??=(int)wquery("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+        AND table_name='incoming_invoice_onec_trip_payments'")->fetchColumn()===1;
+}
+
+function incoming_invoice_onec_payment_total_minor(array $invoice): int {
+    return max(0,(int)($invoice['amountMinor']??0));
+}
+
+function incoming_invoice_onec_trip_weights(array $lines): array {
     $weights=[];
     foreach ($lines as $line) {
         $trip=(int)($line['tripId']??0);
         $value=(int)($line['grossMinor']??0);
         if ($trip>0 && $value>0) $weights[$trip]=($weights[$trip]??0)+$value;
     }
-    $trips=[];
-    if (array_sum($weights)===$amount && $amount>0) {
-        ksort($weights,SORT_NUMERIC);
-        $distributable=min($paid,$amount);
-        $before=0;
-        foreach ($weights as $trip=>$weight) {
-            $after=$before+$weight;
-            $tripPaid=(int)round($distributable*($after/$amount))-(int)round($distributable*($before/$amount));
-            $trips[]=['tripId'=>$trip,'amountMinor'=>$weight,'paidMinor'=>$tripPaid,'balanceMinor'=>$weight-$tripPaid];
-            $before=$after;
+    ksort($weights,SORT_NUMERIC);
+    return $weights;
+}
+
+function incoming_invoice_onec_trip_allocation(array $invoice,array $lines,array $payments): array {
+    $amount=incoming_invoice_onec_payment_total_minor($invoice);
+    $weights=incoming_invoice_onec_trip_weights($lines);
+    if ($amount===0 || array_sum($weights)!==$amount) return [];
+    $paid=array_fill_keys(array_keys($weights),0);
+    $unallocated=0;
+    foreach ($payments as $payment) {
+        $split=$payment['tripAmounts']??[];
+        if (!$split) {
+            $unallocated+=$payment['amountMinor'];
+            continue;
+        }
+        if (!is_array($split) || array_sum($split)!==$payment['amountMinor']) {
+            throw new IncomingInvoiceOnecReview('payment_trip_split');
+        }
+        foreach ($split as $trip=>$value) {
+            if (!isset($paid[$trip]) || !is_int($value) || $value<=0) throw new IncomingInvoiceOnecReview('payment_trip_split');
+            $paid[$trip]+=$value;
         }
     }
-    return ['amountMinor'=>$amount,'paidMinor'=>$paid,'balanceMinor'=>max(0,$amount-$paid),'trips'=>$trips,
+    $remaining=[];
+    foreach ($weights as $trip=>$weight) $remaining[$trip]=max(0,$weight-$paid[$trip]);
+    $capacity=array_sum($remaining);
+    $toDistribute=min($unallocated,$capacity);
+    $trips=[];
+    $before=0;
+    foreach ($weights as $trip=>$weight) {
+        $after=$before+$remaining[$trip];
+        $part=$toDistribute===0 ? 0
+            : (int)round($toDistribute*($after/$capacity))-(int)round($toDistribute*($before/$capacity));
+        $tripPaid=$paid[$trip]+$part;
+        $trips[]=['tripId'=>$trip,'amountMinor'=>$weight,'paidMinor'=>$tripPaid,'balanceMinor'=>max(0,$weight-$tripPaid)];
+        $before=$after;
+    }
+    return $trips;
+}
+
+function incoming_invoice_onec_payment_totals(array $invoice,int $paid): array {
+    $amount=incoming_invoice_onec_payment_total_minor($invoice);
+    return ['amountMinor'=>$amount,'paidMinor'=>$paid,'balanceMinor'=>max(0,$amount-$paid),
         'paymentStatus'=>$paid===0 ? 'unpaid' : ($paid<$amount ? 'partial' : 'paid')];
 }
 
-function incoming_invoice_onec_status(string $source,string $sourceId,bool $includeTrips=false): ?array {
+/** The detail endpoint passes only record IDs the caller has already been authorised to see. */
+function incoming_invoice_onec_trip_payments_visible(string $source,string $sourceId,array $tripIds): array {
+    $key=incoming_invoice_onec_key($source,$sourceId);
+    $tripIds=array_values(array_unique(array_filter($tripIds,static fn(mixed $id): bool=>is_int($id) && $id>0)));
+    if (!$tripIds || !incoming_invoice_onec_trip_payment_storage_ready()) return [];
+    $slots=implode(',',array_fill(0,count($tripIds),'?'));
+    $rows=wquery("SELECT trip_id,amount_minor,paid_minor FROM incoming_invoice_onec_trip_payments
+        WHERE source=? AND source_id=? AND trip_id IN ($slots) ORDER BY trip_id",[...$key,...$tripIds])->fetchAll();
+    return array_map(static fn(array $row): array=>['tripId'=>(int)$row['trip_id'],'amountMinor'=>(int)$row['amount_minor'],
+        'paidMinor'=>(int)$row['paid_minor'],'balanceMinor'=>max(0,(int)$row['amount_minor']-(int)$row['paid_minor'])],$rows);
+}
+
+function incoming_invoice_onec_status(string $source,string $sourceId): ?array {
     if (!incoming_invoice_onec_storage_ready()) return null;
     $row=incoming_invoice_onec_row($source,$sourceId);
     if ($row===null) return null;
     $snapshot=json_decode($row['snapshot'],true,flags:JSON_THROW_ON_ERROR);
     $paid=(int)wquery('SELECT COALESCE(SUM(amount_minor),0) FROM incoming_invoice_onec_payments
         WHERE source=? AND source_id=?',[$source,$sourceId])->fetchColumn();
-    $totals=incoming_invoice_onec_payment_totals($snapshot['invoice'],$snapshot['lines'],$paid);
-    if (!$includeTrips) unset($totals['trips']);
+    $totals=incoming_invoice_onec_payment_totals($snapshot['invoice'],$paid);
     return ['state'=>$row['state'],'hasOnec'=>incoming_invoice_onec_has_remote($row),'diagnostic'=>$row['diagnostic']]+$totals;
 }

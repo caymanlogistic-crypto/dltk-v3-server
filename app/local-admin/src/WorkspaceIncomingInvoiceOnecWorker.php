@@ -106,6 +106,7 @@ function incoming_invoice_onec_export(array $plan,array $refs,callable $transpor
 function incoming_invoice_onec_refresh_payment(array $row,array $refs,callable $transport): void {
     $invoiceRef=onec_data_guid($refs['supplierInvoice']??null);
     if ($invoiceRef===null) return;
+    if (!incoming_invoice_onec_trip_payment_storage_ready()) throw new RuntimeException('trip_payment_migration_missing');
     $loaded=$transport('payments',['invoiceRef'=>$invoiceRef]);
     if (!is_array($loaded) || !array_is_list($loaded)) throw new RuntimeException('external_payments_unconfirmed');
     $payments=[];
@@ -115,16 +116,23 @@ function incoming_invoice_onec_refresh_payment(array $row,array $refs,callable $
         if ($ref===null || !is_int($amount) || $amount<=0 || ($entry['invoiceRef']??null)!==$invoiceRef || isset($payments[$ref])) {
             throw new IncomingInvoiceOnecReview('payment_reference');
         }
-        $payments[$ref]=$amount;
+        $payments[$ref]=['amountMinor'=>$amount,'tripAmounts'=>$entry['tripAmounts']??[]];
     }
+    $snapshot=json_decode($row['snapshot'],true,flags:JSON_THROW_ON_ERROR);
+    $trips=incoming_invoice_onec_trip_allocation($snapshot['invoice'],$snapshot['lines'],$payments);
     $key=[$row['source'],$row['source_id']];
     $db=workspace_db();
     $db->beginTransaction();
     try {
-        foreach ($payments as $ref=>$value) {
+        $current=incoming_invoice_onec_row($key[0],$key[1],true);
+        if ($current===null || $current['generation']!==$row['generation'] || $current['state']==='cancelled') {
+            $db->rollBack();
+            return;
+        }
+        foreach ($payments as $ref=>$payment) {
             wquery('INSERT INTO incoming_invoice_onec_payments (source,source_id,payment_ref,amount_minor)
                 VALUES (?,?,?,?) AS new_payment ON DUPLICATE KEY UPDATE amount_minor=new_payment.amount_minor',
-                [...$key,$ref,$value]);
+                [...$key,$ref,$payment['amountMinor']]);
         }
         if (!$payments) {
             wquery('DELETE FROM incoming_invoice_onec_payments WHERE source=? AND source_id=?',$key);
@@ -132,6 +140,11 @@ function incoming_invoice_onec_refresh_payment(array $row,array $refs,callable $
             $slots=implode(',',array_fill(0,count($payments),'?'));
             wquery("DELETE FROM incoming_invoice_onec_payments WHERE source=? AND source_id=? AND payment_ref NOT IN ($slots)",
                 [...$key,...array_keys($payments)]);
+        }
+        wquery('DELETE FROM incoming_invoice_onec_trip_payments WHERE source=? AND source_id=?',$key);
+        foreach ($trips as $trip) {
+            wquery('INSERT INTO incoming_invoice_onec_trip_payments (source,source_id,trip_id,amount_minor,paid_minor)
+                VALUES (?,?,?,?,?)',[...$key,$trip['tripId'],$trip['amountMinor'],$trip['paidMinor']]);
         }
         $db->commit();
     } catch (Throwable $error) {
@@ -185,7 +198,8 @@ function incoming_invoice_onec_process_row(array $row,callable $transport,array 
             .$condition,$key);
         $result['payments']++;
     } catch (IncomingInvoiceOnecReview $error) {
-        wquery("UPDATE incoming_invoice_onec_exports SET state='review',diagnostic=?".$condition,[$error->getMessage(),...$key]);
+        wquery("UPDATE incoming_invoice_onec_exports SET diagnostic=?,next_attempt=DATE_ADD(NOW(6),INTERVAL 5 MINUTE),
+            state=IF(state='exported','exported','review')".$condition,[$error->getMessage(),...$key]);
         $result['review']++;
     } catch (Throwable $error) {
         $delay=min(60,2 ** min(6,(int)$row['attempts']));

@@ -24,7 +24,9 @@ try {
         echo wjson(['outcome'=>$metadata['outcome'],'http'=>$metadata['http'],'resources'=>$interesting]).PHP_EOL;
         exit($metadata['outcome']==='ok' ? 0 : 1);
     }
-    if (!incoming_invoice_onec_storage_ready()) throw new RuntimeException('incoming_invoice_onec_storage');
+    if (!incoming_invoice_onec_storage_ready() || !incoming_invoice_onec_trip_payment_storage_ready()) {
+        throw new RuntimeException('incoming_invoice_onec_storage');
+    }
     if ($metadata['outcome']!=='ok') {
         integration_connection_journal_add(0,'Система','Входящие счета · 1С ДЛТК (Демо)',$metadata['outcome'],
             (int)((hrtime(true)-$started)/1000000),['provider'=>'onec-demo','operation'=>'supplier-invoice-sync'],

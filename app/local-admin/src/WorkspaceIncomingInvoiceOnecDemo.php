@@ -146,33 +146,35 @@ function incoming_invoice_onec_demo_find(array $input,array $map,array $payload)
 function incoming_invoice_onec_demo_original(array $document): array {
     $locator=$document['locator']??[];
     $relative=$locator['path']??null;
+    $member=$locator['member']??null;
     $hash=$document['sha256']??null;
     if (!is_string($hash) || !preg_match('/^[a-f0-9]{64}$/D',$hash)) {
         throw new IncomingInvoiceOnecReview('onec_attachment_source');
     }
     if (isset($locator['box_id'],$locator['message_id'],$locator['archive_version'],$locator['member'])) {
         $path=diadoc_archive_path($locator['box_id'],$locator['message_id'],$locator['archive_version']);
-        $zip=new ZipArchive();
-        if ($zip->open($path,ZipArchive::RDONLY)!==true) throw new IncomingInvoiceOnecReview('onec_attachment_source');
-        try {
-            $bytes=$zip->getFromName($locator['member'],15728641,ZipArchive::FL_UNCHANGED);
-        } finally {
-            $zip->close();
-        }
-        $name=$locator['member'];
     } else {
         $root=realpath(private_dir());
         $path=is_string($relative) ? realpath(private_dir().DIRECTORY_SEPARATOR.$relative) : false;
         if ($root===false || $path===false || !str_starts_with($path,$root.DIRECTORY_SEPARATOR) || !is_file($path)) {
             throw new IncomingInvoiceOnecReview('onec_attachment_source');
         }
+    }
+    if (is_string($member) && $member!=='') {
+        $zip=new ZipArchive();
+        if ($zip->open($path,ZipArchive::RDONLY)!==true) throw new IncomingInvoiceOnecReview('onec_attachment_source');
+        try {
+            $bytes=$zip->getFromName($member,15728641,ZipArchive::FL_UNCHANGED);
+        } finally {
+            $zip->close();
+        }
+    } else {
         $bytes=@file_get_contents($path,false,null,0,15728641);
-        $name=$path;
     }
     if ($bytes===false || strlen($bytes)>15728640 || !hash_equals($hash,hash('sha256',$bytes))) {
         throw new IncomingInvoiceOnecReview('onec_attachment_source');
     }
-    return [basename((string)($locator['name']??$name)),$bytes];
+    return [basename((string)($locator['name']??$member??$path)),$bytes];
 }
 
 function incoming_invoice_onec_demo_source_lines(array $snapshot,array $attachments): array {
@@ -229,10 +231,12 @@ function incoming_invoice_onec_demo_attachment(array $input,array $map): string 
 
 function incoming_invoice_onec_demo_payments(string $invoiceRef,array $map): array {
     $result=[];
+    $unallocated=[];
     $fields=$map['fields'];
     $ref=incoming_invoice_onec_demo_field($fields['invoice']);
     $posted=incoming_invoice_onec_demo_field($fields['posted']);
     $key=incoming_invoice_onec_demo_field($fields['payment']);
+    $tripField=isset($fields['trip']) ? incoming_invoice_onec_demo_field($fields['trip']) : null;
     for ($skip=0;$skip<10000;$skip+=100) {
         $rows=incoming_invoice_onec_demo_list($map['resource'],['$top'=>100,'$skip'=>$skip,'$orderby'=>incoming_invoice_onec_demo_field($map['order']),
             '$filter'=>"$ref eq guid'$invoiceRef' and $posted eq true",'$select'=>implode(',',array_values($fields))]);
@@ -242,10 +246,23 @@ function incoming_invoice_onec_demo_payments(string $invoiceRef,array $map): arr
             if ($payment===null || $amount===null || $amount<=0 || ($row[$ref]??null)!==$invoiceRef || ($row[$posted]??null)!==true) {
                 throw new IncomingInvoiceOnecReview('payment_reference');
             }
-            $result[$payment]=['ref'=>$payment,'invoiceRef'=>$invoiceRef,
-                'amountMinor'=>($result[$payment]['amountMinor']??0)+$amount];
+            $result[$payment]??=['ref'=>$payment,'invoiceRef'=>$invoiceRef,'amountMinor'=>0,'tripAmounts'=>[]];
+            $result[$payment]['amountMinor']+=$amount;
+            $trip=$tripField===null ? null : ($row[$tripField]??null);
+            if ($trip===null || $trip==='') {
+                $unallocated[$payment]=true;
+                continue;
+            }
+            $trip=filter_var($trip,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+            if ($trip===false) throw new IncomingInvoiceOnecReview('payment_trip_split');
+            $result[$payment]['tripAmounts'][$trip]=($result[$payment]['tripAmounts'][$trip]??0)+$amount;
         }
-        if (count($rows)<100) return array_values($result);
+        if (count($rows)<100) {
+            foreach ($unallocated as $payment=>$_) {
+                if ($result[$payment]['tripAmounts']) throw new IncomingInvoiceOnecReview('payment_trip_split');
+            }
+            return array_values($result);
+        }
     }
     throw new RuntimeException('external_payments_unconfirmed');
 }
