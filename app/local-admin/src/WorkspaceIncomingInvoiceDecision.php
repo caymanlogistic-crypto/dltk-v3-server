@@ -146,6 +146,8 @@ function diadoc_incoming_invoice_decide(
 ): array {
     $local=diadoc_incoming_invoice_source($row)==='manual';
     $snapshot=diadoc_invoice_workflow_snapshot($item,$comparison,$rates);
+    $snapshot['identity']=$comparison['identity']??null;
+    $snapshot['revision']=$comparison['revision']??null;
     $comparisonRevision=diadoc_invoice_workflow_comparison_revision($row,$rates);
     $closings=diadoc_incoming_invoice_closings($row);
     $transport=diadoc_incoming_invoice_transport_items($closings);
@@ -170,7 +172,7 @@ function diadoc_incoming_invoice_decide(
         wquery("UPDATE diadoc_invoice_workflow_operations SET state='cancelled',lease_token=NULL,lease_until=NULL
             WHERE workflow_id=? AND operation='prepare' AND state<>'confirmed'",[$record['id']]);
     }
-    $nextCheck=$state==='waiting_support' || (!$local && $action==='revoke');
+    $nextCheck=!$local && $action==='revoke' || !$local && !$ready;
     wquery("INSERT INTO diadoc_invoice_workflow
         (document_id,approval_at,bucket,source_revision,comparison_revision,state,has_difference,comparison,
             decided_by,decided_at,last_action,request_revision,comment,decision_package,ready_at,next_package_check)
@@ -184,9 +186,12 @@ function diadoc_incoming_invoice_decide(
     $fresh=diadoc_invoice_workflow_record($row,true);
     if ($ready) {
         if (!$local) diadoc_incoming_invoice_queue($fresh,'prepare',$transport,$package);
+        diadoc_incoming_invoice_post_snapshot($row,$fresh,$snapshot,$package);
         diadoc_incoming_invoice_export($row,$snapshot,$closings);
+        if (!$local) wquery('UPDATE diadoc_invoice_workflow SET next_package_check=UTC_TIMESTAMP(6) WHERE id=?',[$fresh['id']]);
     }
     if ($action==='revoke') {
+        if ($local) diadoc_incoming_invoice_undo_posting($row,$actor);
         if (!$local) diadoc_incoming_invoice_queue($fresh,'revoke',[$documents[0],...$transport],$package,$comment);
         $hasOnec=function_exists('incoming_invoice_onec_cancel')
             && incoming_invoice_onec_cancel(diadoc_incoming_invoice_source($row),(string)$row['id']);
@@ -197,4 +202,224 @@ function diadoc_incoming_invoice_decide(
     $view=diadoc_incoming_invoice_view($row,$item,$comparison,$fresh,$documents,true);
     if (!empty($hasOnec)) $view['warning']='Этот счёт находится в 1С. Сообщите бухгалтерии об аннулировании.';
     return $view;
+}
+
+function diadoc_incoming_invoice_refresh_packages(): int {
+    if (!diadoc_incoming_invoice_updated_rules()) return 0;
+    $ids=wquery("SELECT id FROM diadoc_invoice_workflow WHERE next_package_check<=UTC_TIMESTAMP(6)
+        ORDER BY next_package_check,id LIMIT 20")->fetchAll(PDO::FETCH_COLUMN);
+    $updated=0;
+    foreach ($ids as $id) {
+        try {
+            $updated+=(int)workspace_transaction(static fn(): bool=>diadoc_incoming_invoice_refresh_package((int)$id));
+        } catch (Throwable $error) {
+            wquery('UPDATE diadoc_invoice_workflow SET next_package_check=TIMESTAMPADD(MINUTE,5,UTC_TIMESTAMP(6)) WHERE id=?',[$id]);
+            diadoc_invoice_trip_log_failure($error);
+        }
+    }
+    return $updated;
+}
+
+function diadoc_incoming_invoice_refresh_package(int $id): bool {
+    $record=wquery('SELECT * FROM diadoc_invoice_workflow WHERE id=?',[$id])->fetch();
+    $state=$record['state']??null;
+    if ($state===null) return false;
+    $row=wquery(diadoc_invoice_catalog_query(point:true,approval:true).' AND d.id=? FOR UPDATE',[$record['document_id']])->fetch();
+    $fresh=wquery('SELECT * FROM diadoc_invoice_workflow WHERE id=? FOR UPDATE',[$id])->fetch();
+    if ($fresh['updated_at']!==$record['updated_at']) return false;
+    $package=json_decode($record['decision_package']??'null',true);
+    $supported=['waiting_support','prepare_pending','approved','accepted','revoke_pending','revoked'];
+    if (!$row || $row['approved_at']!==$record['approval_at'] || $row['approved_revision']!==$record['source_revision']
+        || !is_array($package) || !in_array($state,$supported,true)) {
+        wquery('UPDATE diadoc_invoice_workflow SET next_package_check=NULL WHERE id=?',[$id]);
+        return false;
+    }
+    wquery('UPDATE diadoc_invoice_workflow SET next_package_check=TIMESTAMPADD(MINUTE,5,UTC_TIMESTAMP(6)) WHERE id=?',[$id]);
+    $closing=diadoc_incoming_invoice_closings($row);
+    if ($state==='waiting_support') {
+        $revision=['comparisonRecords'=>$package['rates'],'comparisonRevision'=>$record['comparison_revision']];
+        $sameInvoice=diadoc_invoice_workflow_package_matches($package['invoice']);
+        if (!$sameInvoice || !diadoc_invoice_workflow_comparison_current($row,$revision)) {
+            wquery("UPDATE diadoc_invoice_workflow SET state='recheck_required',next_package_check=NULL WHERE id=?",[$id]);
+            return true;
+        }
+        $items=diadoc_incoming_invoice_transport_items($closing);
+        if (!$items) return false;
+        $package['closings']=$closing;
+        wquery("UPDATE diadoc_invoice_workflow SET state='prepare_pending',decision_package=?,ready_at=UTC_TIMESTAMP(6) WHERE id=?",
+            [wjson($package),$id]);
+        $snapshot=json_decode($record['comparison'],true,64,JSON_THROW_ON_ERROR);
+        diadoc_incoming_invoice_queue($record,'prepare',$items,$package);
+        diadoc_incoming_invoice_as_actor((int)$record['decided_by'],static function() use ($row,$record,$snapshot,$package): void {
+            diadoc_incoming_invoice_post_snapshot($row,$record,$snapshot,$package);
+        });
+        diadoc_incoming_invoice_export($row,$snapshot,$closing);
+        return true;
+    }
+
+    $revoke=in_array($state,['revoke_pending','revoked'],true);
+    $mode=$revoke ? 'revoke' : 'prepare';
+    $operation=wquery('SELECT * FROM diadoc_invoice_workflow_operations WHERE workflow_id=? AND operation=? FOR UPDATE',
+        [$id,$mode])->fetch();
+    if (!$operation || in_array($operation['state'],['processing','failed','cancelled'],true)) return false;
+    $known=array_column($package['closings'],null,'identity');
+    $new=array_diff_key(array_column($closing,null,'identity'),$known);
+    $transport=diadoc_incoming_invoice_transport_items(array_values($new));
+    if (!$transport) return false;
+    $payload=json_decode($operation['payload'],true,64,JSON_THROW_ON_ERROR);
+    $payload['documents']=array_merge($payload['documents'],$transport);
+    $package['closings']=array_values($known+$new);
+    wquery("UPDATE diadoc_invoice_workflow_operations SET state='queued',payload=?,available_at=UTC_TIMESTAMP(6),finished_at=NULL
+        WHERE id=?",[wjson($payload),$operation['id']]);
+    // A prior completed cancellation stays final while the newly arrived document receives its own proposal.
+    $next=$revoke ? $state : 'prepare_pending';
+    wquery('UPDATE diadoc_invoice_workflow SET state=?,decision_package=? WHERE id=?',[$next,wjson($package),$id]);
+    if (!$revoke) {
+        $snapshot=json_decode($record['comparison'],true,64,JSON_THROW_ON_ERROR);
+        diadoc_incoming_invoice_export($row,$snapshot,$package['closings']);
+    }
+    return true;
+}
+
+function diadoc_incoming_invoice_undo_posting(array $row,int $actor): void {
+    $id=(int)$row['id'];
+    $receipt=diadoc_rate_receipts([$id])[$id]??null;
+    if ($receipt===null || !empty($receipt['reversed_at'])) return;
+    $snapshot=json_decode($receipt['snapshot'],true,64,JSON_THROW_ON_ERROR);
+    $table=workspace_table('vyvoz');
+    $terminal=($snapshot['bucket']??$row['approved_bucket'])==='terminals';
+    $claims=wquery('SELECT record_id,service_key,amount_minor FROM diadoc_invoice_rate_claims
+        WHERE document_id=? ORDER BY record_id,service_key FOR UPDATE',[$id])->fetchAll();
+    if (!$claims) throw new ApiError('invoice_rate_undo','Для отмены разноски требуется проверить её историю.',409);
+    $grouped=[];
+    foreach ($claims as $claim) $grouped[(int)$claim['record_id']][$claim['service_key']]=(int)$claim['amount_minor'];
+    $user=workspace_user($actor);
+    foreach ($grouped as $recordId=>$services) {
+        $record=wquery('SELECT * FROM records WHERE table_id=? AND id=? AND archived=FALSE FOR UPDATE',[$table['id'],$recordId])->fetch();
+        if (!$record) throw new ApiError('invoice_rate_undo','Рейс из разноски недоступен. Проверьте связанные рейсы.',409);
+        [$active]=diadoc_rate_trip_cost_facts([$recordId],$terminal);
+        $all=$active[$recordId]??[];
+        $values=json_decode($record['values_json'],true,64,JSON_THROW_ON_ERROR);
+        $number=(int)$record['row_num'];
+        $kinds=$terminal ? ['terminal'] : array_keys($services);
+        foreach ($kinds as $kind) {
+            $fields=WORKSPACE_TRIP_INVOICE_GROUPS[$kind]['provider'];
+            [$expectedNumber,$expectedAmount]=$terminal ? diadoc_rate_terminal_written($all)
+                : [$snapshot['number'],$services[$kind]];
+            if (trim((string)($values[$fields['number']]??''))!==$expectedNumber
+                || workspace_trip_amount_minor($values[$fields['amount']]??null)!==$expectedAmount) {
+                throw new ApiError('invoice_rate_undo','Реквизиты разноски изменились. Проверьте этот рейс.',409);
+            }
+            [$remainingNumber,$remainingAmount]=$terminal ? diadoc_rate_terminal_written(array_diff_key($all,$services)) : ['',0];
+            $operation=bin2hex(random_bytes(12));
+            $request='diadoc-undo-'.substr(hash('sha256',wjson([$id,$recordId,$kind])),0,24);
+            foreach (['number'=>$remainingNumber,'amount'=>$remainingNumber==='' ? '' : workspace_trip_amount_label($remainingAmount)] as $key=>$value) {
+                $field=$fields[$key];
+                vitrine_update_catalog_value($table,$record,$values,$field,$value,(string)($values[$field]??''),$user,
+                    $value==='' ? 'clear' : 'edit',$request,$operation,false,publish:false);
+            }
+            workspace_event('row.changed',['tableSlug'=>'vyvoz','row'=>$number,'action'=>'revertInvoicePosting','requestId'=>$request]);
+        }
+        wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$recordId]);
+    }
+    wquery('DELETE FROM diadoc_invoice_rate_claims WHERE document_id=?',[$id]);
+    wquery('UPDATE diadoc_invoice_rate_postings SET reversed_at=UTC_TIMESTAMP(6) WHERE document_id=?',[$id]);
+    workspace_audit(['tableId'=>$table['id'],'label'=>'Отменена разноска входящего счёта','category'=>'diadoc-rate-posting',
+        'action'=>'clear','before'=>['document'=>$id,'claims'=>$claims]]);
+}
+
+function diadoc_incoming_invoice_as_actor(int $actor,callable $action): mixed {
+    $user=workspace_user($actor);
+    if ($user===null || !$user['active'] || $user['access_paused']) {
+        throw new ApiError('invoice_actor_unavailable','У сотрудника, принявшего решение, сейчас закрыт доступ. Нужна проверка администратора.',409);
+    }
+    $previous=$_SESSION??[];
+    $_SESSION=['user_id'=>$actor,'auth_version'=>(int)$user['auth_version']];
+    try {
+        workspace_current_role_codes(true);
+        return workspace_with_access_snapshot($action);
+    } finally {
+        $_SESSION=$previous;
+        if (isset($previous['user_id'])) workspace_current_role_codes(true);
+    }
+}
+
+function diadoc_incoming_invoice_post_snapshot(array $row,array $workflow,array $snapshot,array $package): void {
+    $id=(int)$row['id'];
+    $table=workspace_table('vyvoz');
+    $terminal=$row['approved_bucket']==='terminals';
+    if (diadoc_rate_receipts([$id])) return;
+    if (!is_string($snapshot['identity']??null) || !is_string($snapshot['revision']??null)
+        || wquery('SELECT document_id FROM diadoc_invoice_rate_postings WHERE identity_hash=?',[$snapshot['identity']])->fetchColumn()) {
+        throw new ApiError('invoice_rate_duplicate','В учёте уже есть разноска по этому счёту.',409);
+    }
+    $lines=$snapshot['lines'];
+    $ids=array_values(array_unique(array_filter(array_column($lines,'recordId'))));
+    sort($ids,SORT_NUMERIC);
+    if (!$ids) throw new ApiError('invoice_rate_approval','Проверьте связку счёта с рейсами.',409);
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    $records=array_column(wquery("SELECT * FROM records WHERE table_id=? AND archived=FALSE AND id IN ($slots) ORDER BY id FOR UPDATE",
+        [$table['id'],...$ids])->fetchAll(),null,'id');
+    $expected=['comparisonRecords'=>$package['rates'],'comparisonRevision'=>$workflow['comparison_revision']];
+    if (!diadoc_invoice_workflow_comparison_current($row,$expected)) {
+        throw new ApiError('invoice_rate_changed','Суммы или рейсы изменились. Проверьте согласованный комплект.',409);
+    }
+    $groups=[];
+    foreach ($lines as $line) {
+        $key=$line['key'];
+        if (!isset($records[$line['recordId']]) || $line['issue']!==null || !is_int($line['incomingMinor']) || $line['incomingMinor']<0
+            || ($terminal ? !in_array($key,['BF',...WORKSPACE_TRIP_SERVICE_FIELDS],true) : !in_array($key,['transport','idle'],true))) {
+            throw new ApiError('invoice_rate_approval','В согласованной сверке есть строки без подтверждённых сумм или рейсов.',409);
+        }
+        $groups[$line['recordId']][$key]=($groups[$line['recordId']][$key]??0)+$line['incomingMinor'];
+    }
+    $actor=workspace_current_user();
+    [$existing]=diadoc_rate_trip_cost_facts($ids,$terminal);
+    foreach ($groups as $recordId=>$claims) {
+        $record=$records[$recordId];
+        $values=json_decode($record['values_json'],true,64,JSON_THROW_ON_ERROR);
+        $operation=bin2hex(random_bytes(12));
+        $number=(int)$record['row_num'];
+        $request='diadoc-'.substr(hash('sha256',wjson([$id,$recordId])),0,24);
+        if ($terminal) {
+            $merged=$existing[$recordId]??[];
+            foreach ($claims as $key=>$amount) $merged[$key]=['number'=>$snapshot['number'],'amount'=>$amount];
+            [$invoice,$minor]=diadoc_rate_terminal_written($merged);
+            diadoc_incoming_invoice_set_rate_pair($table,$record,$values,$actor,'terminal',$invoice,$minor,$request,$operation);
+        } else foreach ($claims as $group=>$amount) {
+            diadoc_incoming_invoice_set_rate_pair($table,$record,$values,$actor,$group,$snapshot['number'],$amount,$request,$operation);
+        }
+        foreach ($claims as $key=>$amount) wquery('INSERT INTO diadoc_invoice_rate_claims VALUES (?,?,?,?)',[$recordId,$key,$id,$amount]);
+        wquery('UPDATE records SET values_json=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',[wjson($values),$recordId]);
+        workspace_event('row.changed',['tableSlug'=>'vyvoz','row'=>$number,'action'=>'saveTripInvoices','requestId'=>$request]);
+    }
+    $snapshot+=['bucket'=>$row['approved_bucket'],'actor'=>$actor['name'],'messages'=>[]];
+    wquery('INSERT INTO diadoc_invoice_rate_postings (document_id,identity_hash,revision,actor_id,snapshot) VALUES (?,?,?,?,?)',
+        [$id,$snapshot['identity'],$snapshot['revision'],$actor['id'],wjson($snapshot)]);
+    workspace_audit(['tableId'=>$table['id'],'label'=>'Входящий счёт разнесён','category'=>'diadoc-rate-posting',
+        'after'=>['document'=>$id,'number'=>$snapshot['number'],'lines'=>$snapshot['lines']]]);
+    if ($snapshot['hasDifference']) diadoc_rate_queue_max($id,$snapshot,$actor['name']);
+}
+
+function diadoc_incoming_invoice_set_rate_pair(
+    array $table,array $record,array &$stored,array $actor,string $group,string $number,int $amount,string $request,string $operation
+): void {
+    $fields=WORKSPACE_TRIP_INVOICE_GROUPS[$group]['provider'];
+    foreach (['number'=>$number,'amount'=>workspace_trip_amount_label($amount)] as $key=>$value) {
+        $field=$fields[$key];
+        vitrine_update_catalog_value($table,$record,$stored,$field,$value,(string)($stored[$field]??''),$actor,
+            'edit',$request,$operation,false,publish:false);
+    }
+}
+
+function diadoc_incoming_invoice_finish_revocation(array $operation,array $results): void {
+    workspace_transaction(static function() use ($operation,$results): void {
+        $record=wquery('SELECT decided_by,bucket FROM diadoc_invoice_workflow WHERE id=?',
+            [$operation['workflow_id']])->fetch();
+        $row=['id'=>$operation['document_id'],'approved_bucket'=>$record['bucket']];
+        diadoc_incoming_invoice_as_actor((int)$record['decided_by'],static function() use ($row,$record): void {
+            diadoc_incoming_invoice_undo_posting($row,(int)$record['decided_by']);
+        });
+        diadoc_invoice_workflow_sync_finish($operation,'confirmed','revoked',$results,0);
+    });
 }

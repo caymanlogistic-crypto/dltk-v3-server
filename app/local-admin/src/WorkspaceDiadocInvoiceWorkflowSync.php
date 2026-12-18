@@ -31,6 +31,12 @@ function diadoc_invoice_workflow_sync_current(array $operation,array $payload,bo
         || ($payload['sourceRevision']??null)!==$operation['source_revision']
         || ($payload['comparisonRevision']??null)!==$operation['comparison_revision']
         || !diadoc_invoice_workflow_package_matches($payload['documents'])) return false;
+    if (!empty($payload['incomingInvoiceV2'])) {
+        if ($operation['operation']==='revoke') return true;
+        return !$row['revoked'] && !$row['review_revoked']
+            && (!$beforeSend || !empty($payload['dispatch']) || $operation['workflow_state']==='approved'
+                || diadoc_rate_receipts([(int)$row['id']]) || diadoc_invoice_workflow_comparison_current($row,$payload));
+    }
     if ($row['revoked'] && (in_array($operation['operation'],['reject','revoke'],true) || $operation['workflow_state']==='approved')) return true;
     if ($row['review_revoked'] && $operation['operation']==='revoke') return true;
     $table=wquery("SELECT id,slug FROM table_definitions WHERE slug='vyvoz'")->fetch();
@@ -77,6 +83,9 @@ function diadoc_invoice_workflow_sync_result(array $operation,array $payload,arr
     $inspections=array_map(static fn(array $document): array=>
         diadoc_invoice_workflow_remote_inspect($document,$config,$request),$documents);
     if ($operation['operation']==='prepare') {
+        if (!empty($payload['incomingInvoiceV2']) && $operation['workflow_state']!=='approved') {
+            return diadoc_incoming_invoice_send_signatures($operation,$payload,$documents,$inspections,$config,$request);
+        }
         return $operation['workflow_state']==='approved'
             ? array_map(static function(array $inspection): array {
                 if ($inspection['revoked'] || $inspection['rejected']) {
@@ -97,6 +106,45 @@ function diadoc_invoice_workflow_sync_result(array $operation,array $payload,arr
         $action=in_array('RejectParticipantTitleSigning',$inspection['actions'],true) ? 'reject' : 'revoke';
         $results[]=diadoc_invoice_workflow_remote_prepare($document,$action,$payload['reason']??null,
             $operation['idempotency_key'],$config,$request,$inspection);
+    }
+    return $results;
+}
+
+function diadoc_incoming_invoice_send_signatures(
+    array $operation,array $payload,array $documents,array $inspections,array $config,?callable $request
+): array {
+    $proofs=array_map('diadoc_invoice_workflow_sync_accounting_proof',$inspections);
+    if (!in_array(null,$proofs,true)) return $proofs;
+    $key=static fn(array $document): string=>hash('sha256',wjson(
+        [$document['box_id'],$document['message_id'],$document['entity_id']]));
+    $previous=$payload['dispatch']??[];
+    foreach ($documents as $index=>$document) {
+        $inspection=$inspections[$index];
+        if ($proofs[$index]!==null) continue;
+        if ($inspection['revoked'] || $inspection['rejected'] || $inspection['revocationRequested']
+            || (!empty($previous[$key($document)]) && !$inspection['canRequestAccounting'])) {
+            return [diadoc_invoice_workflow_sync_inactive_request($inspection)];
+        }
+        if (!$inspection['canRequestAccounting']) {
+            return [['outcome'=>'manual_required','message'=>'Для одного из закрывающих документов нужно подготовить подпись в Диадоке.']];
+        }
+    }
+    $results=$proofs;
+    foreach ($documents as $index=>$document) {
+        if ($results[$index]!==null) continue;
+        $id=$key($document);
+        if (!diadoc_invoice_workflow_sync_current($operation,$payload,true)) {
+            throw new IntegrationServiceError('invoice_revision','Счёт или сверка изменились перед отправкой документа.');
+        }
+        $payload['dispatch'][$id]=true;
+        diadoc_invoice_workflow_sync_record_progress($operation,array_filter($results),$payload);
+        $results[$index]=diadoc_invoice_workflow_remote_prepare($document,'sign',null,
+            hash('sha256',$operation['idempotency_key'].$id),$config,$request,$inspections[$index]);
+        if ($results[$index]['outcome']==='request_unconfirmed') {
+            $fresh=diadoc_invoice_workflow_remote_inspect($document,$config,$request);
+            $results[$index]=diadoc_invoice_workflow_sync_accounting_proof($fresh)??$results[$index];
+        }
+        diadoc_invoice_workflow_sync_record_progress($operation,array_filter($results),$payload);
     }
     return $results;
 }
@@ -278,8 +326,12 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
                 diadoc_invoice_workflow_sync_finish($operation,'confirmed',$next,$results,60);
             } elseif ($operation['operation']==='reject' && !array_diff($outcomes,['rejected','revoked'])) {
                 diadoc_invoice_workflow_sync_finish($operation,'confirmed','rejected',$results,0);
-            } elseif ($operation['operation']==='revoke' && count($results)===count($payload['documents']) && $outcomes===['revoked']) {
-                diadoc_invoice_workflow_sync_finish($operation,'confirmed','revoked',$results,0);
+            } elseif ($operation['operation']==='revoke' && count($results)===count($payload['documents'])
+                && (!empty($payload['incomingInvoiceV2']) ? !array_diff($outcomes,['revoked','revocation_requested'])
+                    : $outcomes===['revoked'])) {
+                if (!empty($payload['incomingInvoiceV2'])) {
+                    diadoc_incoming_invoice_finish_revocation($operation,$results);
+                } else diadoc_invoice_workflow_sync_finish($operation,'confirmed','revoked',$results,0);
             } elseif (array_intersect($outcomes,['disabled','unsupported','reason_required','reason_invalid'])) {
                 $errors=array_values(array_filter($results,static fn(array $result): bool=>
                     in_array($result['outcome'],['disabled','unsupported','reason_required','reason_invalid'],true)));
@@ -290,6 +342,8 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
                     in_array($result['outcome'],['manual_required','receipt_manual_required','revocation_requested','revocation_declined','request_unconfirmed'],true)));
                 diadoc_invoice_workflow_sync_finish($operation,'awaiting_diadoc',null,$results,300,$manual[0]['message']??null);
             }
+        } catch (ApiError $error) {
+            diadoc_invoice_workflow_sync_finish($operation,'awaiting_diadoc',null,$previous,300,$error->publicMessage);
         } catch (IntegrationServiceError $error) {
             $stored=wquery('SELECT result FROM diadoc_invoice_workflow_operations WHERE id=?',[$operation['id']])->fetchColumn();
             $previous=json_decode(is_string($stored) ? $stored : '[]',true)??[];

@@ -16,7 +16,9 @@ function diadoc_rate_storage_ready(): bool {
 function diadoc_rate_receipts(array $ids): array {
     if (!$ids || !diadoc_rate_storage_ready()) return [];
     $slots=implode(',',array_fill(0,count($ids),'?'));
-    return array_column(wquery("SELECT * FROM diadoc_invoice_rate_postings WHERE document_id IN ($slots)",$ids)->fetchAll(),null,'document_id');
+    $active=diadoc_incoming_invoice_updated_rules() ? ' AND reversed_at IS NULL' : '';
+    return array_column(wquery("SELECT * FROM diadoc_invoice_rate_postings WHERE document_id IN ($slots)".$active,$ids)
+        ->fetchAll(),null,'document_id');
 }
 
 function diadoc_rate_fully_matched(array $comparison): bool {

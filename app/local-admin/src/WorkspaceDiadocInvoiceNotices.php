@@ -69,7 +69,8 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
         JOIN diadoc_invoice_approvals a ON a.document_id=receipts.document_id AND a.approved_at=receipts.approved_at
         WHERE receipts.user_id=?',[$actor])->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
     $posted=diadoc_rate_storage_ready() ? array_fill_keys(wquery('SELECT p.document_id FROM diadoc_invoice_rate_postings p
-        JOIN diadoc_invoice_approvals a ON a.document_id=p.document_id')->fetchAll(PDO::FETCH_COLUMN),true) : [];
+        JOIN diadoc_invoice_approvals a ON a.document_id=p.document_id'
+        .(diadoc_incoming_invoice_updated_rules() ? ' WHERE p.reversed_at IS NULL' : ''))->fetchAll(PDO::FETCH_COLUMN),true) : [];
     $hidden=wquery('SELECT `key`,value FROM workspace_meta WHERE `key` LIKE ?',
         [DIADOC_INVOICE_SUMMARY_HIDDEN_PREFIX.'%'])->fetchAll(PDO::FETCH_KEY_PAIR);
     $boxes=[];

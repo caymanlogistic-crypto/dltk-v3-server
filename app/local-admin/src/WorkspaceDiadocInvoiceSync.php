@@ -102,9 +102,15 @@ function diadoc_invoice_connection_run(bool $drain=false,bool $offline=false,boo
             if ($readingErrors>0) {
                 $outcome='unavailable';
                 $checks[]=['resource'=>'Ошибки при чтении счетов','outcome'=>$outcome,'updated'=>$readingErrors];
-            } elseif (!$offline && (runtime_config()['DIADOC_INVOICE_WORKFLOW_ENABLED']??null)==='1') {
-                $checks[]=['resource'=>'Согласование и подпись входящих счетов','outcome'=>'ok',
-                    'updated'=>diadoc_invoice_workflow_sync()];
+            } elseif (!$offline) {
+                if (diadoc_incoming_invoice_updated_rules()) {
+                    $checks[]=['resource'=>'Проверка закрывающих документов входящих счетов','outcome'=>'ok',
+                        'updated'=>diadoc_incoming_invoice_refresh_packages()];
+                }
+                if ((runtime_config()['DIADOC_INVOICE_WORKFLOW_ENABLED']??null)==='1') {
+                    $checks[]=['resource'=>'Согласование и подпись входящих счетов','outcome'=>'ok',
+                        'updated'=>diadoc_invoice_workflow_sync()];
+                }
             }
         } catch (Throwable $error) {
             if (!$error instanceof IntegrationServiceError) diadoc_invoice_trip_log_failure($error);
