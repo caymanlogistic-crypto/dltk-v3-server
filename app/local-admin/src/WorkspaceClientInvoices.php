@@ -10,7 +10,7 @@ const CLIENT_INVOICE_BASE_HISTORY_START='2026-11-01';
 const CLIENT_INVOICE_DEFAULT_UNIT='усл.';
 const TRIP_BILLING_TEXT_FIELDS = [
     '{контейнер}'=>['H'], '{маршрут}'=>['E','K'], '{откуда}'=>['E'], '{куда}'=>['K'],
-    '{дата рейса}'=>['F'], '{госномер}'=>['O'],
+    '{дата рейса}'=>['F'], '{госномер}'=>['O'], '{сдача}'=>['M'], '{водитель}'=>['P'],
 ];
 
 function client_invoice_text_markup(string $text): string {
