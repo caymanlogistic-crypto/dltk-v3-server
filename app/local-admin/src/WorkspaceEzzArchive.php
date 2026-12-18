@@ -9,6 +9,11 @@ function workspace_ezz_archived_trips(array $ids): array {
     return array_intersect_key(workspace_ezz_archive_sources()['trips']??[],array_fill_keys($ids,true));
 }
 
+function workspace_ezz_archive_status(array $archive): string {
+    $status=$archive['status']??null;
+    return in_array($status,['sent','accepted','rejected'],true) ? $status : 'archived';
+}
+
 function workspace_ezz_duplicate_match(string $candidate,string $number,?string $container): ?string {
     $candidate=trim($candidate);
     if ($number!=='' && mb_strtolower($candidate)===mb_strtolower($number)) return 'number';
@@ -135,10 +140,14 @@ function workspace_ezz_archive_carrier(int $carrierId,array $data,array $archive
 }
 
 function workspace_ezz_archived_detail(array $trip,array $archive): array {
+    $status=workspace_ezz_archive_status($archive);
     $fields=['number'=>$archive['number'],'date'=>$archive['date'],'points'=>[]];
     $local=workspace_ezz_document((int)$trip['id']);
     $history=workspace_ezz_history((int)$trip['id'],(int)($local['revision']??0));
     $history[]=['title'=>'Т1','label'=>'Отправленный титул сохранён в архиве','reason'=>'','observedAt'=>$archive['observedAt']];
+    if (in_array($status,['accepted','rejected'],true) && !empty($archive['statusObservedAt'])) {
+        $history[]=['title'=>'Т2','label'=>WORKSPACE_EZZ_STATUS[$status],'reason'=>'','observedAt'=>$archive['statusObservedAt']];
+    }
     usort($history,static fn(array $a,array $b): int=>strtotime($a['observedAt'])<=>strtotime($b['observedAt']));
     foreach ($history as $index=>&$event) $event['revision']=$index+1;
     unset($event);
@@ -155,7 +164,7 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
         || trim((string)($trip['values']['H']??''))!==$archive['container']
         || workspace_trip_date_key($trip['values']['F']??null)!==$archive['shipmentDate'];
     return ['recordId'=>(int)$trip['id'],'rowNumber'=>(int)$trip['row_num'],'state'=>'archived',
-        'label'=>WORKSPACE_EZZ_STATUS['archived'],'statusColor'=>workspace_ezz_status_color('archived'),'editable'=>false,'revision'=>0,
+        'label'=>WORKSPACE_EZZ_STATUS[$status],'statusColor'=>workspace_ezz_status_color($status),'editable'=>false,'revision'=>0,
         'reason'=>$changed ? 'Сверьте архивную заявку с текущими данными рейса' : '',
         'sourceMessage'=>$url ? '' : 'Оригинал можно запросить у администратора ЭДО.',
         'planDate'=>$archive['shipmentDate'],'container'=>$archive['container'],
