@@ -260,6 +260,8 @@ function workspace_ezz_source_selections(array $table,array $trip,array $sources
         $keys=is_array($choice) ? ($choice['keys']??null) : null;
         if (!is_string($id) || !is_array($keys) || $keys===[]) continue;
         $contract=$name==='contractNumber';
+        // An unavailable cache leaves the submitted contract fields available as manual input.
+        if ($contract && !workspace_ezz_contract_cache_available()) continue;
         $options=$contract ? workspace_ezz_onec_contract_choices($table,$trip,$initial,
             $sources['stamp']['contractParties']['shipperKpp'],$identities) : $sources['containerPlaces'];
         $option=array_column($options,null,'id')[$id]??null;

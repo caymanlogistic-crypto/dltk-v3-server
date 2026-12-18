@@ -296,6 +296,7 @@ function workspace_ezz_endpoint(string $method): never {
     $contractChoices=$showSources ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data'],
         $sources['stamp']['contractParties']['shipperKpp']) : [];
     $selectedSources=$saved['source']['selections']??[];
+    if ($showSources && !workspace_ezz_contract_cache_available()) unset($selectedSources['contractNumber']);
     if (!$saved && ($choice=workspace_ezz_pick_contract($contractChoices,$fields['date']))!==null) {
         $fields=array_replace($fields,$choice['fields']);
         $selectedSources['contractNumber']=['id'=>$choice['id'],'keys'=>WORKSPACE_EZZ_CARRIER_CONTRACT];
