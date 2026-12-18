@@ -117,7 +117,7 @@ $pendingDocument=['operation_id'=>'operation','revision'=>2,'message_id'=>'draft
 $operationId=workspace_ezz_send_operation_id($pendingDocument,$send);
 $pending=['operationId'=>$operationId,'revision'=>2,'body'=>array_reverse($send,true)];
 $pendingDocument['send_pending_json']=json_encode($pending,JSON_THROW_ON_ERROR);
-check_ezz_reply(workspace_ezz_pending_send($pendingDocument)===$pending,
+check_ezz_reply(workspace_ezz_pending_send($pendingDocument)===['operationId'=>$operationId,'revision'=>2,'body'=>$send],
     'Reuse the persisted signed request and operation ID regardless of JSON property order.');
 $pending['body']['DocumentSignatures'][0]['Signature']=base64_encode('changed-signature');
 try {

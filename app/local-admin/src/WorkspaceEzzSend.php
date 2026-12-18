@@ -131,6 +131,10 @@ function workspace_ezz_pending_send(array $document): ?array {
         || ($pending['operationId']??null)!==workspace_ezz_send_operation_id($document,$pending['body']??[])) {
         throw new ApiError('ezz_pending','Не удалось сверить предыдущую отправку. Проверьте документ в Диадоке.',409);
     }
+    $item=$pending['body']['DocumentSignatures'][0];
+    $normalized=workspace_ezz_diadoc_send_body($document,$item['Signature'],$item['PatchedContentId']);
+    if ($pending['body']!=$normalized) throw new ApiError('ezz_pending','Реквизиты предыдущей отправки изменились.',409);
+    $pending['body']=$normalized;
     return $pending;
 }
 
@@ -221,7 +225,6 @@ function workspace_ezz_send_draft(array $table,int $id,array $input): void {
                     session_start();
                     $samePreparation=($_SESSION['ezz_prepared_send']['token']??null)===$token
                         && ($_SESSION['ezz_prepared_send']['signatureHash']??null)===$signatureHash;
-                    if ($samePreparation) $_SESSION['ezz_prepared_send']['posted']=true;
                     session_write_close();
                     if (!$samePreparation) throw new ApiError('ezz_sign','Подготовка подписи изменилась. Повторите отправку.',409);
                     wquery('UPDATE trip_ezz_documents SET send_pending_json=? WHERE record_id=?',[wjson($stored),$id]);
@@ -229,15 +232,36 @@ function workspace_ezz_send_draft(array $table,int $id,array $input): void {
                 // Commit before the call. A process crash or timeout must preserve the identical signed request.
                 $db->commit();
                 $db->beginTransaction();
-                $latest=workspace_ezz_document($id,true);
+                $latest=workspace_ezz_document($id);
                 if (!$latest || $latest['operation_id']!==$current['operation_id']
                     || (int)$latest['revision']!==(int)$current['revision']) {
                     if ($latest && $latest['operation_id']===$current['operation_id']
                         && in_array($latest['state'],['sent','accepted','rejected'],true)) {
                         $db->commit();
-                        return;
+                        if ($resume) return;
+                        throw new ApiError('ezz_external_version','Заявка отправлена в Диадоке вне текущей операции.',409);
                     }
                     throw new ApiError('ezz_changed','Версия черновика изменилась. Обновите заявку.',409);
+                }
+                try {
+                    $current=workspace_ezz_sendable_document($table,$id,$input['revision'],true);
+                    if (workspace_ezz_pending_send($current)!=$stored) throw new ApiError('ezz_pending','Сохранённый запрос изменился.',409);
+                    if (!$resume) {
+                        session_start();
+                        $samePreparation=($_SESSION['ezz_prepared_send']['token']??null)===$token
+                            && ($_SESSION['ezz_prepared_send']['signatureHash']??null)===$signatureHash;
+                        if ($samePreparation) $_SESSION['ezz_prepared_send']['posted']=true;
+                        session_write_close();
+                        if (!$samePreparation) throw new ApiError('ezz_sign','Подготовка подписи изменилась. Повторите отправку.',409);
+                    }
+                } catch (ApiError $error) {
+                    // This new reservation has never been submitted. An earlier uncertain request stays reserved.
+                    if (!$resume) {
+                        wquery('UPDATE trip_ezz_documents SET send_pending_json=NULL WHERE record_id=? AND operation_id=? AND revision=?',
+                            [$id,$current['operation_id'],$input['revision']]);
+                        $db->commit();
+                    }
+                    throw $error;
                 }
                 $posted=true;
                 $message=integration_diadoc_request($access,'/SendDraft',[
@@ -247,7 +271,8 @@ function workspace_ezz_send_draft(array $table,int $id,array $input): void {
                 // A lost response must be reconciled with the original draft before retrying.
                 $message=workspace_ezz_diadoc_message($access,$current['box_id'],$current['message_id']);
                 if (($message['MessageType']??'')==='Draft') {
-                    if (!$resume && in_array($error->httpStatus,[400,401,402,403,422],true)) {
+                    if (!$resume && in_array($error->httpStatus,[400,401,402,403,422],true)
+                        && !workspace_ezz_diadoc_draft_recycled($message,$current)) {
                         wquery('UPDATE trip_ezz_documents SET send_pending_json=NULL WHERE record_id=?',[$id]);
                         $db->commit();
                         throw new ApiError('ezz_send_rejected','Черновик сохранён. Диадок отклонил отправку. '.$error->getMessage(),422);

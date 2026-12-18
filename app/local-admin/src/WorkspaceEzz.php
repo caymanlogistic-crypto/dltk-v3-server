@@ -368,7 +368,7 @@ function workspace_ezz_endpoint(string $method): never {
         'pendingSend'=>$mayManage && $pendingSend,
         'remoteReview'=>$reviewDraft!==null,
         'remoteRefresh'=>$mayManage && workspace_ezz_diadoc_enabled() && ($pendingRemote || in_array($state,['draft','sent'],true)),
-        'canRollback'=>$mayManage && $transport && $state==='draft' && !$pendingSend && empty($document['pending_json']) && $reviewKind!=='conflict',
+        'canRollback'=>$mayManage && $transport && $state==='draft' && empty($document['pending_json']) && $reviewKind!=='conflict',
         'sendEnabled'=>workspace_ezz_send_enabled(),
         'providerUrl'=>$providerUrl]);
 }
@@ -559,8 +559,8 @@ function workspace_ezz_rollback_draft(array $table,int $id,array $input): void {
             || $current['pending_json']!==null) {
             throw new ApiError('ezz_changed','Откат доступен только для текущего неподписанного черновика.',409);
         }
-        if (!empty($current['send_pending_json'])) {
-            throw new ApiError('ezz_pending','Сначала проверьте результат предыдущей отправки ЭЗЗ.',409);
+        if (!empty($current['send_pending_json']) && ($input['recoverSend']??false)!==true) {
+            throw new ApiError('ezz_pending','Подтвердите отмену неотправленного черновика после проверки в Диадоке.',409);
         }
         $review=wquery('SELECT review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch();
         if (($review['review_kind']??null)==='conflict') {
@@ -578,7 +578,7 @@ function workspace_ezz_rollback_draft(array $table,int $id,array $input): void {
         $revision=(int)$current['revision']+1;
         wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?, ?, ?, ?, ?)',
             [$id,$revision,'rolled_back',wjson(workspace_ezz_reference($current)),'']);
-        wquery('UPDATE trip_ezz_documents SET operation_id=?,revision=?,state=NULL,payload_json=?,box_id=NULL,message_id=NULL,
+        wquery('UPDATE trip_ezz_documents SET operation_id=?,revision=?,state=NULL,payload_json=?,send_pending_json=NULL,box_id=NULL,message_id=NULL,
             entity_id=NULL,title_id=NULL,external_uuid=NULL,reason=\'\' WHERE record_id=?',
             [workspace_ezz_uuid(),$revision,$review['review_draft_json']??$current['payload_json'],$id]);
         wquery('UPDATE trip_ezz_carrier_replies SET pending_trip_snapshot=NULL,post_attempted=FALSE,post_content=NULL,
