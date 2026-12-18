@@ -11,6 +11,7 @@ const WORKSPACE_EZZ_COLUMNS=['EZR','A','B','F','H','I','E','K','S','EZS','C','G'
 const WORKSPACE_EZZ_PREVIEW_LABEL='Предпросмотр ЭЗЗ';
 const WORKSPACE_EZZ_STATUS=[
     'draft'=>'Черновик в Контуре',
+    'sending'=>'Проверяем отправку ЭЗЗ',
     'sent'=>'Ждём подтверждения',
     'accepted'=>'Подтверждена',
     'rejected'=>'Отклонена',
@@ -125,7 +126,7 @@ function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {
 function workspace_ezz_grid_documents(array $trips): array {
     if (!$trips) return [];
     $recordIds=array_column($trips,'id');
-    $documents=array_column(wquery('SELECT record_id,state FROM trip_ezz_documents WHERE (state IS NOT NULL OR pending_json IS NOT NULL) AND record_id IN ('
+    $documents=array_column(wquery("SELECT record_id,IF(send_pending_json IS NULL,state,'sending') AS state FROM trip_ezz_documents WHERE (state IS NOT NULL OR pending_json IS NOT NULL) AND record_id IN ("
         .implode(',',array_fill(0,count($recordIds),'?')).')',$recordIds)->fetchAll(),'state','record_id');
     return array_fill_keys(array_keys(workspace_ezz_archived_trips($recordIds)),'archived')+$documents;
 }
@@ -297,11 +298,12 @@ function workspace_ezz_endpoint(string $method): never {
     $queue=workspace_ezz_diadoc_enabled()
         ? wquery('SELECT post_attempted,review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() : false;
     $pendingRemote=!empty($document['pending_json']) && !empty($queue['post_attempted']);
+    $pendingSend=!empty($document['send_pending_json']);
     $reviewDraft=workspace_ezz_version($queue['review_draft_json']??null);
     $reviewKind=$queue['review_kind']??null;
     $transport=workspace_ezz_transport_enabled();
     $eligible=workspace_ezz_restriction($trip)==='';
-    $canEdit=$mayManage && $transport && !$pendingRemote && $reviewKind!=='conflict'
+    $canEdit=$mayManage && $transport && !$pendingRemote && !$pendingSend && $reviewKind!=='conflict'
         && $eligible && ($document===null || $document['state']===null || $document['state']==='draft');
     $canPreview=($document['state']??null)===null && empty($document['pending_json'])
         && $eligible && workspace_ezz_preview_allowed($canPrepare,$transport);
@@ -332,7 +334,7 @@ function workspace_ezz_endpoint(string $method): never {
     $providerUrl=$document && $state && !$pendingRemote && $reviewKind!=='rejected'
         && !$changes && ($state!=='draft' || !$errors) && $mayManage
         ? workspace_ezz_provider_url($document) : null;
-    $label=$pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика'));
+    $label=$pendingSend ? 'Проверяем отправку ЭЗЗ' : ($pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика')));
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
     unset($draftSource['contractChoice']);
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
@@ -363,9 +365,10 @@ function workspace_ezz_endpoint(string $method): never {
             default=>$reply ?: '',
         },
         'pendingRemote'=>$mayManage && $pendingRemote,
+        'pendingSend'=>$mayManage && $pendingSend,
         'remoteReview'=>$reviewDraft!==null,
         'remoteRefresh'=>$mayManage && workspace_ezz_diadoc_enabled() && ($pendingRemote || in_array($state,['draft','sent'],true)),
-        'canRollback'=>$mayManage && $transport && $state==='draft' && empty($document['pending_json']) && $reviewKind!=='conflict',
+        'canRollback'=>$mayManage && $transport && $state==='draft' && !$pendingSend && empty($document['pending_json']) && $reviewKind!=='conflict',
         'sendEnabled'=>workspace_ezz_send_enabled(),
         'providerUrl'=>$providerUrl]);
 }
@@ -406,7 +409,7 @@ function workspace_ezz_statuses(array $table,mixed $raw): never {
     $statuses=[];
     if ($trips) {
         $keys=array_keys($trips);
-        $rows=wquery('SELECT record_id,state FROM trip_ezz_documents WHERE state IS NOT NULL AND record_id IN ('
+        $rows=wquery("SELECT record_id,IF(send_pending_json IS NULL,state,'sending') AS state FROM trip_ezz_documents WHERE state IS NOT NULL AND record_id IN ("
             .implode(',',array_fill(0,count($keys),'?')).')',$keys)->fetchAll();
         foreach ($rows as $row) $statuses[$row['record_id']]=WORKSPACE_EZZ_STATUS[$row['state']];
         foreach (workspace_ezz_archived_trips($keys) as $recordId=>$archive) $statuses[$recordId]=WORKSPACE_EZZ_STATUS['archived'];
@@ -433,6 +436,9 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         if ($restriction!=='') throw new ApiError('ezz_changed',$restriction,409);
         $initial=$sources['data'];
         $document=workspace_ezz_document($recordId,true);
+        if (!empty($document['send_pending_json'])) {
+            throw new ApiError('ezz_pending','Сначала проверьте результат предыдущей отправки ЭЗЗ.',409);
+        }
         $queue=$remote ? wquery('SELECT review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',
             [$recordId])->fetch() : false;
         if (($queue['review_kind']??null)==='conflict') {
@@ -552,6 +558,9 @@ function workspace_ezz_rollback_draft(array $table,int $id,array $input): void {
             || (int)$current['revision']!==$input['revision'] || $current['state']!=='draft'
             || $current['pending_json']!==null) {
             throw new ApiError('ezz_changed','Откат доступен только для текущего неподписанного черновика.',409);
+        }
+        if (!empty($current['send_pending_json'])) {
+            throw new ApiError('ezz_pending','Сначала проверьте результат предыдущей отправки ЭЗЗ.',409);
         }
         $review=wquery('SELECT review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch();
         if (($review['review_kind']??null)==='conflict') {

@@ -111,8 +111,9 @@
     rollback.hidden = !model.canRollback || Boolean(control.confirmSend);
     rollback.textContent = control.confirmRollback ? 'Подтвердить удаление' : 'Откатить черновик';
     const send=dialog.querySelector('[data-ezz-send]');
-    send.hidden = !model.editable || Boolean(control.confirmRollback);
-    send.textContent=control.confirmSend ? 'Подписать и отправить' : 'Отправить';
+    send.hidden = (!model.editable && !model.pendingSend) || Boolean(control.confirmRollback);
+    send.textContent=model.pendingSend ? (control.confirmSend ? 'Подтвердить повтор' : 'Повторить отправку')
+      : (control.confirmSend ? 'Подписать и отправить' : 'Отправить');
     send.title=model.sendEnabled ? '' : 'Подписание и отправка ЭЗЗ ещё не подключены';
     dialog.querySelector('[data-ezz-action-cancel]').hidden = !control.confirmRollback && !control.confirmSend;
     showHistory(dialog, model.history);
@@ -156,8 +157,21 @@
     save.disabled = Boolean(control.saving || control.confirmRollback || control.confirmSend || (model.editable && !control.sourceChanges
       && !model.pendingRemote && (!allReady || (!model.state && model.duplicate==='number'))));
     const send=dialog.querySelector('[data-ezz-send]');
-    send.disabled = Boolean(control.saving || control.confirmRollback || !model.sendEnabled || !allReady || control.sourceChanges
-      || model.pendingRemote || (!model.state && model.duplicate==='number'));
+    send.disabled = Boolean(control.saving || control.confirmRollback || !model.sendEnabled || (!model.pendingSend && (!allReady || control.sourceChanges
+      || model.pendingRemote || (!model.state && model.duplicate==='number'))));
+    if (model.editable && !allReady && !control.saving && !control.confirmSend && !control.confirmRollback && !control.sourceChanges) {
+      send.title='Заполните обязательные поля до 100%';
+      save.title='Заполните обязательные поля до 100%';
+    } else {
+      save.title='';
+      send.title=model.sendEnabled ? '' : 'Подписание и отправка ЭЗЗ ещё не подключены';
+    }
+    const status=dialog.querySelector('[data-ezz-status]');
+    const readinessHint='Заполните обязательные поля до 100%';
+    if (model.editable && !model.state && !control.sourceChanges && !control.saving && !control.confirmSend && !control.confirmRollback) {
+      if (!allReady && !status.textContent) setStatus(dialog,readinessHint);
+      else if (allReady && status.textContent===readinessHint) setStatus(dialog,'');
+    }
     dialog.querySelector('[data-ezz-rollback]').disabled=control.saving;
   }
 
@@ -650,7 +664,11 @@
           const script=document.createElement('script');
           script.src=dialog.dataset.ezzSigningSrc;
           script.onload=resolve;
-          script.onerror=()=>reject(new Error('Не удалось загрузить КриптоПро.'));
+          script.onerror=()=>{
+            signingPlugin=null;
+            script.remove();
+            reject(new Error('Не удалось загрузить КриптоПро.'));
+          };
           document.head.append(script);
         });
         await signingPlugin;
@@ -687,7 +705,9 @@
     if (!control.confirmSend) {
       control.confirmSend=true;
       showState(dialog,control.model);
-      setStatus(dialog,'ЭЗЗ будет подписана и отправлена перевозчику. После отправки откат недоступен.');
+      setStatus(dialog,control.model.pendingSend
+        ? 'Диадок повторно получит тот же подписанный запрос. Проверьте отправку этой ЭЗЗ.'
+        : 'ЭЗЗ будет подписана и отправлена перевозчику. После отправки откат недоступен.');
       updateProgress(dialog);
       cancel.focus();
       return;
@@ -698,21 +718,26 @@
     updateProgress(dialog);
     dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
     try {
-      const draft=await request(dialog.dataset.endpoint,draftBody(control,readFields(control)));
+      const resume=control.model.pendingSend;
+      const draft=resume ? control.model : await request(dialog.dataset.endpoint,draftBody(control,readFields(control)));
       render(dialog,draft);
       if (draft.state!=='draft') throw new Error('Контур уже изменил заявку. Проверьте её статус.');
       setStatus(dialog,'Подготовка черновика к подписанию…');
-      const prepared=await request(dialog.dataset.endpoint,{recordId:draft.recordId,revision:draft.revision,
+      const prepared=resume ? {pending:true} : await request(dialog.dataset.endpoint,{recordId:draft.recordId,revision:draft.revision,
         action:'prepareSend',confirmed:true});
-      const signature=prepared.fixture ? null : await signWithToken(dialog,prepared);
+      const signature=prepared.fixture || prepared.pending ? null : await signWithToken(dialog,prepared);
       setStatus(dialog,'Отправка ЭЗЗ…');
       const result=await request(dialog.dataset.endpoint,{recordId:draft.recordId,revision:draft.revision,
-        action:'send',confirmed:true,token:prepared.token,signature});
+        action:'send',confirmed:true,token:prepared.token,signature,resume:Boolean(prepared.pending)});
       render(dialog,result);
       if (result.state==='sent') window.PlanexNotifications?.show({tone:'success',message:'ЭЗЗ отправлена перевозчику.'});
     } catch (error) {
       control.confirmSend=false;
+      dialog.querySelector('[data-ezz-fields]').inert=false;
       if (error.code==='ezz_pending' || error.code==='ezz_external_version') control.model.remoteRefresh=true;
+      if (error.code==='ezz_pending' || error.code==='ezz_external_version') {
+        try { render(dialog,await request(detailUrl(dialog,control.id))); } catch { /* Refresh can recover later. */ }
+      }
       showState(dialog,control.model);
       if (error.sourceChanges) {
         control.sourceChanges=error.sourceChanges;
@@ -746,6 +771,7 @@
       return;
     }
     control.saving=true;
+    dialog.querySelector('[data-ezz-fields]').inert=true;
     button.disabled=cancel.disabled=true;
     dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
     try {
@@ -763,9 +789,20 @@
       notify(error.message);
     } finally {
       control.saving=false;
+      dialog.querySelector('[data-ezz-fields]').inert=false;
       button.disabled=cancel.disabled=false;
       updateProgress(dialog);
     }
+  }
+
+  function cancelConfirmedAction(dialog) {
+    const control=controls.get(dialog);
+    const wasSend=control.confirmSend;
+    control.confirmRollback=false;
+    control.confirmSend=false;
+    showState(dialog,control.model);
+    updateProgress(dialog);
+    dialog.querySelector(wasSend ? '[data-ezz-send]' : '[data-ezz-rollback]').focus();
   }
 
   async function refresh() {
@@ -780,6 +817,7 @@
         : await request(detailUrl(dialog, control.id));
       if (!dialog.open || controls.get(dialog) !== control || control.saving) return;
       if (Boolean(model.pendingRemote)!==Boolean(control.model.pendingRemote)
+        || Boolean(model.pendingSend)!==Boolean(control.model.pendingSend)
         || Boolean(model.remoteReview)!==Boolean(control.model.remoteReview)
         || (control.awaitingSave && model.revision > control.model.revision)) {
         control.awaitingSave = false;
@@ -875,18 +913,16 @@
     if (event.target.closest('[data-ezz-close]') && !controls.get(dialog)?.saving) dialog.close();
     if (event.target.closest('[data-ezz-rollback]')) void rollbackDraft(dialog);
     if (event.target.closest('[data-ezz-send]')) void sendDraft(dialog);
-    if (event.target.closest('[data-ezz-action-cancel]')) {
-      const control=controls.get(dialog);
-      const wasSend=control.confirmSend;
-      control.confirmRollback=false;
-      control.confirmSend=false;
-      showState(dialog,control.model);
-      updateProgress(dialog);
-      dialog.querySelector(wasSend ? '[data-ezz-send]' : '[data-ezz-rollback]').focus();
-    }
+    if (event.target.closest('[data-ezz-action-cancel]')) cancelConfirmedAction(dialog);
   });
   document.addEventListener('cancel', event => {
-    if (event.target.matches('[data-ezz-dialog]') && controls.get(event.target)?.saving) event.preventDefault();
+    if (!event.target.matches('[data-ezz-dialog]')) return;
+    const control=controls.get(event.target);
+    if (control?.saving) event.preventDefault();
+    else if (control?.confirmSend || control?.confirmRollback) {
+      event.preventDefault();
+      cancelConfirmedAction(event.target);
+    }
   }, true);
   function updateFieldFeedback(event) {
     const dialog = event.target.closest?.('[data-ezz-dialog]');
