@@ -2436,11 +2436,13 @@
         }
         const alignedHtml=range.hasAlignedClipboard?.(html);
         const alignedValues=alignedHtml ? range.alignedClipboardValues(value,html) : null;
+        const listValues=range.formattedDropoffListValues?.(value,html);
+        copiedRange ||= Boolean(listValues);
         if (alignedHtml) {
           html='';
           copiedRange ||= Boolean(alignedValues) || value.includes('\t');
         }
-        if (containerCell && !selectedRange && !copiedRange && !value.includes('\t') && !range.isCopiedRange(value)) {
+        if (containerCell && !selectedRange && !copiedRange && !value.includes('\t') && !range.isCopiedRange(value,{html,fromGrid})) {
           const containers=containersInText(value);
           if (!containers.length) {
             report('Введите номер ISO 6346: три латинские буквы, U и семь цифр. Проверьте последнюю цифру.','danger');
@@ -2452,7 +2454,7 @@
           }
           value=containers[0];
         } else {
-          const data=alignedValues ?? (literalCell && !selectedRange && !copiedRange && !range.isCopiedRange(value)
+          const data=alignedValues ?? listValues ?? (literalCell && !selectedRange && !copiedRange && !range.isCopiedRange(value,{html,fromGrid})
             ? [[{value}]] : range.parse(value,false,{html,copiedCell,fromGrid}));
           if (data.length>1 || data[0].length>1 || selectedRange) {
             if (value === '' && !data[0][0].source) {
