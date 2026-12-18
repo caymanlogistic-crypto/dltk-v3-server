@@ -384,17 +384,25 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         button.textContent=workflow?.source==='manual' ? 'Аннулировать' : 'Аннулировать в Диадоке';
       }
     }
-    let hasRevocationLinks=false;
-    for (const [index,link] of revocationLinks.entries()) {
-      const url=workflow?.revocationDocuments?.[index];
-      link.hidden=!url;
-      if (url) {
-        link.href=url;
-        hasRevocationLinks=true;
-      } else {
-        link.removeAttribute('href');
+    const urls=workflow?.revocationDocuments??[];
+    while (revocationLinks.length>2) revocationLinks.pop().remove();
+    if (workflow?.workflowVersion===2 && revocationLinks.length) {
+      for (let index=revocationLinks.length;index<urls.length;index++) {
+        const previous=revocationLinks.at(-1);
+        const link=previous.cloneNode();
+        previous.after(link);
+        revocationLinks.push(link);
       }
     }
+    for (const [index,link] of revocationLinks.entries()) {
+      const url=urls[index];
+      link.hidden=!url;
+      if (workflow?.workflowVersion===2) link.textContent=index===0
+        ? 'Открыть счёт в Диадоке' : `Открыть закрывающий документ ${index} в Диадоке`;
+      if (url) link.href=url;
+      else link.removeAttribute('href');
+    }
+    const hasRevocationLinks=urls.length>0;
     if (ratePost) {
       ratePost.hidden=!(comparison?.canPost && (!workflow || workflow.workflowVersion===2 || workflow.state==='accepted'));
       ratePost.className=comparison?.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
@@ -457,7 +465,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       const item=data.document??data;
       approval=item.approval??null;
       hasWorkflowRegister=Boolean(item.hasRegister || item.bundleUrl);
-      party.textContent=item.partyName??'';
+      party.textContent=[item.partyName,item.source==='manual' ? 'Загружен файлом' : ''].filter(Boolean).join(' · ');
       party.hidden=!party.textContent;
       for (const file of item.previews??[]) {
         const row=document.createElement('li');
@@ -507,7 +515,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       }
       if (item.rawArchive && item.archive && item.archiveVersion) {
         archive.hidden=false;
-        archive.textContent=item.bundleUrl ? 'Архив сообщения Диадока' : 'Скачать комплект Диадока';
+        archive.textContent=item.source==='manual' ? 'Скачать комплект'
+          : item.bundleUrl ? 'Архив сообщения Диадока' : 'Скачать комплект Диадока';
         archive.href=url({archive:'1',version:item.archiveVersion});
         footer.hidden=false;
       }

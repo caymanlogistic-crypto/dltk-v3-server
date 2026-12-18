@@ -34,7 +34,10 @@ function diadoc_invoice_workflow_sync_current(array $operation,array $payload,bo
         || !diadoc_invoice_workflow_package_matches($payload['documents'])) return false;
     if (!empty($payload['incomingInvoiceV2'])) {
         if ($operation['operation']==='revoke') return true;
+        $record=diadoc_invoice_workflow_record($row);
+        $package=json_decode($record['decision_package']??'null',true);
         return !$row['revoked'] && !$row['review_revoked']
+            && diadoc_invoice_workflow_package_matches($package['invoice']??[])
             && (!$beforeSend || !empty($payload['dispatch']) || $operation['workflow_state']==='approved'
                 || diadoc_rate_receipts([(int)$row['id']]) || diadoc_invoice_workflow_comparison_current($row,$payload));
     }

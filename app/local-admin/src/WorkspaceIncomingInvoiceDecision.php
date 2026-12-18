@@ -97,11 +97,14 @@ function diadoc_incoming_invoice_view(
     ];
     $reason=$messages[$state]??$reason;
     $urls=[];
-    if ($state==='revoke_pending' || $state==='operation_failed') {
-        $operation=wquery("SELECT payload,last_error FROM diadoc_invoice_workflow_operations
+    if (in_array($state,['revoke_pending','revoked','operation_failed'],true)) {
+        $operation=wquery("SELECT payload,last_error,state FROM diadoc_invoice_workflow_operations
             WHERE workflow_id=? AND state<>'cancelled' ORDER BY id DESC LIMIT 1",[$record['id']])->fetch();
         $reason=($operation['last_error']??null) ?: $reason;
-        if ($state==='revoke_pending') foreach (json_decode($operation['payload']??'null',true)['documents']??[] as $document) {
+        $needsRevocation=$state==='revoke_pending' || ($state==='revoked' && $operation
+            && in_array($operation['state'],['queued','awaiting_diadoc','processing'],true));
+        if ($needsRevocation && $state==='revoked') $reason??='Требуется отправить предложение по документу, полученному позднее.';
+        if ($needsRevocation) foreach (json_decode($operation['payload']??'null',true)['documents']??[] as $document) {
             $urls[]=diadoc_invoice_workflow_document_url(diadoc_invoice_workflow_remote_document($document));
         }
     }
