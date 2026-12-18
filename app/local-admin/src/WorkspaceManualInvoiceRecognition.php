@@ -138,11 +138,15 @@ function manual_invoice_document_ocr_complete(array $document): bool {
             || ($document['kind']!=='invoice' && $document['invoiceRefs']));
 }
 
-function manual_invoice_ocr_page(string $image,int $deadline): string {
-    $text=workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm','6'],$deadline);
+function manual_invoice_ocr_page(string $image,int $deadline,string $prior='',array $modes=['6','3','1']): string {
+    $text=$prior;
+    if ($text==='' && ($modes[0]??null)==='6') {
+        $text=workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm','6'],$deadline);
+        array_shift($modes);
+    }
     $first=manual_invoice_page_document($text);
     if ($first!==null && ($first['kind']==='register' || manual_invoice_document_ocr_complete($first))) return $text;
-    foreach (['3','1'] as $mode) {
+    foreach ($modes as $mode) {
         $alternative=workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm',$mode],$deadline);
         $second=manual_invoice_page_document($alternative);
         if ($second===null) continue;
@@ -178,8 +182,14 @@ function manual_invoice_pdf_pages(string $path,int $deadline): array {
                 if (is_file($image)) unlink($image);
                 workspace_carrier_register_tool('pdftoppm',['-f',(string)$i,'-l',(string)$i,'-singlefile',
                     '-scale-to','1800','-png',$path,$root],$deadline);
-                if (is_file($image)) {
-                    $text=manual_invoice_ocr_page($image,$deadline);
+                if (is_file($image)) $text=manual_invoice_ocr_page($image,$deadline);
+                $first=manual_invoice_page_document($text);
+                if ($first!==null && $first['kind']!=='register' && !manual_invoice_document_ocr_complete($first)
+                    && hrtime(true)<$deadline) {
+                    if (is_file($image)) unlink($image);
+                    workspace_carrier_register_tool('pdftoppm',['-f',(string)$i,'-l',(string)$i,'-singlefile',
+                        '-scale-to','2200','-png',$path,$root],$deadline);
+                    if (is_file($image)) $text=manual_invoice_ocr_page($image,$deadline,$text,['3']);
                 }
             }
             $result[$i]=$text;
