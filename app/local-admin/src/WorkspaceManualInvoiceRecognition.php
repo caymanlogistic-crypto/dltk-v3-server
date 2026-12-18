@@ -132,13 +132,28 @@ function manual_invoice_page_document(string $text): ?array {
         +manual_invoice_evidence($text);
 }
 
+function manual_invoice_document_ocr_complete(array $document): bool {
+    return isset($document['sellerInn'],$document['buyerInn'],$document['totalMinor'])
+        && ($document['registryNumbers'] || $document['serviceEvidence']
+            || ($document['kind']!=='invoice' && $document['invoiceRefs']));
+}
+
 function manual_invoice_ocr_page(string $image,int $deadline): string {
     $text=workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm','6'],$deadline);
     $first=manual_invoice_page_document($text);
-    if ($first!==null && ($first['kind']==='register' || !empty($first['totalMinor']))) return $text;
-    $alternative=workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm','1'],$deadline);
-    $second=manual_invoice_page_document($alternative);
-    if ($second!==null && ($first===null || !empty($second['totalMinor']))) return $alternative;
+    if ($first!==null && ($first['kind']==='register' || manual_invoice_document_ocr_complete($first))) return $text;
+    foreach (['3','1'] as $mode) {
+        $alternative=workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm',$mode],$deadline);
+        $second=manual_invoice_page_document($alternative);
+        if ($second===null) continue;
+        if ($first===null && ($second['kind']==='register' || !empty($second['totalMinor']))) return $alternative;
+        if ($first!==null && manual_invoice_document_ocr_complete($second)) {
+            foreach (['kind','number','date','sellerInn','buyerInn','totalMinor'] as $field) {
+                if (isset($first[$field]) && $first[$field]!==($second[$field]??null)) continue 2;
+            }
+            return $alternative;
+        }
+    }
     return $text;
 }
 

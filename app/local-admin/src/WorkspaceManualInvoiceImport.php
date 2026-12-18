@@ -261,8 +261,8 @@ function manual_invoice_save(array $package,array $files,int $actor): array {
         $package['closing']=array_map(static function (array $doc) use ($archive,$archiveEntries): array {
             $entry=$archiveEntries[$doc['file']];
             $relative=substr($archive,strlen(private_dir())+1);
-            return $doc+['original'=>['path'=>$relative,'name'=>$entry['name'],'member'=>$entry['member'],
-                'page'=>$doc['page'],'sha256'=>$doc['file']]];
+            return $doc+['sha256'=>$doc['file'],'locator'=>['path'=>$relative,'name'=>$entry['name'],
+                'member'=>$entry['member'],'page'=>$doc['page']]];
         },$package['closing']);
         $classification=manual_invoice_classification($invoice);
         return workspace_transaction(static function() use ($invoice,$package,$key,$message,$version,$actor,$classification): array {
