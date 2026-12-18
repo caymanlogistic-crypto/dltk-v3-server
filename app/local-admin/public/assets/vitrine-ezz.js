@@ -83,7 +83,7 @@
   function showState(dialog, model, opening = false) {
     const label = model.state || model.pendingRemote ? model.label : '';
     if (opening || !controls.get(dialog).sourceChanges || !model.editable) {
-      const message = model.preview ? ['Предпросмотр · Ввод действует до закрытия',duplicateLabels[model.duplicate]].filter(Boolean).join(' · ')
+      const message = model.preview ? ['Предпросмотр · Ручной ввод действует до закрытия',duplicateLabels[model.duplicate]].filter(Boolean).join(' · ')
         : [label, model.reason, model.sourceMessage].filter(Boolean).join(' · ');
       setStatus(dialog, message);
     }
@@ -407,7 +407,7 @@
       const model = await request(detailUrl(dialog, control.id));
       if (dialog.open && controls.get(dialog) === control) {
         render(dialog, model);
-        if (model.preview && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
+        if (model.preview && model.loadingOwnerLookup && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
         if (document.activeElement?.matches('[data-ezz-close]')) {
           const first = dialog.querySelector('[data-ezz-fields] summary');
           first?.focus({preventScroll:true});
@@ -808,7 +808,8 @@
     }
     const control = controls.get(dialog);
     const point = control?.model?.preview && control.model.data.points[0];
-    if (dialog.open && point?.ownerInn && !point.owner && canLookUpOwner(point.ownerInn)) {
+    if (dialog.open && control.model.loadingOwnerLookup && point?.ownerInn && !point.owner
+        && !candidates.has(point.ownerInn) && canLookUpOwner(point.ownerInn)) {
       candidates.set(point.ownerInn, Number(control.id));
     }
     return candidates;
