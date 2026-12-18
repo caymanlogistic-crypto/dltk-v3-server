@@ -20,6 +20,9 @@ manual_invoice_check($invoice!==null && $invoice['kind']==='invoice' && $invoice
 manual_invoice_check($act!==null && $act['kind']==='act' && $act['number']==='23','Act fields');
 manual_invoice_check(manual_invoice_package_evidence([$invoice,$act,$act])['closing']===[$act],
     'Two copies of the same closing document create one identity');
+manual_invoice_check(manual_invoice_closing_key($act)===manual_invoice_closing_key($act+['identity'=>'another scan'])
+    && manual_invoice_closing_key($act)!==manual_invoice_closing_key(array_replace($act,['buyerInn'=>'4444444444'])),
+    'A repeated closing document is recognized across scans and scoped to the buyer');
 manual_invoice_check(manual_invoice_is_local(['box_id'=>MANUAL_INVOICE_BOX])
     && !manual_invoice_is_local(['box_id'=>'bad','payload'=>['LocalUpload'=>true]]),'Only the reserved local box identifies a manual file');
 foreach ([

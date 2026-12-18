@@ -20,8 +20,8 @@ function manual_invoice_upload_allowed(): bool {
 
 function manual_invoice_storage_ready(): bool {
     static $ready=null;
-    return $ready??=(bool)wquery("SELECT 1 FROM information_schema.TABLES
-        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='incoming_invoice_manual_packages'")->fetchColumn();
+    return $ready??=(int)wquery("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
+        AND TABLE_NAME IN ('incoming_invoice_manual_packages','incoming_invoice_manual_closings')")->fetchColumn()===2;
 }
 
 function manual_invoice_own_organization(array $invoice): bool {
@@ -58,6 +58,11 @@ function manual_invoice_identity(array $invoice): string {
     return hash('sha256',wjson([$invoice['sellerInn'],$invoice['date'],manual_invoice_number_key($invoice['number'])]));
 }
 
+function manual_invoice_closing_key(array $doc): string {
+    return hash('sha256',implode("\0",[$doc['kind'],$doc['sellerInn'],$doc['buyerInn'],
+        manual_invoice_number_key($doc['number']),$doc['date']]));
+}
+
 function manual_invoice_remote_duplicate(array $invoice): ?int {
     $rows=wquery("SELECT d.id,d.document_date,d.document_number,d.document_type,d.payload,r.invoice_title
         FROM diadoc_documents d JOIN diadoc_invoice_recognition r ON r.document_id=d.id
@@ -81,6 +86,11 @@ function manual_invoice_duplicate_of(array $row): ?int {
     if (!manual_invoice_storage_ready()) return null;
     $id=(int)$row['id'];
     if (manual_invoice_is_local($row)) {
+        foreach (manual_invoice_closing_documents($row) as $closing) {
+            $other=wquery('SELECT document_id FROM incoming_invoice_manual_closings WHERE closing_key=?',
+                [manual_invoice_closing_key($closing)])->fetchColumn();
+            if ($other!==false && (int)$other!==$id) return (int)$other;
+        }
         $data=wquery('SELECT invoice_facts FROM incoming_invoice_manual_packages WHERE document_id=?',[$id])->fetchColumn();
         return is_string($data) ? manual_invoice_remote_duplicate(json_decode($data,true,32,JSON_THROW_ON_ERROR)) : null;
     }
@@ -278,6 +288,17 @@ function manual_invoice_save(array $package,array $files,int $actor): array {
             $id=(int)workspace_db()->lastInsertId();
             wquery('INSERT INTO incoming_invoice_manual_packages (document_id,invoice_key,buyer_inn,uploaded_by,invoice_facts,closing_documents)
                 VALUES (?,?,?,?,?,?)',[$id,$key,$invoice['buyerInn'],$actor,wjson($invoice),wjson($package['closing'])]);
+            try {
+                foreach ($package['closing'] as $closing) {
+                    wquery('INSERT INTO incoming_invoice_manual_closings (closing_key,document_id) VALUES (?,?)',
+                        [manual_invoice_closing_key($closing),$id]);
+                }
+            } catch (PDOException $error) {
+                if (($error->errorInfo[1]??null)===1062) {
+                    throw new ApiError('manual_closing_duplicate','Этот УПД или акт уже связан с другим счётом. Проверьте комплект.',409);
+                }
+                throw $error;
+            }
             $flags=DIADOC_REGISTER_PACKAGE_CHECKED | ($package['register']!==null ? DIADOC_REGISTER_IN_PACKAGE : 0);
             if ($invoice['needsRegister']) $flags|=DIADOC_REGISTER_REQUESTED;
             diadoc_original_invoice_store(['id'=>$id,'box_id'=>MANUAL_INVOICE_BOX,'message_id'=>$message,'archive_version'=>$version],
