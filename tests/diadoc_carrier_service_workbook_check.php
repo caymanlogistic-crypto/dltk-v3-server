@@ -135,4 +135,21 @@ $bad[0]['rows'][3][0]='30.11.2026';
 $bad[0]['rows'][3][3]='ABCD1234567';
 check_workbook_services(diadoc_carrier_flat_rate_workbook($bad,400000)===null,'Two rates for one dated container require review');
 
+$numberedTransport=[['rows'=>[
+    1=>['Реестр № 12 от 17.12.2026.'],
+    3=>[1=>'Дата',4=>'Контейнер',10=>'ставка',11=>'Перегруз,т',12=>'Перегруз руб/тонн',13=>'РУБ.',
+        14=>'Простой на погр/выгр',15=>'Стоимость руб/час',16=>'РУБ.',17=>'КМ за МКАД',18=>'Стоимость руб. км',
+        19=>'РУБ.',20=>'Итого к выставлению'],
+    4=>['1',1=>'08.12.2026 10:30:00',4=>'TEST1234567',10=>'1234,50',17=>'140',20=>'1234,50'],
+    6=>[1=>'Перевозчик',10=>'Подпись'],
+]]];
+$numberedFacts=diadoc_chasovskikh_workbook_facts($numberedTransport,123450);
+check_workbook_services($numberedFacts!==null && $numberedFacts['number']==='12' && $numberedFacts['date']==='2026-12-17'
+    && $numberedFacts['services'][0]['date']==='2026-12-08' && $numberedFacts['services'][0]['amountMinor']===123450,
+    'Use the actual service date and payable line amount, even when only the invoice provides the grand total');
+check_workbook_services(diadoc_chasovskikh_workbook_facts($numberedTransport,123451)===null,'Reject even a kopeck difference');
+$numberedTransport[0]['rows'][4][19]='99,00';
+check_workbook_services(diadoc_chasovskikh_workbook_facts($numberedTransport,123450)===null,
+    'Leave an explicitly charged amount outside the declared row total for review');
+
 echo "Carrier service workbook columns, VAT, row totals and report totals passed.\n";

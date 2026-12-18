@@ -31,6 +31,7 @@
   const sourceFields = {
     carrier:['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'],
     loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
+    loadingOwner:['points.0.owner','points.0.ownerInn'],
     planDate:['supplyTime','points.0.time'],
     container:['number'],
     cargo:['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'],
@@ -82,7 +83,7 @@
   function showState(dialog, model, opening = false) {
     const label = model.state || model.pendingRemote ? model.label : '';
     if (opening || !controls.get(dialog).sourceChanges || !model.editable) {
-      const message = model.preview ? ['Предпросмотр · Ввод действует до закрытия',duplicateLabels[model.duplicate]].filter(Boolean).join(' · ')
+      const message = model.preview ? ['Предпросмотр · Ручной ввод действует до закрытия',duplicateLabels[model.duplicate]].filter(Boolean).join(' · ')
         : [label, model.reason, model.sourceMessage].filter(Boolean).join(' · ');
       setStatus(dialog, message);
     }
@@ -234,6 +235,11 @@
         dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
       }
       wrapper.hidden = !visible;
+      if (anchor === 'contractNumber') {
+        const displaySelection = visible && Boolean(value) && carrierContract.every(key =>
+          valueOf(key) && !fields.get(key).field.hasAttribute('aria-invalid'));
+        for (const key of carrierContract) fields.get(key).container.hidden = displaySelection;
+      }
     });
   }
 
@@ -327,7 +333,7 @@
       if (note) entry.append(note);
       entry.append(hint);
       sections.get(group).block.append(container);
-      fields.set(key, {field, hint, read, group, required, note, sourceValue});
+      fields.set(key, {field, hint, read, group, required, note, sourceValue, container});
     }
     if (editableFields) {
       const value = key => String(fields.get(key)?.read() ?? '').trim();
@@ -401,6 +407,7 @@
       const model = await request(detailUrl(dialog, control.id));
       if (dialog.open && controls.get(dialog) === control) {
         render(dialog, model);
+        if (model.preview && model.loadingOwnerLookup && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
         if (document.activeElement?.matches('[data-ezz-close]')) {
           const first = dialog.querySelector('[data-ezz-fields] summary');
           first?.focus({preventScroll:true});
@@ -506,7 +513,13 @@
       }
     }
     if (changed('loading')) data.points[0] = latest.sourceData.points[0];
-    else if (fieldChanged('planDate','points.0.time')) data.points[0].time = latest.sourceData.points[0].time;
+    else {
+      if (changed('loadingOwner')) {
+        data.points[0].owner = latest.sourceData.points[0].owner || '';
+        data.points[0].ownerInn = latest.sourceData.points[0].ownerInn || '';
+      }
+      if (fieldChanged('planDate','points.0.time')) data.points[0].time = latest.sourceData.points[0].time;
+    }
     const replacedStops = new Set();
     if (changed('unloading')) {
       const bySignature = new Map(previous.points.slice(1).map((key, index) => [key, data.points[index+1]]));
@@ -631,6 +644,7 @@
   let gridRefreshing = false;
   async function refreshView() {
     if (document.hidden || gridRefreshing) return;
+    scheduleLoadingOwners();
     const dialog = document.querySelector('[data-ezz-dialog]');
     if (dialog?.open) {
       await refresh();
@@ -761,4 +775,107 @@
     }
   });
   document.querySelectorAll('[data-ezz-fixture-form] button[type="submit"]').forEach(button => { button.disabled = false; });
+
+  const attemptedContractDefaults = new Set();
+  let contractDefaultsTimer;
+  function scheduleContractDefaults() {
+    clearTimeout(contractDefaultsTimer);
+    contractDefaultsTimer = setTimeout(async () => {
+      const dialog = document.querySelector('[data-ezz-dialog]');
+      if (!dialog) return;
+      const candidates = [...document.querySelectorAll('[data-ezz-contract-default]')]
+        .map(row => row.dataset.ezzContractDefault).filter(key => !attemptedContractDefaults.has(key));
+      for (const key of candidates) attemptedContractDefaults.add(key);
+      const recordIds = [...new Set(candidates.map(key => Number(key.split(':',1)[0])))];
+      for (let start=0; start<recordIds.length; start+=100) {
+        const batch=recordIds.slice(start,start+100);
+        try {
+          await request(dialog.dataset.endpoint, {action:'rememberSoleContracts', recordIds:batch});
+        } catch (error) {
+          notify(error.message);
+        }
+      }
+    }, 250);
+  }
+  window.addEventListener('vitrine-rows-updated',scheduleContractDefaults);
+  scheduleContractDefaults();
+
+  const attemptedOwners = new Map();
+  const resolvedOwners = new Map();
+  const refreshedOwnerRows = new Set();
+  let loadingOwnersTimer, loadingOwnersBusy = false;
+  const canLookUpOwner = inn => !resolvedOwners.has(inn) && Date.now() - (attemptedOwners.get(inn) ?? 0) >= 300000;
+
+  function loadingOwnerCandidates(dialog) {
+    const candidates = new Map();
+    for (const row of document.querySelectorAll('[data-ezz-owner-default]')) {
+      const [id, inn] = row.dataset.ezzOwnerDefault.split(':');
+      if (canLookUpOwner(inn)) candidates.set(inn, Number(id));
+    }
+    const control = controls.get(dialog);
+    const point = control?.model?.preview && control.model.data.points[0];
+    if (dialog.open && control?.model?.loadingOwnerLookup && point?.ownerInn && !point.owner
+        && !candidates.has(point.ownerInn) && canLookUpOwner(point.ownerInn)) {
+      candidates.set(point.ownerInn, Number(control.id));
+    }
+    return candidates;
+  }
+
+  function applyResolvedOwner(dialog) {
+    const control = controls.get(dialog);
+    const point = control?.model?.preview && control.model.data.points[0];
+    const name = resolvedOwners.get(point?.ownerInn);
+    if (!dialog.open || !point || point.owner || !name) return;
+    const owner = control.fields.get('points.0.owner');
+    if (!owner || owner.read() || control.fields.get('points.0.ownerInn')?.read() !== point.ownerInn
+        || control.fields.get('points.0.address')?.read() !== point.address) return;
+    owner.field.value = name;
+    owner.field.title = name;
+    point.owner = name;
+    if (control.model.sourceData?.points[0]) control.model.sourceData.points[0].owner = name;
+    if (control.model.errors) delete control.model.errors['points.0.owner'];
+    setFieldError(owner, '');
+    updateProgress(dialog);
+  }
+
+  function scheduleLoadingOwners() {
+    clearTimeout(loadingOwnersTimer);
+    loadingOwnersTimer = setTimeout(async () => {
+      const dialog = document.querySelector('[data-ezz-dialog]');
+      if (!dialog || loadingOwnersBusy) return;
+      loadingOwnersBusy = true;
+      try {
+        let candidates;
+        while ((candidates = [...loadingOwnerCandidates(dialog)]).length) {
+          const batch = candidates.slice(0,4);
+          for (const [inn] of batch) attemptedOwners.set(inn, Date.now());
+          try {
+            const result = await request(dialog.dataset.endpoint, {action:'rememberLoadingOwners', recordIds:batch.map(([, id]) => id)});
+            for (const [inn, name] of Object.entries(result.names ?? {})) resolvedOwners.set(inn, name);
+            applyResolvedOwner(dialog);
+          } catch (error) {
+            notify(error.message);
+          }
+        }
+        applyResolvedOwner(dialog);
+        const rowIds = [];
+        const rowKeys = [];
+        for (const row of document.querySelectorAll('[data-ezz-owner-default]')) {
+          const key = row.dataset.ezzOwnerDefault;
+          const rowId = Number(row.dataset.rowNumber);
+          if (!Number.isInteger(rowId) || rowId < 1 || !resolvedOwners.has(key.split(':')[1]) || refreshedOwnerRows.has(key)) continue;
+          rowKeys.push(key);
+          rowIds.push(rowId);
+        }
+        if (rowIds.length) await window.VitrineRows?.refreshManifest({keepViewport:true,keepVisible:true,rowIds});
+        for (const key of rowKeys) refreshedOwnerRows.add(key);
+      } catch (error) {
+        notify(error.message);
+      } finally {
+        loadingOwnersBusy = false;
+      }
+    }, 250);
+  }
+  window.addEventListener('vitrine-rows-updated',scheduleLoadingOwners);
+  scheduleLoadingOwners();
 })();

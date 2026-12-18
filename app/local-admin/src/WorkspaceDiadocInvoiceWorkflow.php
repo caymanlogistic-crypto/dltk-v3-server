@@ -226,24 +226,38 @@ function diadoc_invoice_workflow_retains_approval(array $row): bool {
     return $rearchived;
 }
 
-function diadoc_invoice_workflow_block_reason(array $comparison,array $documents): ?string {
+function diadoc_invoice_workflow_carrier_supplements_identified(array $lines): bool {
+    foreach ($lines as $line) {
+        if (($line['key']??null)==='idle' && !in_array($line['supplement']??null,['idle','overweight'],true)) return false;
+    }
+    return true;
+}
+
+function diadoc_invoice_workflow_block_reason(array $comparison,array $documents,bool $approvalByOriginal=false): ?string {
     if ($comparison['state']==='posted') return null;
     foreach ($comparison['registryTripTotals']??[] as $total) {
         if (!empty($total['needsBreakdown'])) return 'Для согласования нужна разбивка доплат по услугам.';
     }
     if (!$documents) return 'Для работы со счётом нужен полный комплект документов.';
+    if ($approvalByOriginal) return null;
     if (!in_array($comparison['state'],['matched','different'],true)
-        || array_any($comparison['lines'],static fn(array $line): bool=>$line['old'] || $line['issue']!==null)
-        || array_any($comparison['registryTripTotals']??[],static fn(array $line): bool=>$line['issue']!==null)) {
+        || array_filter($comparison['lines'],static fn(array $line): bool=>$line['old'] || $line['issue']!==null)
+        || array_filter($comparison['registryTripTotals']??[],static fn(array $line): bool=>$line['issue']!==null)) {
         return $comparison['messages'][0]??'Перед согласованием проверьте все строки счёта.';
     }
     return null;
 }
 
 function diadoc_invoice_workflow_actions(
-    string $bucket,string $state,array $comparison,array $documents,?string $blockReason,?string $lastAction
+    string $bucket,string $state,array $comparison,array $documents,?string $blockReason,?string $lastAction,
+    bool $originalVerified=false
 ): array {
-    if ($comparison['state']==='posted' || !diadoc_invoice_workflow_worker_allowed($bucket)) return [];
+    if ($comparison['state']==='posted') return [];
+    if ($originalVerified && diadoc_invoice_workflow_all_approval_allowed() && $blockReason===null
+        && (in_array($state,['review','senior_review'],true) || ($state==='operation_failed' && $lastAction==='approve'))) {
+        if ($state==='review' || !diadoc_rate_override_allowed($bucket)) return ['approve'];
+    }
+    if (!diadoc_invoice_workflow_worker_allowed($bucket)) return [];
     $senior=diadoc_rate_override_allowed($bucket);
     $revoke=$documents ? ['revoke'] : [];
     if ($state==='review') {
@@ -263,12 +277,19 @@ function diadoc_invoice_workflow_actions(
     return [];
 }
 
-function diadoc_invoice_workflow_view(array $row,array $item,array $comparison,array $rates,?array $record,array $documents): array {
+function diadoc_invoice_workflow_view(array $row,array $item,array $comparison,array $rates,?array $record,array $documents,
+    bool $originalVerified=false): array {
     $bucket=$row['approved_bucket'];
     $posted=$comparison['state']==='posted';
     $state=$record['state']??($posted ? 'posted' : ($bucket==='terminals' ? 'senior_review' : 'review'));
-    $reason=diadoc_invoice_workflow_block_reason($comparison,$documents);
-    $actions=diadoc_invoice_workflow_actions($bucket,$state,$comparison,$documents,$reason,$record['last_action']??null);
+    $lastAction=$record['last_action']??null;
+    $allApproval=diadoc_invoice_workflow_all_approval_allowed();
+    $approvalByOriginal=$originalVerified
+        && (($state==='review' && $allApproval)
+            || ($state==='senior_review' && ($allApproval || ($bucket==='carriers' && diadoc_rate_override_allowed($bucket))))
+            || ($lastAction==='approve' && in_array($state,['operation_failed','prepare_pending','approved','accepted'],true)));
+    $reason=diadoc_invoice_workflow_block_reason($comparison,$documents,$approvalByOriginal);
+    $actions=diadoc_invoice_workflow_actions($bucket,$state,$comparison,$documents,$reason,$lastAction,$originalVerified);
     $needsRecheck=false;
     if ($actions && diadoc_invoice_approval_hidden($row)) {
         $reason='Верните счёт в сводку перед согласованием.';
@@ -430,18 +451,19 @@ function diadoc_invoice_workflow_request(string $bucket,array $body): array {
         workspace_current_role_codes(true);
         workspace_role_matrix_state(true);
         diadoc_rate_require_tab($bucket);
-        if (!diadoc_invoice_workflow_worker_allowed($bucket)) {
+        $seniorApproval=$action==='approve' && diadoc_invoice_workflow_all_approval_allowed();
+        if (!$seniorApproval && !diadoc_invoice_workflow_worker_allowed($bucket)) {
             throw new ApiError('forbidden','У вас нет права принять решение по этому счёту.',403);
         }
         $actor=(int)workspace_current_user()['id'];
         $table=workspace_table('vyvoz');
         $directories=diadoc_invoice_catalog_directories($table);
-        [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true);
+        [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true,seniorApproval:$seniorApproval);
         [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
-        [$comparison,$rates]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table);
+        [$comparison,$rates,$originalVerified]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table);
         $record=diadoc_invoice_workflow_record($row,true);
         $documents=diadoc_invoice_workflow_documents($row,$item);
-        $view=diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$record,$documents);
+        $view=diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$record,$documents,$originalVerified);
         $lastActor=$action==='escalate' ? $record['submitted_by']??null : $record['decided_by']??null;
         if ($record!==null && $record['request_revision']===$revision && $record['last_action']===$action
             && (int)$lastActor===$actor && $record['comment']===$comment) return $view;
@@ -460,6 +482,6 @@ function diadoc_invoice_workflow_request(string $bucket,array $body): array {
         } else {
             $record=diadoc_invoice_workflow_write($row,$item,$comparison,$rates,$documents,$record,$action,$comment,$revision,$actor);
         }
-        return diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$record,$documents);
+        return diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$record,$documents,$originalVerified);
     },true);
 }

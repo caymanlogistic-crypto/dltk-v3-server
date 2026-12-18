@@ -65,6 +65,26 @@ foreach ($tripDocuments as $permission) {
 foreach (['trip.carrier-invoices','trip.terminal-invoices.view','integrations.view','roles.edit'] as $permission) {
     if (workspace_role_matrix_can($permission)) throw new RuntimeException('Unexpected manager access to '.$permission);
 }
+$terminalObserver='diadoc.inbox.terminals.all';
+$seniorLogist=['directory_senior_logist'];
+$terminalObserverOverrides=[$terminalObserver=>['directory_senior_logist'=>true]];
+if (workspace_role_matrix_effective($terminalObserver,$seniorLogist,[])
+    || !workspace_role_matrix_effective($terminalObserver,$seniorLogist,$terminalObserverOverrides)
+    || workspace_role_matrix_effective($terminalObserver,['logist'],$terminalObserverOverrides)
+    || workspace_role_matrix_effective('diadoc.rates.terminals',$seniorLogist,$terminalObserverOverrides)
+    || !workspace_role_matrix_effective('diadoc.rates.terminals',$senior,$terminalObserverOverrides)) {
+    throw new RuntimeException('Terminal invoice viewing must be opt-in and separate from working rights.');
+}
+$allInvoiceApproval='diadoc.workflow.approve.all';
+$allInvoiceOverrides=[$allInvoiceApproval=>['directory_senior_logist'=>true,'directory_senior_manager'=>true]];
+if (workspace_role_matrix_effective($allInvoiceApproval,$seniorLogist,[])
+    || workspace_role_matrix_effective($allInvoiceApproval,$senior,[])
+    || !workspace_role_matrix_effective($allInvoiceApproval,$seniorLogist,$allInvoiceOverrides)
+    || !workspace_role_matrix_effective($allInvoiceApproval,$senior,$allInvoiceOverrides)
+    || workspace_role_matrix_effective('diadoc.rates.terminals',$seniorLogist,$allInvoiceOverrides)
+    || workspace_role_matrix_effective('diadoc.rates.carriers',$senior,$allInvoiceOverrides)) {
+    throw new RuntimeException('Approval across invoice categories must stay separate from posting rights.');
+}
 foreach (workspace_international_role_codes() as $role) {
     foreach (['trip.archive','trip.restore','trip.row-menu.archive','trip.row-menu.restore'] as $permission) {
         if (workspace_role_matrix_effective($permission,[$role],[])) {

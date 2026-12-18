@@ -3,10 +3,50 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoicePresentation.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceCatalog.php';
 
 function check_invoice_presentation(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
+
+$message=str_repeat('a',32);
+$billId=str_repeat('b',32);
+$actId=str_repeat('c',32);
+$registerId=str_repeat('d',32);
+$ref=static fn(string $id): array=>['EntityId'=>$id,'MessageId'=>$message];
+$entity=static fn(array $links=[]): array=>['EntityType'=>'Attachment','AttachmentType'=>'Nonformalized',
+    'DocumentInfo'=>['DocumentDirection'=>'Inbound']+$links];
+$entities=[$billId=>$entity(['SubordinateDocumentIds'=>[$ref($actId)]]),
+    $actId=>$entity(['InitialDocumentIds'=>[$ref($billId)]]),$registerId=>$entity()];
+check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message)==='direct',
+    'An act linked as a separate document is visible from its invoice');
+$entities[$registerId]=$entity(['SubordinateDocumentIds'=>[$ref($billId),$ref($actId)]]);
+$entities[$billId]=$entity(['InitialDocumentIds'=>[$ref($registerId)]]);
+$entities[$actId]=$entity(['InitialDocumentIds'=>[$ref($registerId)]]);
+check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message)==='shared',
+    'Reciprocal links identify an invoice and act under the same register');
+$entities[$actId]['DocumentInfo']['InitialDocumentIds'][0]['MessageId']=str_repeat('e',32);
+check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message)===null,
+    'An explicit foreign message cannot use the unlinked fallback');
+$entities[$actId]=$entity(['RevocationStatus'=>'RevocationAccepted']);
+check_invoice_presentation(!diadoc_invoice_support_entity($entities[$actId]),'A revoked act cannot be exposed');
+$entities[$registerId]['FileName']='Реестр.xlsx';
+$secondBill=str_repeat('e',32);
+$entities[$secondBill]=['AttachmentType'=>'ProformaInvoice']+$entity(['InitialDocumentIds'=>[$ref($registerId)]]);
+check_invoice_presentation(!diadoc_invoice_support_single_bill($entities,$billId,[$actId=>'Акт']),
+    'Two bills in a shared package make an UPD with equal amounts ambiguous');
+
+$updXml='<Файл><Документ Функция="СЧФДОП"><СвСчФакт НомерДок="75" ДатаДок="17.12.2026">'
+    .'<СвПрод><Орг ИННЮЛ="1234567890"/></СвПрод><СвПокуп><Орг ИННЮЛ="0987654321"/></СвПокуп><ДенИзм КодОКВ="643"/>'
+    .'</СвСчФакт><ТаблСчФакт><СведТов НаимТов="Услуга &lt;script&gt;" СтТовУчНал="113500.00"/>'
+    .'<ВсегоОпл СтТовУчНалВсего="113500.00"/></ТаблСчФакт></Документ></Файл>';
+$upd=diadoc_invoice_support_upd($updXml);
+$updView=diadoc_invoice_presentation_xml_html($upd,upd:true);
+check_invoice_presentation(diadoc_invoice_support_upd_facts($upd)['total']===11350000
+    && str_contains($updView,'Номер УПД') && str_contains($updView,'&lt;script&gt;') && !str_contains($updView,'<script>'),
+    'The linked formal UPD retains its fields and escapes XML values in the invoice preview');
+$badUpd=diadoc_invoice_support_upd(str_replace('СтТовУчНал="113500.00"','СтТовУчНал="113499.99"',$updXml));
+check_invoice_presentation(diadoc_invoice_support_upd_facts($badUpd)===null,'The issued UPD must balance to the kopeck');
 
 $config=tempnam(sys_get_temp_dir(),'diadoc-test-config-');
 $outer=tempnam(sys_get_temp_dir(),'diadoc-test-outer-');

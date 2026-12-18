@@ -306,7 +306,7 @@ if ($tripViewFragment) ob_start();
   <template id="vitrine-startup-scripts">
   <script data-src="<?= $escape($viewUrl('/assets/workspace-activity.js?v=legacy-tables')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-ezz.js?v=38')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-ezz.js?v=40')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=analytics-margin-popup&history=1')) ?>"></script>
   <?php endif; ?>
@@ -332,7 +332,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-clipboard-menu.js?v=protected-columns&container-paste=1&numbered-rows=2&unload-points=1&unload-row-menu=1&carrier-fleet=1&transport-copy=1&shared-row-operations=1&trip-formula-copy=1&expense-editor-paste=1&dropoff-menu-paste=1&table-copy=1&cell-history=1&terminal-services-copy=1&invoice-row-shortcut=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine.js?v=topbar-opens-right&time-range=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-column-resize.js?v=2')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?carrier-registers=2&column-resize=1&v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1&ticket-palette=1&trip-row-number-fit=1&margin-color=1&margin-rule-tiers=1&expense-vat-layout=1&cancelled-carrier=2&trip-vat-display=3&consignees=1&terminal-invoice-resize=1&international-display-letter=3&client-billing-layout=2&diadoc-check-color=1&ezz-column-search=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-display.js?carrier-registers=2&column-resize=1&v=initial-grid-layout&view-mount=1&delivered-row=1&column-drag=1&settlement-system-colors=2&unload-points=1&undo-scopes=1&ticket-palette=1&trip-row-number-fit=1&margin-color=1&margin-rule-tiers=1&expense-vat-layout=1&cancelled-carrier=2&trip-vat-display=3&consignees=1&terminal-invoice-resize=1&international-display-letter=3&client-billing-layout=2&diadoc-check-color=1&ezz-column-search=2')) ?>"></script>
   <?php if ($isAvtovyvoz && workspace_role_matrix_can('trip.cell-history')): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-cell-history.js?v=3')) ?>"></script>
   <?php endif; ?>
@@ -393,15 +393,15 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=analytics-margin-popup&terminal-pickup-filter=1&terminal-invoices=1&carrier-registers=1&trip-billing-search=1')) ?>"></script>
   <?php if (isset($diadocInvoiceTab)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=46&idle-comparison=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=48&idle-comparison=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($carrierRegisterView && workspace_carrier_register_tab()==='incoming'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=41')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=42')) ?>"></script>
   <?php elseif ($carrierRegisterView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=carrier-invoices-18&shared-amounts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalInvoiceView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=30')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=31')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalTariffs !== null): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog&discounts=1&undo-scopes=1')) ?>"></script>
@@ -421,14 +421,14 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-actions.js?v=crone-row-menu&fixed-integration-rows=1&trip-status=normal&numbered-rows=2&row-feedback=2&selected-delete=1&discount-rows=1&trip-opening=2&trip-row-menu=1&shared-row-operations=1&cancelled-status=3&transit-draft-status=1&invoice-template-menu=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($invoiceTemplatesView || $billingView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=13&invoice-tokens=1&billing-repair=5&unit=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-invoice.js?v=template-grid&client-grid=13&invoice-tokens=1&billing-repair=5&unit=1&groups=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isAvtovyvoz && !$billingView && !$directory && workspace_role_matrix_can('trip.billing.view')
       && workspace_role_matrix_can('trip.billing.prepare')): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-billing-repair-route.js?v=2')) ?>"></script>
   <?php endif; ?>
   <?php if ($billingView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=30&confirm-gross=1&row-number=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-client-billing.js?v=36&confirm-gross=1&row-number=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($isIntegrationDirectory): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-integrations.js?v=journal-menu&check-result-reconcile=1&failed-save-draft=1&check-keyboard=3')) ?>"></script>

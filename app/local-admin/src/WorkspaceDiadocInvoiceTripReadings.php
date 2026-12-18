@@ -25,7 +25,9 @@ function diadoc_invoice_trip_source(array $row,array $matches): string {
         if ($path!==null && is_file($path)) {
             $source='register:'.$register['id'].':'.$register['archive_version'].':'.$register['archive_member'];
             $referencedVersion=(int)($register['referenced_pdf_version']??0);
-            return $referencedVersion>0 ? $source.':pdf'.$referencedVersion : $source;
+            if ($referencedVersion>0) return $source.':pdf'.$referencedVersion;
+            $workbookVersion=(int)($register['chasovskikh_workbook_version']??0);
+            return $workbookVersion>0 ? $source.':chasovskikh'.$workbookVersion : $source;
         }
     }
     if ($matches || ($flags & (DIADOC_REGISTER_REQUESTED|DIADOC_REGISTER_AMBIGUOUS))) return 'awaiting_register';
@@ -338,13 +340,20 @@ function diadoc_invoice_trip_xml_services(string $bytes): array {
 }
 
 function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int $expectedTotal=null,
-    bool $verifiedCarrierLayout=false): array {
+    bool $verifiedCarrierLayout=false,bool $verifiedChasovskikhWorkbook=false): array {
     $bytes=$file['bytes'];
     $ext=strtolower(pathinfo($file['name'],PATHINFO_EXTENSION));
     if (in_array($ext,['xls','xlsx'],true)) {
         $truncated=false;
         $book=$ext==='xlsx' ? diadoc_invoice_presentation_xlsx($bytes,$truncated)
             : (($workbook=diadoc_invoice_presentation_workbook_stream($bytes))===null ? [] : diadoc_invoice_presentation_xls($workbook,$truncated));
+        if ($verifiedChasovskikhWorkbook) {
+            $facts=$register && !$truncated && $ext==='xlsx' && $expectedTotal!==null
+                ? diadoc_chasovskikh_workbook_facts($book,$expectedTotal) : null;
+            $services=$facts['services']??[];
+            return ['pairs'=>diadoc_invoice_trip_pairs($services),'complete'=>$facts!==null,'missing'=>0,
+                'dateField'=>'Дата','undated'=>[],'structuredRows'=>true,'services'=>$services];
+        }
         if ($register && !$truncated && $ext==='xlsx' && ($numbered=diadoc_numbered_workbook_facts($book))!==null
             && ($expectedTotal===null || $numbered['totalMinor']===$expectedTotal)) {
             return ['pairs'=>$numbered['pairs'],'complete'=>true,'missing'=>0,'dateField'=>'Дата и время подачи контейнера',
@@ -411,6 +420,7 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
     $register=!in_array($source,['invoice','awaiting_register'],true);
     $file=null;
     $verifiedTotal=null;
+    $verifiedChasovskikhWorkbook=false;
     if (!$register) $file=diadoc_separate_register_original($invoice,DIADOC_PRESENTATION_WORKBOOK_BYTES);
     elseif ($inn!==null) {
         [$record,$ambiguous]=diadoc_invoice_resolve_register($invoice,$inn);
@@ -422,12 +432,16 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
                     $file=['name'=>$member[1],'bytes'=>$bytes];
                     $verified=$record['verified_total']??null;
                     if (is_string($verified) && ctype_digit($verified)) $verifiedTotal=(int)$verified;
+                    $verifiedChasovskikhWorkbook=$inn===DIADOC_CHASOVSKIKH_REGISTER_INN
+                        && ($record['register_scope']??null)==='package'
+                        && (int)($record['chasovskikh_workbook_version']??0)===DIADOC_CHASOVSKIKH_REGISTER_VERSION;
                 }
             } finally { $zip->close(); }
         }
     }
     $reading=$file===null ? ['pairs'=>[],'complete'=>false,'missing'=>0]
-        : diadoc_invoice_trip_file($file,$register,$deadline,diadoc_invoice_register_meta_total($invoice)??$verifiedTotal,$verifiedCarrierLayout);
+        : diadoc_invoice_trip_file($file,$register,$deadline,diadoc_invoice_register_meta_total($invoice)??$verifiedTotal,
+            $verifiedCarrierLayout,$verifiedChasovskikhWorkbook);
     $services=$reading['services']??[];
     $undated=array_diff(array_unique($reading['undated']??[]),array_column($services,'transportReference'));
     if (empty($reading['structuredRows'])) $undated=array_diff($undated,array_column($reading['pairs'],'container'));

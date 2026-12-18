@@ -6,24 +6,26 @@ require_once __DIR__.'/WorkspaceOnecSync.php';
 const WORKSPACE_CONTRACT_CUSTOMER='СПокупателем';
 const WORKSPACE_CONTRACT_CARRIER='СПоставщиком';
 
-function workspace_contract_party_records(string $resource,array $inns): array {
+function workspace_contract_party_records(string $resource,array $inns,bool $live=false): array {
     if (!$inns) return [];
+    $prefix=$live ? onec_data_schema_prefix() : '';
+    $schema=$prefix!=='' ? rtrim($prefix,'.') : runtime_config()['DB_NAME'];
     $expression="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))";
     $indexFilter='';
     $values=implode(',',array_fill(0,count($inns),'?'));
     $parameters=[$resource,...$inns];
     if (in_array($resource,['counterparties','organizations'],true)
         && count(preg_grep('/^(?:\d{10}|\d{12})$/D',$inns))===count($inns)) {
-        static $indexedInn=null;
-        $indexedInn??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS
-            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='onec_data_records'
-            AND INDEX_NAME='onec_ezz_party_inn' AND COLUMN_NAME='ezz_party_inn' LIMIT 1")->fetchColumn();
-        if ($indexedInn) {
+        static $indexedInn=[];
+        $indexedInn[$schema]??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA=? AND TABLE_NAME='onec_data_records'
+            AND INDEX_NAME='onec_ezz_party_inn' AND COLUMN_NAME='ezz_party_inn' LIMIT 1",[$schema])->fetchColumn();
+        if ($indexedInn[$schema]) {
             $indexFilter=" AND ezz_party_inn IN ($values)";
             array_push($parameters,...$inns);
         }
     }
-    $rows=wquery("SELECT ref_key,payload,$expression AS inn FROM onec_data_records WHERE resource=? AND source_present=1
+    $rows=wquery("SELECT ref_key,payload,$expression AS inn FROM {$prefix}onec_data_records WHERE resource=? AND source_present=1
         AND $expression IN ($values)$indexFilter",$parameters);
     $groups=[];
     foreach ($rows as $row) $groups[$row['inn']][]=$row;
@@ -103,13 +105,14 @@ function workspace_contract_load(string $ref): ?array {
     return $json ? json_decode($json,true,64,JSON_THROW_ON_ERROR) : null;
 }
 
-// Accept the preference in the same transaction as the document, never on a form read.
-function workspace_contract_remember(array $choice): void {
+// Save inside the caller's write transaction. An automatic choice must still match its known preference.
+function workspace_contract_remember(array $choice,?array $expected=null): void {
     if (!workspace_db()->inTransaction()) throw new LogicException('Saving a contract preference requires a transaction.');
     $key=workspace_contract_key($choice['party'],$choice['org'],$choice['kind']);
     $previous=wquery('SELECT value FROM workspace_meta WHERE `key`=? FOR UPDATE',[$key])->fetchColumn();
     $old=$previous ? json_decode($previous,true,16,JSON_THROW_ON_ERROR) : null;
     if (($old['ref']??null)===$choice['ref']) return;
+    if ($expected!==null && ($old['ref']??null)!==$expected['ref']) return;
     wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?) AS incoming ON DUPLICATE KEY UPDATE value=incoming.value',
         [$key,wjson($choice)]);
     workspace_audit(['category'=>'client_invoice','action'=>'set_contract_default','label'=>'Договор по умолчанию',
