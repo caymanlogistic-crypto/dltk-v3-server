@@ -507,6 +507,10 @@
         control.validationGroups.clear();
         control.validationFailed=false;
         control.checkDuplicate = false;
+        for (const [key,value] of Object.entries(result.defaults??{})) {
+          const item=control.fields.get(key);
+          if (item && !String(item.read()??'').trim()) item.field.value=value;
+        }
         renderErrors(dialog, result.errors);
         if (checkDuplicate) {
           control.model.duplicate = result.duplicate;
@@ -878,15 +882,30 @@
   function observeVisibleStatus(dialog,candidates) {
     if (remoteStatusPending || !dialog.isConnected || dialog.open || document.hidden) return;
     const now=Date.now();
-    const candidate=candidates.filter(item=>now-(lastRemoteStatusCheck.get(item.id)??0)>=30000)
-      .sort((a,b)=>(lastRemoteStatusCheck.get(a.id)??0)-(lastRemoteStatusCheck.get(b.id)??0))[0];
-    if (!candidate) return;
+    const viewport=window.VitrineRows?.rowViewport();
+    const due=candidates.filter(item=>{
+      const rect=item.cell.getBoundingClientRect();
+      return (!viewport || (rect.bottom>viewport.top && rect.top<viewport.bottom))
+        && now-(lastRemoteStatusCheck.get(item.id)??0)>=30000;
+    }).sort((a,b)=>(lastRemoteStatusCheck.get(a.id)??0)-(lastRemoteStatusCheck.get(b.id)??0)).slice(0,12);
+    if (!due.length) return;
     remoteStatusPending=true;
-    lastRemoteStatusCheck.set(candidate.id,now);
-    void request(dialog.dataset.endpoint,{recordId:Number(candidate.id),action:'observeStatus'})
-      .then(result=>{if (result.state!==candidate.state) scheduleLiveRefresh();})
-      .catch(()=>{/* A subsequent read can recover when Diadoc is available. */})
-      .finally(()=>{remoteStatusPending=false;});
+    let index=0,changed=false;
+    const observe=async ()=>{
+      while (index<due.length && dialog.isConnected && !dialog.open && !document.hidden) {
+        const candidate=due[index++];
+        if (!candidate.cell.isConnected) continue;
+        lastRemoteStatusCheck.set(candidate.id,Date.now());
+        try {
+          const result=await request(dialog.dataset.endpoint,{recordId:Number(candidate.id),action:'observeStatus'});
+          if (result.state!==candidate.state) changed=true;
+        } catch { /* A subsequent read can recover when Diadoc is available. */ }
+      }
+    };
+    void Promise.all(Array.from({length:Math.min(3,due.length)},observe)).finally(()=>{
+      remoteStatusPending=false;
+      if (changed) scheduleLiveRefresh();
+    });
   }
   async function refreshView() {
     if (document.hidden || gridRefreshing) return;
@@ -923,11 +942,17 @@
         if (button && Number.isInteger(state.readiness)) showReadiness(button,state.readiness);
         else if (button) showDocumentStatus(button,state.label,state.color);
         else if (cell.textContent.trim()!==state.label) cell.textContent=state.label;
-        const net=cell.parentElement.querySelector('td[data-column="NET"]');
-        if (net && net.textContent!==state.calculatedNet) net.textContent=state.calculatedNet;
-        if (result.observe && ['draft','sent','sending'].includes(state.state)) remote.push({id,state:state.state});
+        for (const [column,source] of Object.entries(state.sourceValues??{})) {
+          const sourceCell=cell.parentElement.querySelector(`td[data-column="${column}"]`);
+          if (!sourceCell || sourceCell.querySelector('button')) continue;
+          const value=String(source??'');
+          if (sourceCell.textContent.trim()===value.trim()) continue;
+          sourceCell.textContent=value;
+          if (column==='F') reload.push(Number(cell.dataset.row));
+        }
+        if (result.observe && ['draft','sent','sending'].includes(state.state)) remote.push({id,state:state.state,cell});
       }
-      if (reload.length) await window.VitrineRows?.refreshManifest({rowIds:reload,keepViewport:true,keepVisible:true});
+      if (reload.length) await window.VitrineRows?.refreshManifest({rowIds:[...new Set(reload)],keepViewport:true,keepVisible:true});
       observeVisibleStatus(dialog,remote);
     } catch {
       // The next refresh can recover without replacing the table.

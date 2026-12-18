@@ -15,14 +15,41 @@ function workspace_trip_calculated_net(string $type,string $gross,string $actual
     $actual=trim(explode('/',$actualWeights,2)[0]);
     if ($actual!=='' && $actual!=='—') return null;
     $tare=match (trim($type)) {'40'=>3700,'20'=>2350,default=>null};
+    $hundredths=workspace_trip_loaded_gross_hundredths($gross);
+    if ($tare===null || $hundredths===null || $hundredths<=$tare*100) return null;
+    return ['kg'=>workspace_trip_weight_decimal($hundredths-$tare*100),'tare'=>$tare];
+}
+
+function workspace_trip_loaded_gross_hundredths(string $gross): ?int {
     $normalized=vitrine_grouped_decimal_input($gross,2);
-    if ($tare===null || $normalized===null || $normalized==='') return null;
+    if ($normalized===null || $normalized==='') return null;
     [$whole,$fraction]=array_pad(explode(',',str_replace(' ','',$normalized),2),2,'');
     if (strlen($whole)>5) return null;
     $hundredths=(int)$whole*100+(int)str_pad($fraction,2,'0');
     [$minimum,$maximum]=vitrine_compact_integer_bounds('weight');
-    if ($hundredths<$minimum*100 || $hundredths>$maximum*100 || $hundredths<=$tare*100) return null;
-    $net=$hundredths-$tare*100;
-    $decimal=rtrim(str_pad((string)($net%100),2,'0',STR_PAD_LEFT),'0');
-    return ['kg'=>(string)intdiv($net,100).($decimal==='' ? '' : '.'.$decimal),'tare'=>$tare];
+    return $hundredths<$minimum*100 || $hundredths>$maximum*100 ? null : $hundredths;
+}
+
+function workspace_trip_weight_decimal(int $hundredths): string {
+    $decimal=rtrim(str_pad((string)($hundredths%100),2,'0',STR_PAD_LEFT),'0');
+    return (string)intdiv($hundredths,100).($decimal==='' ? '' : '.'.$decimal);
+}
+
+function workspace_trip_actual_net(string $weights): string {
+    $weights=vitrine_cargo_weights_input($weights)??'';
+    $net=explode('/',$weights,2)[0];
+    return str_replace(',', '.',preg_replace('/[^0-9,]/u','',$net));
+}
+
+function workspace_trip_actual_gross(string $weights): string {
+    $weights=vitrine_cargo_weights_input($weights)??'';
+    $gross=explode('/',$weights,2)[1]??'';
+    return str_replace(',', '.',preg_replace('/[^0-9,]/u','',$gross));
+}
+
+function workspace_trip_gross_when_missing(string $actualWeights,string $gross): string {
+    $actual=trim(explode('/',$actualWeights,2)[1]??'');
+    if ($actual!=='' && $actual!=='—') return '';
+    $hundredths=workspace_trip_loaded_gross_hundredths($gross);
+    return $hundredths===null ? '' : workspace_trip_weight_decimal($hundredths);
 }
