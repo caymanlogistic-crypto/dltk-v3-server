@@ -108,6 +108,19 @@ function workspace_ezz_sent_message(array $message,array $document): array {
         ($entity['EntityType']??'')==='Signature' && ($entity['ParentEntityId']??'')===$attachment['EntityId']
         && integration_diadoc_id($entity['SignerBoxId']??null)===integration_diadoc_id($document['box_id']));
     if (!$signatures) throw new IntegrationServiceError('response','Подпись отправителя не подтверждена Диадоком.');
+    $pending=workspace_ezz_pending_send($document);
+    $fullId=$pending['body']['DocumentSignatures'][0]['PowerOfAttorney']['FullId']??null;
+    if ($fullId!==null) {
+        $signatureIds=array_column($signatures,'EntityId');
+        $authorities=array_filter($message['Entities']??[],static function(array $entity) use ($signatureIds,$fullId): bool {
+            $actual=$entity['PowerOfAttorneyInfo']['FullId']??[];
+            return ($entity['EntityType']??'')==='Attachment' && ($entity['AttachmentType']??'')==='PowerOfAttorney'
+                && in_array($entity['ParentEntityId']??null,$signatureIds,true)
+                && workspace_ezz_archive_guid($actual['RegistrationNumber']??null)===$fullId['RegistrationNumber']
+                && ($actual['IssuerInn']??null)===$fullId['IssuerInn'] && ($actual['RepresentativeInn']??null)===$fullId['RepresentativeInn'];
+        });
+        if (!$authorities) throw new IntegrationServiceError('response','Диадок ещё не подтвердил приложенную к подписи МЧД.');
+    }
     return $attachment;
 }
 

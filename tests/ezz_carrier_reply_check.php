@@ -165,6 +165,20 @@ $mchdPending=['operationId'=>$mchdOperation,'revision'=>2,'body'=>$mchdSend];
 check_ezz_reply($mchdOperation!==$operationId
     && workspace_ezz_pending_send(['send_pending_json'=>json_encode($mchdPending,JSON_THROW_ON_ERROR)]+$pendingDocument)===$mchdPending,
     'The authority is bound to the send operation ID and persisted for an exact retry.');
+$mchdDocument=['send_pending_json'=>json_encode($mchdPending,JSON_THROW_ON_ERROR)]+$pendingDocument;
+$poaEntity=['EntityType'=>'Attachment','AttachmentType'=>'PowerOfAttorney','ParentEntityId'=>'signature-1',
+    'PowerOfAttorneyInfo'=>['FullId'=>$mchd['fullId']]];
+$signatureEntity=['EntityType'=>'Signature','EntityId'=>'signature-1','ParentEntityId'=>'title-1','SignerBoxId'=>$sender];
+$letterWithPoa=['Entities'=>[...$remoteDraft['Entities'],$signatureEntity,$poaEntity]]+$letter;
+check_ezz_reply(workspace_ezz_sent_message($letterWithPoa,$mchdDocument)['EntityId']==='title-1',
+    'Diadoc must confirm the specific MChD attached to the signing title.');
+foreach ([$letter,['Entities'=>[...$remoteDraft['Entities'],$signatureEntity,['ParentEntityId'=>'other-signature']+$poaEntity]]+$letter,
+    ['Entities'=>[...$remoteDraft['Entities'],$signatureEntity,['PowerOfAttorneyInfo'=>['FullId'=>['RepresentativeInn'=>'123456789999']+$mchd['fullId']]]+$poaEntity]]+$letter] as $wrong) {
+    try {
+        workspace_ezz_sent_message($wrong,$mchdDocument);
+        throw new RuntimeException('An unrelated or missing MChD was accepted.');
+    } catch (IntegrationServiceError $error) { check_ezz_reply($error->kind==='response','Await exact MChD confirmation before finalizing send.'); }
+}
 $mchdPending['body']['DocumentSignatures'][0]['PowerOfAttorney']['FullId']['RepresentativeInn']='123456789999';
 try {
     workspace_ezz_pending_send(['send_pending_json'=>json_encode($mchdPending,JSON_THROW_ON_ERROR)]+$pendingDocument);
