@@ -113,6 +113,11 @@ function diadoc_invoice_support_act_facts(string $bytes,string $extension,int $d
         $text=implode("\n",array_map(static fn(array $row): string=>implode(' ',array_filter($row,
             static fn(string $cell): bool=>trim($cell)!=='')),$book[0]['rows']));
     } else return null;
+    return diadoc_invoice_support_act_text_facts($text);
+}
+
+function diadoc_invoice_support_act_text_facts(string $text): ?array {
+    if (diadoc_rate_currency_text($text)===false) return null;
     $heading='~^\h*акт(?:\h+(?:об\h+оказании\h+услуг|выполненных\h+работ))?\h*№\h*'.DIADOC_INVOICE_REFERENCE.'~imu';
     if (preg_match_all($heading,$text,$headings,PREG_SET_ORDER)!==1) return null;
     $parties=[];
@@ -120,7 +125,7 @@ function diadoc_invoice_support_act_facts(string $bytes,string $extension,int $d
         if (preg_match('~^\h*'.$label.'\h*:\s*[^\r\n]{1,250}?\bИНН\h*[:№]?\h*(\d{10}|\d{12})(?!\d)~imu',$text,$party)!==1) return null;
         $parties[$side]=$party[1];
     }
-    if (preg_match_all('~^\h*(?:итого|всего\h+к\h+оплате)\h*:\h*([\d\h]+[.,]\d{2})\h*(?:руб\.?)?\h*$~imu',$text,$totals)<1) return null;
+    if (preg_match_all('~^\h*(?:итого|всего\h+к\h+оплате)\h*:\h*([\d\h]+[.,]\d{2})\h*(?:руб\.?)?\h*\r?$~imu',$text,$totals)<1) return null;
     $amounts=array_unique(array_map('diadoc_invoice_register_minor',$totals[1]));
     return count($amounts)===1 && ($total=reset($amounts))!==null
         ? $parties+['number'=>mb_strtoupper($headings[0]['number']),'date'=>diadoc_invoice_reference_date($headings[0]),'total'=>$total] : null;
@@ -129,7 +134,8 @@ function diadoc_invoice_support_act_facts(string $bytes,string $extension,int $d
 function diadoc_invoice_support_formal_act(string $bytes,array $info,array $holder): ?array {
     if ($bytes==='' || strlen($bytes)>DIADOC_PRESENTATION_XML_BYTES) return null;
     $xml=new DOMDocument();
-    if (!@$xml->loadXML($bytes,LIBXML_NONET) || $xml->doctype) return null;
+    if (!@$xml->loadXML($bytes,LIBXML_NONET) || $xml->doctype || !$xml->documentElement
+        || diadoc_rate_currency_xml($xml->documentElement)===false) return null;
     $number=trim((string)($info['DocumentNumber']??''));
     $date=diadoc_transport_numeric_date((string)($info['DocumentDate']??''));
     if ($number==='' || $date===null || !in_array($holder['seller'],diadoc_original_invoice_metadata_sellers($info),true)
@@ -421,7 +427,7 @@ function diadoc_invoice_support_accounting_lines(array $closing,int $deadline): 
         if (!preg_match('/^Pages:\h+([1-4])\h*\r?$/mi',$info,$found)) return [];
         $text=workspace_carrier_register_tool('pdftotext',['-layout','-l',$found[1],'-enc','UTF-8',$path,'-'],$deadline);
     } finally { unlink($path); }
-    if ($text==='') return [];
+    if ($text==='' || diadoc_rate_currency_text($text)===false) return [];
     require_once __DIR__.'/WorkspaceManualInvoiceRecognition.php';
     $recognized=[];
     foreach (explode("\f",$text) as $page) {
