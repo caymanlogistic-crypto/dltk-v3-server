@@ -21,6 +21,25 @@ foreach (['saving'=>'Жёлтый','draft'=>'Жёлтый','sending'=>'Оран�
 }
 ezz_defaults_assert(workspace_ezz_status_color(null)===null,'Readiness has no background fill.');
 
+ezz_defaults_assert(workspace_trip_calculated_net('40','27 000','')===['kg'=>'23300','tare'=>3700]
+    && workspace_trip_calculated_net('20','27 000,25','— / 25 000')===['kg'=>'24650.25','tare'=>2350],
+    'Calculate the cargo net using the loaded container weight and the approved tare.');
+ezz_defaults_assert(workspace_trip_gross_when_missing('20 000','24 000')==='24000'
+    && workspace_trip_gross_when_missing('','29 600,25')==='29600.25'
+    && workspace_trip_gross_when_missing('20 000 / 21 000','24 000')===''
+    && workspace_trip_gross_when_missing('20 000 / неверно','24 000')==='',
+    'Use J only if the actual cargo gross in AI is empty.');
+ezz_defaults_assert(workspace_trip_actual_net('20 000 / —')==='20000'
+    && workspace_trip_actual_gross('20 000 / —')===''
+    && workspace_trip_gross_when_missing('20 000 / —','24 000')==='24000'
+    && workspace_trip_actual_gross('неизвестно / 20 000')==='20000',
+    'Preserve an independently valid actual weight in legacy pairs with an empty or malformed counterpart.');
+foreach ([['40','27 000','20 000'],['20','27 000','20 000 / 21 000'],['45','27 000',''],
+    ['40','',''],['40','3 700',''],['20','неизвестно',''],['40','50 001','']] as [$type,$gross,$actual]) {
+    ezz_defaults_assert(workspace_trip_calculated_net($type,$gross,$actual)===null,
+        'Do not replace actual net or calculate from unsupported or invalid source weights.');
+}
+
 $readyDraft=[
     'creator'=>'Отправитель','shipperName'=>'Отправитель','shipperInn'=>'1234567890',
     'shipperBox'=>'12345678-1234-1234-1234-123456789abc','shipperPhone'=>'+7 900 000 00 01',
@@ -37,6 +56,17 @@ $readyDraft=[
     'divisibility'=>'Indivisible','vehicleType'=>'Тягач','vehicleWeight'=>'20','vehicleVolume'=>'67.7',
     'sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
 ];
+$groupedDraft=$readyDraft;
+$groupedDraft['cargoGross']="24 000,250";
+$groupedDraft['cargoNet']="20\u{00A0}000";
+$groupedDraft['cargoPlaces']="1\u{202F}000";
+$cleaned=workspace_ezz_clean_fields($groupedDraft,2);
+ezz_defaults_assert($cleaned['cargoGross']==='24000.250' && $cleaned['cargoNet']==='20000' && $cleaned['cargoPlaces']==='1000'
+    && !array_intersect_key(workspace_ezz_validate($cleaned),array_flip(['cargoGross','cargoNet','cargoPlaces'])),
+    'Accept digit grouping from Vitrine manual entry and clipboard.');
+$groupedDraft['cargoGross']='24 00';
+ezz_defaults_assert(isset(workspace_ezz_validate(workspace_ezz_clean_fields($groupedDraft,2))['cargoGross']),
+    'Reject malformed digit grouping instead of silently changing the weight.');
 ezz_defaults_assert(workspace_ezz_source_text("Продукция\r\n\t комплектующие\nдля машин")==='Продукция комплектующие для машин'
     && workspace_ezz_source_text("Город\nул. Центральная, д. 1")==='Город ул. Центральная, д. 1',
     'Multiline descriptions and single known addresses retain their text as one line.');
@@ -199,6 +229,9 @@ foreach (['','Мороженые продукты','Стекло, ADR','UN3480',
     ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>$name]))===['vehicleWeight'=>'40'],
         'Unknown or special cargo gets the explicitly agreed capacity but no other standard requirements.');
 }
+ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>'']),'67.7','Седельный тягач')===
+    ['vehicleType'=>'Седельный тягач','vehicleVolume'=>'67.7','vehicleWeight'=>'40'],
+    'Confirmed vehicle type and container volume do not require a cargo description.');
 $requirements=workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>'Генеральный груз']));
 ezz_defaults_assert($requirements['sanitary']==='Отсутствуют' && $requirements['food']==='Отсутствуют'
     && $requirements['other']==='Отсутствуют','Ordinary trips get the agreed default values for all three fields.');

@@ -398,10 +398,11 @@ function workspace_ezz_diadoc_epd_status(array $document): array {
     return [];
 }
 
-function workspace_ezz_diadoc_observe(array $table,int $id): void {
+function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=true,?string $expectedOperation=null): void {
     $document=workspace_ezz_document($id);
-    if (!$document) return;
+    if (!$document || ($expectedOperation!==null && $document['operation_id']!==$expectedOperation)) return;
     if ($document['pending_json']!==null) {
+        if (!$recoverPending) return;
         $pending=workspace_ezz_version($document['pending_json']);
         if ($pending && (bool)wquery('SELECT post_attempted FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetchColumn()) {
             workspace_ezz_diadoc_save($table,$id,$document['operation_id'],(int)$document['revision'],$pending);
@@ -489,6 +490,28 @@ function workspace_ezz_diadoc_observe(array $table,int $id): void {
             workspace_ezz_record_observation($current,$provider);
         }
     },true);
+}
+
+/** Observations from the grid never retry a document-creation or sending request. */
+function workspace_ezz_observe_live_status(array $table,int $id): void {
+    if (workspace_ezz_fixture_enabled()) {
+        workspace_ezz_observe($table,$id);
+        return;
+    }
+    if (!workspace_ezz_diadoc_enabled()) return;
+    $document=workspace_ezz_document($id);
+    if (!$document || !in_array($document['state'],['draft','sent'],true) || $document['pending_json']!==null) return;
+    $lock='ezz-observe-'.$document['operation_id'];
+    if (!(bool)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()) return;
+    try {
+        $claimed=wquery("UPDATE trip_ezz_documents SET status_checked_at=UTC_TIMESTAMP(6)
+            WHERE record_id=? AND operation_id=? AND state IN ('draft','sent') AND pending_json IS NULL
+            AND (status_checked_at IS NULL OR status_checked_at < UTC_TIMESTAMP(6) - INTERVAL 30 SECOND)",
+            [$id,$document['operation_id']])->rowCount();
+        if ($claimed) workspace_ezz_diadoc_observe($table,$id,false,$document['operation_id']);
+    } finally {
+        wquery('SELECT RELEASE_LOCK(?)',[$lock]);
+    }
 }
 
 function workspace_ezz_rejection_reason(string $xml): string {
