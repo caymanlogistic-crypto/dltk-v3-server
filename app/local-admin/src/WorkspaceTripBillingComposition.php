@@ -203,8 +203,12 @@ function trip_billing_composition_sources(array $chosen,array $manual,array $opt
         $preset=$option['preset'];
         $printed=trip_billing_print_text($preset['text']??'',$rows[$record]['printValues']??[]);
         if ($printed['missing'] || mb_strlen($printed['text'])>1000) {
-            $message=$printed['missing'] ? 'Для текста ручной услуги заполните '.implode(', ',$printed['missing'])
-                : 'Сократите текст ручной услуги до 1 000 знаков';
+            $messages=[];
+            [$fillable,$denied]=trip_billing_missing_text_fields($printed['missing'],
+                $rows[$record]['newTextFieldsVisible']??['M'=>true,'P'=>true]);
+            if ($denied) $messages[]='Для текста ручной услуги нужен доступ к '.implode(', ',$denied);
+            if ($fillable) $messages[]='Для текста ручной услуги заполните '.implode(', ',$fillable);
+            $message=$messages ? implode('. ',$messages) : 'Сократите текст ручной услуги до 1 000 знаков';
             throw new ApiError('invalid_billing',$message,409,['row'=>$record]);
         }
         $line=array_replace($preset,['text'=>$printed['text'],'quantity'=>'1','price'=>

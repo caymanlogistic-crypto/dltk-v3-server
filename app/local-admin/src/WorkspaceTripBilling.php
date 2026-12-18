@@ -294,6 +294,11 @@ function trip_billing_print_text(string $text,array $values): array {
     return ['text'=>strtr($text,$prepared),'missing'=>$missing];
 }
 
+function trip_billing_missing_text_fields(array $missing,array $visible): array {
+    $denied=array_diff_key(array_intersect_key($missing,['M'=>true,'P'=>true]),$visible);
+    return [array_diff_key($missing,$denied),$denied];
+}
+
 function trip_billing_storage_sources(array $terminal,array $storage,array $scope,array $covered): array {
     $split=(!isset($scope['BF']) && array_intersect_key($scope,TRIP_BILLING_STORAGE_PARTS))
         || array_intersect_key($covered,TRIP_BILLING_STORAGE_PARTS);
@@ -507,13 +512,11 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             $price=trip_billing_price_for_quantity($amount,(int)$vat,$sourceQuantity);
             $printed=trip_billing_print_text($line['text'],$printValues);
             if ($printed['missing']) {
-                $fillable=[];
-                foreach ($printed['missing'] as $field=>$name) {
-                    if (in_array($field,['M','P'],true) && !isset($newTextFieldsVisible[$field])) {
-                        $reason[]='Для текста счёта нужен доступ к '.$name;
-                        continue;
-                    }
-                    $fillable[]=$name;
+                [$fillable,$denied]=trip_billing_missing_text_fields($printed['missing'],$newTextFieldsVisible);
+                foreach ($denied as $name) {
+                    $reason[]='Для текста счёта нужен доступ к '.$name;
+                }
+                foreach ($fillable as $field=>$name) {
                     $message='Заполнить '.$name;
                     $repairs['trip:'.$field.':']??=['message'=>$message,'action'=>'trip','field'=>$field,'product'=>null];
                 }
@@ -553,7 +556,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             'gross'=>$keepIssued ? $issuedAmounts[$id] : workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
             'documents'=>array_values($documents),'lines'=>$lines,'serviceAmounts'=>$serviceAmounts,
             'repairs'=>$keepIssued ? [] : array_values($repairs),'otherClaims'=>$otherClaims,'legacyGroups'=>$legacy,
-            'printValues'=>$printValues,
+            'printValues'=>$printValues,'newTextFieldsVisible'=>$newTextFieldsVisible,
             'individual'=>($template['details']['templateKind']??null)==='individual'];
     }
     return [$rows,$template];
