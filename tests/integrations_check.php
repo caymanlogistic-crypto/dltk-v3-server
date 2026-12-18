@@ -400,7 +400,7 @@ try {
             parse_str(parse_url($url,PHP_URL_QUERY),$parameters);
             return ['api_version'=>1,'schema_version'=>1,'report_id'=>'monthly-rent-invoices',
                 'parameters'=>$parameters,'data'=>[
-                    'currency'=>'RUB','amount_basis'=>'net','source_basis'=>'onec','missing_sources'=>[],
+                    'currency'=>'RUB','amount_basis'=>'net','source_basis'=>'onec','missing_sources'=>[],'invoices_complete'=>true,
                     'as_of'=>'2026-12-13','rows'=>[],'months'=>[],'issues'=>[],
                     'coverage'=>['invoices'=>null,'bank'=>null,'payments'=>null],
                     'totals'=>['distinct_invoice_count'=>0,'issued_amount'=>'0.00','paid_amount'=>'0.00',
@@ -412,7 +412,7 @@ try {
         return ['api_version'=>1,'schema_version'=>1,'report_id'=>$expense ? 'variable-expenses-part-one' : 'vacant-areas',
             'parameters'=>($expense ? ['month'=>'2026-11','amount_basis'=>'net'] : [])+['source_basis'=>'onec'],
             'data'=>['currency'=>'RUB','source_basis'=>'onec','missing_sources'=>[],'amount_basis'=>$expense ? 'net' : null,
-                'as_of'=>'2026-12-13','rows'=>[],'totals'=>[],'coverage'=>['payments'=>null]]];
+                'as_of'=>'2026-12-13','rows'=>[],'totals'=>[],'coverage'=>['payments'=>null],'invoices_complete'=>true]];
     };
     $ipCheck=integrations_check('ip-reports',1,$transport)['lastCheck'];
     verify($ipCheck['outcome']==='ok' && count($ipCheck['checks'])===3

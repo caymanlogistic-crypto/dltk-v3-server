@@ -17,7 +17,7 @@ $source=static function(string $suffix='') use ($catalog,$vacancy,$expenses): ar
     if (!in_array($report,[$vacancy,$expenses],true)) throw new RuntimeException('Unexpected upstream route');
     return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,'parameters'=>$parameters,
         'data'=>['currency'=>'RUB','source_basis'=>'onec','missing_sources'=>[],'amount_basis'=>$parameters['amount_basis']??null,'as_of'=>'2026-12-12',
-            'rows'=>[['previous_monthly_rent'=>null]],'totals'=>['count'=>1],'coverage'=>['payments'=>null]]];
+            'rows'=>[['previous_monthly_rent'=>null]],'totals'=>['count'=>1],'coverage'=>['payments'=>null],'invoices_complete'=>true]];
 };
 if (workspace_ip_reports_page([],$source)['report']!==$vacancy ||
     workspace_ip_reports_page(['report'=>$expenses],$source)['month']!=='2026-11' ||
@@ -113,7 +113,7 @@ $rentRow=[...$rentAmounts,'service_month'=>'2026-11','invoice_id'=>'demo-1','inv
     'invoice_date'=>'2026-10-28','contract_number'=>'Т-12','tenant'=>'Учебный арендатор','paid_amount'=>null,
     'balance'=>null,'due_date'=>null,'status'=>'review','payment_status'=>'unknown','issued_before_month'=>true,
     'amounts_with_vat'=>array_replace($rentAmounts,['issued_amount'=>'210.00','paid_amount'=>null,'balance'=>null])];
-$rentData=['currency'=>'RUB','amount_basis'=>'net','source_basis'=>'onec','missing_sources'=>[],'as_of'=>'2026-12-13','months'=>[$rentMonth],'rows'=>[$rentRow],
+$rentData=['currency'=>'RUB','amount_basis'=>'net','source_basis'=>'onec','invoices_complete'=>true,'missing_sources'=>[],'as_of'=>'2026-12-13','months'=>[$rentMonth],'rows'=>[$rentRow],
     'totals'=>['distinct_invoice_count'=>1,'difference'=>'0.00',...$rentAmounts],
     'coverage'=>['invoices'=>null,'bank'=>null,'payments'=>['first_date'=>'1900-01-01','last_date'=>'2026-12-13','finished_at'=>null]],
     'issues'=>[['service_months'=>[],'invoice_number'=>'ТЕСТ-2','tenant'=>null,'reason'=>'Не указан договор','included'=>false]]];
@@ -189,6 +189,21 @@ if ($independentAmounts['data']['totals']['issued_amount']!==null
     || $independentAmounts['data']['totals']['paid_amount']!=='100.00') {
     throw new RuntimeException('Confirmed payments must remain visible with incomplete net invoice amounts');
 }
+$incompleteRent=workspace_ip_rent_all_months(static function(string $suffix='') use ($rentSource): array {
+    $response=$rentSource($suffix);
+    if (str_contains($suffix,'from=2028-10')) {
+        $response['data']['invoices_complete']=false;
+        $response['data']['missing_sources']=['Не завершена загрузка счетов 1С.'];
+        $month=$response['data']['months'][0];
+        $response['data']['months'][0]=array_replace(array_fill_keys(array_keys($month),null),['service_month'=>$month['service_month']]);
+        $response['data']['totals']=array_fill_keys(array_keys($response['data']['totals']),null);
+    }
+    return $response;
+},new DateTimeImmutable('2028-09-10 12:00:00+03:00'));
+if ($incompleteRent['invoices_complete'] || $incompleteRent['totals']['distinct_invoice_count']!==null
+    || $incompleteRent['totals']['issued_amount']!==null || $incompleteRent['months'][1]['issued_count']!==null) {
+    throw new RuntimeException('A partially loaded 1C archive must not provide a complete total or false zero count');
+}
 foreach ([['amount_basis'=>'gross'],['source_basis'=>'erp'],['missing_sources'=>[[]]],['months'=>[$rentMonth,$rentMonth]],['rows'=>[['service_month'=>'2026-09']+$rentRow]],
     ['coverage'=>['bank'=>'invalid','invoices'=>null]],['issues'=>[['included'=>true,'reason'=>[]]]]] as $invalidRentData) {
     try {
@@ -209,7 +224,7 @@ $ipCalculation=false;
 $ipUrl=static fn(string $id,?string $month=null,bool $calculation=false): string=>'/ip-reports?'.http_build_query([
     'report'=>$id,'month'=>$month,'view'=>$calculation ? 'calculation' : null,
 ]);
-$ipData=['as_of'=>'2026-12-10','payment_as_of'=>'2026-12-10','overdue_business_days'=>3,'totals'=>[
+$ipData=['as_of'=>'2026-12-10','invoices_complete'=>true,'payment_as_of'=>'2026-12-10','overdue_business_days'=>3,'totals'=>[
     'allocated_charges'=>'8500.00','current_charges'=>'8200.00','positive_adjustments'=>'300.00',
     'negative_adjustments'=>'-100.00','reimbursable'=>'6500.00','noncompensated'=>'2000.00',
     'without_compensation'=>'2000.00','posted_before_vat'=>'6500.00','posted_vat'=>'250.00',

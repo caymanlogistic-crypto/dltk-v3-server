@@ -12,7 +12,7 @@ $requiresReview=array_sum($ipData['incomplete']??[]) || ($collections['review'][
 $labels=['paid'=>'Оплачено','waiting'=>'Ждёт оплаты','overdue'=>'Просрочено','review'=>'Нет данных'];
 $unknownLabels=['paid'=>'Оплачено','unpaid'=>'Не оплачено, срок не указан','partial'=>'Частично оплачено, срок не указан','unknown'=>'Нет данных об оплате'];
 $postedRows=array_values(array_filter($ipData['rows'],static fn(array $row): bool=>($row['invoice']['state']??null)==='posted'));
-$invoiceCount=count($postedRows);
+$invoiceCount=($ipData['invoices_complete']??false) ? count($postedRows) : null;
 $checks=workspace_ip_expense_controls($ipData,$invoiceCount);
 $knownChecks=array_filter($checks,static fn(?int $value): bool=>$value!==null);
 $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChecks)<count($checks) ? 'Недостаточно данных' : 'Сходятся');
@@ -90,7 +90,7 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
         $grossInvoiceRows[]=[5=>$ipMoney($row['amounts_with_vat']['paid']??null),
             6=>$ipMoney($row['amounts_with_vat']['balance']??null)];
     }
-    $invoiceTotal=['Итого по счетам · '.$invoiceCount,null,$ipMoney($totals['posted_before_vat']??null),
+    $invoiceTotal=['Итого по счетам · '.($invoiceCount??'—'),null,$ipMoney($totals['posted_before_vat']??null),
         $ipMoney($totals['posted_vat']??null),$ipMoney($totals['amounts_with_vat']['posted']??null),$ipMoney($totals['paid']??null),
         $ipMoney($totals['balance']??null),'',''];
   ?>

@@ -159,12 +159,14 @@ function workspace_ip_rent_all_months(callable $read,?DateTimeImmutable $now=nul
 function workspace_ip_merge_rent_periods(array $parts): array {
     $first=$parts[0];
     $months=$rows=$issues=$invoiceIds=$missing_sources=[];
+    $invoices_complete=true;
     $amounts=array_fill_keys([...WORKSPACE_IP_RENT_AMOUNTS,'difference'],0);
     foreach ($parts as $part) {
         if ($part['as_of']!==$first['as_of'] || $part['coverage']!=$first['coverage']) {
             throw new IntegrationServiceError('response','Источники изменились во время загрузки отчёта.');
         }
         array_push($months,...$part['months']);
+        $invoices_complete=$invoices_complete && $part['invoices_complete'];
         array_push($missing_sources,...$part['missing_sources']);
         foreach ($part['rows'] as $row) {
             if (!isset($row['invoice_id']) || (string)$row['invoice_id']==='') {
@@ -189,9 +191,9 @@ function workspace_ip_merge_rent_periods(array $parts): array {
         [$a['service_months'][0]??'',$a['invoice_number']??'',$a['reason']]
         <=> [$b['service_months'][0]??'',$b['invoice_number']??'',$b['reason']]);
     $totals=array_map(static fn(?int $amount): ?string=>
-        $amount===null ? null : workspace_ip_report_minor_decimal($amount),$amounts)+['distinct_invoice_count'=>count($invoiceIds)];
+        $amount===null ? null : workspace_ip_report_minor_decimal($amount),$amounts)+['distinct_invoice_count'=>$invoices_complete ? count($invoiceIds) : null];
     $missing_sources=array_values(array_unique($missing_sources));
-    return compact('months','rows','issues','totals','missing_sources')+$first;
+    return compact('months','rows','issues','totals','missing_sources','invoices_complete')+$first;
 }
 
 function workspace_ip_report_columns_valid(array $row,array $fields): bool {
@@ -205,7 +207,7 @@ function workspace_ip_rent_report_valid(array $data): bool {
     $coverage=$data['coverage']??null;
     $issues=$data['issues']??null;
     $months=$data['months']??null;
-    if (!is_array($coverage) || !is_array($issues) || !array_is_list($issues)
+    if (!is_bool($data['invoices_complete']??null) || !is_array($coverage) || !is_array($issues) || !array_is_list($issues)
         || !is_array($months) || !array_is_list($months)) return false;
 
     foreach (['invoices','bank','payments'] as $source) {
@@ -222,10 +224,13 @@ function workspace_ip_rent_report_valid(array $data): bool {
         if (!is_array($month) || !workspace_ip_report_is_month($month['service_month']??null)
             || !workspace_ip_rent_summary_amounts_valid($month,$amounts)) return false;
         foreach ($counts as $key) {
+            if (array_key_exists($key,$month) && $month[$key]===null && !$data['invoices_complete']) continue;
             if (!is_int($month[$key]??null) || $month[$key]<0) return false;
         }
     }
-    if (!is_int($data['totals']['distinct_invoice_count']??null) || $data['totals']['distinct_invoice_count']<0
+    $totalCount=$data['totals']['distinct_invoice_count']??null;
+    if (!array_key_exists('distinct_invoice_count',$data['totals'])
+        || ($totalCount===null ? $data['invoices_complete'] : (!is_int($totalCount) || $totalCount<0))
         || !workspace_ip_rent_summary_amounts_valid($data['totals'],$amounts)) return false;
 
     foreach ($data['rows'] as $row) {
@@ -298,6 +303,7 @@ function workspace_ip_report_details_valid(string $report,array $data): bool {
     foreach (['suppliers','supplier_totals','collections','known','incomplete','bank_coverage'] as $section) {
         if (!is_array($data[$section]??[])) return false;
     }
+    if (!is_bool($data['invoices_complete']??null)) return false;
     if (!workspace_ip_report_columns_valid($data,['overdue_business_days','payment_as_of'])
         || !workspace_ip_report_columns_valid($data['bank_coverage']??[],['first_date','last_date','finished_at'])) return false;
     $coverage=$data['coverage']??null;
@@ -376,7 +382,7 @@ function workspace_ip_fully_paid_total(array $postedRows,?int $expectedCount): ?
     return $count===$expectedCount ? $total : null;
 }
 
-function workspace_ip_expense_controls(array $data,int $invoiceCount): array {
+function workspace_ip_expense_controls(array $data,?int $invoiceCount): array {
     $totals=$data['totals'];
     $incomplete=$data['incomplete']??[];
     $collections=$data['collections']??[];
@@ -398,7 +404,7 @@ function workspace_ip_expense_controls(array $data,int $invoiceCount): array {
     $payment=$requiresPaymentReview ? null
         : workspace_ip_expense_difference($totals['posted']??null,$totals['paid']??null,
             $collections['waiting']['amount']??null,$collections['overdue']['amount']??null,$reviewBalance);
-    $count=($incomplete['posted']??0) || in_array(null,$statusCounts,true)
+    $count=$invoiceCount===null || ($incomplete['posted']??0) || in_array(null,$statusCounts,true)
         ? null : $invoiceCount-array_sum($statusCounts);
     return [$distribution,$vat,$payment,$count];
 }
