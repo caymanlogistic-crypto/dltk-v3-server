@@ -20,10 +20,33 @@
   };
   const tripButtons = id => [...document.querySelectorAll('[data-ezz-open]')]
     .filter(button => button.dataset.ezzOpen === String(id));
-  function showDocumentStatus(button, label) {
+  function showStatusColor(button,color) {
+    const cell=button.closest('td[data-column="EZS"]');
+    if (!cell) return;
+    button.toggleAttribute('data-ezz-document',Boolean(color));
+    button.classList.toggle('vitrine-tariff-back',!color);
+    cell.classList.toggle('has-status-color',Boolean(color));
+    if (color) {
+      cell.dataset.statusColor=color;
+      cell.style.setProperty('--status-fill',color);
+    } else {
+      delete cell.dataset.statusColor;
+      cell.style.removeProperty('--status-fill');
+    }
+    window.VitrineDisplay?.paintCell(cell);
+  }
+  function showDocumentStatus(button, label, color) {
     if (button.textContent !== label) button.textContent = label;
     button.removeAttribute('data-ezz-complete');
     button.removeAttribute('aria-label');
+    showStatusColor(button,color);
+  }
+  function showReadiness(button,percent) {
+    const label=percent+'%';
+    showStatusColor(button,null);
+    if (button.textContent!==label) button.textContent=label;
+    button.setAttribute('aria-label','Готовность ЭЗЗ '+label+', открыть карточку');
+    button.toggleAttribute('data-ezz-complete',percent===100);
   }
   const detailUrl = (dialog, id) => dialog.dataset.endpoint + '?recordId=' + encodeURIComponent(id);
   const notify = message => window.PlanexNotifications?.show({tone: 'danger', message});
@@ -98,14 +121,9 @@
         : model.state === 'draft' ? 'Открыть учебный черновик' : 'Открыть учебный документ';
     }
     else link.removeAttribute('href');
-    if (model.state) for (const button of tripButtons(model.recordId)) showDocumentStatus(button, model.label);
+    if (model.statusColor) for (const button of tripButtons(model.recordId)) showDocumentStatus(button,model.label,model.statusColor);
     if (!model.state && Number.isInteger(model.readiness)) {
-      for (const button of tripButtons(model.recordId)) {
-        const label = model.readiness + '%';
-        button.textContent = label;
-        button.setAttribute('aria-label', 'Готовность ЭЗЗ ' + label + ', открыть карточку');
-        button.toggleAttribute('data-ezz-complete', model.readiness === 100);
-      }
+      for (const button of tripButtons(model.recordId)) showReadiness(button,model.readiness);
     }
     const rollback = dialog.querySelector('[data-ezz-rollback]');
     rollback.hidden = !model.canRollback || Boolean(control.confirmSend);
@@ -214,7 +232,8 @@
       if (!current) return;
       delete control.selectedSources[anchor];
       const keys = Object.keys(current.values).filter(key => valueOf(key) === current.values[key]);
-      write(Object.fromEntries(keys.map(key => [key,''])));
+      const highDefaults=anchor==='cargoLength' && control.model.context?.containerType==='40' ? control.model.sourceData : null;
+      write(Object.fromEntries(keys.map(key => [key,highDefaults && placeDimensions.includes(key) ? highDefaults[key]??'' : ''])));
     };
     const getOptions = () => {
       const current = control.selectedSources[anchor];
@@ -354,7 +373,7 @@
         field.className = 'field-input';
         field.type = editable && ['date','datetime-local'].includes(type) ? type : 'text';
         field.value = options && !editable ? options[value] || value || '' : value || '';
-        field.maxLength = max;
+        field.maxLength = ['integer','decimal'].includes(type) ? max+Math.floor(max/3) : max;
         field.readOnly = !editable;
         if (type === 'integer' || type === 'decimal') field.inputMode = type === 'integer' ? 'numeric' : 'decimal';
         read = () => field.value;
@@ -489,6 +508,10 @@
         control.validationGroups.clear();
         control.validationFailed=false;
         control.checkDuplicate = false;
+        for (const [key,value] of Object.entries(result.defaults??{})) {
+          const item=control.fields.get(key);
+          if (item && !String(item.read()??'').trim()) item.field.value=value;
+        }
         renderErrors(dialog, result.errors);
         if (checkDuplicate) {
           control.model.duplicate = result.duplicate;
@@ -520,10 +543,14 @@
         || (changed('shipper') && (control.model.data.shipperInn || '') !== (latest.sourceData.shipperInn || ''));
     const placesChanged = changed('cargo') && previous.cargo?.cargoPlaces !== current.cargo?.cargoPlaces;
     if (changed('container') || changed('containerCatalog') || placesChanged) {
-      const copied = control.selectedSources.cargoLength?.values ?? Object.values(previous.containerProfiles ?? {}).find(profile =>
-        Object.entries(profile).every(([key,value]) => data[key] === value));
-      for (const key of placeDimensions) if (copied?.[key] && copied[key] === data[key]) data[key] = '';
-      if (copied && copied.cargoPlaces === data.cargoPlaces) data.cargoPlaces = latest.sourceData.cargoPlaces || '';
+      const formerDefaults=previous.placeDefaults??{};
+      const copied=control.selectedSources.cargoLength?.values ?? (!previous.placeDefaults ? Object.values(previous.containerProfiles??{}).find(profile=>
+        Object.entries(profile).every(([key,value])=>data[key]===value)) : null);
+      for (const key of placeDimensions) {
+        if (copied?.[key] && copied[key]===data[key]) data[key]=latest.context?.containerType==='40' ? latest.sourceData[key] : '';
+        else if (formerDefaults[key] && formerDefaults[key]===data[key]) data[key]=latest.sourceData[key] || '';
+      }
+      if (copied && copied.cargoPlaces===data.cargoPlaces) data.cargoPlaces=latest.sourceData.cargoPlaces || '';
       delete control.selectedSources.cargoLength;
     }
     if (contractChanged) {
@@ -849,6 +876,42 @@
     }
   }
   let gridRefreshing = false;
+  let liveRefreshTimer=null, liveRefreshRequested=false, remoteStatusPending=false;
+  const lastRemoteStatusCheck=new Map();
+  const liveSourceColumns=new Set(['A','C','E','F','G','H','I','J','K','S','AI','AJ','AK']);
+  function scheduleLiveRefresh() {
+    if (liveRefreshTimer!==null || document.hidden) return;
+    if (gridRefreshing) { liveRefreshRequested=true; return; }
+    liveRefreshTimer=setTimeout(()=>{liveRefreshTimer=null;void refreshView();},200);
+  }
+  function observeVisibleStatus(dialog,candidates) {
+    if (remoteStatusPending || !dialog.isConnected || dialog.open || document.hidden) return;
+    const now=Date.now();
+    const viewport=window.VitrineRows?.rowViewport();
+    const due=candidates.filter(item=>{
+      const rect=item.cell.getBoundingClientRect();
+      return (!viewport || (rect.bottom>viewport.top && rect.top<viewport.bottom))
+        && now-(lastRemoteStatusCheck.get(item.id)??0)>=30000;
+    }).sort((a,b)=>(lastRemoteStatusCheck.get(a.id)??0)-(lastRemoteStatusCheck.get(b.id)??0)).slice(0,12);
+    if (!due.length) return;
+    remoteStatusPending=true;
+    let index=0,changed=false;
+    const observe=async ()=>{
+      while (index<due.length && dialog.isConnected && !dialog.open && !document.hidden) {
+        const candidate=due[index++];
+        if (!candidate.cell.isConnected) continue;
+        lastRemoteStatusCheck.set(candidate.id,Date.now());
+        try {
+          const result=await request(dialog.dataset.endpoint,{recordId:Number(candidate.id),action:'observeStatus'});
+          if (result.state!==candidate.state) changed=true;
+        } catch { /* A subsequent read can recover when Diadoc is available. */ }
+      }
+    };
+    void Promise.all(Array.from({length:Math.min(3,due.length)},observe)).finally(()=>{
+      remoteStatusPending=false;
+      if (changed) scheduleLiveRefresh();
+    });
+  }
   async function refreshView() {
     if (document.hidden || gridRefreshing) return;
     scheduleLoadingOwners();
@@ -857,24 +920,60 @@
       await refresh();
       return;
     }
-    const buttons = [...document.querySelectorAll('[data-ezz-open]')].slice(0,160);
-    if (!dialog || buttons.length===0) return;
+    const cells = [...document.querySelectorAll('td[data-ezz-record]:not([hidden])')].slice(0,100);
+    if (!dialog || cells.length===0) return;
     gridRefreshing = true;
     try {
-      const ids = buttons.map(button => button.dataset.ezzOpen);
-      const result = await request(dialog.dataset.endpoint + '?statuses=' + ids.join(','));
-      for (const button of buttons) {
-        const label = result.statuses[button.dataset.ezzOpen];
-        if (button.isConnected && label) showDocumentStatus(button, label);
+      const ids=cells.map(cell=>cell.dataset.ezzRecord);
+      const result=await request(dialog.dataset.endpoint+'?live=1&statuses='+ids.join(','));
+      if (!result.rows) {
+        for (const cell of cells) {
+          const button=cell.querySelector('[data-ezz-open]');
+          const label=result.statuses?.[cell.dataset.ezzRecord];
+          if (button && label) showDocumentStatus(button,label,result.colors?.[cell.dataset.ezzRecord]);
+        }
+        return;
       }
+      const reload=[],remote=[];
+      for (const cell of cells) {
+        if (!cell.isConnected) continue;
+        const id=cell.dataset.ezzRecord, state=result.rows?.[id];
+        const button=cell.querySelector('[data-ezz-open]');
+        if (!state || Boolean(button)!==state.action) {
+          const row=Number(cell.dataset.row);
+          if (row>0) reload.push(row);
+          continue;
+        }
+        if (button && Number.isInteger(state.readiness)) showReadiness(button,state.readiness);
+        else if (button) showDocumentStatus(button,state.label,state.color);
+        else if (cell.textContent.trim()!==state.label) cell.textContent=state.label;
+        const values=state.sourceValues??{};
+        for (const column of result.sourceColumns??Object.keys(values)) {
+          const sourceCell=cell.parentElement.querySelector(`td[data-readonly-cell][data-column="${column}"]`);
+          if (!sourceCell || sourceCell.querySelector('button')) continue;
+          const value=String(column==='NET' ? (state.calculatedNet??'') : (values[column]??''));
+          if (sourceCell.textContent.trim()===value.trim()) continue;
+          sourceCell.textContent=value;
+          if (column==='F') reload.push(Number(cell.dataset.row));
+        }
+        if (result.observe && ['draft','sent','sending'].includes(state.state)) remote.push({id,state:state.state,cell});
+      }
+      if (reload.length) await window.VitrineRows?.refreshManifest({rowIds:[...new Set(reload)],keepViewport:true,keepVisible:true});
+      observeVisibleStatus(dialog,remote);
     } catch {
       // The next refresh can recover without replacing the table.
     } finally {
       gridRefreshing = false;
+      if (liveRefreshRequested) { liveRefreshRequested=false;scheduleLiveRefresh(); }
     }
   }
   window.setInterval(refreshView, 12000);
   window.addEventListener('focus', refreshView);
+  window.addEventListener('workspace:event',({detail})=>{
+    if (detail?.data?.tableSlug==='vyvoz' && (['row.changed','trip.row.reordered'].includes(detail.event)
+      || (detail.event==='cell.changed' && liveSourceColumns.has(detail.data.column)))) scheduleLiveRefresh();
+    else if (['catalog.changed','directory.changed','roles.permissions.changed'].includes(detail?.event)) scheduleLiveRefresh();
+  });
 
   function wrapTab(dialog, event) {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -960,6 +1059,7 @@
     const opener = control.button.isConnected ? control.button : tripButtons(control.id)[0];
     (opener ?? document.querySelector('#workspace'))?.focus({preventScroll:true});
     controls.delete(event.target);
+    scheduleLiveRefresh();
   }, true);
   document.addEventListener('submit', event => {
     const form = event.target;

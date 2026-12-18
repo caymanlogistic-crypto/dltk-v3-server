@@ -73,7 +73,7 @@ function workspace_ezz_record_observation(array $document,array $provider): void
     if ((int)$provider['revision']<=(int)$document['revision']) return;
     $recordId=(int)$document['record_id'];
     $reference=workspace_ezz_reference($provider);
-    wquery('UPDATE trip_ezz_documents SET revision=?,state=?,payload_json=?,pending_json=NULL,send_pending_json=NULL,
+    wquery('UPDATE trip_ezz_documents SET revision=?,state=?,payload_json=?,pending_json=NULL,send_pending_json=NULL,status_checked_at=NULL,
         box_id=?,message_id=?,entity_id=?,title_id=?,external_uuid=?,reason=? WHERE record_id=?',
         [$provider['revision'],$provider['state'],$provider['payload_json'],...array_values($reference),$provider['reason'],$recordId]);
     wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?,?,?,?,?)',
@@ -147,7 +147,7 @@ function workspace_ezz_fixture_endpoint(string $method): never {
     require_once __DIR__.'/Vitrine.php';
     $table=workspace_table('vyvoz');
     workspace_ezz_require($table);
-    workspace_role_matrix_require('trip.ezz.prepare');
+    workspace_role_matrix_require('trip.ezz');
     $input=$method==='POST' ? wbody() : $_GET;
     $id=filter_var($input['recordId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     workspace_ezz_require_manageable($id ? (workspace_ezz_trips($table,[$id],true)[$id]??null) : null);

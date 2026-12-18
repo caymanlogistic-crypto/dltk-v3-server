@@ -116,12 +116,16 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             <?php continue; endif;
               if (isset($row['ezzAction']) && !$exportTripValues): ?>
               <?php if (isset($data['preferences']['settings']['hidden'])
-                    && in_array($letter,$data['preferences']['settings']['hidden'],true)) continue; ?>
+                    && in_array($letter,$data['preferences']['settings']['hidden'],true)) continue;
+              $ezzColor=$letter==='EZS' ? ($row['ezzStatusColor']??null) : null;
+              $cellStyle=$ezzColor ? '--status-fill: '.$ezzColor : ''; ?>
               <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= (int)$row['rowIndex'] ?>"
+                  <?php if ($letter==='EZS'): ?>data-ezz-record="<?= (int)$row['recordId'] ?>"<?php endif; ?>
                   data-label="<?= $escape($column['label']) ?>" data-kind="text" aria-readonly="true"
-                  data-readonly-cell="" class="<?= trim($columnClass($column)) ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>>
+                  data-readonly-cell="" class="<?= trim($columnClass($column)) ?><?= $ezzColor ? ' has-status-color' : '' ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?><?php if ($ezzColor): ?> data-status-color="<?= $escape($ezzColor) ?>"<?php endif; ?><?= $cellStyle !== '' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
                 <?php if ($letter==='EZS' && $row['ezzAction']): ?>
-                  <button class="vitrine-tariff-back" type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
+                  <button<?= $ezzColor ? '' : ' class="vitrine-tariff-back"' ?> type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
+                          <?= $ezzColor ? ' data-ezz-document' : '' ?>
                           <?php if ($row['ezzReadiness']!==null): ?>
                           aria-label="<?= $escape('Готовность ЭЗЗ '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['ezzReadiness']===100 ? ' data-ezz-complete' : '' ?>
                           <?php endif; ?>

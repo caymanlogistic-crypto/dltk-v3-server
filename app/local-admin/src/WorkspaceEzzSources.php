@@ -125,7 +125,7 @@ function workspace_ezz_pick_contract(array $choices,string $date): ?array {
 }
 
 function workspace_ezz_grid_contracts(array $sender,array $carriers,string $date): array {
-    if (!$carriers || !workspace_role_matrix_can('catalog.contracts') || !workspace_ezz_contract_cache_available()) return [];
+    if (!$carriers || !workspace_ezz_contract_cache_available()) return [];
     $inn=(string)($sender['inn']??'');
     if (!preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) return [];
     $prefix=onec_data_schema_prefix();
@@ -176,7 +176,7 @@ function workspace_ezz_grid_contracts(array $sender,array $carriers,string $date
 }
 
 function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fields,string $shipperKpp,?array &$identities=null): array {
-    if (!workspace_role_matrix_can('catalog.contracts') || !workspace_ezz_contract_cache_available()) return [];
+    if (!workspace_ezz_contract_cache_available()) return [];
     $carrierId=(int)($trip['carrier_id']??0);
     $catalogId=vitrine_catalog_links($table)['S']['id']??null;
     $carrierInn=$fields['carrierInn']??'';
@@ -231,17 +231,15 @@ function workspace_ezz_container_place_choices(?string $container,string $type,s
     return $options;
 }
 
-function workspace_ezz_vehicle_defaults(array $fields,string $volume=''): array {
-    $weight=['vehicleWeight'=>'40'];
-    $name=$fields['cargoName'];
-    if ($fields['cargoPackaging']!=='CN' || $name==='' || preg_match(
-        '/(?:\b(?:adr|imo|un|адр)(?=\b|\d)|опасн|негабарит|рефриж|рефконт|температур|холодов|(?:за)?морож|охлажд|санитар|медикамент|лекарств|фарма|химикат|аэрозол|аккумулятор)/iu',$name)) return $weight;
-    $defaults=['vehicleType'=>'Тягач','other'=>'Отсутствуют'];
-    if (!preg_match('/(?:\bпищ|продукт[ыо]|питан|напит|сок\b|молоч|мяс|рыб|морепродукт|фрукт|овощ|круп|мук[аи]|зерн|сахар|вермишел|кондитер|шоколад|кофе|чай\b|корм|\bпив|\bвин[оа]|вод[аы]\b|консерв)/iu',$name)) {
-        $defaults+=['sanitary'=>'Отсутствуют','food'=>'Отсутствуют'];
-    }
-    if ($volume!=='') $defaults['vehicleVolume']=$volume;
-    return $defaults+$weight;
+function workspace_ezz_default_place_dimensions(string $type,array $dimensions): array {
+    if ($type!=='40') return ['cargoLength'=>'1','cargoWidth'=>'1','cargoHeight'=>'1'];
+    $high=workspace_container_type_dimensions($type,array_filter($dimensions,static fn($value): bool=>is_string($value) && $value!==''));
+    return ['cargoLength'=>$high['length'],'cargoWidth'=>$high['width'],'cargoHeight'=>$high['highHeight']];
+}
+
+function workspace_ezz_vehicle_defaults(): array {
+    return ['vehicleType'=>'Тягач','other'=>'Отсутствуют','sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
+        'vehicleVolume'=>'67.7','vehicleWeight'=>'40'];
 }
 
 function workspace_ezz_contract_covers(array $option,string $date): bool {
@@ -284,7 +282,8 @@ function workspace_ezz_source_selections(array $table,array $trip,array $sources
             continue;
         }
         $selected[$name]=['id'=>$id,'keys'=>array_values(array_unique($matched))];
-        if ($contract && ($choice['chosen']??false)===true && !array_diff(WORKSPACE_EZZ_CARRIER_CONTRACT,$matched)) {
+        if ($contract && ($choice['chosen']??false)===true && workspace_role_matrix_can('catalog.contracts')
+            && !array_diff(WORKSPACE_EZZ_CARRIER_CONTRACT,$matched)) {
             $remember=$identities[$id]??null;
         }
     }
