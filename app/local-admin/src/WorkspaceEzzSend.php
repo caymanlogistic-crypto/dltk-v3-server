@@ -62,9 +62,9 @@ function workspace_ezz_prepare_send(array $table,int $id,array $input): never {
         $employee=integration_diadoc_request($access,'/GetMyEmployee',['boxId'=>$document['box_id']]);
         $rights=array_column($employee['Permissions']['Actions']??[],'IsAllowed','Name');
         if (empty($rights['SignDocuments'])) throw new ApiError('ezz_sign','У пользователя Диадока нет права подписания.',403);
-        $thumbprint=workspace_ezz_diadoc_signer_certificate($access,$data,true);
+        $profile=workspace_ezz_diadoc_signing_profile($access,$data);
         $signers=new DOMDocument('1.0','utf-8');
-        $signers->appendChild(workspace_ezz_diadoc_signers($signers,$data,$thumbprint));
+        $signers->appendChild(workspace_ezz_diadoc_signers($signers,$data,$profile['thumbprint'],$profile['fullId'],$profile['position']??null));
         $result=integration_diadoc_request($access,'/PrepareDocumentsToSign',[],[
             'BoxId'=>$document['box_id'],'DraftDocuments'=>[[
                 'DocumentId'=>['MessageId'=>$document['message_id'],'EntityId'=>$document['entity_id']],
@@ -78,6 +78,9 @@ function workspace_ezz_prepare_send(array $table,int $id,array $input): never {
             || !is_string($item['Content']??null) || !base64_decode($item['Content'],true)) {
             throw new IntegrationServiceError('response','Диадок не подготовил единственный титул ЭЗЗ к подписанию.');
         }
+        if ($profile['fullId']!==null && !workspace_ezz_diadoc_mchd_title_matches(base64_decode($item['Content'],true),$profile)) {
+            throw new IntegrationServiceError('response','В подготовленном титуле Диадок не подтвердил реквизиты МЧД.');
+        }
     } catch (IntegrationServiceError $error) {
         throw new ApiError('ezz_sign','Черновик сохранён. Диадок не подготовил подпись. '.$error->getMessage(),502);
     }
@@ -85,9 +88,9 @@ function workspace_ezz_prepare_send(array $table,int $id,array $input): never {
     session_start();
     $_SESSION['ezz_prepared_send']=['token'=>$token,'recordId'=>$id,'revision'=>(int)$document['revision'],
         'operationId'=>$document['operation_id'],'messageId'=>$document['message_id'],'entityId'=>$document['entity_id'],
-        'patchedContentId'=>$item['PatchedContentId'],'expires'=>time()+600];
+        'patchedContentId'=>$item['PatchedContentId'],'signingProfile'=>$profile,'expires'=>time()+600];
     session_write_close();
-    json_response(['fixture'=>false,'token'=>$token,'thumbprint'=>$thumbprint,'content'=>$item['Content']]);
+    json_response(['fixture'=>false,'token'=>$token,'thumbprint'=>$profile['thumbprint'],'content'=>$item['Content']]);
 }
 
 function workspace_ezz_sent_message(array $message,array $document): array {
@@ -108,11 +111,16 @@ function workspace_ezz_sent_message(array $message,array $document): array {
     return $attachment;
 }
 
-function workspace_ezz_diadoc_send_body(array $document,string $signature,string $patchId): array {
+function workspace_ezz_diadoc_send_body(array $document,string $signature,string $patchId,?array $fullId=null): array {
+    $signed=['ParentEntityId'=>$document['entity_id'],'Signature'=>$signature,'PatchedContentId'=>$patchId];
+    if ($fullId!==null) {
+        $signed['PowerOfAttorney']=['FullId'=>[
+            'RegistrationNumber'=>$fullId['RegistrationNumber'],'IssuerInn'=>$fullId['IssuerInn'],
+            'RepresentativeInn'=>$fullId['RepresentativeInn'],
+        ],'UseDefault'=>false];
+    }
     return ['BoxId'=>$document['box_id'],'ToBoxId'=>workspace_ezz_document_version($document)['data']['carrierBox'],
-        'DraftId'=>$document['message_id'],'DocumentSignatures'=>[[
-            'ParentEntityId'=>$document['entity_id'],'Signature'=>$signature,'PatchedContentId'=>$patchId,
-        ]]];
+        'DraftId'=>$document['message_id'],'DocumentSignatures'=>[$signed]];
 }
 
 function workspace_ezz_send_retry_matches(array $prepared,array $document,array $reference): bool {
@@ -132,7 +140,8 @@ function workspace_ezz_pending_send(array $document): ?array {
         throw new ApiError('ezz_pending','Не удалось сверить предыдущую отправку. Проверьте документ в Диадоке.',409);
     }
     $item=$pending['body']['DocumentSignatures'][0];
-    $normalized=workspace_ezz_diadoc_send_body($document,$item['Signature'],$item['PatchedContentId']);
+    $normalized=workspace_ezz_diadoc_send_body($document,$item['Signature'],$item['PatchedContentId'],
+        $item['PowerOfAttorney']['FullId']??null);
     if ($pending['body']!=$normalized) throw new ApiError('ezz_pending','Реквизиты предыдущей отправки изменились.',409);
     $pending['body']=$normalized;
     return $pending;
@@ -140,9 +149,13 @@ function workspace_ezz_pending_send(array $document): ?array {
 
 function workspace_ezz_send_operation_id(array $document,array $body): string {
     $item=$body['DocumentSignatures'][0]??[];
-    return 'ezz-send-'.hash('sha256',implode('|',[$document['operation_id'],$document['revision'],
-        $body['BoxId']??'',$body['ToBoxId']??'',$body['DraftId']??'',$item['ParentEntityId']??'',
-        $item['Signature']??'',$item['PatchedContentId']??'']));
+    $parts=[$document['operation_id'],$document['revision'],$body['BoxId']??'',$body['ToBoxId']??'',
+        $body['DraftId']??'',$item['ParentEntityId']??'',$item['Signature']??'',$item['PatchedContentId']??''];
+    if (isset($item['PowerOfAttorney'])) {
+        $poa=$item['PowerOfAttorney']['FullId']??[];
+        array_push($parts,$poa['RegistrationNumber']??'',$poa['IssuerInn']??'',$poa['RepresentativeInn']??'');
+    }
+    return 'ezz-send-'.hash('sha256',implode('|',$parts));
 }
 
 function workspace_ezz_send_draft(array $table,int $id,array $input): void {
@@ -219,7 +232,13 @@ function workspace_ezz_send_draft(array $table,int $id,array $input): void {
             workspace_ezz_diadoc_require_new_number($access,$data,$current['message_id']);
             try {
                 if (!$stored) {
-                    $body=workspace_ezz_diadoc_send_body($current,$signature,$prepared['patchedContentId']);
+                    $profile=workspace_ezz_diadoc_mchd_config(runtime_config(),$data['shipperInn']);
+                    if (($profile!==null && ($prepared['signingProfile']??null)!==$profile)
+                        || ($profile===null && !empty($prepared['signingProfile']['fullId']))) {
+                        throw new ApiError('ezz_sign','Настройки МЧД изменились. Подготовьте подпись заново.',409);
+                    }
+                    $body=workspace_ezz_diadoc_send_body($current,$signature,$prepared['patchedContentId'],
+                        $prepared['signingProfile']['fullId']??null);
                     $operationId=workspace_ezz_send_operation_id($current,$body);
                     $stored=['revision'=>(int)$current['revision'],'operationId'=>$operationId,'body'=>$body];
                     session_start();
@@ -246,6 +265,10 @@ function workspace_ezz_send_draft(array $table,int $id,array $input): void {
                 try {
                     $current=workspace_ezz_sendable_document($table,$id,$input['revision'],true);
                     if (workspace_ezz_pending_send($current)!=$stored) throw new ApiError('ezz_pending','Сохранённый запрос изменился.',409);
+                    $profile=workspace_ezz_diadoc_mchd_config(runtime_config(),$data['shipperInn']);
+                    if ($profile!==null && ($stored['body']['DocumentSignatures'][0]['PowerOfAttorney']['FullId']??null)!==$profile['fullId']) {
+                        throw new ApiError('ezz_pending','Предыдущая отправка использовала другую подпись. Сверьте её статус перед повтором.',409);
+                    }
                     if (!$resume) {
                         session_start();
                         $samePreparation=($_SESSION['ezz_prepared_send']['token']??null)===$token
