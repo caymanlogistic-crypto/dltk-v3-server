@@ -395,3 +395,43 @@ function diadoc_invoice_late_support_send(
     diadoc_invoice_presentation_send($closing['transport'],$bucket,$index,$closingVersion,
         app_url_path('/api/diadoc-invoices?'.http_build_query($query)),$kind);
 }
+
+function diadoc_invoice_support_accounting_lines(array $closing,int $deadline): array {
+    $locator=$closing['locator']??null;
+    $transport=$closing['transport']??null;
+    if (!is_array($locator) || !is_array($transport) || empty($locator['name']) || empty($locator['member'])
+        || strtolower(pathinfo($locator['name'],PATHINFO_EXTENSION))!=='pdf'
+        || !is_string($closing['identity']??null) || hrtime(true)>=$deadline) return [];
+    $zip=diadoc_invoice_connection_open_archive($transport);
+    if ($zip===null) return [];
+    try {
+        $root=diadoc_invoice_support_root($transport,$zip);
+        $index=$root[0]??null;
+        if ($index===null || $root[1][0]>DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT
+            || $zip->getNameIndex($index)!==$locator['member']) return [];
+        $bytes=$zip->getFromIndex($index);
+    } finally { $zip->close(); }
+    if (!is_string($bytes) || !str_starts_with($bytes,'%PDF-')
+        || !hash_equals($closing['identity'],hash('sha256',$bytes))) return [];
+    $path=tempnam(private_dir(),'onec-original-');
+    if ($path===false) return [];
+    try {
+        if (file_put_contents($path,$bytes)!==strlen($bytes)) return [];
+        $info=workspace_carrier_register_tool('pdfinfo',[$path],$deadline);
+        if (!preg_match('/^Pages:\h+([1-4])\h*$/mi',$info,$found)) return [];
+        $text=workspace_carrier_register_tool('pdftotext',['-layout','-l',$found[1],'-enc','UTF-8',$path,'-'],$deadline);
+    } finally { unlink($path); }
+    if ($text==='') return [];
+    require_once __DIR__.'/WorkspaceManualInvoiceRecognition.php';
+    $recognized=[];
+    foreach (explode("\f",$text) as $page) {
+        $document=manual_invoice_page_document($page);
+        if ($document!==null && in_array($document['kind'],['act','upd','invoice'],true)) $recognized[]=$document;
+    }
+    if (count($recognized)!==1) return [];
+    $source=$recognized[0];
+    foreach (['kind'=>'kind','number'=>'number','date'=>'date','sellerInn'=>'seller','buyerInn'=>'buyer','totalMinor'=>'total'] as $parsed=>$expected) {
+        if ($source[$parsed]!==($closing[$expected]??null)) return [];
+    }
+    return $source['accountingLines'];
+}
