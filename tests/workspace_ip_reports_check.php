@@ -204,6 +204,23 @@ if ($incompleteRent['invoices_complete'] || $incompleteRent['totals']['distinct_
     || $incompleteRent['totals']['issued_amount']!==null || $incompleteRent['months'][1]['issued_count']!==null) {
     throw new RuntimeException('A partially loaded 1C archive must not provide a complete total or false zero count');
 }
+$missingArchive=workspace_ip_reports_page(['report'=>$rent],static function(string $suffix='') use ($rentSource): array {
+    $response=$rentSource($suffix);
+    if ($suffix!=='') {
+        $response['data']['as_of']=null;
+        $response['data']['invoices_complete']=false;
+        $response['data']['missing_sources']=['В 1С не загружены счета.'];
+        $response['data']['rows']=[];
+        $month=$response['data']['months'][0];
+        $response['data']['months'][0]=array_replace(array_fill_keys(array_keys($month),null),['service_month'=>$month['service_month']]);
+        $response['data']['totals']=array_fill_keys(array_keys($response['data']['totals']),null);
+    }
+    return $response;
+});
+if ($missingArchive['data']['as_of']!==null || $missingArchive['data']['totals']['distinct_invoice_count']!==null
+    || !$missingArchive['data']['missing_sources']) {
+    throw new RuntimeException('A missing archive must preserve its 1C source explanation and unknown totals');
+}
 foreach ([['amount_basis'=>'gross'],['source_basis'=>'erp'],['missing_sources'=>[[]]],['months'=>[$rentMonth,$rentMonth]],['rows'=>[['service_month'=>'2026-09']+$rentRow]],
     ['coverage'=>['bank'=>'invalid','invoices'=>null]],['issues'=>[['included'=>true,'reason'=>[]]]]] as $invalidRentData) {
     try {
