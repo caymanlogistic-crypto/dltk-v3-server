@@ -5,19 +5,20 @@ require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceSupport.php';
 
 const MANUAL_INVOICE_DOC_HEADER='~^\h*[|│]?\h*(?:(?<invoice>сч[её]т(?:\h+на\h+оплату)?)'
-    .'|(?<act>акт(?:\h+об\h+оказании\h+услуг)?)|(?<upd>УПД|сч[её]т[\h-]*фактура))'
+    .'|(?<act>акт(?:\h+об\h+оказании\h+услуг)?)|(?<upd>(?:универсальный\h+)?сч[её]т[\h-]*фактура|УПД))'
     .'\h*(?:№|N(?:o\.?|e)?|[NН]е)\h*'.DIADOC_INVOICE_REFERENCE.'~imu';
 const MANUAL_INVOICE_MAX_PAGES=16;
 
 function manual_invoice_amounts(string $text): array {
     $labels=[
-        '(?:всего|итого?)\h*к\h+оплате',
+        '(?:всего|итого?)\h*к\h*оплате',
         'всего\h+(?:наименований|оказано)[^\r\n]{0,80}?(?:на\h+сумму)',
         'итого',
     ];
     foreach ($labels as $label) {
         preg_match_all('~'.$label.'\h*[:=]?\h*([0-9][0-9\h]*[.,]\d{2})(?!\d)~iu',$text,$matches);
-        $amounts=array_values(array_unique(array_filter(array_map('diadoc_invoice_register_minor',$matches[1]),
+        $amounts=array_values(array_unique(array_filter(array_map(
+            static fn(string $amount): ?int=>diadoc_invoice_register_minor(preg_replace('~\h+~u','',$amount)),$matches[1]),
             static fn(?int $minor): bool=>$minor!==null && $minor>0)));
         if ($amounts!==[]) return $amounts;
     }
@@ -40,7 +41,7 @@ function manual_invoice_page_document(string $text): ?array {
     $text=preg_replace('~[\x{00a0}\x{202f}]~u',' ',$text)??'';
     $headers=preg_match_all(MANUAL_INVOICE_DOC_HEADER,$text,$found,PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL);
     if (!$headers) {
-        if (preg_match('~^\h*[|│]?\h*реестр\b~imu',$text)===1) return ['kind'=>'register'];
+        if (preg_match('~^\h*[|│]?\h*реестр\b|контейнер\h+тип\h+[кk][тt][кk]\h+ставка~imu',$text)===1) return ['kind'=>'register'];
         return null;
     }
     $kinds=[];
@@ -53,7 +54,7 @@ function manual_invoice_page_document(string $text): ?array {
     $heading=$kinds[$kind];
     $function=null;
     if ($kind==='upd') {
-        if (!preg_match('~универсальн\p{L}*\h+передаточн\p{L}*\h+документ|\bУПД\b~iu',$text)) return null;
+        if (!preg_match('~универсальн\p{L}*\h+передаточн\p{L}*\h+документ|\bУПД\b|^\h*универсальный\h+сч[её]т[\h-]*фактура~imu',$text)) return null;
         if (preg_match('~\bстатус\h*[:=]?\h*[\[\(]?\h*([12])\b~iu',$text,$status)) {
             $function=$status[1]==='1' ? 'СЧФДОП' : 'ДОП';
         }
@@ -62,6 +63,17 @@ function manual_invoice_page_document(string $text): ?array {
     if ($date===null) return null;
     [$sellers,$sellerKpps]=manual_invoice_party($text,'поставщик|продавец|исполнитель|получатель');
     [$buyers,$buyerKpps]=manual_invoice_party($text,'покупатель|заказчик|плательщик');
+    if ($kind==='upd') {
+        $parties=[];
+        foreach (['продавца','покупателя'] as $label) {
+            preg_match_all('~^\h*ИНН\h*/\h*КПП\h+'.$label.'\h*[:№]?\h*(\d{12}|\d{10})(?!\d)(?:\h*/\h*(\d{9})(?!\d))?~imu',
+                $text,$values);
+            $parties[]=[array_values(array_unique(array_filter($values[1],'diadoc_original_invoice_inn_checksum'))),
+                array_values(array_unique(array_filter($values[2])))];
+        }
+        [[$sellers,$sellerKpps],[$buyers,$buyerKpps]]=array_map(static fn(array $prior,array $alias): array=>
+            [$prior[0] ?: $alias[0],$prior[1] ?: $alias[1]],[[$sellers,$sellerKpps],[$buyers,$buyerKpps]],$parties);
+    }
     if ($sellers===[] && $kind==='invoice') $sellers=diadoc_original_invoice_text($text)['sellers'];
     if (($sellers===[] || $buyers===[]) && $kind!=='invoice') {
         $inns=[];
@@ -86,7 +98,7 @@ function manual_invoice_page_document(string $text): ?array {
 
 function manual_invoice_pdf_pages(string $path,int $deadline): array {
     $info=workspace_carrier_register_tool('pdfinfo',[$path],$deadline);
-    if (!preg_match('~^Pages:\h*(\d+)\h*$~m',$info,$found)
+    if (!preg_match('~^Pages:\h*(\d+)\h*\r?$~m',$info,$found)
         || (int)$found[1]<1 || (int)$found[1]>MANUAL_INVOICE_MAX_PAGES) {
         throw new ApiError('manual_pdf_pages','PDF не удалось открыть или число страниц превышает 16.',422);
     }
