@@ -543,8 +543,7 @@
     const placesChanged = changed('cargo') && previous.cargo?.cargoPlaces !== current.cargo?.cargoPlaces;
     if (changed('container') || changed('containerCatalog') || placesChanged) {
       const formerDefaults=previous.placeDefaults??{};
-      const matchesDefaults=placeDimensions.every(key=>formerDefaults[key] && data[key]===formerDefaults[key]);
-      const copied=control.selectedSources.cargoLength?.values ?? (!matchesDefaults ? Object.values(previous.containerProfiles??{}).find(profile=>
+      const copied=control.selectedSources.cargoLength?.values ?? (!previous.placeDefaults ? Object.values(previous.containerProfiles??{}).find(profile=>
         Object.entries(profile).every(([key,value])=>data[key]===value)) : null);
       for (const key of placeDimensions) {
         if (copied?.[key] && copied[key]===data[key]) data[key]=latest.context?.containerType==='40' ? latest.sourceData[key] : '';
