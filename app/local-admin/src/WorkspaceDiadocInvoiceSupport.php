@@ -287,3 +287,111 @@ function diadoc_invoice_support_send(array $row,string $bucket,int $index,?strin
     $url=app_url_path('/api/diadoc-invoices?'.http_build_query(diadoc_invoice_support_query($row,$bucket,$index)+['download'=>1]));
     diadoc_invoice_presentation_send($file['row'],$bucket,$index,$version,$url,$file['preview']);
 }
+
+function diadoc_incoming_invoice_signature_label(string $source,string $state): ?string {
+    return $source==='diadoc' ? match ($state) {
+        'prepare_pending'=>'Ожидает отправки на подписание',
+        'approved'=>'На подписании',
+        'accepted'=>'Подписан',
+        default=>null,
+    } : null;
+}
+
+function diadoc_invoice_late_support_documents(array $row): array {
+    $record=diadoc_invoice_workflow_record($row);
+    $package=json_decode($record['decision_package']??'null',true);
+    $closings=[];
+    foreach ($package['closings']??[] as $closing) {
+        $transport=$closing['transport']??null;
+        $locator=$closing['locator']??null;
+        if (!is_array($transport) || !is_array($locator) || $transport['box_id']!==$row['box_id']
+            || $transport['message_id']===$row['message_id']) continue;
+        $closings[$transport['entity_id']]=$closing;
+    }
+    return $closings;
+}
+
+function diadoc_invoice_late_support_query(array $row,string $bucket,array $document): array {
+    $transport=$document['transport'];
+    return ['tab'=>$bucket,($bucket==='terminals' ? 'id' : 'document')=>(int)$row['id'],'closing'=>$transport['entity_id'],
+        'version'=>$row['archive_version'],'closingVersion'=>$transport['archive_version']];
+}
+
+function diadoc_invoice_late_support_title(array $document): string {
+    return ($document['kind']==='upd' ? 'УПД' : 'Акт').' №'.mb_substr($document['number'],0,80);
+}
+
+function diadoc_invoice_late_support_previews(array $row,string $bucket): array {
+    $previews=[];
+    foreach (diadoc_invoice_late_support_documents($row) as $document) {
+        $current=diadoc_invoice_late_support_current_version($document['transport']);
+        if ($current===null) continue;
+        $document['transport']['archive_version']=$current;
+        $format=strtoupper(pathinfo($document['locator']['name'],PATHINFO_EXTENSION));
+        if (!in_array($format,['PDF','XML','XLS','XLSX'],true)) continue;
+        $previews[]=['name'=>diadoc_invoice_late_support_title($document),'original'=>false,'format'=>$format,
+            'previewUrl'=>app_url_path('/api/diadoc-invoices?'.http_build_query(diadoc_invoice_late_support_query($row,$bucket,$document)))];
+    }
+    return $previews;
+}
+
+function diadoc_invoice_late_support_current_version(array $transport): ?string {
+    $version=wquery("SELECT m.archive_version FROM diadoc_messages m JOIN diadoc_documents d USING (box_id,message_id)
+        WHERE d.box_id=? AND d.message_id=? AND d.entity_id=? AND m.pending=FALSE
+            AND d.document_direction='Inbound' AND d.document_type=?
+            AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')",
+        [$transport['box_id'],$transport['message_id'],$transport['entity_id'],$transport['document_type']])->fetchColumn();
+    return is_string($version) && preg_match('/^[a-f0-9]{64}$/D',$version) ? $version : null;
+}
+
+function diadoc_invoice_late_support_file(array $row,string $entity,string $invoiceVersion,string $closingVersion): array {
+    if (!is_string($row['archive_version']) || !hash_equals($row['archive_version'],$invoiceVersion)) {
+        throw new ApiError('archive_changed','Архив счёта обновился. Откройте карточку заново.',409);
+    }
+    $closing=diadoc_invoice_late_support_documents($row)[$entity]??null;
+    if ($closing===null) throw new ApiError('not_found','Закрывающий документ не найден в этом счёте.',404);
+    $transport=$closing['transport'];
+    $current=diadoc_invoice_late_support_current_version($transport);
+    if ($current===null || !hash_equals($current,$closingVersion)) {
+        throw new ApiError('archive_changed','Архив закрывающего документа обновился. Откройте карточку заново.',409);
+    }
+    $pinnedVersion=$transport['archive_version'];
+    $transport['archive_version']=$current;
+    $closing['transport']=$transport;
+    $zip=diadoc_invoice_connection_open_archive($transport);
+    if ($zip===null) throw new ApiError('not_found','Архив закрывающего документа недоступен.',404);
+    try {
+        $root=diadoc_invoice_support_root($transport,$zip);
+        $index=$root[0]??null;
+        if ($index===null || $root[1][0]>DIADOC_PRESENTATION_WORKBOOK_BYTES
+            || ($current===$pinnedVersion && $zip->getNameIndex($index)!==$closing['locator']['member'])) {
+            throw new ApiError('not_found','Оригинал закрывающего документа недоступен.',404);
+        }
+        $bytes=$zip->getFromIndex($index);
+        if (!is_string($bytes) || !hash_equals($closing['identity'],hash('sha256',$bytes))) {
+            throw new ApiError('archive_changed','Оригинал закрывающего документа изменился.',409);
+        }
+        $name=diadoc_invoice_late_support_title($closing);
+        $format=strtoupper(pathinfo($root[1][1],PATHINFO_EXTENSION));
+        if ($format==='XML' && $closing['kind']==='upd' && ($upd=diadoc_invoice_support_upd($bytes))!==null) {
+            $kind=['title'=>$name,'format'=>'XML','mime'=>null,'upd'=>$upd];
+        } elseif ($format==='XML' && $closing['kind']==='act') {
+            $kind=['title'=>$name,'format'=>'XML','mime'=>null,'supportSummary'=>['Дата акта'=>$closing['date'],
+                'ИНН исполнителя'=>$closing['seller'],'ИНН заказчика'=>$closing['buyer']]];
+        } else {
+            $kind=diadoc_invoice_presentation_kind($zip,$index,$root[1]);
+            if ($kind===null) throw new ApiError('not_found','Формат закрывающего документа недоступен для просмотра.',404);
+        }
+        return [$closing,$index,$kind];
+    } finally { $zip->close(); }
+}
+
+function diadoc_invoice_late_support_send(
+    array $row,string $bucket,string $entity,string $invoiceVersion,string $closingVersion,bool $download
+): never {
+    [$closing,$index,$kind]=diadoc_invoice_late_support_file($row,$entity,$invoiceVersion,$closingVersion);
+    if ($download) diadoc_invoice_connection_download($closing['transport'],$index,$closingVersion);
+    $query=diadoc_invoice_late_support_query($row,$bucket,$closing)+['download'=>1];
+    diadoc_invoice_presentation_send($closing['transport'],$bucket,$index,$closingVersion,
+        app_url_path('/api/diadoc-invoices?'.http_build_query($query)),$kind);
+}

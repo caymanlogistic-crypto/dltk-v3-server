@@ -109,12 +109,7 @@ function diadoc_incoming_invoice_view(
         }
     }
     $source=diadoc_incoming_invoice_source($row);
-    $signature=$source==='diadoc' ? match ($state) {
-        'prepare_pending'=>'Ожидает отправки на подписание',
-        'approved'=>'На подписании',
-        'accepted'=>'Подписан',
-        default=>null,
-    } : null;
+    $signature=diadoc_incoming_invoice_signature_label($source,$state);
     $view=['state'=>$state,'workflowVersion'=>2,'source'=>$source,'signatureLabel'=>$signature,'revision'=>hash('sha256',wjson([$row['approved_at'],$row['approved_revision'],
         $comparison['revision']??null,$state,$record['updated_at']??null])),'actions'=>$actions,
         'hasDifference'=>$comparison['hasDifference'],'assignedRole'=>null,'comment'=>$record['comment']??null,

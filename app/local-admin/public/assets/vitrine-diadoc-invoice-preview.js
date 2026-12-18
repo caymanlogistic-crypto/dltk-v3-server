@@ -32,7 +32,10 @@ window.VitrineDiadocWorkflowLabel=workflow=>{
 };
 
 window.VitrineDiadocWorkflowDocument=(link,workflow,posted=false)=>{
-  const label=posted ? diadocPostingLabel : workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
+  const decision=workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
+  const label=workflow?.workflowVersion===2 && workflow.signatureLabel
+    ? [decision,workflow.signatureLabel].join(' · ')
+    : posted ? diadocPostingLabel : decision;
   if (!label) return link;
   const status=document.createElement('span');
   status.className='registry-ui-secondary';
