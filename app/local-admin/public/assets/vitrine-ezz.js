@@ -808,7 +808,7 @@
     }
     const control = controls.get(dialog);
     const point = control?.model?.preview && control.model.data.points[0];
-    if (dialog.open && control.model.loadingOwnerLookup && point?.ownerInn && !point.owner
+    if (dialog.open && control?.model?.loadingOwnerLookup && point?.ownerInn && !point.owner
         && !candidates.has(point.ownerInn) && canLookUpOwner(point.ownerInn)) {
       candidates.set(point.ownerInn, Number(control.id));
     }
