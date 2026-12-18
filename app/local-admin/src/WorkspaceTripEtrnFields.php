@@ -40,7 +40,8 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record,array $
             $sources[$name.'Zip']=$postal[1]??'';
             foreach (['Region','City','Street','Building'] as $part) unset($sources[$name.$part]);
         }
-        unset($sources['loadingTimezone'],$sources['loaderMode'],$sources['loaderName'],$sources['loaderInn']);
+        unset($sources['loadingTimezone'],$sources['loaderMode'],$sources['loaderName'],$sources['loaderInn'],
+            $sources['loadingPlaces'],$sources['mark'],$sources['containerCode'],$sources['signerPosition'],$sources['redirectPhone']);
     }
     $groups=[
         [['AA'],['consignor','consignorInn','consignorKpp','consignorEdo','consignorPhone','signer','signerPosition','directives','redirectPhone']],
@@ -69,6 +70,9 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record,array $
         $fingerprint=hash('sha256',wjson($parts));
         foreach ($fields as $field) $fingerprints[$field]=$fingerprint;
     }
+    $fingerprints['redirectPhone']=hash('sha256',wjson([
+        $fingerprints['redirectPhone'],$fingerprints['destination'],$route['redirectionPoints']??[],
+    ]));
     return $fingerprints;
 }
 
@@ -78,7 +82,11 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
         $stamp=$input['manualSources'][$field]??null;
         $legacyWeight=$stamp===null && in_array($field,['gross','net'],true)
             && ($value!=='' || ($sources[$field]??'')==='');
-        if (isset($manualSources[$field]) && $stamp!==$manualSources[$field] && !$legacyWeight) {
+        $oldDestination=$input['manualSources']['destination']??null;
+        // Earlier drafts saved the shipper's stamp and only stored the destination stamp if edited.
+        $legacyRedirect=$field==='redirectPhone' && $stamp!==null && $stamp===($manualSources['consignor']??null)
+            && ($oldDestination===null || $oldDestination===($manualSources['destination']??null));
+        if (isset($manualSources[$field]) && $stamp!==$manualSources[$field] && !$legacyWeight && !$legacyRedirect) {
             $previous[$field]=$value;
         }
     }
@@ -324,6 +332,35 @@ function workspace_trip_etrn_contact_phone(string $value): string {
     return preg_match('/^\+?[0-9 ()-]{7,20}$/D',$phone) ? $phone : '';
 }
 
+function workspace_trip_etrn_loading_defaults(array $fields,string $organizationInn): array {
+    $defaults=[];
+    if ($fields['cargoName']!=='') $defaults['mark']=$fields['cargoName'];
+    if (preg_match('/^[1-9][0-9]{0,3}$/D',$fields['cargoPlaces'])) {
+        $defaults['loadingPlaces']=$fields['cargoPlaces'];
+    }
+    if (preg_match('/^[A-Z]{4}[0-9]{7}$/iD',preg_replace('/\h+/u','',$fields['number']))) {
+        // Код металлического контейнера из классификатора видов груза и упаковки.
+        $defaults['containerCode']='ME';
+    }
+    if ($organizationInn!=='' && $fields['consignorInn']===$organizationInn) {
+        $defaults['signerPosition']='Диспетчер';
+    }
+    return $defaults;
+}
+
+function workspace_trip_etrn_redirection_points(array $selections,array $points): array {
+    $result=[];
+    foreach ($selections as $selection) {
+        if ($selection['redirected']!==true) continue;
+        $id=$selection['pointId'];
+        $point=$points[$id]??null;
+        $phone=$point && $point['active'] && !$point['review_required']
+            ? workspace_trip_etrn_contact_phone(workspace_phone_display((string)$point['phone'])) : '';
+        $result[$id]=['address'=>$point['address']??'','phone'=>$phone];
+    }
+    return $result;
+}
+
 function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $links,array $fields,int $carrierId): array {
     if ($fields['vehicle']==='') return [];
     $rawVehicle=trim(workspace_string($values['O']??''));
@@ -430,6 +467,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     $destination=$read('K');
     $deliveries=array_values(array_filter(array_map('trim',preg_split('/\R/u',$destination)?:[])));
     $consigneePhone='';
+    $redirectionPoints=[];
     $unloadCatalog=$links['K']['id']??null;
     if ($destination!=='' && $unloadCatalog && workspace_can('catalog',(string)$unloadCatalog,'view',$table['id'])) {
         $selections=$values['tripUnloadPoints']??[];
@@ -439,6 +477,9 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $pointView=workspace_trip_unload_view($selections,$points,[],false);
             if ($pointView['details']) $deliveries=array_column($pointView['details'],'address');
             $point=$points[$pointView['pointId']]??null;
+            if ($diadoc && workspace_can('field','L','view',$table['id'])) {
+                $redirectionPoints=workspace_trip_etrn_redirection_points($selections,$points);
+            }
             if (count($selections)===1 && $point && $point['active'] && !$point['review_required']
                 && workspace_can('field','L','view',$table['id'])) {
                 $consigneePhone=workspace_trip_etrn_contact_phone(workspace_phone_display((string)$point['phone']));
@@ -460,7 +501,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         if ($address!=='' && !str_contains($address,"\n")) $origin=$address;
         elseif ($address==='' && count($addresses)===1) $origin=reset($addresses);
     }
-    $routeDetails=['origin'=>$origin,'deliveries'=>$deliveries];
+    $routeDetails=['origin'=>$origin,'deliveries'=>$deliveries,'redirectionPoints'=>$redirectionPoints];
     $date=$read('F')==='' ? null : workspace_trip_date_key($values['F']);
     [$vehicle,$trailer]=array_pad(preg_split('~\s*/\s*~u',$read('O'),2),2,'');
     [$net,$gross]=workspace_trip_etrn_weights($read('AI'));
@@ -526,6 +567,15 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     $fields=array_intersect_key($fields,WORKSPACE_TRIP_ETRN_FIELDS);
     if ($diadoc) {
         $orgInn=workspace_trip_etrn_identity()['inn'];
+        $fields+=workspace_trip_etrn_loading_defaults($fields,$orgInn);
+        foreach (['mark'=>'Характеристики груза · AK','loadingPlaces'=>'Места · AJ',
+            'containerCode'=>'Металлический контейнер · H','signerPosition'=>'Должность подписанта ДЛТК'] as $name=>$label) {
+            if (isset($fields[$name])) $sourceLabels[$name]=$label;
+        }
+        if (count($redirectionPoints)===1 && ($phone=reset($redirectionPoints)['phone'])!=='') {
+            $fields['redirectPhone']=$phone;
+            $sourceLabels['redirectPhone']='Контакт точки переадресации · K/L';
+        }
         if ($orgInn!=='' && $fields['consignorInn']!=='') {
             $fields['loaderMode']=$fields['consignorInn']===$orgInn ? '1' : '2';
             if ($fields['loaderMode']==='2') {

@@ -462,7 +462,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'statusCell'=>workspace_trip_etrn_cell_status($label,workspace_trip_etrn_status_entries($table)),
         'fields'=>(object)$fields,'observers'=>array_map(static fn(array $observer): array=>
             array_intersect_key($observer,$publicObserverFields),$observerDetails),
-        'route'=>$routeDetails,'mirroredCargo'=>(object)$mirroredCargo,
+        'route'=>array_diff_key($routeDetails,['redirectionPoints'=>true]),'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
         'editable'=>$editable,'cancelled'=>$cancelled,'partySyncKey'=>$partySyncKey,
         'contractChoices'=>$contractChoices,'canChooseContract'=>$canChooseContract,
@@ -650,6 +650,10 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $next=$konturReady || ($identity['demo'] && !$missing) ? 'pending' : 'local';
         $actor=(int)workspace_current_user()['id'];
         $savedSources=array_replace($previousInput['manualSources']??[],array_intersect_key($manualSources,$manual));
+        if (isset($stored['redirectPhone']) && ($savedSources['redirectPhone']??null)===$manualSources['consignor']
+            && ($effective['redirectPhone']??null)===$stored['redirectPhone']) {
+            $savedSources['redirectPhone']=$manualSources['redirectPhone'];
+        }
         $savedIdentities=array_replace($previousInput['partyIdentities']??[],array_intersect_key($identities,$manual));
         $documentInput=['sourceRevision'=>$form['sourceRevision'],'manualSources'=>array_intersect_key($savedSources,$stored),
             'partyIdentities'=>array_intersect_key($savedIdentities,$stored),'pairConfirmation'=>$pairConfirmation,
