@@ -37,6 +37,21 @@ if (array_column($sources,'original')!==[1600000,740000,5944000]
     throw new RuntimeException('A manual line split must preserve the source amount and deduplicate claims.');
 }
 
+$manualTextOption=[$manualProduct=>['preset'=>$base+['text'=>'ПРР {сдача}, водитель {водитель}']]];
+foreach ([
+    [[], 'Для текста ручной услуги нужен доступ к M «Сдача», P «ФИО»'],
+    [['M'=>true], 'Для текста ручной услуги нужен доступ к P «ФИО». Для текста ручной услуги заполните M «Сдача»'],
+    [['M'=>true,'P'=>true], 'Для текста ручной услуги заполните M «Сдача», P «ФИО»'],
+] as [$visible,$message]) {
+    try {
+        trip_billing_composition_sources($amounts,$manual,$manualTextOption,
+            [319=>['row'=>319,'newTextFieldsVisible'=>$visible]],[],['billingGroups'=>$groups]);
+        throw new RuntimeException('Missing fields in the manual line must block the invoice.');
+    } catch (ApiError $error) {
+        if ($error->httpStatus!==409 || $error->publicMessage!==$message) throw $error;
+    }
+}
+
 [$ledger,$ledgerAliases]=terminal_invoice_client_bill_amounts(['tripSources'=>array_values($sources),
     'lines'=>array_column($sources,'line')]);
 if ($ledger!==['319:BJ'=>7544000,'319:BG'=>740000] || $ledgerAliases!==[$manualKey=>true]) {
