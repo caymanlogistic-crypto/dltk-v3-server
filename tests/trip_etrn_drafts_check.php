@@ -11,6 +11,22 @@ function expect_etrn(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+expect_etrn(workspace_trip_etrn_document_containers('5895 / abcu 1234567','ABCU1234567_1')===['ABCU1234567'],
+    'Old numbers can embed the same normalized container in the waybill and order');
+expect_etrn(workspace_trip_etrn_document_containers('ABCU1234567_XYZU7654321')===['ABCU1234567','XYZU7654321'],
+    'A waybill mentioning multiple containers needs review');
+expect_etrn(workspace_trip_etrn_document_containers('ABCU12345678')===[],
+    'A longer numeric suffix does not identify a container');
+expect_etrn(workspace_trip_etrn_readiness([
+    'cargoPlaces'=>['required'=>true,'value'=>'3'],
+    'gross'=>['required'=>true,'value'=>''],
+    'net'=>['required'=>false,'value'=>''],
+],[])===50,'Readiness counts applicable required fields');
+expect_etrn(workspace_trip_etrn_readiness([
+    'gross'=>['required'=>true,'value'=>'1000'],
+    'net'=>['required'=>false,'value'=>'1200'],
+],['gross'=>'1000','net'=>'1200'])===0,'Inconsistent weights do not count as complete');
+
 expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>['broken'],'expires'=>time()+600]])===null,
     'A legacy malformed OAuth value triggers a refresh rather than breaking the form');
 expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>'demo.access-token','expires'=>time()+600]])==='demo.access-token',
