@@ -513,7 +513,13 @@
       }
     }
     if (changed('loading')) data.points[0] = latest.sourceData.points[0];
-    else if (fieldChanged('planDate','points.0.time')) data.points[0].time = latest.sourceData.points[0].time;
+    else {
+      if (changed('loadingOwner')) {
+        data.points[0].owner = latest.sourceData.points[0].owner || '';
+        data.points[0].ownerInn = latest.sourceData.points[0].ownerInn || '';
+      }
+      if (fieldChanged('planDate','points.0.time')) data.points[0].time = latest.sourceData.points[0].time;
+    }
     const replacedStops = new Set();
     if (changed('unloading')) {
       const bySignature = new Map(previous.points.slice(1).map((key, index) => [key, data.points[index+1]]));
