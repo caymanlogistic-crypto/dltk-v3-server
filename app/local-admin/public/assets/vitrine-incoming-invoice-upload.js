@@ -80,6 +80,7 @@
       if (dialog.open) files.focus();
     }, 85000);
     syncControls();
+    cancel.focus({preventScroll: true});
     setResult('Распознаём документы комплекта…');
     try {
       const response = await fetch(dialog.dataset.incomingInvoiceUpload, {
@@ -91,7 +92,8 @@
       const reply = await response.json().catch(() => null);
       if (pending !== request) return;
       if (!response.ok || !reply?.invoice) {
-        throw new Error(reply?.error?.message || 'Не удалось загрузить документы. ' + uncertain);
+        const reported = reply?.error?.message || 'Не удалось загрузить документы.';
+        throw new Error(response.status >= 500 || !reply ? reported + ' ' + uncertain : reported);
       }
       release(request);
       dismiss();

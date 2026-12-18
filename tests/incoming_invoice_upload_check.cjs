@@ -14,8 +14,9 @@ class Target {
   emit(event) {
     return this.listeners.get(event)?.({preventDefault() {}});
   }
-  focus() {
+  focus(options) {
     this.focusCount++;
+    this.focusOptions = options;
   }
 }
 
@@ -79,7 +80,10 @@ async function check() {
   open.emit('click');
   chooseFiles();
   const attempt = form.emit('submit');
-  requests[0].resolve({ok: false, json: async () => ({error: {message: 'Добавьте акт'}})});
+  assert.equal(submit.disabled, true);
+  assert.equal(cancel.focusCount, 1, 'Starting upload moves keyboard focus to the available cancel action');
+  assert.equal(cancel.focusOptions.preventScroll, true);
+  requests[0].resolve({ok: false, status: 422, json: async () => ({error: {message: 'Добавьте акт'}})});
   await attempt;
   assert.equal(result.textContent, 'Добавьте акт');
   assert.equal(files.files.length, 1, 'An open form retains the file after validation failure');
@@ -111,8 +115,15 @@ async function check() {
   assert.equal(submit.disabled, false);
   assert.match(result.textContent, /Перед повторной загрузкой/);
 
+  const gatewayFailure = form.emit('submit');
+  requests[3].resolve({ok: false, status: 504, json: async () => ({error: {message: 'Ответ сервера не получен.'}})});
+  await gatewayFailure;
+  assert.match(result.textContent, /^Ответ сервера не получен\. ЛК мог принять комплект\./);
+  assert.equal(dialog.open, true);
+  assert.equal(files.files.length, 1);
+
   const resubmitted = form.emit('submit');
-  requests[3].resolve({ok: true, json: async () => ({invoice: {id: 42}, message: 'Комплект загружен'})});
+  requests[4].resolve({ok: true, status: 201, json: async () => ({invoice: {id: 42}, message: 'Комплект загружен'})});
   await resubmitted;
   assert.equal(dialog.open, false);
   assert.equal(files.files.length, 0);

@@ -25,4 +25,4 @@ if (!manual_invoice_upload_allowed() || !manual_invoice_storage_ready()) return;
     </div></footer>
   </form>
 </dialog>
-<script defer src="<?= $escape($viewUrl('/assets/vitrine-incoming-invoice-upload.js?v=2')) ?>"></script>
+<script defer src="<?= $escape($viewUrl('/assets/vitrine-incoming-invoice-upload.js?v=3')) ?>"></script>
