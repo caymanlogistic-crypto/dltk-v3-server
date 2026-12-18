@@ -14,7 +14,7 @@ const WORKSPACE_EZZ_SOURCE_GROUPS=[
     'containerCatalog'=>'Справочник «Типы контейнеров»',
     'cargo'=>'«Основное» → J «Вес (брутто)», AI «Вес груза (нетто)», AJ «Места», AK «Характеристики» и I «Тип»',
     'shipper'=>'Настройки организации-отправителя',
-    'vehicle'=>'Справочник транспорта, тип контейнера и требования по данным груза',
+    'vehicle'=>'Требования к автомобилю и перевозке по умолчанию',
 ];
 const WORKSPACE_EZZ_CARRIER_FIELDS=['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'];
 const WORKSPACE_EZZ_SHIPPER_FIELDS=['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'];
@@ -58,7 +58,6 @@ function workspace_ezz_grid_sources_cache(array $table,array $trips,array $docum
     if (!$eligible) return [];
     $sender=workspace_ezz_sender();
     $cache=['sender'=>$sender]+workspace_ezz_grid_carrier_sources($table,$eligible);
-    $cache['vehicleTypes']=workspace_ezz_vehicle_types($table,$eligible,$cache['fleet']??[]);
     $links=vitrine_catalog_links($table);
     if (isset($links['E']) && workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) {
         $cache['terminalDirectory']=workspace_terminal_directory_details((int)$links['E']['id']);
@@ -118,6 +117,8 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     $containerType=trim((string)($values['I']??''));
     $containerKey=$containerType.':'.(int)($references['I']['id']??0);
     $containerDimensions=$sourcesCache['dimensions'][$containerKey]??=workspace_ezz_trip_container_dimensions($table,$row);
+    $placeDefaults=workspace_ezz_default_place_dimensions($containerType,$containerDimensions);
+    $data=array_replace($data,$placeDefaults);
     $carrierIdentity=[$trip['carrier_id'],$values['S']??null];
     $carrierId=(int)$trip['carrier_id'];
     $carrierKpp=$data['carrierInn']==='' ? '' : $sourcesCache['carrier'][$carrierId]['kpp'];
@@ -129,9 +130,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     $archiveCarrierFields=array_keys($notes);
     if ($calculatedNet!==null) $notes['cargoNet']='Из веса J вычтена масса тары '.$calculatedNet['tare'].' кг.';
     if ($grossDefault!=='') $notes['cargoGross']='Вес из столбца J «Вес (брутто)», при пустом брутто груза в AI.';
-    $sourcesCache['vehicleTypes']??=workspace_ezz_vehicle_types($table,[$trip],$sourcesCache['fleet']??[]);
-    $vehicleType=$sourcesCache['vehicleTypes'][(int)$trip['id']]??'';
-    $vehicleDefaults=workspace_ezz_vehicle_defaults($data,$containerDimensions['volume']??'',$vehicleType);
+    $vehicleDefaults=workspace_ezz_vehicle_defaults();
     $data+=$vehicleDefaults;
     if ($readinessOnly) {
         $contract=$sourcesCache['contracts'][$carrierId]??null;
@@ -140,9 +139,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     }
     $containerPlaces=isset($visible['AJ']) ? workspace_ezz_container_place_choices(vitrine_container_input((string)($values['H']??'')),
         $containerType,trim((string)($values['AJ']??'')),$containerDimensions) : [];
-    if (isset($vehicleDefaults['vehicleType'])) $notes['vehicleType']=$vehicleType!==''
-        ? 'Тип автомобиля по номеру тягача в справочнике транспорта.' : 'Типовые требования из отправленных ЭЗЗ. Сверьте с условиями рейса.';
-    if (isset($vehicleDefaults['vehicleVolume'])) $notes['vehicleVolume']='Вместимость по типу контейнера из справочника.';
+    if ($containerType==='40') $notes['cargoLength']='Габариты высокого 40-футового контейнера (High Cube) по умолчанию.';
     if ($data['points'][0]['owner']!=='') $notes['points.0.owner']='Полное наименование DaData по ИНН из справочника «Терминалы».';
     $fromFields=static fn(array $keys): array=>array_intersect_key($data,array_fill_keys($keys,true));
     $groups=[
@@ -177,7 +174,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
         'carrierFields'=>$carrierFields,'shipperFields'=>$groups['shipper'],'nativeCarrierRevision'=>$digest($nativeCarrier),
         'archiveCarrierFields'=>$archiveCarrierFields,
         'planDefaults'=>$fromFields(['number','supplyTime']),
-        'vehicleDefaults'=>$vehicleDefaults,
+        'vehicleDefaults'=>$vehicleDefaults,'placeDefaults'=>$placeDefaults,
         'contractParties'=>$contractParties,'containerProfiles'=>array_column($containerPlaces,'fields','id')],
         'containerPlaces'=>$containerPlaces,'notes'=>$notes,'context'=>['slot'=>(string)($values['C']??''),'time'=>(string)($values['G']??''),
             'containerType'=>(string)($values['I']??'')]];
@@ -329,7 +326,13 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
         && ($previous['cargo']['cargoPlaces']??null)!==($current['cargo']['cargoPlaces']??null);
     if (isset($changes['container']) || isset($changes['containerCatalog']) || $placesChanged) {
         $keys=$previous['selections']['cargoLength']['keys']??[];
-        if ($keys===[]) {
+        $previousDefaults=$previous['placeDefaults']??[];
+        foreach ($previousDefaults as $key=>$value) {
+            if (in_array($key,WORKSPACE_EZZ_PLACE_DIMENSIONS,true) && ($old[$key]??null)===$value) {
+                $rejectOld($key,[$value],$payload[$key]??'',$sources['data'][$key]??'');
+            }
+        }
+        if ($keys===[] && (!$previousDefaults || array_diff_assoc($previousDefaults,array_intersect_key($old,$previousDefaults)))) {
             foreach ($previous['containerProfiles']??[] as $profile) {
                 if (array_diff_assoc($profile,array_intersect_key($old,$profile))) continue;
                 $keys=WORKSPACE_EZZ_PLACE_DIMENSIONS;
@@ -337,7 +340,8 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
             }
         }
         foreach (array_intersect(WORKSPACE_EZZ_PLACE_DIMENSIONS,$keys) as $key) {
-            $rejectOld($key,[$old[$key]],$payload[$key]??'');
+            $expected=($sources['context']['containerType']??null)==='40' ? ($sources['data'][$key]??'') : '';
+            $rejectOld($key,[$old[$key]],$payload[$key]??'',$expected);
         }
     }
     if (isset($changes['shipper'])) {

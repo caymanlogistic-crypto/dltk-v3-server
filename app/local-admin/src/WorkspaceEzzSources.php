@@ -231,53 +231,15 @@ function workspace_ezz_container_place_choices(?string $container,string $type,s
     return $options;
 }
 
-function workspace_ezz_vehicle_types(array $table,array $trips,array $fleets): array {
-    if (!$fleets || !workspace_can('field','O','view',$table['id'])) return [];
-    $catalog=workspace_fleet_catalog('fleet-vehicles');
-    if (!$catalog || !workspace_can('catalog',(string)$catalog,'view',$table['id'])) return [];
-    $candidates=[];
-    $options=[];
-    foreach ($trips as $trip) {
-        $carrier=(int)$trip['carrier_id'];
-        $plate=workspace_fleet_plate_key(explode('/',(string)($trip['values']['O']??''),2)[0]);
-        if ($plate==='' || !isset($fleets[$carrier])) continue;
-        $fleet=$options[$carrier]??=workspace_trip_transport_options(wjson($fleets[$carrier]));
-        if (isset($fleet['tractors'][$plate])) $candidates[(int)$trip['id']]=[$plate,$fleet['tractors'][$plate]['brand']];
-    }
-    if (!$candidates) return [];
-    $profiles=[];
-    foreach (array_chunk(array_values(array_unique(array_column($candidates,0))),500) as $plates) {
-        $marks=implode(',',array_fill(0,count($plates),'?'));
-        foreach (wquery("SELECT e.normalized,p.brand,p.vehicle_type FROM fleet_vehicle_profiles p JOIN catalog_entries e ON e.id=p.entry_id
-            WHERE e.catalog_id=? AND e.active=1 AND e.normalized IN ($marks) AND NOT EXISTS
-            (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))",[$catalog,...$plates]) as $profile) {
-            $profiles[$profile['normalized']][]=$profile;
-        }
-    }
-    $types=[];
-    foreach ($candidates as $id=>[$plate,$brand]) {
-        $matches=$profiles[$plate]??[];
-        if (count($matches)!==1) continue;
-        $profile=$matches[0];
-        if ($brand!=='' && $profile['brand']!=='' && vitrine_catalog_key($brand)!==vitrine_catalog_key($profile['brand'])) continue;
-        $type=trim($profile['vehicle_type']);
-        if ($type!=='' && !preg_match('~^(20|40|45)(\h*/\h*(20|40|45))*$~D',$type)) $types[$id]=$type;
-    }
-    return $types;
+function workspace_ezz_default_place_dimensions(string $type,array $dimensions): array {
+    if ($type!=='40') return ['cargoLength'=>'1','cargoWidth'=>'1','cargoHeight'=>'1'];
+    $high=workspace_container_type_dimensions($type,array_filter($dimensions,static fn($value): bool=>is_string($value) && $value!==''));
+    return ['cargoLength'=>$high['length'],'cargoWidth'=>$high['width'],'cargoHeight'=>$high['highHeight']];
 }
 
-function workspace_ezz_vehicle_defaults(array $fields,string $volume='',string $vehicleType=''): array {
-    $weight=['vehicleWeight'=>'40'];
-    $verified=$vehicleType==='' ? [] : ['vehicleType'=>$vehicleType];
-    if ($fields['cargoPackaging']==='CN' && $volume!=='') $verified['vehicleVolume']=$volume;
-    $name=$fields['cargoName'];
-    if ($fields['cargoPackaging']!=='CN' || $name==='' || preg_match(
-        '/(?:\b(?:adr|imo|un|адр)(?=\b|\d)|опасн|негабарит|рефриж|рефконт|температур|холодов|(?:за)?морож|охлажд|санитар|медикамент|лекарств|фарма|химикат|аэрозол|аккумулятор)/iu',$name)) return $verified+$weight;
-    $defaults=['vehicleType'=>$vehicleType?:'Тягач','other'=>'Отсутствуют'];
-    if (!preg_match('/(?:\bпищ|продукт[ыо]|питан|напит|сок\b|молоч|мяс|рыб|морепродукт|фрукт|овощ|круп|мук[аи]|зерн|сахар|вермишел|кондитер|шоколад|кофе|чай\b|корм|\bпив|\bвин[оа]|вод[аы]\b|консерв)/iu',$name)) {
-        $defaults+=['sanitary'=>'Отсутствуют','food'=>'Отсутствуют'];
-    }
-    return $defaults+$verified+$weight;
+function workspace_ezz_vehicle_defaults(): array {
+    return ['vehicleType'=>'Тягач','vehicleWeight'=>'40','vehicleVolume'=>'67.7',
+        'sanitary'=>'Отсутствуют','food'=>'Отсутствуют','other'=>'Отсутствуют'];
 }
 
 function workspace_ezz_contract_covers(array $option,string $date): bool {
