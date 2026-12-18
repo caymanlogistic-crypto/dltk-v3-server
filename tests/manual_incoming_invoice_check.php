@@ -41,4 +41,13 @@ foreach ([
         manual_invoice_check($error->publicCode===$expected,'Expected '.$expected.', got '.$error->publicCode);
     }
 }
+$withoutVat=manual_invoice_accounting_lines("1   Учебная перевозка   2 шт   600,25   Без НДС    1 200,50",120050);
+manual_invoice_check($withoutVat===[['text'=>'Учебная перевозка','quantity'=>2.0,'grossMinor'=>120050,
+    'netMinor'=>120050,'vatMinor'=>0,'vatRate'=>'none']],'Explicit quantity, price, no-VAT and total are verified');
+$withVat=manual_invoice_accounting_lines("1   Учебная перевозка   2 шт   100,00   200,00   22%   44,00   244,00",24400);
+manual_invoice_check(count($withVat)===1 && $withVat[0]['vatMinor']===4400 && $withVat[0]['vatRate']==='22%','Explicit VAT is verified');
+manual_invoice_check(manual_invoice_accounting_lines("1 Учебная перевозка 600,25 Без НДС 1 200,50",120050)===[],
+    'Quantity cannot be inferred');
+manual_invoice_check(manual_invoice_accounting_lines("1 Учебная перевозка 2 шт 100,00 200,00 22% 43,00 243,00",24300)===[],
+    'Inconsistent VAT and arithmetic are rejected');
 echo "Manual incoming invoice recognition checks passed.\n";

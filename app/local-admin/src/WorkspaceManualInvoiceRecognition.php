@@ -72,6 +72,37 @@ function manual_invoice_document_linked(array $invoice,array $closing): bool {
     return $service!==[] && $service===($closing['serviceEvidence']??[]);
 }
 
+function manual_invoice_accounting_lines(string $text,int $expected): array {
+    $amount='(?:\d{1,3}(?:\h\d{3})+|\d+)[,.]\d{2}';
+    $line='~^\h*[|│]?\h*(?<number>\d{1,4})[.)]?\h+(?<service>\S.*?)\h+'
+        .'(?<qty>\d{1,6}(?:[.,]\d{1,3})?)\h+(?:шт\.?|усл(?:уга|\.)?|рейс(?:а|ов)?)\h+'
+        .'(?<price>'.$amount.')\h*(?:₽|руб\.?)?\h*'
+        .'(?:(?:без\h*ндс)\h+(?<noVatTotal>'.$amount.')'
+        .'|(?<net>'.$amount.')\h+(?<rate>\d{1,2})\h*%\h+(?<vat>'.$amount.')\h+(?<gross>'.$amount.'))'
+        .'\h*(?:₽|руб\.?)?\h*[|│]?\h*\r?$~imu';
+    if (!preg_match_all($line,$text,$rows,PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL)) return [];
+    $items=[];
+    $sum=0;
+    foreach ($rows as $offset=>$row) {
+        $qty=str_replace(',','.',$row['qty']);
+        $price=diadoc_invoice_register_minor($row['price']);
+        $gross=diadoc_invoice_register_minor($row['gross']??$row['noVatTotal']);
+        $net=$row['rate']===null ? $gross : diadoc_invoice_register_minor($row['net']);
+        $vat=$row['rate']===null ? 0 : diadoc_invoice_register_minor($row['vat']);
+        $rate=$row['rate']===null ? 'none' : $row['rate'].'%';
+        if ((int)$row['number']!==$offset+1 || $price===null || $gross===null || $net===null || $vat===null
+            || $gross<=0 || $net<=0 || $gross!==$net+$vat || diadoc_carrier_workbook_quantity_minor($qty,$price)!==$net) return [];
+        if ($row['rate']!==null) {
+            $rateValue=(int)$row['rate'];
+            if ($net>intdiv(PHP_INT_MAX-50,max(1,$rateValue)) || intdiv($net*$rateValue+50,100)!==$vat) return [];
+        }
+        $items[]=['text'=>trim($row['service']),'quantity'=>(float)$qty,'grossMinor'=>$gross,
+            'netMinor'=>$net,'vatMinor'=>$vat,'vatRate'=>$rate];
+        $sum+=$gross;
+    }
+    return $sum===$expected ? $items : [];
+}
+
 function manual_invoice_page_document(string $text): ?array {
     $text=preg_replace('~[\x{00a0}\x{202f}]~u',' ',$text)??'';
     $headers=preg_match_all(MANUAL_INVOICE_DOC_HEADER,$text,$found,PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL);
@@ -121,12 +152,14 @@ function manual_invoice_page_document(string $text): ?array {
         }
     }
     $amounts=manual_invoice_amounts($text);
+    $total=count($amounts)===1 ? $amounts[0] : null;
+    $lines=$total===null ? [] : manual_invoice_accounting_lines($text,$total);
     return ['kind'=>$kind,'number'=>mb_strtoupper($heading['number']),'date'=>$date,
         'sellerInn'=>count($sellers)===1 ? $sellers[0] : null,
         'buyerInn'=>count($buyers)===1 ? $buyers[0] : null,
         'sellerKpp'=>count($sellerKpps)===1 ? $sellerKpps[0] : null,
         'buyerKpp'=>count($buyerKpps)===1 ? $buyerKpps[0] : null,
-        'totalMinor'=>count($amounts)===1 ? $amounts[0] : null,'function'=>$function,
+        'totalMinor'=>$total,'function'=>$function,'accountingLines'=>$lines,
         'needsRegister'=>diadoc_invoice_mentions_register($text)
             || preg_match('~\b(?:согласно|по)\h+реестр[ау]\h*(?:№|No|Ne|Nе)\h*\d~iu',$text)===1]
         +manual_invoice_evidence($text);
