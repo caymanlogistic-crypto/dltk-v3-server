@@ -36,17 +36,17 @@
     ['Маршрут',['origin','destination']],
     ['Груз',['cargoName','cargoPlaces','gross','net']],
     ['Транспорт и время',['driver','vehicle','trailer','loadingPlan']],
-    ['Реквизиты сторон',partyRequisites,true],
+    ['Реквизиты сторон',partyRequisites],
     ['Дополнительные реквизиты',['number','waybillDate','deliveryDate','orderNumber','orderDate','loadingParty',
-      'cargoCondition','package','seal','weightMethod'],true],
+      'cargoCondition','package','seal','weightMethod']],
     ['Адреса для Диадока',['originZip','originRegion','originCity','originStreet','originBuilding',
-      'destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding'],true],
+      'destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding']],
     ['Погрузка и реквизиты Т1',['driverPhone','driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate',
       'mark','containerCode','loadingArrival','loadingDeparture','loadingPlaces','loadingTimezone',
       'loaderMode','loaderName','loaderInn','loaderPhone','loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
-      'loadingOwnerReason','directives','redirectPhone','signer','signerPosition'],true],
+      'loadingOwnerReason','directives','redirectPhone','signer','signerPosition']],
     ['Тягач и прицеп',['vehicleModel','vehicleType','vehicleOwnership','vehicleMaxWeight','vehicleCapacity',
-      'trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity'],true],
+      'trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity']],
   ];
   const forwarderOptions = [{value:'',label:'Уточнить'},{value:'Да',label:'Да'},{value:'Нет',label:'Нет'}];
   const loaderOptions = [{value:'',label:'Выберите'},{value:'1',label:'Грузоотправитель'},{value:'2',label:'Другая организация'}];
@@ -197,8 +197,8 @@
     }
     status.hidden = !status.textContent;
     renderActions(state);
-    save.textContent = result.phase==='pending' ? 'Проверить создание'
-      : 'Сохранить черновик';
+    const existing = fields.querySelectorAll('details[data-etrn-group]');
+    const expanded = existing.length ? Array.from(existing).find(section=>section.open)?.dataset.etrnGroup : groups[0][0];
     fields.replaceChildren();
     history.replaceChildren();
     for (const event of result.stage.history) {
@@ -243,7 +243,7 @@
       if (cargo.length) fields.append(disclosureList('Груз по Т1',cargo));
       return;
     }
-    renderFields(state,result);
+    renderFields(state,result,expanded);
     if (result.route?.deliveries.length>1) {
       const addresses = result.route.deliveries.map(address=>[address]);
       fields.append(disclosureList('Точки выгрузки ('+addresses.length+')',addresses));
@@ -253,6 +253,9 @@
   function renderActions(state) {
     const confirming = Boolean(state.confirmDiscard);
     konturPlaceholder.hidden = true;
+    const primary = Boolean(state.issuerPicker || state.result.canRetry);
+    save.classList.toggle('btn-primary',primary);
+    save.classList.toggle('btn-secondary',!primary);
     if (state.issuerOnly || state.issuerPicker) {
       close.textContent = state.issuerPicker ? 'Отмена' : 'Закрыть';
       save.textContent = 'Сохранить оформителя';
@@ -260,15 +263,13 @@
       discard.hidden = discardConfirm.hidden = true;
       return;
     }
-    close.textContent = confirming || state.result.editable ? 'Отмена' : 'Закрыть';
-    const showTransfer = !confirming && state.result.editable && !state.result.trial;
-    save.hidden = confirming || (!state.result.canRetry && !(state.result.editable && state.result.trial));
-    konturPlaceholder.hidden = !showTransfer;
+    close.textContent = confirming ? 'Отмена' : 'Закрыть';
+    save.textContent = state.result.canRetry ? 'Проверить создание' : 'Черновик';
+    save.hidden = confirming || !(state.result.canRetry || state.result.editable);
+    konturPlaceholder.hidden = confirming || !state.result.editable;
     const externalDraft = state.result.diadocDraft;
     discard.textContent = externalDraft ? 'Откатить создание'
-      : state.result.konturDraftDeleted ? 'Сбросить привязку' : 'Удалить черновик';
-    discard.classList.toggle('btn-danger',externalDraft);
-    discard.classList.toggle('btn-secondary',!externalDraft);
+      : state.result.konturDraftDeleted ? 'Сбросить привязку' : 'Откатить черновик';
     discard.hidden = confirming || !state.result.canDiscard;
     discardConfirm.hidden = !confirming;
   }
@@ -279,8 +280,9 @@
     discardQuestion.textContent = externalDraft
       ? 'Откатить создание? Диадок удалит неподписанный черновик. Рейс снова будет доступен для подготовки.'
       : state.result.konturDraftDeleted ? 'Сбросить привязку удалённого черновика? Рейс снова будет доступен для подготовки.'
-        : 'Удалить черновик Т1? Рейс снова будет доступен для подготовки. Введённые в черновике значения будут удалены.';
-    discardConfirm.textContent = externalDraft ? 'Откатить' : state.result.konturDraftDeleted ? 'Сбросить' : 'Удалить';
+        : state.result.phase==='local' ? 'Откатить черновик Т1? Введённые данные останутся в форме.'
+          : 'Откатить черновик Т1? Рейс снова будет доступен для подготовки.';
+    discardConfirm.textContent = state.result.konturDraftDeleted ? 'Сбросить' : 'Откатить';
     discardQuestion.hidden = !shown;
     fields.hidden = shown;
     status.hidden = shown || !status.textContent;
@@ -306,19 +308,17 @@
     return disclosure;
   }
 
-  function renderFields(state, result) {
-    for (const [title,names,collapsed] of groups) {
-      const section = node(collapsed ? 'details' : 'section',null,'vitrine-invoice-party');
-      const heading = node(collapsed ? 'summary' : 'h3',title);
+  function renderFields(state, result, expanded) {
+    for (const [title,names] of groups) {
+      const section = node('details',null,'vitrine-invoice-party');
+      section.dataset.etrnGroup = title;
+      section.name = 'trip-etrn-details';
+      section.open = title===expanded;
+      const heading = node('summary',title);
+      heading.tabIndex = 0;
       const progress = node('strong');
       progress.dataset.etrnProgress = '';
       heading.append(' ',progress);
-      if (names.includes('cargoName')) section.dataset.etrnCompact = 'cargo';
-      if (names.includes('loadingPlan')) section.dataset.etrnCompact = 'transport';
-      if (collapsed) {
-        section.name = 'trip-etrn-details';
-        heading.tabIndex = 0;
-      }
       const partyDetails = names===partyRequisites;
       const block = node('div',null,partyDetails ? null : 'vitrine-invoice-party-fields');
       section.append(heading,block);
@@ -509,7 +509,8 @@
   }
 
   function updateRow(state,result) {
-    const button = document.querySelector('[data-trip-etrn-record="'+state.recordId+'"]');
+    const attr = state.issuerOnly ? '[data-trip-etrn-issuer]' : ':not([data-trip-etrn-issuer])';
+    const button = document.querySelector('[data-trip-etrn-record="'+state.recordId+'"]'+attr);
     if (!button) return;
     if (state.issuerOnly) {
       button.textContent = issuerOptions.find(option=>option.value===result.issuer)?.label ?? 'Выбрать';
@@ -517,6 +518,10 @@
     }
     if (!result.statusCell) return;
     button.textContent = result.statusCell.label;
+    const readiness = result.statusCell.readiness;
+    button.toggleAttribute('data-etrn-complete',readiness===100);
+    if (Number.isInteger(readiness)) button.setAttribute('aria-label','Готовность ЭТрН '+readiness+'%, открыть карточку');
+    else button.removeAttribute('aria-label');
     const cell = button.closest('td');
     if (result.statusCell.fill) cell.style.setProperty('--catalog-fill',result.statusCell.fill);
     else cell.style.removeProperty('--catalog-fill');
@@ -681,7 +686,7 @@
     state.busy = save.disabled = close.disabled = discard.disabled = true;
     try {
       const {record,revision,sourceRevision} = state.result;
-      const intent = state.result.canRetry ? 'recover' : 'save';
+      const intent = state.result.canRetry ? 'recover' : 'saveDraft';
       if (state.contractSelection) updates.customerContract=state.inputs.get('customerContract').value();
       const result = await getResult(state,{record,revision,sourceRevision,intent,fields:updates,
         contractSelection:state.contractSelection});

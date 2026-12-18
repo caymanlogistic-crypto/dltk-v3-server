@@ -110,6 +110,9 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                 class="<?= trim($columnClass($column)) ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?><?= $cellStyle !== '' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
               <?php if ($letter==='DY' && !empty($row['tripEtrnAction']) && !$exportTripValues): ?>
               <button type="button" data-trip-etrn-record="<?= $row['tripEtrnAction'] ?>"
+                      <?php if (isset($row['etrnReadiness'])): ?>
+                      aria-label="<?= $escape('Готовность ЭТрН '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['etrnReadiness']===100 ? ' data-etrn-complete' : '' ?>
+                      <?php endif; ?>
                       aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><?= $escape($row['values']['DY']) ?></button>
               <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>
             </td>

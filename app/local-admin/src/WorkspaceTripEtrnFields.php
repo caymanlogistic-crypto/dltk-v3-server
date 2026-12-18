@@ -28,7 +28,7 @@ const WORKSPACE_TRIP_ETRN_FIELDS=[
     'observers'=>['Наблюдатели · ИНН','AG',false],
 ];
 
-const WORKSPACE_TRIP_ETRN_FIXED_FIELDS=['number','deliveryDate','orderNumber','orderDate','loadingParty','cargoCondition','package','seal','weightMethod','observers'];
+const WORKSPACE_TRIP_ETRN_FIXED_FIELDS=['number','deliveryDate','orderNumber','orderDate','loadingParty','cargoCondition','package','seal','weightMethod','observers','loadingTimezone'];
 
 function workspace_trip_etrn_manual_sources(array $sources,array $record,array $route): array {
     $raw=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
@@ -537,6 +537,8 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         $fields=array_replace($fields,workspace_trip_etrn_driver_sources($table,(int)$record['id'],(int)($links['P']['id']??0),
             (int)($references['P']??0),$fields['driver'],$read('Q'),$read('R')));
         $fields+=workspace_trip_etrn_vehicle_sources($table,$values,$links,$fields,$carrierId);
+        $fields['loadingTimezone']='+03:00';
+        $sourceLabels['loadingTimezone']='Московское время';
         if ($destination!=='') {
             $fields['consigneePhone']=$consigneePhone ?: workspace_trip_etrn_contact_phone($read('L'));
             if ($consigneePhone!=='') $sourceLabels['consigneePhone']='Основной телефон выбранной точки выгрузки';
@@ -547,6 +549,28 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         foreach (['vehicleModel','vehicleType','trailerModel','trailerType'] as $name) {
             if (!empty($fields[$name])) $sourceLabels[$name]='Транспорт рейса';
         }
+        workspace_trip_etrn_ezz_transport($table,(int)$record['id'],$read('O'),$fields,$sourceLabels);
     }
     return $fields;
+}
+
+function workspace_trip_etrn_ezz_transport(array $table,int $recordId,string $assigned,array &$fields,array &$sourceLabels): void {
+    if ($fields['vehicle']==='' || $fields['carrierInn']==='' || !workspace_role_matrix_can('trip.ezz')
+        || !workspace_can('field','O','view',$table['id']) || !workspace_can('field','S','view',$table['id'])) return;
+    $saved=wquery("SELECT d.payload_json,r.title_id FROM trip_ezz_documents d JOIN trip_ezz_carrier_replies r ON r.record_id=d.record_id
+        WHERE d.record_id=? AND d.state='accepted' AND r.application_status='applied'",[$recordId])->fetch();
+    $data=$saved ? workspace_ezz_version($saved['payload_json'])['data']??[] : [];
+    if (($data['carrierInn']??'')!==$fields['carrierInn']) return;
+    $request='ezz.reply.'.substr(hash('sha256',$recordId.':'.$saved['title_id']),0,45).'.o';
+    $value=wquery("SELECT after_value FROM change_history WHERE record_id=? AND field_key='O' AND request_id=? ORDER BY id DESC LIMIT 1",
+        [$recordId,$request])->fetchColumn();
+    $assignment=$value===false ? null : json_decode($value,true,flags:JSON_THROW_ON_ERROR);
+    if (!is_string($assignment) || $assignment!==$assigned) return;
+    $sourceLabels['vehicle']=$sourceLabels['trailer']='Назначение из Т2 ЭЗЗ';
+    // The applied T2 assigns the plates through the trip. T1 of the order describes the vehicle as a whole.
+    // Its type can supplement the matching assignment. Capacity in the order describes the vehicle as a whole.
+    if (($fields['vehicleType']??'')==='' && ($data['vehicleType']??'')!=='') {
+        $fields['vehicleType']=$data['vehicleType'];
+        $sourceLabels['vehicleType']='Принятая ЭЗЗ';
+    }
 }
