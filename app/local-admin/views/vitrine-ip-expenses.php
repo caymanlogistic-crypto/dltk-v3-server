@@ -10,7 +10,7 @@ $receiptsExpected=(int)($supplierTotals['expected']??0);
 $hasReceiptAmounts=$receiptsExpected===0 || (int)($supplierTotals['missing']??0)<$receiptsExpected;
 $requiresReview=array_sum($ipData['incomplete']??[]) || ($collections['review']['invoice_count']??0)>0;
 $labels=['paid'=>'Оплачено','waiting'=>'Ждёт оплаты','overdue'=>'Просрочено','review'=>'Нет данных'];
-$unknownLabels=['paid'=>'Оплачено','unpaid'=>'Не оплачено, нет срока','partial'=>'Частично оплачено, нет срока','unknown'=>'Нет данных об оплате'];
+$unknownLabels=['paid'=>'Оплачено','unpaid'=>'Не оплачено, срок не указан','partial'=>'Частично оплачено, срок не указан','unknown'=>'Нет данных об оплате'];
 $postedRows=array_values(array_filter($ipData['rows'],static fn(array $row): bool=>($row['invoice']['state']??null)==='posted'));
 $invoiceCount=count($postedRows);
 $checks=workspace_ip_expense_controls($ipData,$invoiceCount);
@@ -29,13 +29,7 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
     <?php endforeach; ?>
   </nav>
   <?php endif; ?>
-  <?php if ($requiresReview): ?>
-    <p class="analytics-note"><strong>Часть данных в 1С отсутствует.</strong> Прочерк означает, что показатель не определён.</p>
-  <?php endif; ?>
   <p class="analytics-note">Источник — 1С. Основные суммы без НДС.</p>
-  <?php foreach ($ipData['missing_sources']??[] as $sourceGap): ?>
-    <p class="analytics-note"><?= $escape($sourceGap) ?></p>
-  <?php endforeach; ?>
   <?php if (!$calculation):
     $receiptTotal=workspace_ip_expense_receipt_total($totals);
     $beforeVat=workspace_trip_amount_minor($totals['posted_before_vat']??null);
@@ -61,13 +55,14 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
     if ($collections['review']['invoice_count']??0) {
         $unknown=$collections['review']['unknown_balance_count']??0;
         $reviewCount=$collections['review']['invoice_count'];
-        $payments[]=['Срок/оплата неизвестны',$reviewCount,
+        $payments[]=['Нет данных об оплате',$reviewCount,
             $unknown===0 ? $ipMoney($collections['review']['amount']??$collections['review']['known_balance']??null) : null];
     }
   ?>
   <h3 class="analytics-appendix-title">Оплата счетов</h3>
   <?php $renderIpTable('Оплата счетов',['Показатель','Счетов','Сумма, ₽'],$payments,[1,2],
-      alertAmounts:[$overdueRow=>2],layoutPart:'payments'); ?>
+      ['Остаток к оплате',null,$ipMoney($totals['balance']??null)],
+      alertAmounts:workspace_trip_amount_minor($collections['overdue']['amount']??null)>0 ? [$overdueRow=>2] : [],layoutPart:'payments'); ?>
   <p class="analytics-note"><strong>Контроль начислений, НДС и оплат</strong> · <?= $escape($checkLabel) ?>.</p>
   <p class="analytics-note">К распределению входят текущие начисления и положительные перерасчёты поставщиков.</p>
   <?php else:
@@ -87,9 +82,11 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
         $net=isset($invoice['amount_before_vat']) ? $ipMoney($invoice['amount_before_vat'])
             : workspace_ip_report_minor_label(workspace_ip_expense_difference($invoice['amount']??null,$invoice['vat']??null));
         $due=in_array($status,['waiting','overdue'],true) ? workspace_ip_report_date($row['overdue_from']??null) : null;
+        $label=$status==='review' || ($status==='waiting' && empty($row['overdue_from']))
+            ? $unknownLabels[$row['payment_status']] : ($labels[$status]??$labels['review']);
         $invoiceRows[]=[$invoice['number']??null,workspace_ip_report_date($invoice['date']??null),$net,
             $ipMoney($invoice['vat']??null),$ipMoney($invoice['amount']??null),$ipMoney($row['paid']??null),
-            $ipMoney($row['balance']??null),$due,$status==='review' ? $unknownLabels[$row['payment_status']] : ($labels[$status]??$labels['review'])];
+            $ipMoney($row['balance']??null),$due,$label];
         $grossInvoiceRows[]=[5=>$ipMoney($row['amounts_with_vat']['paid']??null),
             6=>$ipMoney($row['amounts_with_vat']['balance']??null)];
     }
@@ -110,4 +107,10 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
       ['Счета и количество по статусам',$checks[3]],
   ],[1],layoutPart:'checks'); ?>
   <?php endif; ?>
+  <?php if ($requiresReview): ?>
+    <p class="analytics-note"><strong>Часть данных в 1С отсутствует.</strong> Прочерк означает, что показатель не определён.</p>
+  <?php endif; ?>
+  <?php foreach ($ipData['missing_sources']??[] as $sourceGap): ?>
+    <p class="analytics-note"><?= $escape($sourceGap) ?></p>
+  <?php endforeach; ?>
 </section>

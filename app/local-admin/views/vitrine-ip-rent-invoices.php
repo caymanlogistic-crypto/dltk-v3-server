@@ -2,7 +2,7 @@
 $monthLabel=static fn(string $month): string=>substr($month,5).'.'.substr($month,0,4);
 $money=static fn(mixed $value): string=>workspace_ip_report_decimal($value,'₽');
 $amountColumns=WORKSPACE_IP_RENT_AMOUNTS;
-$amountLabels=['Выставлено','Оплачено по 1С','Остаток к оплате','Ждёт оплаты','Просрочено','Срок/оплата неизвестны'];
+$amountLabels=['Выставлено','Оплачено по 1С','Остаток к оплате','Ждёт оплаты','Просрочено','Нет данных об оплате'];
 $amountCells=static fn(array $row): array=>array_map(static fn(string $key): string=>$money($row[$key]),$amountColumns);
 
 if ($ipRentView==='summary'):
@@ -34,19 +34,21 @@ if ($ipRentView==='summary'):
 </section>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Счета по статусам, шт.</h2></header>
-  <?php $renderIpTable('Счета по статусам',['Месяц услуг','Выставлено','Из них до начала месяца услуг','Погашено','Ждёт оплаты','Просрочено','Срок/оплата неизвестны'],
+  <?php $renderIpTable('Счета по статусам',['Месяц услуг','Выставлено','Из них до начала месяца услуг','Погашено','Ждёт оплаты','Просрочено','Нет данных об оплате'],
       $statusRows,range(1,6),layoutPart:'statuses'); ?>
   <p class="analytics-note">Архив счетов 1С <?= $escape($coverageLabel($ipData['coverage']['invoices'])) ?> · Регистр оплат 1С по <?= $escape(workspace_ip_report_date($ipData['coverage']['payments']['last_date']??null)) ?></p>
 </section>
 <?php else:
     $statuses=['settled'=>'Погашен','waiting'=>'Ждёт оплаты','overdue'=>'Просрочен'];
-    $unknownStatuses=['paid'=>'Оплачен','unpaid'=>'Не оплачен, нет срока','partial'=>'Частично оплачен, нет срока','unknown'=>'Нет данных об оплате'];
+    $unknownStatuses=['paid'=>'Оплачен','unpaid'=>'Не оплачен, срок не указан','partial'=>'Частично оплачен, срок не указан','unknown'=>'Нет данных об оплате'];
     $invoices=[];
     $invoiceWarnings=$withVatRows=[];
     foreach ($ipData['rows'] as $index=>$row) {
+        $status=$row['status']==='waiting' && empty($row['due_date'])
+            ? $unknownStatuses[$row['payment_status']] : ($statuses[$row['status']]??$unknownStatuses[$row['payment_status']]);
         $invoices[]=[$monthLabel($row['service_month']),$row['invoice_number']??null,workspace_ip_report_date($row['invoice_date']),
             $row['contract_number']??null,$row['tenant']??null,...$amountCells($row),workspace_ip_report_date($row['due_date']??null),
-            $statuses[$row['status']]??$unknownStatuses[$row['payment_status']],$row['issued_before_month'] ? 'Да' : '—'];
+            $status,$row['issued_before_month'] ? 'Да' : '—'];
         $withVatRows[$index]=array_combine(range(5,10),$amountCells($row['amounts_with_vat']));
         if (workspace_trip_amount_minor($row['overdue_amount'])>0) $invoiceWarnings[$index]=9;
     } ?>

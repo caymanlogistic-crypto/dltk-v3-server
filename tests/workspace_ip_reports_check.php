@@ -315,7 +315,7 @@ require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
 $rentSummary=ob_get_clean();
 if ($tables['Отчёт по месяцам услуг']['headings'][4]!=='Остаток к оплате' ||
     $tables['Отчёт по месяцам услуг']['total'][4]!=='—' ||
-    $tables['Счета по статусам']['headings'][6]!=='Срок/оплата неизвестны' ||
+    $tables['Счета по статусам']['headings'][6]!=='Нет данных об оплате' ||
     !str_contains($rentSummary,'Источник — 1С') || str_contains($rentSummary,'ERP')) {
     throw new RuntimeException('Monthly rent summary must display actual 1C balances and source gaps');
 }
