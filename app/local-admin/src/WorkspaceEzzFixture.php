@@ -73,7 +73,7 @@ function workspace_ezz_record_observation(array $document,array $provider): void
     if ((int)$provider['revision']<=(int)$document['revision']) return;
     $recordId=(int)$document['record_id'];
     $reference=workspace_ezz_reference($provider);
-    wquery('UPDATE trip_ezz_documents SET revision=?,state=?,payload_json=?,pending_json=NULL,
+    wquery('UPDATE trip_ezz_documents SET revision=?,state=?,payload_json=?,pending_json=NULL,send_pending_json=NULL,
         box_id=?,message_id=?,entity_id=?,title_id=?,external_uuid=?,reason=? WHERE record_id=?',
         [$provider['revision'],$provider['state'],$provider['payload_json'],...array_values($reference),$provider['reason'],$recordId]);
     wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?,?,?,?,?)',

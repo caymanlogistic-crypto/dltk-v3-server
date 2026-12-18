@@ -98,12 +98,32 @@ check_ezz_reply($send['DraftId']==='draft-1' && $send['ToBoxId']===$carrier
 $letter=['MessageId'=>'letter-1','MessageType'=>'Letter','CreatedFromDraftId'=>'draft-1','FromBoxId'=>$sender,'ToBoxId'=>$carrier,
     'Entities'=>[...$remoteDraft['Entities'],['EntityType'=>'Signature','ParentEntityId'=>'title-1','SignerBoxId'=>$sender]]];
 check_ezz_reply(workspace_ezz_sent_message($letter,$localDraft)['EntityId']==='title-1','Recognize only the sent letter with the expected signature.');
-foreach ([['MessageType'=>'Draft'],['CreatedFromDraftId'=>'other'],['ToBoxId'=>$sender],['Entities'=>$remoteDraft['Entities']]] as $wrong) {
+foreach ([['MessageType'=>'Draft'],['CreatedFromDraftId'=>'other'],['ToBoxId'=>$sender],['Entities'=>$remoteDraft['Entities']],
+    ['Entities'=>[['EntityType'=>'Attachment','EntityId'=>'another-title','FileName'=>'ON_ZAKZVGO_TRAINING.xml'],
+        ['EntityType'=>'Signature','ParentEntityId'=>'another-title','SignerBoxId'=>$sender]]]] as $wrong) {
     try {
         workspace_ezz_sent_message($wrong+$letter,$localDraft);
         throw new RuntimeException('An unsafe send confirmation was accepted.');
     } catch (IntegrationServiceError $error) { check_ezz_reply($error->kind==='response','Reject unexpected send confirmation.'); }
 }
+$prepared=['posted'=>true,'operationId'=>'operation','revision'=>2,'messageId'=>'draft-1','entityId'=>'title-1'];
+$observed=['operation_id'=>'operation','revision'=>3];$reference=['messageId'=>'draft-1','entityId'=>'title-1'];
+check_ezz_reply(workspace_ezz_send_retry_matches($prepared,$observed,$reference),'The earlier confirmed send matches its prepared operation.');
+check_ezz_reply(!workspace_ezz_send_retry_matches(['posted'=>false]+$prepared,$observed,$reference)
+    && !workspace_ezz_send_retry_matches($prepared,['operation_id'=>'another']+$observed,$reference)
+    && !workspace_ezz_send_retry_matches($prepared,$observed,['entityId'=>'another-title']+$reference),
+    'An unrelated or never attempted send is not an idempotent success.');
+$pendingDocument=['operation_id'=>'operation','revision'=>2,'message_id'=>'draft-1','entity_id'=>'title-1']+$localDraft;
+$operationId=workspace_ezz_send_operation_id($pendingDocument,$send);
+$pending=['operationId'=>$operationId,'revision'=>2,'body'=>array_reverse($send,true)];
+$pendingDocument['send_pending_json']=json_encode($pending,JSON_THROW_ON_ERROR);
+check_ezz_reply(workspace_ezz_pending_send($pendingDocument)===$pending,
+    'Reuse the persisted signed request and operation ID regardless of JSON property order.');
+$pending['body']['DocumentSignatures'][0]['Signature']=base64_encode('changed-signature');
+try {
+    workspace_ezz_pending_send(['send_pending_json'=>json_encode($pending,JSON_THROW_ON_ERROR)]+$pendingDocument);
+    throw new RuntimeException('An altered pending signature was accepted.');
+} catch (ApiError $error) { check_ezz_reply($error->publicCode==='ezz_pending','Reject an altered signed request.'); }
 
 $organization='a0000000-0000-4000-8000-000000000075';
 $contract=['ВидДоговора'=>'СПоставщиком','Организация_Key'=>$organization,'Номер'=>'У-40/20','Description'=>'Перевозка грузов',

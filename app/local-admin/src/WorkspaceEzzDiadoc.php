@@ -97,13 +97,16 @@ function workspace_ezz_diadoc_signer_certificate(string $access,array $data,bool
         ($certificate['SubjectType']??'')==='LegalEntity' && ($certificate['Inn']??'')===$data['shipperInn']
         && (int)($certificate['ValidFrom']??0)<=$now && (int)($certificate['ValidTo']??0)>$now
         && preg_match('/^[A-Fa-f0-9]{40}$/D',(string)($certificate['Thumbprint']??''))));
+    if ($requireToken) {
+        $certificates=array_values(array_filter($certificates,static fn(array $certificate): bool=>
+            in_array('TokenUsage',$certificate['Usages']??[],true)
+            && (!isset($certificate['PrivateKeyValidTo']) || (int)$certificate['PrivateKeyValidTo']>$now)));
+    }
     $defaults=array_values(array_filter($certificates,static fn(array $cert): bool=>!empty($cert['IsDefault'])));
     $chosen=count($defaults)===1 ? $defaults[0] : (count($certificates)===1 ? $certificates[0] : null);
-    if (!$chosen) throw new IntegrationServiceError('configuration','Не найден однозначный действующий сертификат организации-отправителя в Диадоке.');
-    if ($requireToken && (!in_array('TokenUsage',$chosen['Usages']??[],true)
-        || (isset($chosen['PrivateKeyValidTo']) && (int)$chosen['PrivateKeyValidTo']<=$now))) {
-        throw new IntegrationServiceError('configuration','Для отправки нужен действующий сертификат КЭП организации на носителе.');
-    }
+    if (!$chosen) throw new IntegrationServiceError('configuration',$requireToken
+        ? 'Для отправки нужен однозначный действующий сертификат КЭП организации на носителе.'
+        : 'Не найден однозначный действующий сертификат организации-отправителя в Диадоке.');
     return strtoupper($chosen['Thumbprint']);
 }
 
@@ -422,6 +425,11 @@ function workspace_ezz_diadoc_observe(array $table,int $id): void {
                 throw new IntegrationServiceError('response','Черновик изменён в Контуре. Откройте актуальную версию там.');
             }
             return;
+        }
+        if ($document['state']==='draft') {
+            $attachment=workspace_ezz_sent_message($message,$document);
+        } elseif ($attachment['EntityId']!==$document['entity_id']) {
+            throw new IntegrationServiceError('response','В отправленном документе изменился титул ЭЗЗ.');
         }
         $sentSignature=array_filter($message['Entities']??[],static fn(array $entity): bool=>
             ($entity['EntityType']??'')==='Signature' && ($entity['ParentEntityId']??'')===$attachment['EntityId']
