@@ -72,7 +72,7 @@ function workspace_ezz_remember_loading_owners(array $table,mixed $recordIds): n
         || array_filter($recordIds,static fn(mixed $id): bool=>!is_int($id) || $id<1)) {
         throw new ApiError('ezz_trip','Укажите от 1 до 4 рейсов.');
     }
-    workspace_role_matrix_require('trip.ezz.prepare');
+    workspace_role_matrix_require('trip.ezz');
     $candidates=workspace_ezz_loading_owner_candidates($table,$recordIds);
     $lookedUp=[];
     foreach ($candidates as $owner) {
@@ -83,7 +83,7 @@ function workspace_ezz_remember_loading_owners(array $table,mixed $recordIds): n
         workspace_current_role_codes(true);
         workspace_role_matrix_state(true);
         workspace_ezz_require($table);
-        workspace_role_matrix_require('trip.ezz.prepare');
+        workspace_role_matrix_require('trip.ezz');
         $fresh=workspace_ezz_loading_owner_candidates($table,$recordIds,true);
         $result=[];
         foreach ($fresh as $id=>$owner) {

@@ -14,7 +14,7 @@ function workspace_ezz_sendable_document(array $table,int $id,mixed $revision,bo
         workspace_current_role_codes(true);
         workspace_role_matrix_state(true);
         workspace_ezz_require($table);
-        workspace_role_matrix_require('trip.ezz.prepare');
+        workspace_role_matrix_require('trip.ezz');
     }
     $trip=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true,$lock)[$id]??null);
     workspace_ezz_require_unissued($id);
