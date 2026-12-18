@@ -400,22 +400,25 @@ try {
             parse_str(parse_url($url,PHP_URL_QUERY),$parameters);
             return ['api_version'=>1,'schema_version'=>1,'report_id'=>'monthly-rent-invoices',
                 'parameters'=>$parameters,'data'=>[
-                    'currency'=>'RUB','amount_basis'=>'net','as_of'=>'2026-12-13','rows'=>[],'months'=>[],'issues'=>[],
-                    'coverage'=>['invoices'=>null,'bank'=>null],
+                    'currency'=>'RUB','amount_basis'=>'net','source_basis'=>'onec','missing_sources'=>[],
+                    'as_of'=>'2026-12-13','rows'=>[],'months'=>[],'issues'=>[],
+                    'coverage'=>['invoices'=>null,'bank'=>null,'payments'=>null],
                     'totals'=>['distinct_invoice_count'=>0,'issued_amount'=>'0.00','paid_amount'=>'0.00',
-                        'erp_without_bank_amount'=>'0.00','waiting_amount'=>'0.00','overdue_amount'=>'0.00',
+                        'balance'=>'0.00','waiting_amount'=>'0.00','overdue_amount'=>'0.00',
                         'review_amount'=>'0.00','difference'=>'0.00'],
                 ]];
         }
         $expense=str_contains($url,'variable-expenses-part-one');
         return ['api_version'=>1,'schema_version'=>1,'report_id'=>$expense ? 'variable-expenses-part-one' : 'vacant-areas',
-            'parameters'=>$expense ? ['month'=>'2026-11'] : [],'data'=>['currency'=>'RUB','as_of'=>'2026-12-13','rows'=>[],'totals'=>[]]];
+            'parameters'=>($expense ? ['month'=>'2026-11','amount_basis'=>'net'] : [])+['source_basis'=>'onec'],
+            'data'=>['currency'=>'RUB','source_basis'=>'onec','missing_sources'=>[],'amount_basis'=>$expense ? 'net' : null,
+                'as_of'=>'2026-12-13','rows'=>[],'totals'=>[],'coverage'=>['payments'=>null]]];
     };
     $ipCheck=integrations_check('ip-reports',1,$transport)['lastCheck'];
     verify($ipCheck['outcome']==='ok' && count($ipCheck['checks'])===3
-        && array_slice($calls,0,3)===[$ipUrl,$ipUrl.'/vacant-areas',$ipUrl.'/variable-expenses-part-one?month=2026-11']
+        && array_slice($calls,0,3)===[$ipUrl,$ipUrl.'/vacant-areas?source_basis=onec',$ipUrl.'/variable-expenses-part-one?month=2026-11&amount_basis=net&source_basis=onec']
         && str_starts_with($calls[3],$ipUrl.'/monthly-rent-invoices?from=2026-10&to=')
-        && str_ends_with($calls[array_key_last($calls)],'&to='.$rentEnd.'&amount_basis=net'),
+        && str_ends_with($calls[array_key_last($calls)],'&to='.$rentEnd.'&amount_basis=net&source_basis=onec'),
         'IP checks the catalogue once and all report scopes');
     $singleScope=static function(string $service,string $url,?array $payload,array $headers) use ($transport,$ipUrl): array {
         $result=$transport($service,$url,$payload,$headers);

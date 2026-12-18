@@ -2,7 +2,7 @@
 $monthLabel=static fn(string $month): string=>substr($month,5).'.'.substr($month,0,4);
 $money=static fn(mixed $value): string=>workspace_ip_report_decimal($value,'₽');
 $amountColumns=WORKSPACE_IP_RENT_AMOUNTS;
-$amountLabels=['Выставлено','Оплачено по 1С','Погашено в ERP без выписки 1С','Ждёт оплаты','Просрочено','На сверке'];
+$amountLabels=['Выставлено','Оплачено по 1С','Остаток к оплате','Ждёт оплаты','Просрочено','Срок/оплата неизвестны'];
 $amountCells=static fn(array $row): array=>array_map(static fn(string $key): string=>$money($row[$key]),$amountColumns);
 
 if ($ipRentView==='summary'):
@@ -25,32 +25,40 @@ if ($ipRentView==='summary'):
   <?php $renderIpTable('Отчёт по месяцам услуг',['Месяц услуг','Выставлено, шт.',...$amountLabels,'Контроль'],
       $months,range(1,8),['Итого',$totals['distinct_invoice_count'],...$amountCells($totals),$money($totals['difference'])],
       alertAmounts:$monthWarnings,layoutPart:'months',alertTotalAmount:workspace_trip_amount_minor($totals['overdue_amount'])>0 ? 6 : null); ?>
-  <p class="analytics-note">В итоге указано число уникальных счетов за период.
-    <?php if ($totals['issued_amount']===null): ?>Прочерк в итогах означает, что по части счетов не подтверждён НДС.<?php endif; ?></p>
+  <p class="analytics-note">Источник — 1С. В итоге указано число уникальных счетов за период.
+    Остаток к оплате включает все непогашенные суммы, в том числе суммы с неизвестным сроком оплаты.
+    <?php if (in_array(null,$totals,true)): ?>Прочерк означает, что в 1С недостаточно данных для показателя.<?php endif; ?></p>
+  <?php foreach ($ipData['missing_sources']??[] as $sourceGap): ?>
+    <p class="analytics-note"><?= $escape($sourceGap) ?></p>
+  <?php endforeach; ?>
 </section>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Счета по статусам, шт.</h2></header>
-  <?php $renderIpTable('Счета по статусам',['Месяц услуг','Выставлено','Из них до начала месяца услуг','Погашено','Ждёт оплаты','Просрочено','На сверке'],
+  <?php $renderIpTable('Счета по статусам',['Месяц услуг','Выставлено','Из них до начала месяца услуг','Погашено','Ждёт оплаты','Просрочено','Срок/оплата неизвестны'],
       $statusRows,range(1,6),layoutPart:'statuses'); ?>
-  <p class="analytics-note">Архив счетов <?= $escape($coverageLabel($ipData['coverage']['invoices'])) ?> · Выписка 1С <?= $escape($coverageLabel($ipData['coverage']['bank'])) ?></p>
+  <p class="analytics-note">Архив счетов 1С <?= $escape($coverageLabel($ipData['coverage']['invoices'])) ?> · Регистр оплат 1С по <?= $escape(workspace_ip_report_date($ipData['coverage']['payments']['last_date']??null)) ?></p>
 </section>
 <?php else:
-    $statuses=['settled'=>'Погашен','waiting'=>'Ждёт оплаты','overdue'=>'Просрочен','review'=>'На сверке'];
+    $statuses=['settled'=>'Погашен','waiting'=>'Ждёт оплаты','overdue'=>'Просрочен'];
+    $unknownStatuses=['paid'=>'Оплачен','unpaid'=>'Не оплачен, нет срока','partial'=>'Частично оплачен, нет срока','unknown'=>'Нет данных об оплате'];
     $invoices=[];
     $invoiceWarnings=$withVatRows=[];
     foreach ($ipData['rows'] as $index=>$row) {
         $invoices[]=[$monthLabel($row['service_month']),$row['invoice_number']??null,workspace_ip_report_date($row['invoice_date']),
             $row['contract_number']??null,$row['tenant']??null,...$amountCells($row),workspace_ip_report_date($row['due_date']??null),
-            $statuses[$row['status']],$row['issued_before_month'] ? 'Да' : '—'];
+            $statuses[$row['status']]??$unknownStatuses[$row['payment_status']],$row['issued_before_month'] ? 'Да' : '—'];
         $withVatRows[$index]=array_combine(range(5,10),$amountCells($row['amounts_with_vat']));
         if (workspace_trip_amount_minor($row['overdue_amount'])>0) $invoiceWarnings[$index]=9;
     } ?>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Счета за аренду</h2></header>
-  <p class="analytics-note">Основные суммы указаны без НДС.</p>
+  <p class="analytics-note">Источник — 1С. Основные суммы указаны без НДС.</p>
   <?php $renderIpTable('Счета',['Месяц услуг','Счёт 1С','Дата счёта','Договор','Арендатор',...$amountLabels,
       'Срок оплаты','Статус','До месяца услуг'],$invoices,range(5,10),alertAmounts:$invoiceWarnings,layoutPart:'invoices',secondaryAmounts:$withVatRows,
-      minimumTableWidth:1474,minimumColumnWidths:[80,70,96,50,83,147,147,137,101,120,131,96,68,50]); ?>
+      minimumTableWidth:1474,minimumColumnWidths:[80,100,96,75,120,147,147,137,101,120,140,96,130,80]); ?>
   <p class="analytics-note">Суммы за месяц услуг. Прочерк означает, что значение не подтверждено.</p>
+  <?php foreach ($ipData['missing_sources']??[] as $sourceGap): ?>
+    <p class="analytics-note"><?= $escape($sourceGap) ?></p>
+  <?php endforeach; ?>
 </section>
 <?php endif; ?>

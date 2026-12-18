@@ -5,7 +5,7 @@ require_once __DIR__.'/IntegrationIpReports.php';
 require_once __DIR__.'/WorkspaceTripMargin.php';
 
 const WORKSPACE_IP_RENT_FIRST_MONTH='2026-10';
-const WORKSPACE_IP_RENT_AMOUNTS=['issued_amount','paid_amount','erp_without_bank_amount','waiting_amount','overdue_amount','review_amount'];
+const WORKSPACE_IP_RENT_AMOUNTS=['issued_amount','paid_amount','balance','waiting_amount','overdue_amount','review_amount'];
 const WORKSPACE_IP_REPORTS=[
     'vacant-areas'=>'Свободные площади',
     'variable-expenses-part-one'=>'Переменные расходы · часть 1',
@@ -78,7 +78,7 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
             if (!in_array($month,$months,true)) {
                 throw new ApiError('ip_report_month','Отчёт за этот месяц пока недоступен.',422);
             }
-            $parameters=['month'=>$month];
+            $parameters=['month'=>$month,'amount_basis'=>'net'];
         }
         $data=workspace_ip_report_data($read,$report,$parameters);
     } catch (IntegrationServiceError $error) {
@@ -114,6 +114,7 @@ function workspace_ip_report_definition(array $catalog,string $report): array {
 }
 
 function workspace_ip_report_data(callable $read,string $report,array $parameters): array {
+    $parameters['source_basis']='onec';
     $response=$read('/'.$report.($parameters ? '?'.http_build_query($parameters) : ''));
     $data=$response['data']??null;
     $applied=$response['parameters']??[];
@@ -121,6 +122,9 @@ function workspace_ip_report_data(callable $read,string $report,array $parameter
         || ($response['report_id']??null)!==$report || !is_array($applied)
         || ($applied['month']??null)!==($parameters['month']??null)
         || !is_array($data) || ($data['currency']??null)!=='RUB' || workspace_ip_report_date($data['as_of']??null)==='—'
+        || ($applied['source_basis']??null)!=='onec' || ($data['source_basis']??null)!=='onec'
+        || !is_array($data['missing_sources']??null) || !array_is_list($data['missing_sources'])
+        || count(array_filter($data['missing_sources'],'is_string'))!==count($data['missing_sources'])
         || !is_array($data['rows']??null) || !array_is_list($data['rows']) || !is_array($data['totals']??null)
         || count(array_filter($data['rows'],'is_array'))!==count($data['rows'])
         || !workspace_ip_report_details_valid($report,$data)) {
@@ -130,7 +134,8 @@ function workspace_ip_report_data(callable $read,string $report,array $parameter
         || ($applied['to']??null)!==$parameters['to'] || !workspace_ip_rent_months_in_period($data,$parameters['from'],$parameters['to']))) {
         throw new IntegrationServiceError('response','Некорректные месяцы в ответе отчёта.');
     }
-    if ($report==='monthly-rent-invoices' && (($applied['amount_basis']??null)!=='net' || ($data['amount_basis']??null)!=='net')) {
+    if (isset($parameters['amount_basis']) && (($applied['amount_basis']??null)!==$parameters['amount_basis']
+        || ($data['amount_basis']??null)!==$parameters['amount_basis'])) {
         throw new IntegrationServiceError('response','Источник не предоставил суммы без НДС.');
     }
     return $data;
@@ -153,13 +158,14 @@ function workspace_ip_rent_all_months(callable $read,?DateTimeImmutable $now=nul
 
 function workspace_ip_merge_rent_periods(array $parts): array {
     $first=$parts[0];
-    $months=$rows=$issues=$invoiceIds=[];
+    $months=$rows=$issues=$invoiceIds=$missing_sources=[];
     $amounts=array_fill_keys([...WORKSPACE_IP_RENT_AMOUNTS,'difference'],0);
     foreach ($parts as $part) {
         if ($part['as_of']!==$first['as_of'] || $part['coverage']!=$first['coverage']) {
             throw new IntegrationServiceError('response','Источники изменились во время загрузки отчёта.');
         }
         array_push($months,...$part['months']);
+        array_push($missing_sources,...$part['missing_sources']);
         foreach ($part['rows'] as $row) {
             if (!isset($row['invoice_id']) || (string)$row['invoice_id']==='') {
                 throw new IntegrationServiceError('response','Отсутствует идентификатор счёта.');
@@ -184,7 +190,8 @@ function workspace_ip_merge_rent_periods(array $parts): array {
         <=> [$b['service_months'][0]??'',$b['invoice_number']??'',$b['reason']]);
     $totals=array_map(static fn(?int $amount): ?string=>
         $amount===null ? null : workspace_ip_report_minor_decimal($amount),$amounts)+['distinct_invoice_count'=>count($invoiceIds)];
-    return compact('months','rows','issues','totals')+$first;
+    $missing_sources=array_values(array_unique($missing_sources));
+    return compact('months','rows','issues','totals','missing_sources')+$first;
 }
 
 function workspace_ip_report_columns_valid(array $row,array $fields): bool {
@@ -201,7 +208,7 @@ function workspace_ip_rent_report_valid(array $data): bool {
     if (!is_array($coverage) || !is_array($issues) || !array_is_list($issues)
         || !is_array($months) || !array_is_list($months)) return false;
 
-    foreach (['invoices','bank'] as $source) {
+    foreach (['invoices','bank','payments'] as $source) {
         if (!array_key_exists($source,$coverage)) return false;
         $window=$coverage[$source];
         if ($window!==null && (!is_array($window) || !workspace_ip_report_columns_valid($window,['finished_at'])
@@ -223,15 +230,15 @@ function workspace_ip_rent_report_valid(array $data): bool {
 
     foreach ($data['rows'] as $row) {
         $withVat=$row['amounts_with_vat']??null;
-        if (!is_array($withVat) || !workspace_ip_rent_amounts_valid($withVat,[...$amounts,'balance'],['paid_amount','balance'])) return false;
+        if (!is_array($withVat) || !workspace_ip_rent_amounts_valid($withVat,$amounts,$amounts)) return false;
         if (!workspace_ip_report_is_month($row['service_month']??null)
             || !workspace_ip_report_columns_valid($row,['invoice_id','invoice_number','contract_number','tenant'])
             || !in_array($row['status']??null,['settled','waiting','overdue','review'],true)
+            || !in_array($row['payment_status']??null,['paid','unpaid','partial','unknown'],true)
             || !is_bool($row['issued_before_month']??null)
             || workspace_ip_report_date($row['invoice_date']??null)==='—'
             || (isset($row['due_date']) && workspace_ip_report_date($row['due_date'])==='—')
-            || !workspace_ip_rent_amounts_valid($row,[...$amounts,'balance'],
-                ($row['issued_amount']??null)===null ? [...$amounts,'balance'] : ['paid_amount','balance'])) return false;
+            || !workspace_ip_rent_amounts_valid($row,$amounts,$amounts)) return false;
     }
     foreach ($issues as $issue) {
         if (!is_array($issue) || !is_bool($issue['included']??null) || !is_string($issue['reason']??null)
@@ -246,7 +253,7 @@ function workspace_ip_rent_report_valid(array $data): bool {
 
 function workspace_ip_rent_summary_amounts_valid(array $summary,array $amounts): bool {
     $fields=[...$amounts,'difference'];
-    return workspace_ip_rent_amounts_valid($summary,$fields,($summary['issued_amount']??null)===null ? $fields : []);
+    return workspace_ip_rent_amounts_valid($summary,$fields,$fields);
 }
 
 function workspace_ip_rent_amounts_valid(array $row,array $fields,array $nullable=[]): bool {
@@ -293,6 +300,13 @@ function workspace_ip_report_details_valid(string $report,array $data): bool {
     }
     if (!workspace_ip_report_columns_valid($data,['overdue_business_days','payment_as_of'])
         || !workspace_ip_report_columns_valid($data['bank_coverage']??[],['first_date','last_date','finished_at'])) return false;
+    $coverage=$data['coverage']??null;
+    if (!is_array($coverage) || !array_key_exists('payments',$coverage)) return false;
+    $paymentCoverage=$coverage['payments'];
+    if ($paymentCoverage!==null && (!is_array($paymentCoverage)
+        || workspace_ip_report_date($paymentCoverage['last_date']??null)==='—')) return false;
+    $grossTotals=$data['totals']['amounts_with_vat']??[];
+    if (!is_array($grossTotals) || !workspace_ip_report_columns_valid($grossTotals,['posted','paid','balance'])) return false;
     $supplierFields=['expected','received','missing','payable_missing','charged','adjustment','net','payable'];
     foreach (array_merge([$data['supplier_totals']??[]],array_values($data['suppliers']??[])) as $supplier) {
         if (!is_array($supplier) || !workspace_ip_report_columns_valid($supplier,$supplierFields)) return false;
@@ -307,9 +321,13 @@ function workspace_ip_report_details_valid(string $report,array $data): bool {
     foreach ($data['rows'] as $row) {
         $invoice=$row['invoice']??[];
         $rooms=$row['rooms']??[];
+        $gross=$row['amounts_with_vat']??[];
         if (!workspace_ip_report_columns_valid($row,['contract_number','tenant','reimbursable','to_bill','paid','balance','collection_status','overdue_from'])
             || !is_array($invoice) || !workspace_ip_report_columns_valid($invoice,['number','date','state','amount','vat','amount_before_vat'])
-            || !is_array($rooms) || !array_is_list($rooms)) return false;
+            || !is_array($rooms) || !array_is_list($rooms)
+            || !is_array($gross) || !workspace_ip_report_columns_valid($gross,['paid','balance'])) return false;
+        if (($invoice['state']??null)==='posted'
+            && !in_array($row['payment_status']??null,['paid','unpaid','partial','unknown'],true)) return false;
         foreach ($rooms as $room) {
             if (!is_array($room) || !workspace_ip_report_columns_valid($room,['name'])) return false;
             $days=$room['rented_days']??[];
@@ -363,9 +381,11 @@ function workspace_ip_expense_controls(array $data,int $invoiceCount): array {
     $incomplete=$data['incomplete']??[];
     $collections=$data['collections']??[];
     $statusCounts=array_map(static fn(string $status)=>$collections[$status]['invoice_count']??null,
-        ['paid','waiting','overdue']);
+        ['paid','waiting','overdue','review']);
+    $review=$collections['review']??[];
+    $reviewBalance=($review['unknown_balance_count']??null)===0 ? ($review['known_balance']??null) : null;
     $requiresPaymentReview=($incomplete['posted']??0) || ($incomplete['paid']??0) || ($incomplete['balance']??0)
-        || ($collections['review']['invoice_count']??0) || empty($data['payment_as_of']);
+        || empty($data['payment_as_of']);
     $receiptTotal=workspace_ip_expense_receipt_total($totals);
     $reimbursable=workspace_trip_amount_minor($totals['reimbursable']??null);
     $noncompensated=workspace_trip_amount_minor($totals['noncompensated']??null);
@@ -373,11 +393,12 @@ function workspace_ip_expense_controls(array $data,int $invoiceCount): array {
         || $receiptTotal===null || $reimbursable===null || $noncompensated===null ? null
         : $receiptTotal-$reimbursable-$noncompensated;
     $vat=($incomplete['posted']??0) || ($incomplete['vat']??0) ? null
-        : workspace_ip_expense_difference($totals['posted']??null,$totals['posted_before_vat']??null,$totals['posted_vat']??null);
+        : workspace_ip_expense_difference($totals['amounts_with_vat']['posted']??null,
+            $totals['posted_before_vat']??null,$totals['posted_vat']??null);
     $payment=$requiresPaymentReview ? null
         : workspace_ip_expense_difference($totals['posted']??null,$totals['paid']??null,
-            $collections['waiting']['amount']??null,$collections['overdue']['amount']??null);
-    $count=($incomplete['posted']??0) || ($collections['review']['invoice_count']??0) || in_array(null,$statusCounts,true)
+            $collections['waiting']['amount']??null,$collections['overdue']['amount']??null,$reviewBalance);
+    $count=($incomplete['posted']??0) || in_array(null,$statusCounts,true)
         ? null : $invoiceCount-array_sum($statusCounts);
     return [$distribution,$vat,$payment,$count];
 }
