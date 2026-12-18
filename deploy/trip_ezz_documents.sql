@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS trip_ezz_documents (
   payload_json JSON NOT NULL,
   pending_json JSON NULL,
   send_pending_json JSON NULL,
+  status_checked_at DATETIME(6) NULL,
   box_id CHAR(36) NULL,
   message_id VARCHAR(128) NULL,
   entity_id VARCHAR(128) NULL,

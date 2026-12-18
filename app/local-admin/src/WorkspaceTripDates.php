@@ -170,7 +170,7 @@ function workspace_trip_date_group_label(string $key): string {
 }
 
 function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate,bool $hasColumnFilters,
-    bool $allowTransitDrafts=false): array {
+    bool $allowTransitDrafts=false,bool $includeEmptyDays=true): array {
     if (!$groupTripsByDate || !workspace_can('field','F','view',$table['id'])) {
         return ['rowIds'=>workspace_trip_row_order_apply(['flat'=>$ids],$table['id'])['flat'],'tripDateGroups'=>[]];
     }
@@ -195,7 +195,7 @@ function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsB
             }
         }
     }
-    $continuous=!$hasColumnFilters && !array_filter(
+    $continuous=$includeEmptyDays && !$hasColumnFilters && !array_filter(
         array_map('workspace_vyvoz_filter',['q','tripStatus','tripClient']),static fn(string $value): bool=>$value!=='');
     $transit=[];
     foreach (array_chunk($undatedCandidates,10000) as $batch) {

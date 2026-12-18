@@ -21,6 +21,15 @@ foreach (['saving'=>'Жёлтый','draft'=>'Жёлтый','sending'=>'Оран�
 }
 ezz_defaults_assert(workspace_ezz_status_color(null)===null,'Readiness has no background fill.');
 
+ezz_defaults_assert(workspace_trip_calculated_net('40','27 000','')===['kg'=>'23300','tare'=>3700]
+    && workspace_trip_calculated_net('20','27 000,25','— / 25 000')===['kg'=>'24650.25','tare'=>2350],
+    'Calculate the cargo net using the loaded container weight and the approved tare.');
+foreach ([['40','27 000','20 000'],['20','27 000','20 000 / 21 000'],['45','27 000',''],
+    ['40','',''],['40','3 700',''],['20','неизвестно',''],['40','50 001','']] as [$type,$gross,$actual]) {
+    ezz_defaults_assert(workspace_trip_calculated_net($type,$gross,$actual)===null,
+        'Do not replace actual net or calculate from unsupported or invalid source weights.');
+}
+
 $readyDraft=[
     'creator'=>'Отправитель','shipperName'=>'Отправитель','shipperInn'=>'1234567890',
     'shipperBox'=>'12345678-1234-1234-1234-123456789abc','shipperPhone'=>'+7 900 000 00 01',
@@ -37,6 +46,17 @@ $readyDraft=[
     'divisibility'=>'Indivisible','vehicleType'=>'Тягач','vehicleWeight'=>'20','vehicleVolume'=>'67.7',
     'sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
 ];
+$groupedDraft=$readyDraft;
+$groupedDraft['cargoGross']="24 000,250";
+$groupedDraft['cargoNet']="20\u{00A0}000";
+$groupedDraft['cargoPlaces']="1\u{202F}000";
+$cleaned=workspace_ezz_clean_fields($groupedDraft,2);
+ezz_defaults_assert($cleaned['cargoGross']==='24000.250' && $cleaned['cargoNet']==='20000' && $cleaned['cargoPlaces']==='1000'
+    && !array_intersect_key(workspace_ezz_validate($cleaned),array_flip(['cargoGross','cargoNet','cargoPlaces'])),
+    'Accept digit grouping from Vitrine manual entry and clipboard.');
+$groupedDraft['cargoGross']='24 00';
+ezz_defaults_assert(isset(workspace_ezz_validate(workspace_ezz_clean_fields($groupedDraft,2))['cargoGross']),
+    'Reject malformed digit grouping instead of silently changing the weight.');
 ezz_defaults_assert(workspace_ezz_source_text("Продукция\r\n\t комплектующие\nдля машин")==='Продукция комплектующие для машин'
     && workspace_ezz_source_text("Город\nул. Центральная, д. 1")==='Город ул. Центральная, д. 1',
     'Multiline descriptions and single known addresses retain their text as one line.');
