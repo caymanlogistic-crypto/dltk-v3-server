@@ -540,6 +540,12 @@ function workspace_ezz_diadoc_observe(array $table,int $id): void {
         $provider['message_id']=$message['MessageId'];
         $provider['entity_id']=$provider['title_id']=$attachment['EntityId'];
         if ($current['state']==='draft') {
+            // A send reservation may have appeared while the provider message was being read.
+            try {
+                workspace_ezz_sent_message($message,$current);
+            } catch (IntegrationServiceError $error) {
+                throw new ApiError('ezz_diadoc','Статус Контура не получен. '.$error->getMessage(),502);
+            }
             $provider['revision']++;
             $provider['state']='sent';
             workspace_ezz_record_observation($current,$provider);
