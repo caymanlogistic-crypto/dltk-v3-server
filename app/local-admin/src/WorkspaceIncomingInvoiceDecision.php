@@ -185,12 +185,58 @@ function diadoc_incoming_invoice_transport_items(array $closings): array {
     return $result;
 }
 
+function diadoc_incoming_invoice_export_line_identity(string $text): array {
+    $containerPattern='~(?<![A-Z0-9])[A-Z]{4}\h*\d{7}(?![A-Z0-9])~i';
+    preg_match_all($containerPattern,$text,$found);
+    $containers=array_values(array_unique(array_map('workspace_carrier_register_container',$found[0])));
+    $name=(string)preg_replace($containerPattern,' ',$text);
+    $name=mb_strtolower(trim((string)preg_replace('~\h+~u',' ',$name)," -\t\n\r\0\x0B"));
+    return [str_replace('ё','е',$name),$containers];
+}
+
+function diadoc_incoming_invoice_export_pdf_lines(array $approved,array $closings,int $total): ?array {
+    require_once __DIR__.'/WorkspaceCarrierRegisterReconciliation.php';
+    if (!$approved || array_sum(array_column($approved,'incomingMinor'))!==$total) return null;
+    $result=null;
+    foreach ($closings as $doc) {
+        $printed=$doc['accountingLines']??[];
+        if (!$printed) continue;
+        if (count($printed)!==count($approved)) return null;
+        $assignment=[];
+        foreach ($printed as $line) {
+            [$name,$containers]=diadoc_incoming_invoice_export_line_identity($line['text']);
+            if ($name==='' || count($containers)>1 || $line['grossMinor']!==$line['netMinor']+$line['vatMinor']) return null;
+            $matches=[];
+            foreach ($approved as $index=>$candidate) {
+                if ($candidate['incomingMinor']!==$line['grossMinor'] || !is_int($candidate['recordId']??null)) continue;
+                [$title,$inService]=diadoc_incoming_invoice_export_line_identity($candidate['service']);
+                $container=workspace_carrier_register_container($candidate['container']??($inService[0]??''));
+                if ($title===$name && (!$containers || $containers===[$container])) $matches[]=$index;
+            }
+            if (count($matches)!==1 || isset($assignment[$matches[0]])) return null;
+            $index=$matches[0];
+            $candidate=$approved[$index];
+            $assignment[$index]=['text'=>$candidate['service'],'tripId'=>$candidate['recordId'],
+                'grossMinor'=>$line['grossMinor'],'netMinor'=>$line['netMinor'],'vatMinor'=>$line['vatMinor'],
+                'vatRate'=>$line['vatRate'],'quantity'=>(float)$line['quantity']];
+        }
+        ksort($assignment,SORT_NUMERIC);
+        $ordered=array_values($assignment);
+        if ($result!==null && $result!==$ordered) return null;
+        $result=$ordered;
+    }
+    return $result;
+}
+
 function diadoc_incoming_invoice_export(array $row,array $snapshot,array $closings): void {
     if (!function_exists('incoming_invoice_onec_enqueue') || !$closings) return;
     $invoice=['number'=>$snapshot['number'],'date'=>$snapshot['date'],'organizationInn'=>$closings[0]['buyer']??$closings[0]['buyerInn']??null,
         'sellerInn'=>$snapshot['sellerInn'],'amountMinor'=>$snapshot['total'],'currency'=>'RUB'];
     $lines=array_map(static fn(array $line): array=>['text'=>$line['service'],
         'grossMinor'=>$line['incomingMinor'],'tripId'=>$line['recordId']],$snapshot['lines']);
+    if (diadoc_incoming_invoice_source($row)==='manual') {
+        $lines=diadoc_incoming_invoice_export_pdf_lines($snapshot['lines'],$closings,$snapshot['total'])??$lines;
+    }
     $documents=array_map(static fn(array $doc): array=>array_intersect_key(
         $doc+['locator'=>$doc['original']??null,'sha256'=>$doc['original']['sha256']??$doc['identity']],
         array_fill_keys(['kind','number','date','identity','sha256','function','locator','sellerInn','buyerInn','sellerKpp','buyerKpp','totalMinor'],true)),$closings);
