@@ -211,37 +211,20 @@ $readyDraft['points'][]=['address'=>''];
 ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===97,
     'Each unloading point adds its required address to the readiness calculation.');
 
-$cargo=['cargoPackaging'=>'CN','cargoName'=>'Комплектующие для лифтов','cargoGross'=>'20000'];
-$defaults=workspace_ezz_vehicle_defaults($cargo,workspace_container_type_dimensions('40')['volume']);
+$defaults=workspace_ezz_vehicle_defaults();
 ezz_defaults_assert($defaults===['vehicleType'=>'Тягач','other'=>'Отсутствуют','sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
-    'vehicleVolume'=>'67.7','vehicleWeight'=>'40'],'The standard request defaults to 40 tonnes.');
+    'vehicleVolume'=>'67.7','vehicleWeight'=>'40'],
+    'All vehicle and transport requirements use the approved fixed defaults independent of cargo and container type.');
 $dimensions=workspace_container_type_dimensions('20',['length'=>'6.1','volume'=>'33.5']);
 $choice=workspace_ezz_container_place_choices('ZZXU0945576','20','1',$dimensions)[0];
-ezz_defaults_assert($choice['fields']['cargoLength']==='6.1'
-    && workspace_ezz_vehicle_defaults($cargo,$dimensions['volume'])['vehicleVolume']==='33.5'
-    && !isset(workspace_ezz_vehicle_defaults($cargo)['vehicleVolume']),
-    'EZZ reads the saved dimensions and volume of the selected type.');
-foreach (['20000.01',''] as $gross) {
-    ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoGross'=>$gross]))['vehicleWeight']==='40',
-        'The default is independent of known cargo weight.');
-}
-foreach (['','Мороженые продукты','Стекло, ADR','UN3480','IMO8','Холодовая цепь'] as $name) {
-    ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>$name]))===['vehicleWeight'=>'40'],
-        'Unknown or special cargo gets the explicitly agreed capacity but no other standard requirements.');
-}
-ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>'']),'67.7','Седельный тягач')===
-    ['vehicleType'=>'Седельный тягач','vehicleVolume'=>'67.7','vehicleWeight'=>'40'],
-    'Confirmed vehicle type and container volume do not require a cargo description.');
-$requirements=workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>'Генеральный груз']));
-ezz_defaults_assert($requirements['sanitary']==='Отсутствуют' && $requirements['food']==='Отсутствуют'
-    && $requirements['other']==='Отсутствуют','Ordinary trips get the agreed default values for all three fields.');
-foreach (['Пиво','Вино','Минеральная вода','Консервы','Комплектующие для лифтов и консервы'] as $name) {
-    $requirements=workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoName'=>$name]));
-    ezz_defaults_assert(!isset($requirements['sanitary']) && !isset($requirements['food']),
-        'Explicitly edible cargo still requires manual sanitary and food conditions.');
-}
-ezz_defaults_assert(workspace_ezz_vehicle_defaults(array_replace($cargo,['cargoPackaging'=>'BX']))===['vehicleWeight'=>'40'],
-    'Other typical requirements remain limited to container trips.');
+ezz_defaults_assert($choice['fields']['cargoLength']==='6.1',
+    'Manual container dimensions still read the selected catalog type.');
+$high=workspace_ezz_default_place_dimensions('40',workspace_container_type_dimensions('40'));
+ezz_defaults_assert($high===['cargoLength'=>'12.192','cargoWidth'=>'2.438','cargoHeight'=>'2.896']
+    && workspace_ezz_default_place_dimensions('40',[])===$high
+    && workspace_ezz_default_place_dimensions('40',['highHeight'=>'2.9'])['cargoHeight']==='2.9'
+    && workspace_ezz_default_place_dimensions('20',$dimensions)===['cargoLength'=>'1','cargoWidth'=>'1','cargoHeight'=>'1'],
+    '40-foot High Cube is the default even when no subtype catalog is available; other types keep existing defaults.');
 ezz_defaults_assert(workspace_ezz_source_changes(['cargo'=>'same'],['cargo'=>'same','vehicle'=>'new'])===[],
     'Drafts saved before vehicle defaults existed remain usable.');
 ezz_defaults_assert(isset(workspace_ezz_source_changes(['vehicle'=>'old'],['vehicle'=>'new'])['vehicle']),
@@ -255,6 +238,21 @@ ezz_defaults_assert(isset(workspace_ezz_saved_source_changes($legacyPlace,$newSt
 $legacyPlace['data']['cargoLength']='6.1';
 ezz_defaults_assert(workspace_ezz_saved_source_changes($legacyPlace,$newStamp)===[],
     'A legacy draft retains dimensions that the operator edited independently.');
+
+$highSource=['data'=>$high,'stamp'=>[],'context'=>['containerType'=>'40']];
+$oldStandard=array_replace($high,['cargoHeight'=>'2.591']);
+$explicitPlace=['data'=>$oldStandard,'source'=>['placeDefaults'=>$high,'selections'=>['cargoLength'=>['keys'=>WORKSPACE_EZZ_PLACE_DIMENSIONS]]]];
+ezz_defaults_assert(workspace_ezz_review_errors($high,$explicitPlace,$highSource,['container'=>true],[])===[],
+    'The reviewed default High Cube may retain identical length and width after an explicit standard selection.');
+$manualStandard=['data'=>$oldStandard,'source'=>['placeDefaults'=>$high,'containerProfiles'=>['40-2.591'=>$oldStandard]]];
+ezz_defaults_assert(workspace_ezz_review_errors($oldStandard,$manualStandard,$highSource,['container'=>true],[])===[],
+    'A manual standard-height override is preserved even if it matches a catalog profile.');
+$oldAuto=['data'=>$high,'source'=>['placeDefaults'=>$high]];
+$small=workspace_ezz_default_place_dimensions('20',[]);
+$smallSource=['data'=>$small,'stamp'=>[],'context'=>['containerType'=>'20']];
+ezz_defaults_assert(count(workspace_ezz_review_errors($high,$oldAuto,$smallSource,['container'=>true],[]))===3
+    && workspace_ezz_review_errors($small,$oldAuto,$smallSource,['container'=>true],[])===[],
+    'Changing 40-foot source to 20-foot requires reviewing unchanged automatic dimensions.');
 
 $ownValues=['shipperInn'=>'1234567890','shipperPhone'=>'+7 900 000 00 01','senderParticipant'=>'2BM-OLD'];
 $ownAfter=array_replace($ownValues,['shipperPhone'=>'+7 900 000 00 02','senderParticipant'=>'2BM-NEW']);

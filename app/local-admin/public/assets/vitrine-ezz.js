@@ -232,7 +232,8 @@
       if (!current) return;
       delete control.selectedSources[anchor];
       const keys = Object.keys(current.values).filter(key => valueOf(key) === current.values[key]);
-      write(Object.fromEntries(keys.map(key => [key,''])));
+      const highDefaults=anchor==='cargoLength' && control.model.context?.containerType==='40' ? control.model.sourceData : null;
+      write(Object.fromEntries(keys.map(key => [key,highDefaults && placeDimensions.includes(key) ? highDefaults[key]??'' : ''])));
     };
     const getOptions = () => {
       const current = control.selectedSources[anchor];
@@ -542,10 +543,14 @@
         || (changed('shipper') && (control.model.data.shipperInn || '') !== (latest.sourceData.shipperInn || ''));
     const placesChanged = changed('cargo') && previous.cargo?.cargoPlaces !== current.cargo?.cargoPlaces;
     if (changed('container') || changed('containerCatalog') || placesChanged) {
-      const copied = control.selectedSources.cargoLength?.values ?? Object.values(previous.containerProfiles ?? {}).find(profile =>
-        Object.entries(profile).every(([key,value]) => data[key] === value));
-      for (const key of placeDimensions) if (copied?.[key] && copied[key] === data[key]) data[key] = '';
-      if (copied && copied.cargoPlaces === data.cargoPlaces) data.cargoPlaces = latest.sourceData.cargoPlaces || '';
+      const formerDefaults=previous.placeDefaults??{};
+      const copied=control.selectedSources.cargoLength?.values ?? (!previous.placeDefaults ? Object.values(previous.containerProfiles??{}).find(profile=>
+        Object.entries(profile).every(([key,value])=>data[key]===value)) : null);
+      for (const key of placeDimensions) {
+        if (copied?.[key] && copied[key]===data[key]) data[key]=latest.context?.containerType==='40' ? latest.sourceData[key] : '';
+        else if (formerDefaults[key] && formerDefaults[key]===data[key]) data[key]=latest.sourceData[key] || '';
+      }
+      if (copied && copied.cargoPlaces===data.cargoPlaces) data.cargoPlaces=latest.sourceData.cargoPlaces || '';
       delete control.selectedSources.cargoLength;
     }
     if (contractChanged) {
