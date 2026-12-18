@@ -421,6 +421,11 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
 
 function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,int $deadline,bool $verifiedCarrierLayout=false): array {
     $register=!in_array($source,['invoice','awaiting_register'],true);
+    if ($register && ($invoice['box_id']??null)===MANUAL_INVOICE_BOX) {
+        require_once __DIR__.'/WorkspaceManualInvoiceImport.php';
+        $knownReading=manual_invoice_register_reading($invoice);
+        if ($knownReading!==null) return $knownReading;
+    }
     $file=null;
     $verifiedTotal=null;
     $verifiedChasovskikhWorkbook=false;

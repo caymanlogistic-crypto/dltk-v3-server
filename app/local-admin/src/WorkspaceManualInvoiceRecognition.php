@@ -4,6 +4,8 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceSupport.php';
 
+require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
+
 const MANUAL_INVOICE_DOC_HEADER='~^\h*[|│]?\h*(?:(?<invoice>сч[её]т(?:\h+на\h+оплату)?)'
     .'|(?<act>акт(?:\h+об\h+оказании\h+услуг)?)|(?<upd>(?:универсальный\h+)?сч[её]т[\h-]*фактура|УПД))'
     .'\h*(?:№|N(?:o\.?|e)?|[NН]е)\h*'.DIADOC_INVOICE_REFERENCE.'~imu';
@@ -96,6 +98,16 @@ function manual_invoice_page_document(string $text): ?array {
             || preg_match('~\b(?:согласно|по)\h+реестр[ау]\h*(?:№|No|Ne|Nе)\h*\d~iu',$text)===1];
 }
 
+function manual_invoice_ocr_page(string $image,int $deadline): string {
+    $text=workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm','6'],$deadline);
+    $first=manual_invoice_page_document($text);
+    if ($first!==null && ($first['kind']==='register' || !empty($first['totalMinor']))) return $text;
+    $alternative=workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm','1'],$deadline);
+    $second=manual_invoice_page_document($alternative);
+    if ($second!==null && ($first===null || !empty($second['totalMinor']))) return $alternative;
+    return $text;
+}
+
 function manual_invoice_pdf_pages(string $path,int $deadline): array {
     $info=workspace_carrier_register_tool('pdfinfo',[$path],$deadline);
     if (!preg_match('~^Pages:\h*(\d+)\h*\r?$~m',$info,$found)
@@ -116,11 +128,9 @@ function manual_invoice_pdf_pages(string $path,int $deadline): array {
             if (!preg_match('~[\p{L}\d]{4}~u',$text)) {
                 if (is_file($image)) unlink($image);
                 workspace_carrier_register_tool('pdftoppm',['-f',(string)$i,'-l',(string)$i,'-singlefile',
-                    '-scale-to','2600','-png',$path,$root],$deadline);
+                    '-scale-to','2000','-png',$path,$root],$deadline);
                 if (is_file($image)) {
-                    $size=getimagesize($image);
-                    $mode=$size!==false && $size[0]>$size[1] ? '1' : '6';
-                    $text=workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm',$mode],$deadline);
+                    $text=manual_invoice_ocr_page($image,$deadline);
                 }
             }
             $result[$i]=$text;
@@ -139,6 +149,41 @@ function manual_invoice_xml_document(string $bytes): ?array {
     if ($facts===null) return null;
     return ['kind'=>'upd','number'=>$facts['number'],'date'=>$facts['date'],'sellerInn'=>$facts['seller'],
         'buyerInn'=>$facts['buyer'],'totalMinor'=>$facts['total'],'function'=>$upd->getAttribute('Функция')];
+}
+
+function manual_invoice_xlsx_reading(array $sheets): ?array {
+    if (count($sheets)!==1) return null;
+    $rows=array_values($sheets[0]['rows']??[]);
+    foreach ($rows as $offset=>$row) {
+        $columns=diadoc_carrier_workbook_columns(diadoc_carrier_workbook_header($row),
+            ['date'=>['дата'],'container'=>['№ контейнера'],'total'=>['сумма по б/н']]);
+        if (count($columns)!==3) continue;
+        $pairs=$services=[];
+        $sum=0;
+        $footer=null;
+        foreach (array_slice($rows,$offset+1) as $line) {
+            $container=workspace_carrier_register_container($line[$columns['container']]??'');
+            $when=diadoc_numbered_workbook_date($line[$columns['date']]??null);
+            $total=diadoc_invoice_register_minor($line[$columns['total']]??null);
+            if ($container==='' && $when===null) {
+                if ($total!==null) {
+                    if ($footer!==null || !$pairs) return null;
+                    $footer=$total;
+                }
+                continue;
+            }
+            if ($footer!==null || $when===null || $total===null || $total<=0 || !preg_match('/^[A-Z]{4}\d{7}$/D',$container)) return null;
+            $pairs[]=['container'=>$container,'date'=>$when];
+            $services[]=diadoc_carrier_service_item('Итого за рейс по реестру',$total,$container,$when,'register')
+                +['registerTripTotalMinor'=>$total,'note'=>'В реестре есть только общая сумма за рейс'];
+            $sum+=$total;
+        }
+        if (!$pairs || $footer!==$sum) return null;
+        return ['state'=>'ready','source'=>'register','pairs'=>array_values(array_unique($pairs,SORT_REGULAR)),
+            'undated'=>[],'missing'=>0,'dateField'=>'Дата','services'=>$services,
+            'serviceInvoiceTotal'=>$sum,'registerTotalChecked'=>true];
+    }
+    return null;
 }
 
 function manual_invoice_package_evidence(array $documents): array {
@@ -173,6 +218,9 @@ function manual_invoice_package_evidence(array $documents): array {
         }
     }
     if (count($registers)>1) throw new ApiError('manual_register_ambiguous','Приложите один реестр к счёту.',422);
+    if (isset($registers[0]['reading']) && $registers[0]['reading']['serviceInvoiceTotal']!==$invoice['totalMinor']) {
+        throw new ApiError('manual_register_total','Итог реестра отличается от суммы счёта.',422);
+    }
     if ($invoice['needsRegister'] && !$registers) throw new ApiError('manual_register_required','В счёте указан реестр. Приложите его к комплекту.',422);
     return ['invoice'=>$invoice,'closing'=>array_values($closing),'register'=>$registers[0]??null];
 }

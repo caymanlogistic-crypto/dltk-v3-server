@@ -17,8 +17,34 @@ function manual_invoice_upload_allowed(): bool {
         workspace_current_role_codes()) && (diadoc_rate_tab_allowed('carriers') || diadoc_rate_tab_allowed('terminals'));
 }
 
+function manual_invoice_storage_ready(): bool {
+    static $ready=null;
+    return $ready??=(bool)wquery("SELECT 1 FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='incoming_invoice_manual_packages'")->fetchColumn();
+}
+
+function manual_invoice_own_organization(array $invoice): bool {
+    $allowed=preg_split('/[\h,;]+/',trim((string)(runtime_config()['INCOMING_INVOICE_BUYER_INNS']??'')),-1,PREG_SPLIT_NO_EMPTY);
+    if ($allowed) return in_array($invoice['buyerInn'],$allowed,true) && !in_array($invoice['sellerInn'],$allowed,true);
+    require_once __DIR__.'/WorkspaceContracts.php';
+    try {
+        $buyers=workspace_contract_party_records('organizations',[$invoice['buyerInn'],$invoice['sellerInn']],live:true);
+    } catch (ApiError|PDOException) {
+        return false;
+    }
+    $buyer=workspace_contract_parties('organizations',$invoice['buyerInn'],$invoice['buyerKpp']??'',$buyers[$invoice['buyerInn']]??[]);
+    $seller=workspace_contract_parties('organizations',$invoice['sellerInn'],'',$buyers[$invoice['sellerInn']]??[]);
+    return count($buyer)===1 && !$seller;
+}
+
+function manual_invoice_register_reading(array $row): ?array {
+    if (!manual_invoice_is_local($row) || !manual_invoice_storage_ready()) return null;
+    $json=wquery('SELECT invoice_facts FROM incoming_invoice_manual_packages WHERE document_id=?',[(int)$row['id']])->fetchColumn();
+    return is_string($json) ? (json_decode($json,true,128,JSON_THROW_ON_ERROR)['registerReading']??null) : null;
+}
+
 function manual_invoice_closing_documents(array $row): array {
-    if (!manual_invoice_is_local($row)) return [];
+    if (!manual_invoice_is_local($row) || !manual_invoice_storage_ready()) return [];
     $json=wquery('SELECT closing_documents FROM incoming_invoice_manual_packages WHERE document_id=?',[(int)$row['id']])->fetchColumn();
     return is_string($json) ? json_decode($json,true,32,JSON_THROW_ON_ERROR) : [];
 }
@@ -51,6 +77,7 @@ function manual_invoice_remote_duplicate(array $invoice): ?int {
 }
 
 function manual_invoice_duplicate_of(array $row): ?int {
+    if (!manual_invoice_storage_ready()) return null;
     $id=(int)$row['id'];
     if (manual_invoice_is_local($row)) {
         $data=wquery('SELECT invoice_facts FROM incoming_invoice_manual_packages WHERE document_id=?',[$id])->fetchColumn();
@@ -123,9 +150,11 @@ function manual_invoice_read_files(array $files,int $deadline): array {
                 $truncated=false;
                 try { $sheets=diadoc_invoice_presentation_xlsx($data,$truncated); }
                 catch (RuntimeException) { $sheets=[]; }
+                require_once __DIR__.'/WorkspaceDiadocInvoiceCatalog.php';
+                $reading=$truncated ? null : manual_invoice_xlsx_reading($sheets);
                 $workbook=diadoc_invoice_trip_workbook($sheets,$truncated);
-                if ($workbook['complete'] && $workbook['pairs']) {
-                    $documents[]=['kind'=>'register']+$fileEvidence;
+                if ($reading!==null || ($workbook['complete'] && $workbook['pairs'])) {
+                    $documents[]=['kind'=>'register','reading'=>$reading]+$fileEvidence;
                     continue;
                 }
             } elseif (strlen($data)<=DIADOC_PRESENTATION_XML_BYTES && ($facts=manual_invoice_xml_document($data))!==null) {
@@ -164,7 +193,7 @@ function manual_invoice_archive(array $package,array $files,string $message,stri
             $name=$type==='register' ? 'Реестр.'.$file['extension'] : $file['name'];
             $primary=$entities===[];
             $entity=['EntityId'=>$primary ? $message : substr(hash('sha256',$digest."\0".$type),0,32),
-                'EntityType'=>'Attachment','AttachmentType'=>'Nonformalized','FileName'=>$name];
+                'EntityType'=>'Attachment','AttachmentType'=>'Nonformalized','FileName'=>$name,'LocalFileSha256'=>$digest];
             if (!$primary) $entity['ParentEntityId']=$message;
             if (!$zip->addFile($file['path'],sprintf('%03d-',count($entities)+1).$name)) {
                 throw new RuntimeException('Manual invoice archive entry');
@@ -186,6 +215,21 @@ function manual_invoice_archive(array $package,array $files,string $message,stri
     }
 }
 
+function manual_invoice_archive_entries(string $path): array {
+    $zip=new ZipArchive();
+    if ($zip->open($path,ZipArchive::RDONLY)!==true) throw new RuntimeException('Manual invoice archive read');
+    try {
+        $manifest=$zip->getFromName('diadoc-message.json',2_000_000);
+        if (!is_string($manifest)) throw new RuntimeException('Manual invoice archive manifest');
+        $entries=[];
+        foreach (json_decode($manifest,true,32,JSON_THROW_ON_ERROR)['Entities'] as $index=>$entity) {
+            $entries[$entity['LocalFileSha256']]??=['name'=>$entity['FileName'],
+                'member'=>sprintf('%03d-',$index+1).$entity['FileName']];
+        }
+        return $entries;
+    } finally { $zip->close(); }
+}
+
 function manual_invoice_classification(array $invoice): string {
     require_once __DIR__.'/WorkspaceDiadocInvoiceCatalog.php';
     [$carriers,$terminals]=diadoc_invoice_catalog_directories();
@@ -198,6 +242,10 @@ function manual_invoice_classification(array $invoice): string {
 
 function manual_invoice_save(array $package,array $files,int $actor): array {
     $invoice=$package['invoice'];
+    if (!manual_invoice_own_organization($invoice)) {
+        throw new ApiError('manual_invoice_organization','Покупателя не удалось подтвердить среди наших организаций. Проверьте реквизиты счёта.',422);
+    }
+    if (!empty($package['register']['reading'])) $invoice['registerReading']=$package['register']['reading'];
     $key=manual_invoice_identity($invoice);
     if (manual_invoice_remote_duplicate($invoice)!==null) {
         throw new ApiError('manual_invoice_duplicate','Этот счёт уже получен через Диадок.',409);
@@ -207,8 +255,15 @@ function manual_invoice_save(array $package,array $files,int $actor): array {
     sort($digests);
     $version=hash('sha256',wjson($digests));
     $archive=manual_invoice_archive($package,$files,$message,$version);
-    $classification=manual_invoice_classification($invoice);
     try {
+        $archiveEntries=manual_invoice_archive_entries($archive);
+        $package['closing']=array_map(static function (array $doc) use ($archive,$archiveEntries): array {
+            $entry=$archiveEntries[$doc['file']];
+            $relative=substr($archive,strlen(private_dir())+1);
+            return $doc+['original'=>['path'=>$relative,'name'=>$entry['name'],'member'=>$entry['member'],
+                'page'=>$doc['page'],'sha256'=>$doc['file']]];
+        },$package['closing']);
+        $classification=manual_invoice_classification($invoice);
         return workspace_transaction(static function() use ($invoice,$package,$key,$message,$version,$actor,$classification): array {
             $title='Счёт № '.$invoice['number'].' от '.implode('.',array_reverse(explode('-',$invoice['date'])));
             $payload=['Title'=>$title,'DocumentDate'=>$invoice['date'],'LocalUpload'=>true,'InitialDocumentIds'=>[],
@@ -247,6 +302,7 @@ function manual_invoice_upload_endpoint(): never {
     $table=workspace_table('vyvoz');
     workspace_require('table',(string)$table['id'],'view',$table['id']);
     $actor=(int)workspace_current_user()['id'];
+    if (!manual_invoice_storage_ready()) throw new ApiError('manual_invoice_storage','Загрузка входящих счетов временно недоступна.',503);
     $files=manual_invoice_receive_files($_FILES['files']??[]);
     $package=manual_invoice_read_files($files,hrtime(true)+65_000_000_000);
     $saved=manual_invoice_save($package,$files,$actor);
