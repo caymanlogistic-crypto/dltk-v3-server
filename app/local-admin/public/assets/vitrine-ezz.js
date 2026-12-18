@@ -24,6 +24,7 @@
     const cell=button.closest('td[data-column="EZS"]');
     if (!cell) return;
     button.toggleAttribute('data-ezz-document',Boolean(color));
+    button.classList.toggle('vitrine-tariff-back',!color);
     cell.classList.toggle('has-status-color',Boolean(color));
     if (color) {
       cell.dataset.statusColor=color;

@@ -155,6 +155,7 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
     $trips??=workspace_ezz_trips($table,array_column($data['rows'],'rowIndex'));
     $documents=workspace_ezz_grid_documents($trips);
     $allowed=workspace_role_matrix_can('trip.ezz');
+    $canRememberContracts=$allowed && workspace_role_matrix_can('catalog.contracts');
     $transport=workspace_ezz_transport_enabled();
     $previewAllowed=workspace_ezz_preview_allowed($allowed,$transport);
     $visible=array_fill_keys(array_column($data['columns'],'letter'),true);
@@ -174,7 +175,7 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
         $sourcesCache['terminalDirectory']=workspace_terminal_directory_details((int)$links['E']['id']);
     }
     $contracts=$sourcesCache['contracts']??[];
-    if (!$showReadiness && $allowed && workspace_role_matrix_can('catalog.contracts')) {
+    if (!$showReadiness && $canRememberContracts) {
         $eligible=workspace_ezz_unprepared_trips($trips,$documents);
         $carriers=workspace_ezz_grid_carrier_sources($table,$eligible)['carrier']??[];
         if ($carriers) $contracts=workspace_ezz_grid_contracts(workspace_ezz_sender(),$carriers,workspace_ezz_document_date());
@@ -213,7 +214,7 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
                 ? $sources['data']['points'][0] : workspace_ezz_loading_owner($table,$row,$sourcesCache);
             if ($owner['owner']==='' && $owner['ownerInn']!=='') $ownerDefault=$id.':'.$owner['ownerInn'];
         }
-        if ($allowed && $trip['mayManage'] && $restriction==='' && !array_key_exists($id,$documents)
+        if ($canRememberContracts && $trip['mayManage'] && $restriction==='' && !array_key_exists($id,$documents)
             && $contract!==null && !$contract['preferred'] && !isset($queuedDefaults[$contract['id']])) {
             $queuedDefaults[$contract['id']]=true;
             $contractDefault=$id.':'.$contract['id'];
