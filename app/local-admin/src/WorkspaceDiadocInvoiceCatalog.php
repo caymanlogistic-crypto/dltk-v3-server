@@ -189,6 +189,7 @@ function diadoc_invoice_catalog_item(array $row,?string $inn,string $name): arra
     }
     return ['id'=>(int)$row['id'],'number'=>$row['document_number'],'title'=>$title,
         'date'=>$row['document_date'],'type'=>'Счёт','partyName'=>$name,'sellerInn'=>$inn,
+        'source'=>diadoc_incoming_invoice_source($row),
         'archiveVersion'=>$row['archive_version'],'archive'=>$path!==null && is_file($path),
         'rawArchive'=>diadoc_rate_full_archive_allowed()];
 }

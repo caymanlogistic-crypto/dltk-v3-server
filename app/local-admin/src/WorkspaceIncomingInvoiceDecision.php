@@ -254,7 +254,7 @@ function diadoc_incoming_invoice_refresh_packages(): int {
         try {
             $updated+=(int)workspace_transaction(static fn(): bool=>diadoc_incoming_invoice_refresh_package((int)$id));
         } catch (Throwable $error) {
-            wquery('UPDATE diadoc_invoice_workflow SET next_package_check=TIMESTAMPADD(MINUTE,5,UTC_TIMESTAMP(6)) WHERE id=?',[$id]);
+            wquery('UPDATE diadoc_invoice_workflow SET next_package_check=TIMESTAMPADD(MINUTE,5,UTC_TIMESTAMP(6)),updated_at=updated_at WHERE id=?',[$id]);
             diadoc_invoice_trip_log_failure($error);
         }
     }
@@ -275,7 +275,7 @@ function diadoc_incoming_invoice_refresh_package(int $id): bool {
         wquery('UPDATE diadoc_invoice_workflow SET next_package_check=NULL WHERE id=?',[$id]);
         return false;
     }
-    wquery('UPDATE diadoc_invoice_workflow SET next_package_check=TIMESTAMPADD(MINUTE,5,UTC_TIMESTAMP(6)) WHERE id=?',[$id]);
+    wquery('UPDATE diadoc_invoice_workflow SET next_package_check=TIMESTAMPADD(MINUTE,5,UTC_TIMESTAMP(6)),updated_at=updated_at WHERE id=?',[$id]);
     $closing=diadoc_incoming_invoice_closings($row);
     if ($state==='waiting_support') {
         $revision=['comparisonRecords'=>$package['rates'],'comparisonRevision'=>$record['comparison_revision']];
