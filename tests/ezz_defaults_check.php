@@ -212,8 +212,8 @@ ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===97,
     'Each unloading point adds its required address to the readiness calculation.');
 
 $defaults=workspace_ezz_vehicle_defaults();
-ezz_defaults_assert($defaults===['vehicleType'=>'Тягач','vehicleWeight'=>'40','vehicleVolume'=>'67.7',
-    'sanitary'=>'Отсутствуют','food'=>'Отсутствуют','other'=>'Отсутствуют'],
+ezz_defaults_assert($defaults===['vehicleType'=>'Тягач','other'=>'Отсутствуют','sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
+    'vehicleVolume'=>'67.7','vehicleWeight'=>'40'],
     'All vehicle and transport requirements use the approved fixed defaults independent of cargo and container type.');
 $dimensions=workspace_container_type_dimensions('20',['length'=>'6.1','volume'=>'33.5']);
 $choice=workspace_ezz_container_place_choices('ZZXU0945576','20','1',$dimensions)[0];
