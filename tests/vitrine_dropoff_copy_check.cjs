@@ -14,13 +14,46 @@ const expected=[
   'Релиз сдачи: REL84','Действует до: 10.12.26','Статус сдачи: Учебный статус',profile.B,profile.C,profile.D,
 ].join('\n');
 
+const htmlIndex=new Map();
+const escape=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
+function htmlElement(tag) {
+  const children=[],attributes=new Map(),classes=[];
+  let contents='';
+  const matches=(element,selector)=>{
+    const [,name,attribute]=selector.match(/^([a-z]+)?\[([^\]]+)\]$/)??[];
+    if (attribute) return (!name || element.tag===name) && element.getAttribute(attribute)!==null;
+    const [kind,css]=selector.split('.');
+    return (!kind || element.tag===kind) && (!css || element.classList.contains(css));
+  };
+  const element={tag,className:'',classList:{add:name=>classes.push(name),contains:name=>element.className.split(' ').includes(name)||classes.includes(name)},
+    setAttribute:(name,value)=>attributes.set(name,value),getAttribute:name=>attributes.get(name)??null,
+    append:value=>children.push(value),
+    insertRow(){const row=htmlElement('tr');children.push(row);return row;},
+    insertCell(){const cell=htmlElement('td');children.push(cell);return cell;},
+    get rows(){return children;},get cells(){return children;},
+    get textContent(){return children.length ? children.map(child=>typeof child==='string' ? child : child.textContent).join('') : contents;},
+    set textContent(value){contents=value;children.length=0;},
+    querySelectorAll(selector){return children.filter(child=>typeof child!=='string').flatMap(child=>
+      [...(matches(child,selector) ? [child] : []),...child.querySelectorAll(selector)]);},
+    querySelector(selector){return matches(this,selector) ? this : this.querySelectorAll(selector)[0]??null;},
+    get outerHTML(){
+      if (tag==='br') return '<br>';
+      const className=[this.className,...classes].filter(Boolean).join(' ');
+      const html=`<${tag} class="${className}"${[...attributes].map(([key,value])=>` ${key}="${escape(value)}"`).join('')}>${children.map(child=>typeof child==='string' ? escape(child) : child.outerHTML).join('')||escape(contents)}</${tag}>`;
+      htmlIndex.set(html,element);
+      return html;
+    },
+  };
+  return element;
+}
+
 function mount(view='',offscreen=false) {
   const handlers=new Map();
   const writes=[];
   const row={dataset:{rowNumber:'1',dropoffDetails:JSON.stringify(details)},hasAttribute:name=>name==='data-dropoff-details'};
   const display={dataset:{},get textContent(){return source.textContent;}};
   const source={
-    dataset:{row:'1',column:'M',revision:'2',catalogId:'5',referenceId:'6'},
+    dataset:{row:'1',column:'M',revision:'2',catalogId:'5',referenceId:'6',base:'base-hash'},
     parentElement:row,textContent:terminal,protected:false,setAttribute(){},
     closest(selector){return selector==='tr' ? row : selector.startsWith('td[') ? this : null;},
     querySelector:selector=>selector==='[data-trip-dropoff-value]' ? display : null,
@@ -33,28 +66,16 @@ function mount(view='',offscreen=false) {
     closest:()=>null,querySelector:selector=>selector==='.is-current-cell' ? active : null,
     querySelectorAll:()=>[],setAttribute(){},addEventListener(type,receive){handlers.set('table:'+type,receive);},
   };
-  const escape=value=>value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
   const document={
     body:{dataset:{workspaceTable:'vyvoz'},hasAttribute:()=>false},
     getElementById:()=>({content:JSON.stringify({[terminal.toLocaleLowerCase('ru')]:profile})}),
     querySelector:selector=>selector==='.vitrine-table' ? table : null,
-    createElement(tag){
-      if (tag==='br') return {outerHTML:'<br>'};
-      const children=[],attributes=new Map();
-      return {className:'',textContent:'',classList:{add(){}},insertRow:()=>({insertCell:()=>({})}),
-        setAttribute:(name,value)=>attributes.set(name,value),append:value=>children.push(typeof value==='string' ? escape(value) : value.outerHTML),
-        get outerHTML(){return `<${tag} class="${this.className}"${[...attributes].map(([key,value])=>` ${key}="${escape(value)}"`).join('')}>${children.join('')||escape(this.textContent)}</${tag}>`;},
-      };
-    },
+    createElement:htmlElement,
     addEventListener(type,receive){handlers.set('document:'+type,receive);},
   };
   class Parser {
     parseFromString(html) {
-      return {querySelector:selector=>{
-        if (selector.startsWith('.')) return html.includes(selector.slice(1)) ? {} : null;
-        const attribute=html.match(/data-dltk-clipboard-dropoff="([^"]+)"/);
-        return attribute ? {getAttribute:()=>attribute[1]} : null;
-      }};
+      return {querySelector:selector=>htmlIndex.get(html)?.querySelector(selector)??null};
     }
   }
   class ClipboardItem {
@@ -67,7 +88,7 @@ function mount(view='',offscreen=false) {
     VitrineRows:{rangeRows:()=>['1'],visibleColumns:()=>['M','N'],cachedRangeRows:()=>[offscreen ? undefined : row],readRangeRows:async()=>[row]},
     ClipboardItem,
   };
-  const navigator={clipboard:{async write([item]) {
+  const navigator={clipboard:{writeText:async text=>writes.push({'text/plain':text}),async write([item]) {
     writes.push(Object.fromEntries(await Promise.all(
       Object.entries(item.formats).map(async([type,blob])=>[type,await (await blob).text()])
     )));
@@ -114,14 +135,40 @@ function mount(view='',offscreen=false) {
   assert.equal(parse(mount().window,{html:provenance.html}),JSON.stringify([[{value:terminal}]]));
   handlers.get('table:pointerdown')({target:{closest:selector=>selector.startsWith('td[') ? adjacent : null},
     button:0,shiftKey:true,preventDefault(){},stopPropagation(){}});
-  assert.equal((await copy())['text/plain'],terminal+'\tУчебная заявка');
+  const rectangular=await copy();
+  assert.equal(rectangular['text/plain'],'"'+expected+'"\tУчебная заявка');
+  assert.match(rectangular['text/html'],/data-dltk-clipboard-dropoff=/);
+  const rectangularRaw=JSON.stringify([[{value:terminal,source:reference},{value:'Учебная заявка'}]]);
+  const crossTabRect=mount().window.VitrineRange.parse(rectangular['text/plain'],false,{html:rectangular['text/html']});
+  assert.equal(JSON.stringify(crossTabRect),rectangularRaw);
+  const sameTabRect=window.VitrineRange.parse(rectangular['text/plain'],false,{html:rectangular['text/html']});
+  assert.equal(sameTabRect[0][0].value,terminal);
+  assert.equal(sameTabRect[0][0].source.value,terminal);
+  assert.equal(window.VitrineRange.parse(rectangular['text/plain'],false,{html:''})[0][0].value,expected);
+  assert.equal(mount().window.VitrineRange.parse(rectangular['text/plain'].replace('Учебный адрес','Другой адрес'),false,{html:rectangular['text/html']})[0][0].value,expected.replace('Учебный адрес','Другой адрес'));
   assert.equal((await copy(true))['text/plain'],terminal+'\tУчебная заявка');
   window.VitrineRange.clearSelection();
   click(source);
   click(adjacent,true);
-  assert.deepEqual(await copy(),{'text/plain':terminal+'\r\nУчебная заявка'});
+  const list=await copy();
+  assert.equal(list['text/plain'],expected+'\r\nУчебная заявка');
+  assert.match(list['text/html'],/data-dltk-clipboard-dropoff-list/);
+  assert.equal(list['application/x-dltk-range'],undefined);
+  const listRaw=JSON.stringify([[{value:terminal}],[{value:'Учебная заявка'}]]);
+  assert.equal(JSON.stringify(window.VitrineRange.parse(list['text/plain'],false,{html:list['text/html']})),listRaw);
+  assert.equal(JSON.stringify(mount().window.VitrineRange.parse(list['text/plain'],false,{html:list['text/html']})),listRaw);
+  assert.equal(window.VitrineRange.parse(list['text/plain'],false,{html:''}).length,expected.split('\n').length+1);
+  assert.equal(mount().window.VitrineRange.parse(list['text/plain']+'!',false,{html:list['text/html']}).length,expected.split('\n').length+1);
+  await window.VitrineRange.copyAsTable(adjacent);
+  const aligned=window.VitrineRange.clipboardText(),alignedHtml=window.VitrineRange.clipboardHtml();
+  assert.equal(aligned,expected.replaceAll('\n',' ')+'     Учебная заявка');
+  assert.match(alignedHtml,/data-dltk-clipboard-dropoff=/);
+  assert.equal(JSON.stringify(mount().window.VitrineRange.alignedClipboardValues(aligned,alignedHtml)),JSON.stringify([[{value:terminal},{value:'Учебная заявка'}]]));
+  assert.equal(mount().window.VitrineRange.alignedClipboardValues(aligned+'!',alignedHtml),null);
   adjacent.textContent='';
-  assert.deepEqual(await copy(),{'text/plain':terminal},'A second selected empty cell keeps the separate-list format');
+  const listWithEmpty=await copy();
+  assert.equal(listWithEmpty['text/plain'],expected,'A second selected empty cell keeps the separate-list format with a full M');
+  assert.equal(listWithEmpty['application/x-dltk-range'],undefined);
   click(adjacent,true);
   assert.deepEqual(await copy(),copied,'One selected M copies the same full text and provenance as a normal click');
   assert.equal(parse(window,provenance),JSON.stringify([[{value:terminal,source:reference}]]));
@@ -146,5 +193,35 @@ function mount(view='',offscreen=false) {
   assert.deepEqual(await offscreen.copy(),{});
   assert.deepEqual(offscreen.writes.at(-1),{'text/plain':expected,'text/html':provenance.html});
   assert.equal(parse(offscreen.window,{html:provenance.html}),JSON.stringify([[{value:terminal,source:reference}]]));
-  console.log('PASS M plain and rich text, single-cell provenance after Ctrl toggle, range shape, empty and protected cells');
+
+  // The paste budget applies to the actual raw values; dispatch commentary can be much longer.
+  const longDisplay=expected+'\n'+('я'.repeat(5900));
+  const bulkList=htmlElement('div'),bulkTable=htmlElement('table');
+  bulkList.setAttribute('data-dltk-clipboard-dropoff-list','1');
+  bulkTable.className='dltk-clipboard-range dltk-clipboard-aligned';
+  const listLines=[],tableLines=[];
+  for (let index=0;index<40;index++) {
+    const container='QARC'+String(index).padStart(7,'0');
+    for (const [value,display] of [[container,container],[terminal,longDisplay]]) {
+      const item=htmlElement('span');
+      item.textContent=display;
+      if (value!==display) item.setAttribute('data-dltk-clipboard-dropoff',value);
+      if (listLines.length) bulkList.append(htmlElement('br'));
+      bulkList.append(item);
+      listLines.push(display);
+    }
+    const row=bulkTable.insertRow();
+    row.insertCell().textContent=container;
+    const cell=row.insertCell();
+    cell.setAttribute('data-dltk-clipboard-dropoff',terminal);
+    cell.textContent=longDisplay;
+    tableLines.push(container+'     '+longDisplay.replaceAll('\n',' '));
+  }
+  const rawList=mount().window.VitrineRange.formattedDropoffListValues(listLines.join('\r\n'),bulkList.outerHTML);
+  assert.equal(rawList.length,80);
+  assert.equal(rawList[79][0].value,terminal);
+  const rawTable=mount().window.VitrineRange.alignedClipboardValues(tableLines.join('\r\n'),bulkTable.outerHTML);
+  assert.equal(rawTable.length,40);
+  assert.equal(rawTable[39][1].value,terminal);
+  console.log('PASS M plain and rich text, single-cell/link provenance, range and list shape, long dispatch data, empty and protected cells');
 })().catch(error=>{console.error(error);process.exitCode=1;});
