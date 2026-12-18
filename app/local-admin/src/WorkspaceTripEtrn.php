@@ -126,15 +126,16 @@ function workspace_trip_etrn_mirror_candidates(array $records,bool $forCargo=fal
     return $candidates;
 }
 
-function workspace_trip_etrn_existing(array $table,array $record,array $candidates,?array $sources=null): ?array {
+function workspace_trip_etrn_existing(array $table,array $record,array $candidates,?array $sources=null,?array &$directoryCache=null): ?array {
     if (!$candidates) return null;
-    $sources??=workspace_trip_etrn_source_values($table,$record);
-    $number=workspace_trip_etrn_container_key($sources['number']??'');
+    $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+    $number=workspace_trip_etrn_container_key(workspace_string($values['H']??''));
+    if ($number==='' || !isset($candidates[$number])) return null;
+    $sources??=workspace_trip_etrn_source_values($table,$record,directoryCache:$directoryCache);
     $date=$sources['deliveryDate']??'';
-    if ($number==='' || $date==='' || !isset($candidates[$number])) return null;
+    if ($date==='' || ($sources['number']??'')==='') return null;
     $parties=['consignor'=>$sources['consignorInn'],'carrier'=>$sources['carrierInn'],'consignee'=>$sources['consigneeInn']];
     if (in_array('',$parties,true)) return null;
-    $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $slot=workspace_can('field','C','view',$table['id']) ? workspace_string($values['C']??'') : '';
     $matches=[];
     foreach ($candidates[$number] as $candidate) {
@@ -287,15 +288,22 @@ function workspace_trip_etrn_rows(array $data): array {
     $table=$data['table'];
     $wanted=array_values(array_filter(array_column($data['rows'],'rowIndex'),static fn(int $id): bool=>$id>0));
     $records=array_column(vitrine_requested_records($table,workspace_trip_etrn_manifest($table,$wanted),false),null,'row_num');
-    $candidates=workspace_trip_etrn_mirror_candidates($records);
+    $docs=[];
+    foreach (array_chunk(array_column($records,'id'),500) as $recordIds) {
+        $marks=implode(',',array_fill(0,count($recordIds),'?'));
+        $docs+=array_column(wquery("SELECT * FROM trip_etrn_drafts WHERE record_id IN ($marks)",$recordIds)->fetchAll(),null,'record_id');
+    }
+    $candidates=workspace_trip_etrn_mirror_candidates(array_filter($records,static fn(array $record): bool=>
+        in_array($docs[$record['id']]['phase']??null,[null,'local','discarded'],true)));
     $statuses=workspace_trip_etrn_status_entries($table);
+    $directoryCache=[];
     foreach ($data['rows'] as $key=>&$row) {
         $id=$row['rowIndex'];
         $record=$records[$id]??null;
         if ($record===null) { unset($data['rows'][$key]); continue; }
-        $doc=workspace_trip_etrn_document((int)$record['id']);
+        $doc=$docs[$record['id']]??null;
         if (in_array($doc['phase']??null,[null,'local','discarded'],true)) {
-            $doc=workspace_trip_etrn_existing($table,$record,$candidates)??$doc;
+            $doc=workspace_trip_etrn_existing($table,$record,$candidates,directoryCache:$directoryCache)??$doc;
         }
         $foreign=$doc && $doc['box_id']!==workspace_trip_etrn_identity()['box'];
         if ($foreign) $doc=null;
@@ -311,7 +319,8 @@ function workspace_trip_etrn_rows(array $data): array {
         if ($action && !$cancelled && $owner==='dltk' && in_array($doc['phase']??null,[null,'discarded'],true)
             && workspace_role_matrix_can('trip.etrn.prepare') &&
             !in_array('DY',$data['preferences']['settings']['hidden']??[],true)) {
-            $preview=workspace_trip_etrn_view($table,$record,projection:['doc'=>$doc,'owner'=>$owner,'statuses'=>$statuses]);
+            $preview=workspace_trip_etrn_view($table,$record,projection:['doc'=>$doc,'owner'=>$owner,'statuses'=>$statuses],
+                directoryCache:$directoryCache);
             $status=$preview['statusCell'];
             $row['etrnReadiness']=$status['readiness'];
         }
@@ -370,8 +379,12 @@ function workspace_trip_etrn_contracts(array $values,array &$identities): array 
     $preferred=workspace_contract_preferred($buyer,$org,WORKSPACE_CONTRACT_CUSTOMER);
     $day=workspace_contract_date($values['waybillDate']??null) ?: date('Y-m-d');
     $options=[];
+    static $indexedOwner;
+    $indexedOwner??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+        AND TABLE_NAME='onec_data_records' AND INDEX_NAME='onec_ezz_contract_owner' LIMIT 1")->fetchColumn();
     foreach (wquery("SELECT payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
-        AND payload->>'$.Owner_Key'=? ORDER BY record_date DESC,ref_key",[$buyer]) as $record) {
+        AND payload->>'$.Owner_Key'=?".($indexedOwner ? ' AND ezz_contract_owner=?' : '').' ORDER BY record_date DESC,ref_key',
+        $indexedOwner ? [$buyer,$buyer] : [$buyer]) as $record) {
         $row=json_decode($record['payload'],true,64,JSON_THROW_ON_ERROR);
         $choice=workspace_contract_identity($row);
         if (!$choice || $choice['kind']!==WORKSPACE_CONTRACT_CUSTOMER || $choice['org']!==$org
@@ -433,7 +446,8 @@ function workspace_trip_etrn_readiness(array $fields,array $values,string $ownIn
     return $total ? intdiv(100*$filled,$total) : 0;
 }
 
-function workspace_trip_etrn_view(array $table,array $record,?array &$draftSources=null,bool $refreshParties=false,?array $projection=null): array {
+function workspace_trip_etrn_view(array $table,array $record,?array &$draftSources=null,bool $refreshParties=false,?array $projection=null,
+    ?array &$directoryCache=null,bool $loadContracts=true): array {
     $doc=$projection===null ? workspace_trip_etrn_document((int)$record['id']) : $projection['doc'];
     if ($projection===null && in_array($doc['phase']??null,[null,'local','discarded'],true)) {
         $doc=workspace_trip_etrn_existing($table,$record,workspace_trip_etrn_mirror_candidates([$record]))??$doc;
@@ -458,7 +472,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
     $observerSources=[];
     $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,true,
-        $sourceLabels,$partyCards,$diadoc && ($doc['phase']??null)==='pending') : [];
+        $sourceLabels,$partyCards,$diadoc && ($doc['phase']??null)==='pending',$directoryCache) : [];
     if ($canDraft) {
         $sources['waybillDate']=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
         $sourceLabels['waybillDate']='Дата подготовки Т1';
@@ -523,7 +537,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $contractIdentities=[];
     $canChooseContract=$projection===null && $editable && isset($fields['customerContract'],$fields['customerInn'],$fields['consignorInn'])
         && workspace_role_matrix_can('catalog.contracts');
-    $contractChoices=$canChooseContract ? workspace_trip_etrn_contracts($values,$contractIdentities) : [];
+    $contractChoices=$canChooseContract && $loadContracts ? workspace_trip_etrn_contracts($values,$contractIdentities) : [];
     $draftSources[]=$contractIdentities;
     $stage=workspace_trip_etrn_stage($doc,$owner);
     $label=workspace_trip_etrn_cell_label($stage,true,$cancelled);
@@ -630,7 +644,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         if (!$fresh) {
             throw new ApiError('not_found','Рейс больше не доступен.',404);
         }
-        $form=workspace_trip_etrn_view($table,$fresh,$draftSources);
+        $form=workspace_trip_etrn_view($table,$fresh,$draftSources,loadContracts:isset($body['contractSelection']));
         [$sources,$manualSources,$observerDetails]=$draftSources;
         if (($body['record']??null)!==$id) throw new ApiError('etrn_revision','Рейс изменился. Откройте актуальную строку.',409);
         $current=workspace_trip_etrn_document($id);

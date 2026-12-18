@@ -28,6 +28,7 @@ $db=workspace_db();
 $db->exec('START TRANSACTION READ ONLY');
 $report=['trips'=>0,'existing'=>0,'matched'=>0,'unresolved'=>0,'ambiguous'=>0,'written'=>0,'changed'=>0];
 $plan=$owners=$uids=[];
+$directoryCache=[];
 $after=0;
 while ($records=wquery('SELECT * FROM records WHERE table_id=? AND archived=0 AND id>? ORDER BY id LIMIT 250',
     [$table['id'],$after])->fetchAll()) {
@@ -41,7 +42,7 @@ while ($records=wquery('SELECT * FROM records WHERE table_id=? AND archived=0 AN
             $report['existing']++;
             continue;
         }
-        $match=workspace_trip_etrn_historical_link($table,$record,$candidates);
+        $match=workspace_trip_etrn_historical_link($table,$record,$candidates,$directoryCache);
         if (!$match) {
             $report['unresolved']++;
             continue;
@@ -96,8 +97,8 @@ if ($mode==='--apply') {
 
 echo wjson($report),PHP_EOL;
 
-function workspace_trip_etrn_historical_link(array $table,array $record,array $candidates): ?array {
-    $doc=workspace_trip_etrn_existing($table,$record,$candidates);
+function workspace_trip_etrn_historical_link(array $table,array $record,array $candidates,?array &$directoryCache=null): ?array {
+    $doc=workspace_trip_etrn_existing($table,$record,$candidates,directoryCache:$directoryCache);
     if (!$doc) return null;
     if (workspace_trip_etrn_uuid($doc['etrn_uid']) && wquery('SELECT 1 FROM trip_etrn_drafts WHERE box_id=? AND etrn_uid=? LIMIT 1',
         [$doc['box_id'],$doc['etrn_uid']])->fetchColumn()) return null;

@@ -372,7 +372,8 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
 }
 
 function workspace_trip_etrn_source_values(array $table,array $record,?array &$observerDetails=null,?array &$routeDetails=null,
-    ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null,?array &$partyCards=null,bool $freshObservers=false): array {
+    ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null,?array &$partyCards=null,bool $freshObservers=false,
+    ?array &$directoryCache=null): array {
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $links=vitrine_catalog_links($table);
     $references=wquery('SELECT field_key,entry_id FROM record_references WHERE record_id=?',[$record['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -435,7 +436,8 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         $selections=$values['tripUnloadPoints']??[];
         if (!$selections && !empty($references['K'])) $selections=[['pointId'=>(int)$references['K'],'redirected'=>false]];
         if ($selections) {
-            $points=workspace_unload_points($unloadCatalog);
+            $points=$directoryCache===null ? workspace_unload_points($unloadCatalog)
+                : ($directoryCache['unload'][$unloadCatalog]??=workspace_unload_points($unloadCatalog));
             $pointView=workspace_trip_unload_view($selections,$points,[],false);
             if ($pointView['details']) $deliveries=array_column($pointView['details'],'address');
             $point=$points[$pointView['pointId']]??null;
@@ -452,7 +454,8 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     if ($terminal!=='' && $terminalCatalog && workspace_can('catalog',(string)$terminalCatalog,'view',$table['id'])) {
         $entry=(int)($references['E']??wquery('SELECT id FROM catalog_entries WHERE catalog_id=? AND active=1 AND normalized=?',
             [$terminalCatalog,vitrine_catalog_key($terminal)])->fetchColumn());
-        $details=workspace_terminal_directory_details((int)$terminalCatalog,$entry);
+        $details=$directoryCache===null ? workspace_terminal_directory_details((int)$terminalCatalog,$entry)
+            : ($directoryCache['terminal'][$terminalCatalog]??=workspace_terminal_directory_details((int)$terminalCatalog));
         $requisites=workspace_terminal_requisite_values($details,$entry);
         $address=trim((string)($requisites['E']??''));
         $addresses=array_unique(array_filter(array_map(static fn(array $item): string=>trim((string)($item['values'][1]??'')),

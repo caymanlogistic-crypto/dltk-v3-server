@@ -133,6 +133,22 @@
     focusControl(target);
   }
 
+  function showWorking(state,message) {
+    const previous = [...status.childNodes];
+    const wasHidden = status.hidden;
+    status.textContent = message;
+    status.hidden = false;
+    status.focus();
+    fields.inert = true;
+    return () => {
+      if (active && active!==state) return;
+      fields.inert = false;
+      if (status.textContent!==message) return;
+      status.replaceChildren(...previous);
+      status.hidden = wasHidden;
+    };
+  }
+
   function focusControl(target) {
     const disclosure = target?.closest('details');
     if (disclosure) disclosure.open = true;
@@ -280,7 +296,7 @@
     discardQuestion.textContent = externalDraft
       ? 'Откатить создание? Диадок удалит неподписанный черновик. Рейс снова будет доступен для подготовки.'
       : state.result.konturDraftDeleted ? 'Сбросить привязку удалённого черновика? Рейс снова будет доступен для подготовки.'
-        : state.result.phase==='local' ? 'Откатить черновик Т1? Введённые данные останутся в форме.'
+        : state.result.phase==='local' ? 'Откатить черновик Т1? В форме останутся сохранённые значения.'
           : 'Откатить черновик Т1? Рейс снова будет доступен для подготовки.';
     discardConfirm.textContent = state.result.konturDraftDeleted ? 'Сбросить' : 'Откатить';
     discardQuestion.hidden = !shown;
@@ -508,9 +524,13 @@
     return wrap;
   }
 
-  function updateRow(state,result) {
+  function rowButton(state) {
     const attr = state.issuerOnly ? '[data-trip-etrn-issuer]' : ':not([data-trip-etrn-issuer])';
-    const button = document.querySelector('[data-trip-etrn-record="'+state.recordId+'"]'+attr);
+    return state.button.isConnected ? state.button : document.querySelector('[data-trip-etrn-record="'+state.recordId+'"]'+attr);
+  }
+
+  function updateRow(state,result) {
+    const button = rowButton(state);
     if (!button) return;
     if (state.issuerOnly) {
       button.textContent = issuerOptions.find(option=>option.value===result.issuer)?.label ?? 'Выбрать';
@@ -618,6 +638,7 @@
     if (event.key!=='Tab' || event.defaultPrevented) return;
     const controls = Array.from(form.querySelectorAll('button,input,select,textarea,a[href],summary,[tabindex]'))
       .filter(control=>control.tabIndex>=0 && !control.matches(':disabled') && control.getClientRects().length
+        && !control.closest('[inert]')
         && (!control.closest('details:not([open])') || control.matches('summary')));
     const first = controls[0], last = controls.at(-1);
     if (!first || event.shiftKey && (document.activeElement===first || !controls.includes(document.activeElement))
@@ -683,6 +704,7 @@
       if (input.initial!==value) updates[name]=value;
     }
     error.hidden = true;
+    const restoreStatus = showWorking(state,state.result.canRetry ? 'Проверяем черновик…' : 'Сохраняем черновик…');
     state.busy = save.disabled = close.disabled = discard.disabled = true;
     try {
       const {record,revision,sourceRevision} = state.result;
@@ -691,6 +713,7 @@
       const result = await getResult(state,{record,revision,sourceRevision,intent,fields:updates,
         contractSelection:state.contractSelection});
       if (active!==state) return;
+      restoreStatus();
       state.changedFields = null;
       state.oldEdits = null;
       render(state,result);
@@ -719,6 +742,7 @@
         try {
           const current = await getResult(state);
           if (active!==state) return;
+          restoreStatus();
           const {changed,target} = reviewSources(state,current,updates);
           updateRow(state,current);
           const context = changed.length ? ' Изменились: '+changed.join(', ')+'.' : '';
@@ -726,6 +750,7 @@
           return;
         } catch { /* Keep the open form and its values if reloading the sources fails. */ }
       }
+      restoreStatus();
       const target = state.inputs?.get(problem.field)?.input;
       if (problem.field || problem.reopened || problem.reviewSources) showError(problem.message,target);
       else {
@@ -735,6 +760,7 @@
       }
     } finally {
       state.busy = save.disabled = close.disabled = discard.disabled = false;
+      restoreStatus();
       if (!error.hidden && active===state && state.result.phase==='pending') save.focus();
     }
   });
@@ -748,6 +774,7 @@
     const state = active;
     if (!state?.confirmDiscard || !state.result.canDiscard || state.busy) return;
     error.hidden = true;
+    const restoreStatus = showWorking(state,'Откатываем черновик…');
     state.busy = close.disabled = discardConfirm.disabled = true;
     try {
       const {record,revision} = state.result;
@@ -764,6 +791,7 @@
         try {
           const current = await getResult(state);
           if (active!==state) return;
+          restoreStatus();
           if (current.revision!==state.result.revision || !current.canDiscard) {
             const updates = {};
             for (const [name,input] of state.inputs) {
@@ -776,9 +804,11 @@
           }
         } catch { /* Leave the last confirmed state visible until the next successful read. */ }
       }
+      restoreStatus();
       showError(problem.message);
     } finally {
       state.busy = close.disabled = discardConfirm.disabled = false;
+      restoreStatus();
     }
   });
   close.addEventListener('click',()=>{
@@ -799,6 +829,6 @@
     active = null;
     if (!state) return;
     state.controller.abort();
-    (document.querySelector('[data-trip-etrn-record="'+state.recordId+'"]') ?? state.button).focus();
+    rowButton(state)?.focus();
   });
 },[]);
