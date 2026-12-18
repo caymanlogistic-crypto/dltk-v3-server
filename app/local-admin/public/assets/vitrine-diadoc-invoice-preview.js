@@ -294,6 +294,16 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   }
   message.textContent=[...messages,result].filter(Boolean).join(' ');
   message.hidden=!message.textContent;
+  const paymentList=services.querySelector('[data-diadoc-trip-payments]');
+  if (paymentList) {
+    const payments=(comparison?.tripPayments??[]).map(payment=>{
+      const item=document.createElement('li');
+      item.textContent=`Рейс №${payment.tripNumber} · оплачено ${money(payment.paidMinor)} · остаток ${money(payment.balanceMinor)}`;
+      return item;
+    });
+    paymentList.replaceChildren(...payments);
+    paymentList.hidden=!payments.length;
+  }
   services.hidden=false;
 };
 

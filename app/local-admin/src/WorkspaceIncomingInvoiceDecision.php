@@ -467,6 +467,34 @@ function diadoc_incoming_invoice_set_rate_pair(
     }
 }
 
+function diadoc_incoming_invoice_visible_payments(array $row,array $receipt,array $table): array {
+    if (!function_exists('incoming_invoice_onec_trip_payments_visible') || !terminal_invoice_visible($table,'H')) return [];
+    $snapshot=json_decode($receipt['snapshot'],true,64,JSON_THROW_ON_ERROR);
+    $expected=[];
+    foreach ($snapshot['lines']??[] as $line) {
+        if (!empty($line['recordId']) && !empty($line['trip']) && empty($line['old'])) {
+            $expected[(int)$line['recordId']]=(int)$line['trip'];
+        }
+    }
+    $ids=array_keys($expected);
+    $visible=[];
+    foreach (array_chunk($ids,100) as $chunk) {
+        $slots=implode(',',array_fill(0,count($chunk),'?'));
+        $current=wquery("SELECT id,row_num FROM records WHERE table_id=? AND archived=FALSE AND id IN ($slots)",
+            [$table['id'],...$chunk])->fetchAll();
+        $numbers=array_column($current,'row_num');
+        if (!$numbers) continue;
+        $allowed=array_fill_keys(array_column(vitrine_data($numbers,false,['H'=>true],$table,false)['rows'],'rowIndex'),true);
+        foreach ($current as $trip) if (isset($allowed[$trip['row_num']])) $visible[(int)$trip['id']]=(int)$trip['row_num'];
+    }
+    $payment=incoming_invoice_onec_trip_payments_visible(diadoc_incoming_invoice_source($row),(string)$row['id'],array_keys($visible));
+    return array_map(static function(array $entry) use ($visible): array {
+        $number=$visible[$entry['tripId']];
+        unset($entry['tripId']);
+        return ['tripNumber'=>$number]+$entry;
+    },$payment);
+}
+
 function diadoc_incoming_invoice_finish_revocation(array $operation,array $results): void {
     workspace_transaction(static function() use ($operation,$results): void {
         $locked=wquery("SELECT o.lease_token,o.state AS operation_state,w.state AS workflow_state,w.decided_by,w.bucket,

@@ -962,6 +962,9 @@ function diadoc_invoice_catalog_api(string $bucket): never {
                 'recallRevision'=>$approved && !$saved && diadoc_invoice_recall_enabled()
                     && !diadoc_invoice_workflow_locks_transfer($workflow) ? diadoc_invoice_recall_revision($row) : null];
         }
+        if ($saved!==null && diadoc_incoming_invoice_updated_rules()) {
+            $comparison['tripPayments']=diadoc_incoming_invoice_visible_payments($row,$saved,$table);
+        }
         if ($ratesOnly) json_response(['comparison'=>$comparison]+array_intersect_key($item,['workflow'=>true]));
         $comparison['fullyMatched']=diadoc_rate_fully_matched($comparison);
         $item['rateComparison']=$comparison;
