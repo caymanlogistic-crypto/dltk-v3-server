@@ -123,7 +123,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                   data-label="<?= $escape($column['label']) ?>" data-kind="text" aria-readonly="true"
                   data-readonly-cell="" class="<?= trim($columnClass($column)) ?><?= $ezzColor ? ' has-status-color' : '' ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?><?php if ($ezzColor): ?> data-status-color="<?= $escape($ezzColor) ?>"<?php endif; ?><?= $cellStyle !== '' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
                 <?php if ($letter==='EZS' && $row['ezzAction']): ?>
-                  <button class="vitrine-tariff-back" type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
+                  <button<?= $ezzColor ? '' : ' class="vitrine-tariff-back"' ?> type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
                           <?= $ezzColor ? ' data-ezz-document' : '' ?>
                           <?php if ($row['ezzReadiness']!==null): ?>
                           aria-label="<?= $escape('Готовность ЭЗЗ '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['ezzReadiness']===100 ? ' data-ezz-complete' : '' ?>
