@@ -856,9 +856,10 @@
         const rowKeys = [];
         for (const row of document.querySelectorAll('[data-ezz-owner-default]')) {
           const key = row.dataset.ezzOwnerDefault;
-          if (!resolvedOwners.has(key.split(':')[1]) || refreshedOwnerRows.has(key)) continue;
+          const rowId = Number(row.dataset.rowNumber);
+          if (!Number.isInteger(rowId) || rowId < 1 || !resolvedOwners.has(key.split(':')[1]) || refreshedOwnerRows.has(key)) continue;
           rowKeys.push(key);
-          rowIds.push(row.dataset.rowNumber);
+          rowIds.push(rowId);
         }
         if (rowIds.length) await window.VitrineRows?.refreshManifest({keepViewport:true,keepVisible:true,rowIds});
         for (const key of rowKeys) refreshedOwnerRows.add(key);
