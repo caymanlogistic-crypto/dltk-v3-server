@@ -261,7 +261,7 @@ function workspace_ip_rent_amounts_valid(array $row,array $fields,array $nullabl
         if (!array_key_exists($key,$row)) return false;
         $amount=$row[$key];
         if ($amount===null && in_array($key,$nullable,true)) continue;
-        if (($row['issued_amount']??null)===null || !is_string($amount) || preg_match('/^-?[0-9]+(?:\.[0-9]{1,2})?$/D',$amount)!==1) return false;
+        if (!is_string($amount) || preg_match('/^-?[0-9]+(?:\.[0-9]{1,2})?$/D',$amount)!==1) return false;
     }
     return true;
 }
