@@ -218,7 +218,11 @@ function diadoc_invoice_support_candidates(array $row,ZipArchive $zip): array {
         }
         if ($holder['seller']!==$facts['seller'] || $holder['buyer']!==$facts['buyer'] || $holder['total']!==$facts['total']) continue;
         $name=$kind.' №'.mb_substr($facts['number'],0,80);
-        $files[$index]=['name'=>$name,'row'=>$child,'member'=>$member,'preview'=>['title'=>$name]+$preview];
+        $files[$index]=['name'=>$name,'row'=>$child,'member'=>$member,'preview'=>['title'=>$name]+$preview,
+            'closing'=>['kind'=>$kind==='УПД' ? 'upd' : 'act',
+                'function'=>$kind==='УПД' ? $upd->getAttribute('Функция') : null,
+                'identity'=>hash('sha256',$bytes),
+                'transport'=>['document_type'=>(string)$entities[$id]['AttachmentType']]+$child]+$facts];
     }
     return $files;
 }

@@ -11,6 +11,8 @@ function diadoc_invoice_approval_revision(array $row,string $bucket,string $inn)
 }
 
 function diadoc_invoice_approval_current(array $row,string $bucket,?string $inn): bool {
+    if (diadoc_incoming_invoice_updated_rules() && ($row['approved_at']??null)!==null
+        && (diadoc_invoice_workflow_record($row)['state']??null)==='recheck_required') return false;
     return !$row['revoked'] && !$row['review_revoked'] && $inn!==null && $row['approved_bucket']===$bucket
         && $row['approved_inn']===$inn && ($row['approved_revision']===diadoc_invoice_approval_revision($row,$bucket,$inn)
             || diadoc_invoice_workflow_retains_approval($row));
@@ -125,6 +127,9 @@ function diadoc_invoice_approval_write(string $bucket,int $id,string $revision,a
         throw new ApiError('invoice_approval_hidden','Верните счёт в сводку перед передачей.',409);
     }
     if (diadoc_incoming_invoice_updated_rules()) {
+        if (function_exists('manual_invoice_duplicate_of') && manual_invoice_duplicate_of($row)!==null) {
+            throw new ApiError('invoice_approval_duplicate','Найден совпадающий счёт среди загруженных вручную.',409);
+        }
         [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
         [$comparison,,$verified]=diadoc_invoice_catalog_rate_comparison(
             $row,$item,$reading,$bucket,$directories,workspace_table('vyvoz'));

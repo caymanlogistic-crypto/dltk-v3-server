@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflowTransport.php';
+require_once __DIR__.'/WorkspaceIncomingInvoiceDecision.php';
 
 function diadoc_invoice_workflow_storage_ready(): bool {
     static $ready=null;
@@ -29,17 +30,20 @@ function diadoc_invoice_workflow_carrier_escalated(?array $record): bool {
 
 function diadoc_invoice_workflow_can_view_revocation(array $row,string $bucket,?string $inn,?array $record,bool $registry=false): bool {
     $state=$record['state']??null;
-    return ($row['revoked'] || $row['review_revoked']) && $inn!==null && $row['approved_bucket']===$bucket
-        && $row['approved_inn']===$inn && ($state==='revoke_pending' || ($registry && $state==='revoked'));
+    $history=diadoc_incoming_invoice_updated_rules() && in_array($state,['revoke_pending','revoked'],true);
+    return ($history || $row['revoked'] || $row['review_revoked']) && $inn!==null && $row['approved_bucket']===$bucket
+        && $row['approved_inn']===$inn && ($history || $state==='revoke_pending' || ($registry && $state==='revoked'));
 }
 
 function diadoc_invoice_workflow_locks_transfer(?array $record): bool {
-    return $record!==null && $record['state']!=='senior_review';
+    return $record!==null && !in_array($record['state'],['senior_review','recheck_required'],true);
 }
 
 function diadoc_invoice_workflow_can_post(?array $record,array $row,array $item,array $comparison,array $rates): bool {
-    return ($record['state']??null)==='accepted'
-        && diadoc_invoice_workflow_comparison_matches($record,$row,$item,$comparison,$rates);
+    $ready=!empty($record['decision_package'])
+        ? $record['ready_at']!==null && in_array($record['state'],['prepare_pending','approved','accepted','operation_failed'],true)
+        : ($record['state']??null)==='accepted';
+    return $ready && diadoc_invoice_workflow_comparison_matches($record,$row,$item,$comparison,$rates);
 }
 
 function diadoc_invoice_workflow_comparison_matches(array $record,array $row,array $item,array $comparison,array $rates): bool {
@@ -76,8 +80,11 @@ function diadoc_invoice_workflow_order_snapshot(array $snapshot,bool $sameTrips)
 function diadoc_invoice_workflow_require_accepted(array $row,array $item,array $comparison,array $rates): void {
     if (!diadoc_invoice_workflow_storage_ready()) return;
     $record=diadoc_invoice_workflow_record($row,true);
-    if (($record['state']??null)!=='accepted') {
+    if (empty($record['decision_package']) && ($record['state']??null)!=='accepted') {
         throw new ApiError('invoice_workflow_acceptance_required','Разнести счёт можно после принятия бухгалтерией.',409);
+    }
+    if (!empty($record['decision_package']) && $record['ready_at']===null) {
+        throw new ApiError('invoice_workflow_acceptance_required','Разнести счёт можно после получения УПД или акта.',409);
     }
     if (!diadoc_invoice_workflow_can_post($record,$row,$item,$comparison,$rates)) {
         throw new ApiError('invoice_workflow_changed','Рейсы изменились после согласования. Нужна повторная сверка.',409);
@@ -279,6 +286,9 @@ function diadoc_invoice_workflow_actions(
 
 function diadoc_invoice_workflow_view(array $row,array $item,array $comparison,array $rates,?array $record,array $documents,
     bool $originalVerified=false): array {
+    if (diadoc_incoming_invoice_updated_rules()) {
+        return diadoc_incoming_invoice_view($row,$item,$comparison,$record,$documents,$originalVerified);
+    }
     $bucket=$row['approved_bucket'];
     $posted=$comparison['state']==='posted';
     $state=$record['state']??($posted ? 'posted' : ($bucket==='terminals' ? 'senior_review' : 'review'));
@@ -472,6 +482,9 @@ function diadoc_invoice_workflow_request(string $bucket,array $body): array {
         }
         if (!in_array($action,$view['actions'],true)) {
             throw new ApiError('invoice_workflow_forbidden',$view['blockReason']??'Это действие сейчас недоступно.',409);
+        }
+        if (diadoc_incoming_invoice_updated_rules()) {
+            return diadoc_incoming_invoice_decide($row,$item,$comparison,$rates,$documents,$record,$action,$comment,$revision,$actor);
         }
         if ($record!==null && $record['state']==='operation_failed') {
             if (!diadoc_invoice_workflow_comparison_matches($record,$row,$item,$comparison,$rates)) {

@@ -583,7 +583,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
         $rows=wquery($sql,$registry ? [$cursor] : [$bucket,$cursor])->fetchAll();
         usort($rows,static fn(array $left,array $right): int=>(int)$right['id']<=>(int)$left['id']);
         $workflowRows=$seniorCarrierInbox ? $rows
-            : ($registry ? [] : array_filter($rows,static fn(array $row): bool=>$row['revoked'] || $row['review_revoked']));
+            : ($registry ? [] : array_filter($rows,static fn(array $row): bool=>$row['revoked'] || $row['review_revoked'] || diadoc_incoming_invoice_updated_rules()));
         $workflows=diadoc_invoice_workflow_records(array_column($workflowRows,'id'));
         $filterCandidates=[];
         foreach ($rows as $row) {
@@ -721,7 +721,7 @@ function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,b
     }
     if (!$row['current_recognition']) return [$row,$inn,$name];
     $row['resolved_register']=diadoc_invoice_resolve_register($row,$inn);
-    $workflow=!$registry && ($row['revoked'] || $row['review_revoked'] || $seniorCarrierInbox)
+    $workflow=!$registry && ($row['revoked'] || $row['review_revoked'] || $seniorCarrierInbox || diadoc_incoming_invoice_updated_rules())
         ? diadoc_invoice_workflow_record($row,$lock) : null;
     if (!$registry && !diadoc_invoice_approval_current($row,$bucket,$inn)
         && !diadoc_invoice_workflow_can_view_revocation($row,$bucket,$inn,$workflow)) {
