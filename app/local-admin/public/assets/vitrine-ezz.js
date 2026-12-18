@@ -31,6 +31,7 @@
   const sourceFields = {
     carrier:['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'],
     loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
+    loadingOwner:['points.0.owner','points.0.ownerInn'],
     planDate:['supplyTime','points.0.time'],
     container:['number'],
     cargo:['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'],
@@ -80,10 +81,11 @@
   }
 
   function showState(dialog, model, opening = false) {
+    const control = controls.get(dialog);
     const label = model.state || model.pendingRemote ? model.label : '';
     if (opening || !controls.get(dialog).sourceChanges || !model.editable) {
-      const message = model.preview ? ['Предпросмотр · Ввод действует до закрытия',duplicateLabels[model.duplicate]].filter(Boolean).join(' · ')
-        : [label, model.reason, model.sourceMessage].filter(Boolean).join(' · ');
+      const message = model.preview ? ['Предпросмотр · Ручной ввод действует до закрытия',duplicateLabels[model.duplicate]].filter(Boolean).join(' · ')
+        : [label, model.reason, model.sourceMessage, duplicateLabels[model.duplicate]].filter(Boolean).join(' · ');
       setStatus(dialog, message);
     }
     const link = dialog.querySelector('[data-ezz-provider]');
@@ -91,19 +93,29 @@
     if (model.providerUrl) {
       link.href = model.providerUrl;
       link.textContent = model.state === 'archived' ? 'Скачать оригинал из архива'
+        : model.providerUrl === 'https://diadoc.kontur.ru/' ? 'Открыть Диадок'
         : model.providerUrl === 'https://logist.kontur.ru/' ? 'Открыть Контур.Логистику'
         : model.state === 'draft' ? 'Открыть учебный черновик' : 'Открыть учебный документ';
     }
     else link.removeAttribute('href');
     if (model.state) for (const button of tripButtons(model.recordId)) showDocumentStatus(button, model.label);
-    if (model.preview && Number.isInteger(model.readiness)) {
+    if (!model.state && Number.isInteger(model.readiness)) {
       for (const button of tripButtons(model.recordId)) {
         const label = model.readiness + '%';
         button.textContent = label;
-        button.setAttribute('aria-label', 'Готовность ЭЗЗ ' + label + ', открыть предпросмотр');
+        button.setAttribute('aria-label', 'Готовность ЭЗЗ ' + label + ', открыть карточку');
         button.toggleAttribute('data-ezz-complete', model.readiness === 100);
       }
     }
+    const rollback = dialog.querySelector('[data-ezz-rollback]');
+    rollback.hidden = !model.canRollback || Boolean(control.confirmSend);
+    rollback.textContent = control.confirmRollback ? 'Подтвердить удаление' : (model.pendingSend ? 'Отменить черновик' : 'Откатить черновик');
+    const send=dialog.querySelector('[data-ezz-send]');
+    send.hidden = (!model.editable && !model.pendingSend) || Boolean(control.confirmRollback);
+    send.textContent=model.pendingSend ? (control.confirmSend ? 'Подтвердить повтор' : 'Повторить отправку')
+      : (control.confirmSend ? 'Подписать и отправить' : 'Отправить');
+    send.title=model.sendEnabled ? '' : 'Подписание и отправка ЭЗЗ ещё не подключены';
+    dialog.querySelector('[data-ezz-action-cancel]').hidden = !control.confirmRollback && !control.confirmSend;
     showHistory(dialog, model.history);
   }
 
@@ -115,7 +127,8 @@
   }
 
   function updateProgress(dialog) {
-    const {fields, sections, model, validationGroups} = controls.get(dialog);
+    const control=controls.get(dialog);
+    const {fields, sections, model, validationGroups} = control;
     const counts = new Map([...sections.keys()].map(group => [group, {filled:0, total:0, invalidOptional:false}]));
     for (const {group, required, read, hint} of fields.values()) {
       const count = counts.get(group);
@@ -138,6 +151,28 @@
         (checking ? ', проверка полей' : invalidOptional ? ', проверьте необязательные поля' : ''));
       indicator.classList.toggle('is-complete', complete);
     }
+    const allReady = [...counts].every(([group,{filled,total,invalidOptional}]) =>
+      filled===total && !invalidOptional && !validationGroups?.has(group));
+    const save = dialog.querySelector('[data-ezz-save]');
+    save.disabled = Boolean(control.saving || control.confirmRollback || control.confirmSend || (model.editable && !control.sourceChanges
+      && !model.pendingRemote && (!allReady || (!model.state && model.duplicate==='number'))));
+    const send=dialog.querySelector('[data-ezz-send]');
+    send.disabled = Boolean(control.saving || control.confirmRollback || !model.sendEnabled || (!model.pendingSend && (!allReady || control.sourceChanges
+      || model.pendingRemote || (!model.state && model.duplicate==='number'))));
+    if (model.editable && !allReady && !control.saving && !control.confirmSend && !control.confirmRollback && !control.sourceChanges) {
+      send.title='Заполните обязательные поля до 100%';
+      save.title='Заполните обязательные поля до 100%';
+    } else {
+      save.title='';
+      send.title=model.sendEnabled ? '' : 'Подписание и отправка ЭЗЗ ещё не подключены';
+    }
+    const status=dialog.querySelector('[data-ezz-status]');
+    const readinessHint='Заполните обязательные поля до 100%';
+    if (model.editable && !model.state && !control.sourceChanges && !control.saving && !control.confirmSend && !control.confirmRollback) {
+      if (!allReady && !status.textContent) setStatus(dialog,readinessHint);
+      else if (allReady && status.textContent===readinessHint) setStatus(dialog,'');
+    }
+    dialog.querySelector('[data-ezz-rollback]').disabled=control.saving;
   }
 
   function renderErrors(dialog, errors, focus = false) {
@@ -234,6 +269,11 @@
         dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
       }
       wrapper.hidden = !visible;
+      if (anchor === 'contractNumber') {
+        const displaySelection = visible && Boolean(value) && carrierContract.every(key =>
+          valueOf(key) && !fields.get(key).field.hasAttribute('aria-invalid'));
+        for (const key of carrierContract) fields.get(key).container.hidden = displaySelection;
+      }
     });
   }
 
@@ -327,7 +367,7 @@
       if (note) entry.append(note);
       entry.append(hint);
       sections.get(group).block.append(container);
-      fields.set(key, {field, hint, read, group, required, note, sourceValue});
+      fields.set(key, {field, hint, read, group, required, note, sourceValue, container});
     }
     if (editableFields) {
       const value = key => String(fields.get(key)?.read() ?? '').trim();
@@ -340,7 +380,8 @@
     renderErrors(dialog, canChangeForm(model) ? model.errors : {});
     const saveButton=dialog.querySelector('[data-ezz-save]');
     saveButton.hidden = model.preview || (!model.editable && !model.pendingRemote);
-    saveButton.textContent = model.pendingRemote ? 'Проверить сохранение' : 'Сохранить черновик';
+    saveButton.textContent = model.pendingRemote ? 'Проверить сохранение' : model.state==='draft' ? 'Сохранить черновик' : 'Черновик';
+    updateProgress(dialog);
   }
 
   function showSourceReview(dialog, changes, message) {
@@ -356,6 +397,12 @@
   function render(dialog, model, reviewed = false) {
     const control = controls.get(dialog);
     control.model = model;
+    control.confirmRollback = false;
+    control.confirmSend = false;
+    clearTimeout(control.validationTimer);
+    control.validationFailed=false;
+    control.validationGroups = new Set();
+    control.validationRevision = (control.validationRevision ?? 0) + 1;
     control.selectedSources = Object.fromEntries(Object.entries(model.selectedSources ?? {}).map(([name,{id,keys,chosen}]) =>
       [name,{id,chosen,values:Object.fromEntries(keys.map(key => [key,fieldValue(model.data,key)]))}]));
     control.sourceStamp = !reviewed && model.sourceReview ? model.draftSourceStamp ?? {revision:{},points:[]} : model.sourceStamp;
@@ -396,11 +443,15 @@
     dialog.querySelector('[data-ezz-provider]').hidden = true;
     dialog.querySelector('[data-ezz-history]').hidden = true;
     dialog.querySelector('[data-ezz-save]').hidden = true;
+    dialog.querySelector('[data-ezz-rollback]').hidden = true;
+    dialog.querySelector('[data-ezz-action-cancel]').hidden = true;
+    dialog.querySelector('[data-ezz-send]').hidden = true;
     dialog.showModal();
     try {
       const model = await request(detailUrl(dialog, control.id));
       if (dialog.open && controls.get(dialog) === control) {
         render(dialog, model);
+        if (model.preview && model.loadingOwnerLookup && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
         if (document.activeElement?.matches('[data-ezz-close]')) {
           const first = dialog.querySelector('[data-ezz-fields] summary');
           first?.focus({preventScroll:true});
@@ -436,14 +487,20 @@
           data:readFields(control), checkDuplicate});
         if (!isCurrent()) return;
         control.validationGroups.clear();
+        control.validationFailed=false;
         control.checkDuplicate = false;
         renderErrors(dialog, result.errors);
         if (checkDuplicate) {
           control.model.duplicate = result.duplicate;
           showState(dialog, control.model);
+          updateProgress(dialog);
         }
       } catch (error) {
-        if (isCurrent()) notify(error.message);
+        if (isCurrent()) {
+          if (!control.validationFailed) notify(error.message);
+          control.validationFailed=true;
+          control.validationTimer=setTimeout(()=>{if (isCurrent()) schedulePreviewValidation(dialog,control,group,numberChanged);},1000);
+        }
       }
     }, 250);
   }
@@ -506,7 +563,13 @@
       }
     }
     if (changed('loading')) data.points[0] = latest.sourceData.points[0];
-    else if (fieldChanged('planDate','points.0.time')) data.points[0].time = latest.sourceData.points[0].time;
+    else {
+      if (changed('loadingOwner')) {
+        data.points[0].owner = latest.sourceData.points[0].owner || '';
+        data.points[0].ownerInn = latest.sourceData.points[0].ownerInn || '';
+      }
+      if (fieldChanged('planDate','points.0.time')) data.points[0].time = latest.sourceData.points[0].time;
+    }
     const replacedStops = new Set();
     if (changed('unloading')) {
       const bySignature = new Map(previous.points.slice(1).map((key, index) => [key, data.points[index+1]]));
@@ -542,7 +605,8 @@
 
   async function save(dialog) {
     const control = controls.get(dialog);
-    if (!control?.model || control.model.preview || (!control.model.editable && !control.model.pendingRemote) || control.saving) return;
+    if (!control?.model || control.model.preview || (!control.model.editable && !control.model.pendingRemote) || control.saving
+      || dialog.querySelector('[data-ezz-save]').disabled) return;
     const data = readFields(control);
     const button = dialog.querySelector('[data-ezz-save]');
     control.saving = true;
@@ -555,8 +619,7 @@
       }
       const recordId=Number(control.id);
       const body=control.model.pendingRemote ? {action:'refresh',recordId}
-        : {recordId, revision:control.model.revision, sourceRevision:control.model.sourceRevision,
-          sourceReview:control.reviewToken, verifiedFields:[...control.verifiedFields], selectedSources:selectedSources(control), data};
+        : draftBody(control,data);
       const model = await request(dialog.dataset.endpoint, body);
       if (dialog.open) {
         render(dialog, model);
@@ -584,15 +647,171 @@
       }
     } finally {
       control.saving = false;
-      button.disabled = false;
+      updateProgress(dialog);
     }
+  }
+
+  function draftBody(control,data) {
+    return {recordId:Number(control.id),revision:control.model.revision,sourceRevision:control.model.sourceRevision,
+      sourceReview:control.reviewToken,verifiedFields:[...control.verifiedFields],selectedSources:selectedSources(control),data};
+  }
+
+  let signingPlugin;
+  async function signWithToken(dialog,prepared) {
+    try {
+      if (!window.cadesplugin) {
+        signingPlugin ??= new Promise((resolve,reject)=>{
+          const script=document.createElement('script');
+          script.src=dialog.dataset.ezzSigningSrc;
+          script.onload=resolve;
+          script.onerror=()=>{
+            signingPlugin=null;
+            script.remove();
+            reject(new Error('Не удалось загрузить КриптоПро.'));
+          };
+          document.head.append(script);
+        });
+        await signingPlugin;
+      }
+      await window.cadesplugin;
+      const plugin=window.cadesplugin;
+      if (!plugin?.CreateObjectAsync) throw new Error('Плагин недоступен.');
+      const store=await plugin.CreateObjectAsync('CAdESCOM.Store');
+      await store.Open(plugin.CAPICOM_CURRENT_USER_STORE,plugin.CAPICOM_MY_STORE,plugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED);
+      try {
+        const certificates=await store.Certificates;
+        const selected=await certificates.Find(plugin.CAPICOM_CERTIFICATE_FIND_SHA1_HASH,prepared.thumbprint);
+        if (await selected.Count!==1) throw new Error('Сертификат ДЛТК не найден на этом компьютере. Подключите токен КЭП.');
+        const certificate=await selected.Item(1);
+        const signer=await plugin.CreateObjectAsync('CAdESCOM.CPSigner');
+        await signer.propset_Certificate(certificate);
+        const signed=await plugin.CreateObjectAsync('CAdESCOM.CadesSignedData');
+        await signed.propset_ContentEncoding(plugin.CADESCOM_BASE64_TO_BINARY);
+        await signed.propset_Content(prepared.content);
+        return (await signed.SignCades(signer,plugin.CADESCOM_CADES_BES,true)).replace(/\s/g,'');
+      } finally {
+        await store.Close();
+      }
+    } catch (error) {
+      throw new Error('Черновик сохранён. Подписание КЭП не выполнено. '+(error instanceof Error ? error.message : 'Подключите токен и проверьте КриптоПро.'));
+    }
+  }
+
+  async function sendDraft(dialog) {
+    const control=controls.get(dialog);
+    const button=dialog.querySelector('[data-ezz-send]');
+    if (!control?.model.sendEnabled || button.disabled || control.saving) return;
+    const cancel=dialog.querySelector('[data-ezz-action-cancel]');
+    if (!control.confirmSend) {
+      control.confirmSend=true;
+      showState(dialog,control.model);
+      setStatus(dialog,control.model.pendingSend
+        ? 'Диадок повторно получит тот же подписанный запрос. Проверьте отправку этой ЭЗЗ.'
+        : 'ЭЗЗ будет подписана и отправлена перевозчику. После отправки откат недоступен.');
+      updateProgress(dialog);
+      cancel.focus();
+      return;
+    }
+    control.saving=true;
+    dialog.querySelector('[data-ezz-fields]').inert=true;
+    button.disabled=cancel.disabled=true;
+    updateProgress(dialog);
+    dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
+    try {
+      const resume=control.model.pendingSend;
+      const draft=resume ? control.model : await request(dialog.dataset.endpoint,draftBody(control,readFields(control)));
+      render(dialog,draft);
+      if (draft.state!=='draft') throw new Error('Контур уже изменил заявку. Проверьте её статус.');
+      setStatus(dialog,'Подготовка черновика к подписанию…');
+      const prepared=resume ? {pending:true} : await request(dialog.dataset.endpoint,{recordId:draft.recordId,revision:draft.revision,
+        action:'prepareSend',confirmed:true});
+      const signature=prepared.fixture || prepared.pending ? null : await signWithToken(dialog,prepared);
+      setStatus(dialog,'Отправка ЭЗЗ…');
+      const result=await request(dialog.dataset.endpoint,{recordId:draft.recordId,revision:draft.revision,
+        action:'send',confirmed:true,token:prepared.token,signature,resume:Boolean(prepared.pending)});
+      render(dialog,result);
+      if (result.state==='sent') window.PlanexNotifications?.show({tone:'success',message:'ЭЗЗ отправлена перевозчику.'});
+    } catch (error) {
+      control.confirmSend=false;
+      dialog.querySelector('[data-ezz-fields]').inert=false;
+      if (error.code==='ezz_pending' || error.code==='ezz_external_version') control.model.remoteRefresh=true;
+      if (error.code==='ezz_pending' || error.code==='ezz_external_version') {
+        try { render(dialog,await request(detailUrl(dialog,control.id))); } catch { /* Refresh can recover later. */ }
+      }
+      showState(dialog,control.model);
+      if (error.sourceChanges) {
+        control.sourceChanges=error.sourceChanges;
+        showSourceReview(dialog,error.sourceChanges,error.message);
+      } else {
+        const errorBox=dialog.querySelector('[data-ezz-error]');
+        errorBox.textContent=error.message;
+        errorBox.hidden=false;
+      }
+      if (error.fields) renderErrors(dialog,error.fields,true);
+      notify(error.message);
+    } finally {
+      control.saving=false;
+      dialog.querySelector('[data-ezz-fields]').inert=false;
+      cancel.disabled=false;
+      updateProgress(dialog);
+    }
+  }
+
+  async function rollbackDraft(dialog) {
+    const control=controls.get(dialog);
+    if (!control?.model.canRollback || control.saving) return;
+    const button=dialog.querySelector('[data-ezz-rollback]');
+    const cancel=dialog.querySelector('[data-ezz-action-cancel]');
+    if (!control.confirmRollback) {
+      control.confirmRollback=true;
+      showState(dialog,control.model);
+      setStatus(dialog,control.model.pendingSend
+        ? 'Диадок проверит и удалит черновик, если он ещё не отправлен. Данные останутся в ЛК.'
+        : 'Черновик будет удалён. Последние сохранённые в ЛК данные останутся. Несохранённые изменения формы будут потеряны.');
+      updateProgress(dialog);
+      cancel.focus();
+      return;
+    }
+    control.saving=true;
+    dialog.querySelector('[data-ezz-fields]').inert=true;
+    button.disabled=cancel.disabled=true;
+    dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
+    try {
+      const model=await request(dialog.dataset.endpoint,{action:'rollback',recordId:Number(control.id),
+        revision:control.model.revision,confirmed:true,recoverSend:Boolean(control.model.pendingSend)});
+      render(dialog,model);
+      setStatus(dialog,'Черновик удалён. ЭЗЗ можно создать заново.');
+      window.PlanexNotifications?.show({tone:'success',message:'Черновик ЭЗЗ удалён.'});
+    } catch (error) {
+      control.confirmRollback=false;
+      showState(dialog,control.model);
+      const errorBox=dialog.querySelector('[data-ezz-error]');
+      errorBox.textContent=error.message;
+      errorBox.hidden=false;
+      notify(error.message);
+    } finally {
+      control.saving=false;
+      dialog.querySelector('[data-ezz-fields]').inert=false;
+      button.disabled=cancel.disabled=false;
+      updateProgress(dialog);
+    }
+  }
+
+  function cancelConfirmedAction(dialog) {
+    const control=controls.get(dialog);
+    const wasSend=control.confirmSend;
+    control.confirmRollback=false;
+    control.confirmSend=false;
+    showState(dialog,control.model);
+    updateProgress(dialog);
+    dialog.querySelector(wasSend ? '[data-ezz-send]' : '[data-ezz-rollback]').focus();
   }
 
   async function refresh() {
     const dialog = document.querySelector('[data-ezz-dialog]');
     const control = controls.get(dialog);
     if (!dialog?.open || !control?.model || (!control.model.state && !control.model.remoteRefresh)
-      || control.saving || control.refreshing) return;
+      || control.saving || control.refreshing || control.confirmRollback || control.confirmSend) return;
     control.refreshing = true;
     try {
       const model = control.model.remoteRefresh
@@ -600,6 +819,7 @@
         : await request(detailUrl(dialog, control.id));
       if (!dialog.open || controls.get(dialog) !== control || control.saving) return;
       if (Boolean(model.pendingRemote)!==Boolean(control.model.pendingRemote)
+        || Boolean(model.pendingSend)!==Boolean(control.model.pendingSend)
         || Boolean(model.remoteReview)!==Boolean(control.model.remoteReview)
         || (control.awaitingSave && model.revision > control.model.revision)) {
         control.awaitingSave = false;
@@ -631,6 +851,7 @@
   let gridRefreshing = false;
   async function refreshView() {
     if (document.hidden || gridRefreshing) return;
+    scheduleLoadingOwners();
     const dialog = document.querySelector('[data-ezz-dialog]');
     if (dialog?.open) {
       await refresh();
@@ -692,9 +913,18 @@
     }
     const dialog = event.target.closest('[data-ezz-dialog]');
     if (event.target.closest('[data-ezz-close]') && !controls.get(dialog)?.saving) dialog.close();
+    if (event.target.closest('[data-ezz-rollback]')) void rollbackDraft(dialog);
+    if (event.target.closest('[data-ezz-send]')) void sendDraft(dialog);
+    if (event.target.closest('[data-ezz-action-cancel]')) cancelConfirmedAction(dialog);
   });
   document.addEventListener('cancel', event => {
-    if (event.target.matches('[data-ezz-dialog]') && controls.get(event.target)?.saving) event.preventDefault();
+    if (!event.target.matches('[data-ezz-dialog]')) return;
+    const control=controls.get(event.target);
+    if (control?.saving) event.preventDefault();
+    else if (control?.confirmSend || control?.confirmRollback) {
+      event.preventDefault();
+      cancelConfirmedAction(event.target);
+    }
   }, true);
   function updateFieldFeedback(event) {
     const dialog = event.target.closest?.('[data-ezz-dialog]');
@@ -716,7 +946,7 @@
     if (item.field.matches('input:not([role="combobox"])')) item.field.title = input.length > 35 ? input : '';
     if (item.required && !input && !item.hint.hidden) setFieldError(item, requiredHint);
     else if (item.hint.textContent === requiredHint || item.hint.textContent === reviewHint) setFieldError(item, '');
-    if (control.model.preview) schedulePreviewValidation(dialog, control, item.group, key === 'number');
+    if (canChangeForm(control.model)) schedulePreviewValidation(dialog, control, item.group, key === 'number');
     updateProgress(dialog);
     for (const sync of control.sourcePickers) sync();
   }
@@ -761,4 +991,107 @@
     }
   });
   document.querySelectorAll('[data-ezz-fixture-form] button[type="submit"]').forEach(button => { button.disabled = false; });
+
+  const attemptedContractDefaults = new Set();
+  let contractDefaultsTimer;
+  function scheduleContractDefaults() {
+    clearTimeout(contractDefaultsTimer);
+    contractDefaultsTimer = setTimeout(async () => {
+      const dialog = document.querySelector('[data-ezz-dialog]');
+      if (!dialog) return;
+      const candidates = [...document.querySelectorAll('[data-ezz-contract-default]')]
+        .map(row => row.dataset.ezzContractDefault).filter(key => !attemptedContractDefaults.has(key));
+      for (const key of candidates) attemptedContractDefaults.add(key);
+      const recordIds = [...new Set(candidates.map(key => Number(key.split(':',1)[0])))];
+      for (let start=0; start<recordIds.length; start+=100) {
+        const batch=recordIds.slice(start,start+100);
+        try {
+          await request(dialog.dataset.endpoint, {action:'rememberSoleContracts', recordIds:batch});
+        } catch (error) {
+          notify(error.message);
+        }
+      }
+    }, 250);
+  }
+  window.addEventListener('vitrine-rows-updated',scheduleContractDefaults);
+  scheduleContractDefaults();
+
+  const attemptedOwners = new Map();
+  const resolvedOwners = new Map();
+  const refreshedOwnerRows = new Set();
+  let loadingOwnersTimer, loadingOwnersBusy = false;
+  const canLookUpOwner = inn => !resolvedOwners.has(inn) && Date.now() - (attemptedOwners.get(inn) ?? 0) >= 300000;
+
+  function loadingOwnerCandidates(dialog) {
+    const candidates = new Map();
+    for (const row of document.querySelectorAll('[data-ezz-owner-default]')) {
+      const [id, inn] = row.dataset.ezzOwnerDefault.split(':');
+      if (canLookUpOwner(inn)) candidates.set(inn, Number(id));
+    }
+    const control = controls.get(dialog);
+    const point = control?.model?.preview && control.model.data.points[0];
+    if (dialog.open && control?.model?.loadingOwnerLookup && point?.ownerInn && !point.owner
+        && !candidates.has(point.ownerInn) && canLookUpOwner(point.ownerInn)) {
+      candidates.set(point.ownerInn, Number(control.id));
+    }
+    return candidates;
+  }
+
+  function applyResolvedOwner(dialog) {
+    const control = controls.get(dialog);
+    const point = control?.model?.preview && control.model.data.points[0];
+    const name = resolvedOwners.get(point?.ownerInn);
+    if (!dialog.open || !point || point.owner || !name) return;
+    const owner = control.fields.get('points.0.owner');
+    if (!owner || owner.read() || control.fields.get('points.0.ownerInn')?.read() !== point.ownerInn
+        || control.fields.get('points.0.address')?.read() !== point.address) return;
+    owner.field.value = name;
+    owner.field.title = name;
+    point.owner = name;
+    if (control.model.sourceData?.points[0]) control.model.sourceData.points[0].owner = name;
+    if (control.model.errors) delete control.model.errors['points.0.owner'];
+    setFieldError(owner, '');
+    updateProgress(dialog);
+  }
+
+  function scheduleLoadingOwners() {
+    clearTimeout(loadingOwnersTimer);
+    loadingOwnersTimer = setTimeout(async () => {
+      const dialog = document.querySelector('[data-ezz-dialog]');
+      if (!dialog || loadingOwnersBusy) return;
+      loadingOwnersBusy = true;
+      try {
+        let candidates;
+        while ((candidates = [...loadingOwnerCandidates(dialog)]).length) {
+          const batch = candidates.slice(0,4);
+          for (const [inn] of batch) attemptedOwners.set(inn, Date.now());
+          try {
+            const result = await request(dialog.dataset.endpoint, {action:'rememberLoadingOwners', recordIds:batch.map(([, id]) => id)});
+            for (const [inn, name] of Object.entries(result.names ?? {})) resolvedOwners.set(inn, name);
+            applyResolvedOwner(dialog);
+          } catch (error) {
+            notify(error.message);
+          }
+        }
+        applyResolvedOwner(dialog);
+        const rowIds = [];
+        const rowKeys = [];
+        for (const row of document.querySelectorAll('[data-ezz-owner-default]')) {
+          const key = row.dataset.ezzOwnerDefault;
+          const rowId = Number(row.dataset.rowNumber);
+          if (!Number.isInteger(rowId) || rowId < 1 || !resolvedOwners.has(key.split(':')[1]) || refreshedOwnerRows.has(key)) continue;
+          rowKeys.push(key);
+          rowIds.push(rowId);
+        }
+        if (rowIds.length) await window.VitrineRows?.refreshManifest({keepViewport:true,keepVisible:true,rowIds});
+        for (const key of rowKeys) refreshedOwnerRows.add(key);
+      } catch (error) {
+        notify(error.message);
+      } finally {
+        loadingOwnersBusy = false;
+      }
+    }, 250);
+  }
+  window.addEventListener('vitrine-rows-updated',scheduleLoadingOwners);
+  scheduleLoadingOwners();
 })();

@@ -73,6 +73,8 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                 <?php if (!empty($row['relatedUrl'])): ?>data-related-url="<?= $escape(function_exists('app_url_path') ? app_url_path($row['relatedUrl']) : $row['relatedUrl']) ?>"<?php endif; ?>
                 <?= !empty($row['draftSlot']) ? 'data-draft-slot' : '' ?>
                 <?= !empty($row['tripDraft']) ? 'data-trip-draft' : '' ?>
+                <?php if (!empty($row['ezzContractDefault'])): ?>data-ezz-contract-default="<?= $escape($row['ezzContractDefault']) ?>"<?php endif; ?>
+                <?php if (!empty($row['ezzOwnerDefault'])): ?>data-ezz-owner-default="<?= $escape($row['ezzOwnerDefault']) ?>"<?php endif; ?>
                 <?php if (!empty($row['tripDate'])): ?>data-trip-date="<?= $escape($row['tripDate']) ?>"<?php endif; ?>
                 <?php if (isset($row['ariaRow'])): ?>aria-rowindex="<?= (int)$row['ariaRow'] ?>"<?php endif; ?>
                 <?php if (isset($row['tripDraftDate'])): ?>data-trip-day-slot data-trip-draft-date="<?= $escape($row['tripDraftDate']) ?>"
@@ -121,7 +123,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                 <?php if ($letter==='EZS' && $row['ezzAction']): ?>
                   <button class="vitrine-tariff-back" type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
                           <?php if ($row['ezzReadiness']!==null): ?>
-                          aria-label="<?= $escape('Готовность ЭЗЗ '.$row['values'][$letter].', открыть предпросмотр') ?>"<?= $row['ezzReadiness']===100 ? ' data-ezz-complete' : '' ?>
+                          aria-label="<?= $escape('Готовность ЭЗЗ '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['ezzReadiness']===100 ? ' data-ezz-complete' : '' ?>
                           <?php endif; ?>
                           aria-haspopup="dialog" aria-controls="ezz-dialog"><?= $escape($row['values'][$letter]) ?></button>
                 <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>

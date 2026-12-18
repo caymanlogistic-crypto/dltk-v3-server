@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/WorkspaceEzz.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceCatalogs.php';
 
 function ezz_defaults_assert(bool $passed,string $message): void {
     if (!$passed) throw new RuntimeException($message);
@@ -21,13 +22,25 @@ $readyDraft=[
     'number'=>'TEST_00001','date'=>'2026-12-16',
     'contractName'=>'Договор перевозки','contractNumber'=>'У-1','contractDate'=>'2026-01-12',
     'supplyAddress'=>'Погрузка','supplyTime'=>'2026-12-16T10:00',
-    'points'=>[['address'=>'Погрузка'],['address'=>'Выгрузка']],
+    'points'=>[['address'=>'Погрузка','owner'=>'Площадка','ownerInn'=>'3456789012'],
+        ['address'=>'Выгрузка','owner'=>'Прежнее значение','ownerInn'=>'4567890123']],
     'cargoName'=>'Комплектующие','cargoCondition'=>'Новое','cargoPackaging'=>'CN',
     'cargoPlaces'=>'1','cargoGross'=>'10','cargoVolume'=>'1','cargoLength'=>'1',
     'cargoWidth'=>'1','cargoHeight'=>'1','weighing'=>'01','distribution'=>'NotPossible',
     'divisibility'=>'Indivisible','vehicleType'=>'Тягач','vehicleWeight'=>'20','vehicleVolume'=>'67.7',
     'sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
 ];
+ezz_defaults_assert(workspace_ezz_source_text("Продукция\r\n\t комплектующие\nдля машин")==='Продукция комплектующие для машин'
+    && workspace_ezz_source_text("Город\nул. Центральная, д. 1")==='Город ул. Центральная, д. 1',
+    'Multiline descriptions and single known addresses retain their text as one line.');
+$multiline=$readyDraft;
+$multiline['cargoName']="Груз\nв упаковке";
+$multiline['supplyAddress']="Город\nПлощадка";
+$multiline['points'][1]['address']="Город\r\nУлица\tд. 1";
+$cleaned=workspace_ezz_clean_fields($multiline,2);
+ezz_defaults_assert($cleaned['cargoName']==='Груз в упаковке' && $cleaned['supplyAddress']==='Город Площадка'
+    && $cleaned['points'][1]['address']==='Город Улица д. 1' && workspace_ezz_readiness($cleaned)===100,
+    'Free-form route and cargo fields are normalized before validation.');
 ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===100,
     'A valid draft with no optional values is fully ready.');
 ezz_defaults_assert(workspace_ezz_readiness(array_replace($readyDraft,['cargoNet'=>'11']))===99,
@@ -44,10 +57,76 @@ ezz_defaults_assert($titleXPath->evaluate('string(//Carrier/OrganizationReferenc
     'The carrier phone is represented by the agreed value in the locally generated title.');
 ezz_defaults_assert($titleXPath->evaluate('string(//TransportContract/@DocumentName)')==='Договор перевозки',
     'An Application title has the contract name, number and date.');
+ezz_defaults_assert($titleXPath->evaluate('string(//AddressPoint[@OperationAtPoint="Loading"]/OwnerOrganization/@Inn)')==='3456789012'
+    && $titleXPath->evaluate('count(//AddressPoint[@OperationAtPoint="Unloading"]/OwnerOrganization)')===0.0,
+    'The venue owner is emitted only for loading.');
+$noOwner=$readyDraft;
+$noOwner['points'][0]=['address'=>'Погрузка'];
+$ownerErrors=workspace_ezz_validate($noOwner);
+ezz_defaults_assert(isset($ownerErrors['points.0.owner'],$ownerErrors['points.0.ownerInn'])
+    && !isset($ownerErrors['points.0.time'],$ownerErrors['points.1.owner'],$ownerErrors['points.1.time'])
+    && workspace_ezz_readiness($noOwner)<100,'Loading requires the venue owner and INN. Operation times are optional.');
 $noContract=array_diff_key($readyDraft,array_fill_keys(WORKSPACE_EZZ_CARRIER_CONTRACT,true));
 ezz_defaults_assert(workspace_ezz_readiness($noContract)<100
     && !array_diff(WORKSPACE_EZZ_CARRIER_CONTRACT,array_keys(workspace_ezz_validate($noContract))),
     'An Application cannot reach 100% without all required contract details.');
+$sole=['id'=>'sole','preferred'=>false,'fields'=>['contractDate'=>'2026-03-27'],'expires'=>''];
+$second=array_replace($sole,['id'=>'second']);
+$expired=array_replace($second,['preferred'=>true,'expires'=>'2026-12-16']);
+ezz_defaults_assert(workspace_ezz_pick_contract([$sole,$expired],'2026-12-17')===$sole
+    && workspace_ezz_pick_contract([$sole,$second],'2026-12-17')===null
+    && workspace_ezz_pick_contract([$sole+['ambiguous'=>true]],'2026-12-17')===null
+    && workspace_ezz_pick_contract([$sole,array_replace($second,['preferred'=>true])],'2026-12-17')['id']==='second'
+    && workspace_ezz_pick_contract([$sole],'2026-03-26')===null,
+    'Only a dated, unambiguous contract or an existing valid preference is selected.');
+$senderBox=$readyDraft['shipperBox'];
+$archiveBox=$readyDraft['carrierBox'];
+$recipient='2BM-archive-participant';
+$archiveSource=['inn'=>$readyDraft['carrierInn'],'senderInn'=>$readyDraft['shipperInn'],
+    'senderBox'=>$senderBox,'boxId'=>$archiveBox,'recipientParticipant'=>$recipient,'carrierKpps'=>['123456789'],
+    'evidence'=>[
+        ['documentId'=>1,'messageId'=>'11111111-1111-1111-1111-111111111111','archiveVersion'=>'v1'],
+        ['documentId'=>2,'messageId'=>'22222222-2222-2222-2222-222222222222','archiveVersion'=>'v2'],
+    ]];
+$archiveData=$readyDraft;
+$archiveData['carrierBox']='';
+$archiveData['recipientParticipant']='';
+$archivePayload=['SenderSignatureStatus'=>'SenderSignatureCheckedAndValid',
+    'FileName'=>'ON_ZAKZVGO_'.$recipient.'_2BM-sender_20261218_test',
+    'Participants'=>[
+        ['Participant'=>['Type'=>'Sender','IsCurrentBox'=>true,'BoxId'=>$senderBox]],
+        ['Participant'=>['Type'=>'Recipient','BoxId'=>$archiveBox]],
+    ]];
+$archiveDocs=[];
+foreach ($archiveSource['evidence'] as $item) {
+    $archiveDocs[$item['documentId']]=['message_id'=>$item['messageId'],'archive_version'=>$item['archiveVersion'],
+        'box_id'=>$senderBox,'payload'=>json_encode($archivePayload+['MessageId'=>$item['messageId'],
+            'CounteragentBoxId'=>$archiveBox],JSON_THROW_ON_ERROR)];
+}
+$archiveMap=[20=>$archiveSource];
+ezz_defaults_assert(workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,$archiveDocs,'123456789')
+    ===['carrierBox'=>$archiveBox,'recipientParticipant'=>$recipient],
+    'Two current signed originals support one matching box and participant.');
+ezz_defaults_assert(workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,$archiveDocs,'987654321')===[]
+    && workspace_ezz_archive_carrier(20,array_replace($archiveData,['recipientParticipant'=>'2BM-other']),$archiveMap,$archiveDocs)===[]
+    && workspace_ezz_archive_carrier(20,array_replace($archiveData,['carrierBox'=>$senderBox]),$archiveMap,$archiveDocs)===[]
+    && workspace_ezz_archive_carrier(20,array_replace($archiveData,['shipperBox'=>$archiveBox]),$archiveMap,$archiveDocs)===[],
+    'The proof is declined when the current legal or electronic identity differs.');
+$staleDocs=$archiveDocs;
+$staleDocs[2]['archive_version']='v3';
+$revokedDocs=$archiveDocs;
+$revokedPayload=json_decode($archiveDocs[2]['payload'],true,flags:JSON_THROW_ON_ERROR);
+$revokedDocs[2]['payload']=json_encode($revokedPayload+['RevocationStatus'=>'RevocationAccepted'],JSON_THROW_ON_ERROR);
+$wrongPartyDocs=$archiveDocs;
+$wrongPartyDocs[2]['payload']=json_encode(array_replace($revokedPayload,['CounteragentBoxId'=>$senderBox]),JSON_THROW_ON_ERROR);
+$missingVersion=$archiveMap;
+unset($missingVersion[20]['evidence'][0]['archiveVersion']);
+ezz_defaults_assert(workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,$staleDocs)===[]
+    && workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,$revokedDocs)===[]
+    && workspace_ezz_archive_carrier(20,$archiveData,$missingVersion,$archiveDocs)===[]
+    && workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,$wrongPartyDocs)===[]
+    && workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,[1=>$archiveDocs[1]])===[],
+    'A changed, revoked or missing original invalidates the historical evidence.');
 ezz_defaults_assert(workspace_ezz_duplicate_match('nepu4580443_00001','NEPU4580443_00001','NEPU4580443')==='number'
     && workspace_ezz_duplicate_match('NEPU4580443_00017','NEPU4580443_00001','NEPU4580443')==='container'
     && workspace_ezz_duplicate_match('NEPU45804430_00001','NEPU4580443_00001','NEPU4580443')===null,
@@ -75,6 +154,22 @@ ezz_defaults_assert(workspace_ezz_dadata_full_name([['name'=>'ООО «Прим�
     && workspace_ezz_dadata_full_name([['name'=>'ООО «Пример»']])===''
     && workspace_ezz_dadata_full_name([['fullName'=>'Первая'],['fullName'=>'Вторая']])==='',
     'DaData uses its full legal name and does not guess among conflicting suggestions.');
+$terminal=[['values'=>['Площадка','Терминальная улица, д. 1',"5030091396/КПП\n503001001"]],
+    ['values'=>['Другая запись','','5030092745']]];
+ezz_defaults_assert(workspace_ezz_terminal_inn(' 5053042571/КПП503101001 ')==='5053042571'
+    && workspace_ezz_terminal_inn('123456789012')==='123456789012'
+    && workspace_ezz_terminal_inn('5030091396/5030092745')===''
+    && workspace_ezz_loading_terminal_details($terminal)===['address'=>'Терминальная улица, д. 1','ownerInn'=>'5030091396'],
+    'Only the INN paired with the selected terminal address is used; a different unpaired entry is ignored.');
+$twoOwners=[...$terminal,['values'=>['Площадка','Терминальная улица, д. 1','5030092745']]];
+$twoAddresses=[...$terminal,['values'=>['Площадка','Терминальная улица, д. 2','5030092745']]];
+ezz_defaults_assert(workspace_ezz_loading_terminal_details($twoOwners)===['address'=>'Терминальная улица, д. 1','ownerInn'=>'']
+    && workspace_ezz_loading_terminal_details($twoAddresses)===['address'=>'','ownerInn'=>'']
+    && workspace_ezz_loading_terminal_details([['values'=>['Площадка','','5030091396']]])===['address'=>'','ownerInn'=>''],
+    'Ambiguous or missing terminal data never selects a loading owner.');
+ezz_defaults_assert(workspace_ezz_source_changes(['loading'=>'same'],['loading'=>'same','loadingOwner'=>'new'])===[]
+    && isset(workspace_ezz_source_changes(['loadingOwner'=>'old'],['loadingOwner'=>'new'])['loadingOwner']),
+    'Stored legacy versions remain readable and later changes of the loading owner require source review.');
 $readyDraft['points'][]=['address'=>''];
 ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===97,
     'Each unloading point adds its required address to the readiness calculation.');

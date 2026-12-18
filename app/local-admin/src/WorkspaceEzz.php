@@ -5,11 +5,13 @@ require_once __DIR__.'/WorkspaceEzzArchive.php';
 require_once __DIR__.'/WorkspaceEzzFixture.php';
 require_once __DIR__.'/WorkspaceEzzCarrierReply.php';
 require_once __DIR__.'/WorkspaceEzzDiadoc.php';
+require_once __DIR__.'/WorkspaceEzzSend.php';
 
 const WORKSPACE_EZZ_COLUMNS=['EZR','A','B','F','H','I','E','K','S','EZS','C','G','AI','AJ','AK'];
 const WORKSPACE_EZZ_PREVIEW_LABEL='Предпросмотр ЭЗЗ';
 const WORKSPACE_EZZ_STATUS=[
     'draft'=>'Черновик в Контуре',
+    'sending'=>'Проверяем отправку ЭЗЗ',
     'sent'=>'Ждём подтверждения',
     'accepted'=>'Подтверждена',
     'rejected'=>'Отклонена',
@@ -121,24 +123,44 @@ function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {
     return $canPrepare && !$transport;
 }
 
+function workspace_ezz_grid_documents(array $trips): array {
+    if (!$trips) return [];
+    $recordIds=array_column($trips,'id');
+    $documents=array_column(wquery("SELECT record_id,IF(send_pending_json IS NULL,state,'sending') AS state FROM trip_ezz_documents WHERE (state IS NOT NULL OR pending_json IS NOT NULL) AND record_id IN ("
+        .implode(',',array_fill(0,count($recordIds),'?')).')',$recordIds)->fetchAll(),'state','record_id');
+    return array_fill_keys(array_keys(workspace_ezz_archived_trips($recordIds)),'archived')+$documents;
+}
+
 function workspace_ezz_project_grid(array $data,?array $trips=null): array {
-    $ids=array_column($data['rows'],'rowIndex');
-    $trips??=workspace_ezz_trips($data['table'],$ids);
-    $documents=[];
-    if ($trips) {
-        $recordIds=array_column($trips,'id');
-        $documents=array_column(wquery('SELECT record_id,state FROM trip_ezz_documents WHERE record_id IN ('
-            .implode(',',array_fill(0,count($recordIds),'?')).')',$recordIds)->fetchAll(),'state','record_id');
-        $documents=array_fill_keys(array_keys(workspace_ezz_archived_trips($recordIds)),'archived')+$documents;
-    }
+    $table=$data['table'];
+    $trips??=workspace_ezz_trips($table,array_column($data['rows'],'rowIndex'));
+    $documents=workspace_ezz_grid_documents($trips);
     $allowed=workspace_role_matrix_can('trip.ezz.prepare');
     $transport=workspace_ezz_transport_enabled();
     $previewAllowed=workspace_ezz_preview_allowed($allowed,$transport);
     $visible=array_fill_keys(array_column($data['columns'],'letter'),true);
     $projected=[];
-    $showReadiness=$previewAllowed && isset($visible['EZS']) &&
+    $showReadiness=$allowed && isset($visible['EZS']) &&
         !in_array('EZS',$data['preferences']['settings']['hidden']??[],true);
-    $sourcesCache=$showReadiness ? workspace_ezz_grid_sources_cache($data['table'],$trips,$documents) : [];
+    $sourcesCache=$showReadiness ? workspace_ezz_grid_sources_cache($table,$trips,$documents) : [];
+    $rolledBack=[];
+    if ($showReadiness && $trips) {
+        $ids=array_column($trips,'id');
+        $rolledBack=array_column(wquery('SELECT record_id,payload_json FROM trip_ezz_documents
+            WHERE revision>0 AND state IS NULL AND pending_json IS NULL AND record_id IN ('
+            .implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll(),'payload_json','record_id');
+    }
+    $links=vitrine_catalog_links($table);
+    if ($allowed && !$showReadiness && isset($links['E']) && workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) {
+        $sourcesCache['terminalDirectory']=workspace_terminal_directory_details((int)$links['E']['id']);
+    }
+    $contracts=$sourcesCache['contracts']??[];
+    if (!$showReadiness && $allowed && workspace_role_matrix_can('catalog.contracts')) {
+        $eligible=workspace_ezz_unprepared_trips($trips,$documents);
+        $carriers=workspace_ezz_grid_carrier_sources($table,$eligible)['carrier']??[];
+        if ($carriers) $contracts=workspace_ezz_grid_contracts(workspace_ezz_sender(),$carriers,workspace_ezz_document_date());
+    }
+    $queuedDefaults=[];
     foreach ($data['rows'] as $row) {
         $trip=$trips[$row['rowIndex']]??null;
         if ($trip===null) continue;
@@ -149,9 +171,11 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
         $canPrepare=$restriction==='' && $allowed && $transport && $trip['mayManage'];
         $canPreview=$restriction==='' && $previewAllowed && !array_key_exists($id,$documents);
         $readiness=null;
-        if ($canPreview && $showReadiness) {
-            $sources=workspace_ezz_source_snapshot($data['table'],$trip,$row,$sourcesCache,readinessOnly:true);
-            $readiness=workspace_ezz_readiness($sources['data']);
+        if (($canPreview || ($canPrepare && !array_key_exists($id,$documents))) && $showReadiness) {
+            $saved=workspace_ezz_version($rolledBack[$id]??null);
+            $sources=workspace_ezz_source_snapshot($data['table'],$trip,$row,$sourcesCache,readinessOnly:$saved===null);
+            $readiness=workspace_ezz_readiness($saved['data']??$sources['data']);
+            if ($saved!==null && workspace_ezz_saved_source_changes($saved,$sources['stamp'])) $readiness=min(99,$readiness);
             $label=$readiness.'%';
         }
         if ($label==='') $label=match (true) {
@@ -162,8 +186,21 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
         };
         $values=array_intersect_key($row['values'],$visible);
         if (array_key_exists('K',$values)) $values['K']=$row['tripUnload']['label']??$values['K'];
+        $contract=$contracts[(int)$trip['carrier_id']]??null;
+        $contractDefault=null;
+        $ownerDefault=null;
+        if ($allowed && $trip['mayManage'] && $restriction==='' && !array_key_exists($id,$documents)) {
+            $owner=$readiness!==null
+                ? $sources['data']['points'][0] : workspace_ezz_loading_owner($table,$row,$sourcesCache);
+            if ($owner['owner']==='' && $owner['ownerInn']!=='') $ownerDefault=$id.':'.$owner['ownerInn'];
+        }
+        if ($allowed && $trip['mayManage'] && $restriction==='' && !array_key_exists($id,$documents)
+            && $contract!==null && !$contract['preferred'] && !isset($queuedDefaults[$contract['id']])) {
+            $queuedDefaults[$contract['id']]=true;
+            $contractDefault=$id.':'.$contract['id'];
+        }
         $projected[]=['rowIndex'=>$row['rowIndex'],'recordId'=>$id,'ezzAction'=>$canPrepare || $canPreview || $state!==null,
-            'ezzReadiness'=>$readiness,
+            'ezzReadiness'=>$readiness,'ezzContractDefault'=>$contractDefault,'ezzOwnerDefault'=>$ownerDefault,
             'values'=>['EZR'=>(string)$row['rowIndex'],'EZS'=>$label]+$values];
     }
     $data['rows']=$projected;
@@ -191,13 +228,15 @@ function workspace_ezz_history(int $recordId,int $revision): array {
     if (!$revision) return [];
     $events=wquery('SELECT revision,state,reason,observed_at FROM trip_ezz_transitions
         WHERE record_id=? AND revision<=? ORDER BY revision',[$recordId,$revision])->fetchAll();
-    return array_map(static function (array $event): array {
+    $prior=array_column($events,'state','revision');
+    return array_map(static function (array $event) use ($prior): array {
         $state=$event['state'];
         $revision=(int)$event['revision'];
-        return ['revision'=>$revision,'title'=>in_array($state,['draft','sent'],true) ? 'Т1' : 'Т2',
+        return ['revision'=>$revision,'title'=>in_array($state,['draft','sent','rolled_back'],true) ? 'Т1' : 'Т2',
             'label'=>match ($state) {
-                'draft'=>$revision===1 ? 'Черновик создан' : 'Сохранена версия черновика',
+                'draft'=>$revision===1 || ($prior[$revision-1]??null)==='rolled_back' ? 'Черновик создан' : 'Сохранена версия черновика',
                 'sent'=>'Заказ-заявка отправлена',
+                'rolled_back'=>'Черновик удалён, данные ЭЗЗ сохранены в ЛК',
                 default=>WORKSPACE_EZZ_STATUS[$state],
             },'reason'=>$event['reason'],'observedAt'=>utc_iso($event['observed_at'])];
     },$events);
@@ -208,7 +247,13 @@ function workspace_ezz_endpoint(string $method): never {
     $table=workspace_table('vyvoz');
     workspace_ezz_require($table);
     if ($method==='GET' && isset($_GET['statuses'])) workspace_ezz_statuses($table,$_GET['statuses']);
-    $input=$method==='POST' ? wbody() : $_GET;
+    $input=$method==='POST' ? wbody(500000) : $_GET;
+    if ($method==='POST' && ($input['action']??null)==='rememberSoleContracts') {
+        workspace_ezz_remember_sole_contracts($table,$input['recordIds']??null);
+    }
+    if ($method==='POST' && ($input['action']??null)==='rememberLoadingOwners') {
+        workspace_ezz_remember_loading_owners($table,$input['recordIds']??null);
+    }
     $id=filter_var($input['recordId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if (!$id) throw new ApiError('ezz_trip','Укажите рейс.');
     $trip=workspace_ezz_trips($table,[$id],true)[$id]??null;
@@ -216,7 +261,8 @@ function workspace_ezz_endpoint(string $method): never {
     $canPrepare=workspace_role_matrix_can('trip.ezz.prepare');
     $mayManage=$canPrepare && $trip['mayManage'];
     if ($method==='POST' && ($input['action']??null)==='validatePreview') {
-        if (!workspace_ezz_preview_allowed($canPrepare,workspace_ezz_transport_enabled()) || workspace_ezz_restriction($trip)!=='') {
+        if ((!workspace_ezz_preview_allowed($canPrepare,workspace_ezz_transport_enabled())
+            && !($mayManage && workspace_ezz_transport_enabled())) || workspace_ezz_restriction($trip)!=='') {
             throw new ApiError('forbidden','Для этого действия нет доступа.',403);
         }
         $points=$input['data']['points']??null;
@@ -231,9 +277,15 @@ function workspace_ezz_endpoint(string $method): never {
     if ($method==='POST') {
         workspace_role_matrix_require('trip.ezz.prepare');
         workspace_ezz_require_manageable($trip);
-        if (!workspace_ezz_transport_enabled()) throw new ApiError('ezz_transport','Испытательный контур не подключён.',503);
+        if (!workspace_ezz_transport_enabled()) throw new ApiError('ezz_transport','Подключение для черновиков ЭЗЗ выключено.',503);
         if (($input['action']??null)==='refresh') {
             if (workspace_ezz_diadoc_enabled()) workspace_ezz_diadoc_observe($table,$id);
+        } elseif (($input['action']??null)==='rollback') {
+            workspace_ezz_rollback_draft($table,$id,$input);
+        } elseif (($input['action']??null)==='prepareSend') {
+            workspace_ezz_prepare_send($table,$id,$input);
+        } elseif (($input['action']??null)==='send') {
+            workspace_ezz_send_draft($table,$id,$input);
         } else {
             workspace_ezz_save($table,$trip,$input);
         }
@@ -246,13 +298,15 @@ function workspace_ezz_endpoint(string $method): never {
     $queue=workspace_ezz_diadoc_enabled()
         ? wquery('SELECT post_attempted,review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() : false;
     $pendingRemote=!empty($document['pending_json']) && !empty($queue['post_attempted']);
+    $pendingSend=!empty($document['send_pending_json']);
     $reviewDraft=workspace_ezz_version($queue['review_draft_json']??null);
     $reviewKind=$queue['review_kind']??null;
     $transport=workspace_ezz_transport_enabled();
     $eligible=workspace_ezz_restriction($trip)==='';
-    $canEdit=$mayManage && $transport && !$pendingRemote && $reviewKind!=='conflict'
+    $canEdit=$mayManage && $transport && !$pendingRemote && !$pendingSend && $reviewKind!=='conflict'
         && $eligible && ($document===null || $document['state']===null || $document['state']==='draft');
-    $canPreview=$document===null && $eligible && workspace_ezz_preview_allowed($canPrepare,$transport);
+    $canPreview=($document['state']??null)===null && empty($document['pending_json'])
+        && $eligible && workspace_ezz_preview_allowed($canPrepare,$transport);
     $showSources=$canEdit || $canPreview;
     $sources=workspace_ezz_source_snapshot($table,$trip,refreshCarrierName:$showSources && $document===null);
     $notes=$showSources ? $sources['notes'] : [];
@@ -265,13 +319,10 @@ function workspace_ezz_endpoint(string $method): never {
     $contractChoices=$showSources ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data'],
         $sources['stamp']['contractParties']['shipperKpp']) : [];
     $selectedSources=$saved['source']['selections']??[];
-    if (!$saved && empty($fields['contractNumber']) && empty($fields['contractDate'])) {
-        foreach ($contractChoices as $choice) {
-            if (!$choice['preferred'] || !workspace_ezz_contract_covers($choice,$fields['date'])) continue;
-            $fields=array_replace($fields,$choice['fields']);
-            $selectedSources['contractNumber']=['id'=>$choice['id'],'keys'=>WORKSPACE_EZZ_CARRIER_CONTRACT];
-            break;
-        }
+    if ($showSources && !workspace_ezz_contract_cache_available()) unset($selectedSources['contractNumber']);
+    if (!$saved && ($choice=workspace_ezz_pick_contract($contractChoices,$fields['date']))!==null) {
+        $fields=array_replace($fields,$choice['fields']);
+        $selectedSources['contractNumber']=['id'=>$choice['id'],'keys'=>WORKSPACE_EZZ_CARRIER_CONTRACT];
     }
     $errors=workspace_ezz_validate($fields);
     $stamp=$sources['stamp']??null;
@@ -283,7 +334,7 @@ function workspace_ezz_endpoint(string $method): never {
     $providerUrl=$document && $state && !$pendingRemote && $reviewKind!=='rejected'
         && !$changes && ($state!=='draft' || !$errors) && $mayManage
         ? workspace_ezz_provider_url($document) : null;
-    $label=$pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика'));
+    $label=$pendingSend ? 'Проверяем отправку ЭЗЗ' : ($pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика')));
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
     unset($draftSource['contractChoice']);
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
@@ -291,8 +342,9 @@ function workspace_ezz_endpoint(string $method): never {
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
         'context'=>$sources['context'],
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)$errors,
-        'readiness'=>$canPreview ? workspace_ezz_readiness($fields,$errors) : null,
-        'duplicate'=>$showSources && !$saved
+        'readiness'=>$canPreview || $canEdit ? min($review ? 99 : 100,workspace_ezz_readiness($fields,$errors)) : null,
+        'loadingOwnerLookup'=>$mayManage && $showSources && $document===null,
+        'duplicate'=>$showSources && $state===null
             ? workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']]) : null,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
         'draftSourceStamp'=>$draftSource,'sourceReview'=>$review,
@@ -313,9 +365,40 @@ function workspace_ezz_endpoint(string $method): never {
             default=>$reply ?: '',
         },
         'pendingRemote'=>$mayManage && $pendingRemote,
+        'pendingSend'=>$mayManage && $pendingSend,
         'remoteReview'=>$reviewDraft!==null,
         'remoteRefresh'=>$mayManage && workspace_ezz_diadoc_enabled() && ($pendingRemote || in_array($state,['draft','sent'],true)),
+        'canRollback'=>$mayManage && $transport && $state==='draft' && empty($document['pending_json']) && $reviewKind!=='conflict',
+        'sendEnabled'=>workspace_ezz_send_enabled(),
         'providerUrl'=>$providerUrl]);
+}
+
+function workspace_ezz_remember_sole_contracts(array $table,mixed $recordIds): never {
+    if (!is_array($recordIds) || !array_is_list($recordIds) || !$recordIds || count($recordIds)>100
+        || array_filter($recordIds,static fn(mixed $id): bool=>!is_int($id) || $id<1)) {
+        throw new ApiError('ezz_trip','Укажите от 1 до 100 рейсов.');
+    }
+    workspace_transaction(static function () use ($table,$recordIds): void {
+        workspace_current_role_codes(true);
+        workspace_role_matrix_state(true);
+        workspace_ezz_require($table);
+        workspace_role_matrix_require('trip.ezz.prepare');
+        workspace_role_matrix_require('catalog.contracts');
+        $trips=array_filter(workspace_ezz_trips($table,$recordIds,true,true),static fn(array $trip): bool=>$trip['mayManage']);
+        $trips=workspace_ezz_unprepared_trips($trips,workspace_ezz_grid_documents($trips));
+        $carriers=workspace_ezz_grid_carrier_sources($table,$trips)['carrier']??[];
+        if (!$carriers) return;
+        $contracts=workspace_ezz_grid_contracts(workspace_ezz_sender(),$carriers,workspace_ezz_document_date());
+        $save=[];
+        foreach ($contracts as $contract) {
+            if ($contract['preferred']) continue;
+            $ref=$contract['identity'];
+            $save[workspace_contract_key($ref['party'],$ref['org'],$ref['kind'])]=$contract;
+        }
+        ksort($save);
+        foreach ($save as $contract) workspace_contract_remember($contract['identity'],['ref'=>$contract['previousRef']]);
+    },stableAccess:true);
+    json_response(['ok'=>true]);
 }
 
 function workspace_ezz_statuses(array $table,mixed $raw): never {
@@ -326,7 +409,7 @@ function workspace_ezz_statuses(array $table,mixed $raw): never {
     $statuses=[];
     if ($trips) {
         $keys=array_keys($trips);
-        $rows=wquery('SELECT record_id,state FROM trip_ezz_documents WHERE state IS NOT NULL AND record_id IN ('
+        $rows=wquery("SELECT record_id,IF(send_pending_json IS NULL,state,'sending') AS state FROM trip_ezz_documents WHERE state IS NOT NULL AND record_id IN ("
             .implode(',',array_fill(0,count($keys),'?')).')',$keys)->fetchAll();
         foreach ($rows as $row) $statuses[$row['record_id']]=WORKSPACE_EZZ_STATUS[$row['state']];
         foreach (workspace_ezz_archived_trips($keys) as $recordId=>$archive) $statuses[$recordId]=WORKSPACE_EZZ_STATUS['archived'];
@@ -353,6 +436,9 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         if ($restriction!=='') throw new ApiError('ezz_changed',$restriction,409);
         $initial=$sources['data'];
         $document=workspace_ezz_document($recordId,true);
+        if (!empty($document['send_pending_json'])) {
+            throw new ApiError('ezz_pending','Сначала проверьте результат предыдущей отправки ЭЗЗ.',409);
+        }
         $queue=$remote ? wquery('SELECT review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',
             [$recordId])->fetch() : false;
         if (($queue['review_kind']??null)==='conflict') {
@@ -398,6 +484,17 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         if ($errors) {
             throw new ApiError('ezz_validation','Проверьте поля черновика.',422,['fields'=>$errors]);
         }
+        if ($state==='draft' && $document['pending_json']===null && empty($queue['review_draft_json'])
+            && empty($queue['review_kind']) && !$remember
+            && ($saved['source']['selections']??[])===($wanted['source']['selections']??[])
+            && workspace_ezz_same_version($saved,$wanted)) {
+            $db->commit();
+            return;
+        }
+        if (workspace_ezz_diadoc_live_draft_enabled() && ($state===null || $payload['number']!==$savedData['number'])
+            && workspace_ezz_duplicate($current,$payload['number'],['boxId'=>$payload['shipperBox']])==='number') {
+            throw new ApiError('ezz_duplicate','Заявка с этим номером уже есть в ЛК или архиве Диадока.',409);
+        }
         if ($remote) workspace_ezz_diadoc_check_boxes($payload['shipperBox'],$payload['carrierBox']);
         $operation=$document['operation_id']??workspace_ezz_uuid();
         $pending=$document ? workspace_ezz_version($document['pending_json']) : null;
@@ -435,5 +532,62 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
     $resolvedVersion=$resolved ? workspace_ezz_document_version($resolved) : null;
     if (($resolved['state']??null)!=='draft' || !workspace_ezz_same_version($resolvedVersion,$wanted)) {
         throw new ApiError('ezz_changed','Предыдущее сохранение завершилось. Откройте актуальный документ.',409);
+    }
+}
+
+function workspace_ezz_rollback_draft(array $table,int $id,array $input): void {
+    if (($input['confirmed']??false)!==true || !is_int($input['revision']??null)) {
+        throw new ApiError('ezz_confirmation','Подтвердите удаление черновика из Диадока.',422);
+    }
+    $document=workspace_ezz_document($id);
+    if (!$document) throw new ApiError('ezz_changed','Черновик уже изменился.',409);
+    $lock='ezz-post-'.$document['operation_id'];
+    if (!(bool)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()) {
+        throw new ApiError('ezz_pending','Контур завершает предыдущее действие с черновиком.',409);
+    }
+    $db=workspace_db();
+    try {
+        $db->beginTransaction();
+        workspace_current_role_codes(true);
+        workspace_role_matrix_state(true);
+        workspace_ezz_require($table);
+        workspace_role_matrix_require('trip.ezz.prepare');
+        workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true,true)[$id]??null);
+        $current=workspace_ezz_document($id,true);
+        if (!$current || $current['operation_id']!==$document['operation_id']
+            || (int)$current['revision']!==$input['revision'] || $current['state']!=='draft'
+            || $current['pending_json']!==null) {
+            throw new ApiError('ezz_changed','Откат доступен только для текущего неподписанного черновика.',409);
+        }
+        if (!empty($current['send_pending_json']) && ($input['recoverSend']??false)!==true) {
+            throw new ApiError('ezz_pending','Подтвердите отмену неотправленного черновика после проверки в Диадоке.',409);
+        }
+        $review=wquery('SELECT review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch();
+        if (($review['review_kind']??null)==='conflict') {
+            throw new ApiError('ezz_external_version','Сверьте актуальный документ в Диадоке перед откатом.',409);
+        }
+        if (workspace_ezz_diadoc_enabled()) {
+            workspace_ezz_diadoc_recycle_draft($current);
+        } else {
+            $message=workspace_ezz_fixture_message($current['operation_id'],true);
+            if (!$message || $message['state']!=='draft' || $message['message_id']!==$current['message_id']) {
+                throw new ApiError('ezz_external_version','Учебный черновик изменён или отправлен.',409);
+            }
+            wquery('DELETE FROM trip_ezz_fixture_messages WHERE operation_id=?',[$current['operation_id']]);
+        }
+        $revision=(int)$current['revision']+1;
+        wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?, ?, ?, ?, ?)',
+            [$id,$revision,'rolled_back',wjson(workspace_ezz_reference($current)),'']);
+        wquery('UPDATE trip_ezz_documents SET operation_id=?,revision=?,state=NULL,payload_json=?,send_pending_json=NULL,box_id=NULL,message_id=NULL,
+            entity_id=NULL,title_id=NULL,external_uuid=NULL,reason=\'\' WHERE record_id=?',
+            [workspace_ezz_uuid(),$revision,$review['review_draft_json']??$current['payload_json'],$id]);
+        wquery('UPDATE trip_ezz_carrier_replies SET pending_trip_snapshot=NULL,post_attempted=FALSE,post_content=NULL,
+            review_draft_json=NULL,review_kind=NULL,original_title_file=NULL,original_draft_id=NULL WHERE record_id=?',[$id]);
+        $db->commit();
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) $db->rollBack();
+        throw $error;
+    } finally {
+        wquery('SELECT RELEASE_LOCK(?)',[$lock]);
     }
 }

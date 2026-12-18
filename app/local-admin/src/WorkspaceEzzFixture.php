@@ -40,10 +40,10 @@ function workspace_ezz_fixture_draft(array $table,int $recordId,string $operatio
         $message=workspace_ezz_fixture_message($operationId,true);
         $receiptLost=false;
         if ($message===null) {
-            if ($expected!==0) throw new ApiError('ezz_conflict','Испытательный черновик изменился.',409);
+            if ($document['state']!==null) throw new ApiError('ezz_conflict','Испытательный черновик изменился.',409);
             wquery("INSERT INTO trip_ezz_fixture_messages
                 (operation_id,revision,state,payload_json,box_id,message_id,entity_id,title_id,external_uuid)
-                VALUES (?,1,'draft',?,?,?,?,?,?)",[$operationId,workspace_ezz_version_json($wanted),$wanted['data']['shipperBox'],
+                VALUES (?,?,'draft',?,?,?,?,?,?)",[$operationId,$expected+1,workspace_ezz_version_json($wanted),$wanted['data']['shipperBox'],
                 workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid(),$operationId]);
             $receiptLost=(runtime_config()['EZZ_FIXTURE_LOSE_FIRST_RESPONSE']??null)==='1';
         } elseif ($message['state']==='draft' && (int)$message['revision']===$expected) {
@@ -73,7 +73,7 @@ function workspace_ezz_record_observation(array $document,array $provider): void
     if ((int)$provider['revision']<=(int)$document['revision']) return;
     $recordId=(int)$document['record_id'];
     $reference=workspace_ezz_reference($provider);
-    wquery('UPDATE trip_ezz_documents SET revision=?,state=?,payload_json=?,pending_json=NULL,
+    wquery('UPDATE trip_ezz_documents SET revision=?,state=?,payload_json=?,pending_json=NULL,send_pending_json=NULL,
         box_id=?,message_id=?,entity_id=?,title_id=?,external_uuid=?,reason=? WHERE record_id=?',
         [$provider['revision'],$provider['state'],$provider['payload_json'],...array_values($reference),$provider['reason'],$recordId]);
     wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?,?,?,?,?)',

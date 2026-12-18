@@ -2,10 +2,12 @@
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceEzzSources.php';
 require_once __DIR__.'/WorkspaceEzzParties.php';
+require_once __DIR__.'/WorkspaceEzzLoadingOwner.php';
 
 const WORKSPACE_EZZ_SOURCE_GROUPS=[
     'carrier'=>'«Основное» → S «Перевозчик» и карточка перевозчика',
     'loading'=>'«Основное» → E «Постановка» и карточка терминала',
+    'loadingOwner'=>'Справочник «Терминалы» и DaData',
     'unloading'=>'«Основное» → K «Выгрузка»',
     'planDate'=>'«Основное» → C «Слот», F «Дата» и G «Время»',
     'container'=>'«Основное» → H «Номер ктк» и I «Тип»',
@@ -22,12 +24,40 @@ const WORKSPACE_EZZ_PLACE_DIMENSIONS=['cargoLength','cargoWidth','cargoHeight'];
 const WORKSPACE_EZZ_POINT_FIELDS=['address','owner','ownerInn','time'];
 const WORKSPACE_EZZ_CARGO_FIELDS=['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'];
 
-function workspace_ezz_grid_sources_cache(array $table,array $trips,array $documents): array {
-    $eligible=array_filter($trips,static fn(array $trip): bool=>
+function workspace_ezz_unprepared_trips(array $trips,array $documents): array {
+    return array_filter($trips,static fn(array $trip): bool=>
         !array_key_exists((int)$trip['id'],$documents) && workspace_ezz_restriction($trip)==='');
+}
+
+function workspace_ezz_grid_carrier_sources(array $table,array $trips): array {
+    $links=vitrine_catalog_links($table);
+    if (!$trips || !isset($links['S']) || !workspace_can('catalog',(string)$links['S']['id'],'view',$table['id'])) return [];
+    $carrierIds=array_values(array_unique(array_map('intval',array_column($trips,'carrier_id'))));
+    $keys=['ezz_carrier_boxes'];
+    foreach ($carrierIds as $id) array_push($keys,'carrier_details_'.$id,'carrier_fleet_'.$id);
+    $marks=implode(',',array_fill(0,count($keys),'?'));
+    $metadata=[];
+    foreach (wquery('SELECT `key`,value FROM workspace_meta WHERE `key` IN ('.$marks.')',$keys) as $row) {
+        $values=json_decode((string)$row['value'],true);
+        if (is_array($values)) $metadata[$row['key']]=$values;
+    }
+    $cache=['boxes'=>$metadata['ezz_carrier_boxes']??[]];
+    foreach ($carrierIds as $id) {
+        $cache['carrier'][$id]=workspace_carrier_details($metadata['carrier_details_'.$id]??[]);
+        $cache['fleet'][$id]=$metadata['carrier_fleet_'.$id]??[];
+    }
+    return $cache;
+}
+
+function workspace_ezz_document_date(): string {
+    return (new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
+}
+
+function workspace_ezz_grid_sources_cache(array $table,array $trips,array $documents): array {
+    $eligible=workspace_ezz_unprepared_trips($trips,$documents);
     if (!$eligible) return [];
     $sender=workspace_ezz_sender();
-    $cache=['sender'=>$sender];
+    $cache=['sender'=>$sender]+workspace_ezz_grid_carrier_sources($table,$eligible);
     $links=vitrine_catalog_links($table);
     if (isset($links['E']) && workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) {
         $cache['terminalDirectory']=workspace_terminal_directory_details((int)$links['E']['id']);
@@ -35,30 +65,18 @@ function workspace_ezz_grid_sources_cache(array $table,array $trips,array $docum
 
     $participants=[];
     $senderParticipant=(string)($sender['participantId']??'');
-    if (isset($links['S']) && workspace_can('catalog',(string)$links['S']['id'],'view',$table['id'])) {
-        $carrierIds=array_values(array_unique(array_map('intval',array_column($eligible,'carrier_id'))));
-        $keys=['ezz_carrier_boxes'];
-        foreach ($carrierIds as $id) array_push($keys,'carrier_details_'.$id,'carrier_fleet_'.$id);
-        $marks=implode(',',array_fill(0,count($keys),'?'));
-        $metadata=[];
-        foreach (wquery('SELECT `key`,value FROM workspace_meta WHERE `key` IN ('.$marks.')',$keys) as $row) {
-            $values=json_decode((string)$row['value'],true);
-            if (is_array($values)) $metadata[$row['key']]=$values;
-        }
-        $cache['boxes']=$metadata['ezz_carrier_boxes']??[];
-        foreach ($carrierIds as $id) {
-            $carrier=$cache['carrier'][$id]=workspace_carrier_details($metadata['carrier_details_'.$id]??[]);
-            $cache['fleet'][$id]=$metadata['carrier_fleet_'.$id]??[];
-            if ($carrier['edoId']!=='' && ($senderParticipant==='' || (string)($cache['boxes'][$id]??'')==='')) {
-                $participants[strtolower($carrier['edoId'])]=true;
-            }
+    foreach ($cache['carrier']??[] as $id=>$carrier) {
+        if ($carrier['edoId']!=='' && ($senderParticipant==='' || (string)($cache['boxes'][$id]??'')==='')) {
+            $participants[strtolower($carrier['edoId'])]=true;
         }
     }
     $senderBox=workspace_ezz_archive_guid($sender['boxId']??null);
     if ($senderBox!==null && (string)($sender['inn']??'')!=='' && ($participants || $senderParticipant==='')) {
         $cache['gridTitles']=workspace_ezz_mirror_titles_for_grid($senderBox,array_keys($participants),$senderParticipant==='');
     }
-    $cache['contracts']=workspace_ezz_grid_contracts($sender,$cache['carrier']??[]);
+    $cache['archiveCarriers']=array_intersect_key(workspace_ezz_archive_sources()['carriers']??[], $cache['carrier']??[]);
+    $cache['archiveDocuments']=workspace_ezz_archive_carrier_documents($cache['archiveCarriers']);
+    $cache['contracts']=workspace_ezz_grid_contracts($sender,$cache['carrier']??[],workspace_ezz_document_date());
     return $cache;
 }
 
@@ -108,10 +126,12 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     $containerPlaces=isset($visible['AJ']) ? workspace_ezz_container_place_choices(vitrine_container_input((string)($values['H']??'')),
         $containerType,trim((string)($values['AJ']??'')),$containerDimensions) : [];
     if (isset($vehicleDefaults['vehicleType'])) $notes['vehicleType']='Типовые требования из отправленных ЭЗЗ. Сверьте с условиями рейса.';
+    if ($data['points'][0]['owner']!=='') $notes['points.0.owner']='Полное наименование DaData по ИНН из справочника «Терминалы».';
     $fromFields=static fn(array $keys): array=>array_intersect_key($data,array_fill_keys($keys,true));
     $groups=[
         'carrier'=>[...$carrierIdentity,$fromFields(WORKSPACE_EZZ_CARRIER_FIELDS)],
         'loading'=>[$references['E']['id']??null,$values['E']??null,$data['supplyAddress']],
+        'loadingOwner'=>[$data['points'][0]['ownerInn'],$data['points'][0]['owner']],
         'unloading'=>[$references['K']['id']??null,$values['K']??null,
             $selection,$details],
         'planDate'=>[$values['F']??null,$trip['values']['F']??null,$values['C']??null,$values['G']??null],
@@ -156,13 +176,15 @@ function workspace_ezz_party_defaults(int $carrierId,array $data,array &$sources
         if ($key==='carrierBox') $notes[$key]='Ящик из архивной ЭЗЗ. Сверьте его перед сохранением.';
     }
     $party=array_replace($data,$fields);
-    if ($party['carrierInn']!=='' && ($party['carrierBox']==='' || $party['carrierName']==='')) {
+    if ($party['carrierInn']!=='' && ($party['carrierBox']==='' || $party['carrierName']==='' || $party['recipientParticipant']==='')) {
         $archiveCarriers=$sourcesCache['archiveCarriers']??=workspace_ezz_archive_sources()['carriers']??[];
-        foreach (workspace_ezz_archive_carrier($carrierId,$party,$archiveCarriers) as $key=>$value) {
+        $carrierKpp=(string)($sourcesCache['carrier'][$carrierId]['kpp']??'');
+        foreach (workspace_ezz_archive_carrier($carrierId,$party,$archiveCarriers,$sourcesCache['archiveDocuments']??null,$carrierKpp) as $key=>$value) {
             if ($party[$key]!=='' || array_key_exists($key,$mirrorFields)) continue;
             if ($key==='carrierBox' && ($mirrorFields['unconfirmedCarrierBox']??$value)!==$value) continue;
             $fields[$key]=$value;
             if ($key==='carrierBox') $notes[$key]='Ящик из архивной ЭЗЗ. Сверьте его перед сохранением.';
+            if ($key==='recipientParticipant') $notes[$key]='Идентификатор ЭДО подтверждён подписанными Т1 из локального архива.';
             if ($key==='carrierName') $notes[$key]='Юридическое наименование из Т1 с таким же ИНН.';
         }
     }
@@ -172,8 +194,8 @@ function workspace_ezz_party_defaults(int $carrierId,array $data,array &$sources
 function workspace_ezz_single_unload(array $table,array $row,array &$sourcesCache): ?array {
     $links=vitrine_catalog_links($table);
     $catalog=$links['K']['id']??null;
-    $address=trim((string)($row['values']['K']??''));
-    if (!$catalog || $address==='' || preg_match('/\R/u',$address)
+    $address=workspace_ezz_source_text((string)($row['values']['K']??''));
+    if (!$catalog || $address===''
         || !workspace_can('catalog',(string)$catalog,'view',$table['id'])) return null;
     $reference=$row['references']['K']??null;
     if (($reference['catalogId']??null)===$catalog) return ['address'=>$address,'id'=>$reference['id']];
@@ -189,10 +211,14 @@ function workspace_ezz_single_unload(array $table,array $row,array &$sourcesCach
     return count($matches)===1 ? reset($matches) : null;
 }
 
+function workspace_ezz_source_text(string $value): string {
+    return trim(preg_replace('/\h*(?:\R|\t)+\h*/u',' ',$value)??$value);
+}
+
 function workspace_ezz_source_changes(mixed $submitted,array $current): array {
     $changes=[];
     foreach ($current as $key=>$revision) {
-        if (in_array($key,['vehicle','containerCatalog'],true) && is_array($submitted) && !array_key_exists($key,$submitted)) continue;
+        if (in_array($key,['vehicle','containerCatalog','loadingOwner'],true) && is_array($submitted) && !array_key_exists($key,$submitted)) continue;
         if (!is_array($submitted) || ($submitted[$key]??null)!==$revision) {
             $changes[$key]=WORKSPACE_EZZ_SOURCE_GROUPS[$key];
         }
@@ -322,6 +348,12 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
                 $sources['data']['points'][0][$key]??'');
         }
     }
+    if (isset($changes['loadingOwner'])) {
+        foreach (['owner','ownerInn'] as $key) {
+            $rejectOld('points.0.'.$key,[$old['points'][0][$key]??''],$payload['points'][0][$key]??'',
+                $sources['data']['points'][0][$key]??'');
+        }
+    }
     foreach (['container'=>'number','planDate'=>'supplyTime'] as $group=>$key) {
         $formerlyDefault=$previous['planDefaults'][$key]??null;
         if (isset($changes[$group]) && $formerlyDefault!==null && ($old[$key]??'')===$formerlyDefault) {
@@ -349,19 +381,6 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
     return $errors;
 }
 
-function workspace_ezz_terminal_address(array $table,int $terminalId,?array $directory=null): string {
-    $links=vitrine_catalog_links($table);
-    if (!$terminalId || !isset($links['E']) || !workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) return '';
-    $terminal=$directory??workspace_terminal_directory_details((int)$links['E']['id'],$terminalId);
-    $addresses=[];
-    foreach ($terminal['entries'][$terminalId]??[] as $occurrence) {
-        $address=trim((string)($occurrence['values'][1]??''));
-        if ($address==='') continue;
-        $addresses[vitrine_catalog_key($address)]??=$address;
-    }
-    return count($addresses)===1 && !preg_match('/\R/u',reset($addresses)) ? reset($addresses) : '';
-}
-
 function workspace_ezz_initial_fields(array $table,array $trip,array $row,array $details,array $settings,array &$sourcesCache,
     bool $refreshCarrierName): array {
     $links=vitrine_catalog_links($table);
@@ -373,8 +392,8 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
     $carrierInn=(string)($carrier['B']??'');
     $carrierName=$carrierVisible
         ? ($sourcesCache['dadataNames'][$carrierInn]??=workspace_ezz_dadata_carrier_name($carrierInn,$refreshCarrierName)) : '';
-    $terminalId=(int)($row['references']['E']['id']??0);
-    $terminalAddress=$sourcesCache['terminals'][$terminalId]??=workspace_ezz_terminal_address($table,$terminalId,$sourcesCache['terminalDirectory']??null);
+    $terminal=workspace_ezz_loading_owner($table,$row,$sourcesCache);
+    $terminalAddress=$terminal['address'];
     $values=$row['values']??[];
     $weights=vitrine_cargo_weights_input((string)($values['AI']??''))??'';
     $decimal=static fn(string $value): string=>str_replace(',', '.',preg_replace('/[^0-9,]/u','',$value));
@@ -384,7 +403,7 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
     $container=vitrine_container_input((string)($values['H']??''));
     $slotStart=workspace_ezz_slot_start((string)($values['C']??''));
     $fields=['number'=>$container ? $container.'_00001' : '',
-        'date'=>(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d'),
+        'date'=>workspace_ezz_document_date(),
         'creator'=>(string)($settings['legalName']??''),
         'shipperName'=>(string)($settings['legalName']??''),'shipperInn'=>(string)($settings['inn']??''),
         'shipperBox'=>(string)($settings['boxId']??''),'carrierName'=>$carrierName ?: trim((string)($fleet['legalName']??'')),
@@ -394,12 +413,12 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
         'senderParticipant'=>(string)($settings['participantId']??''),
         'recipientParticipant'=>(string)($carrier['edoId']??''),
         'supplyAddress'=>$terminalAddress,'supplyTime'=>$slotStart,
-        'cargoName'=>trim((string)($values['AK']??'')),
+        'cargoName'=>workspace_ezz_source_text((string)($values['AK']??'')),
         'cargoPlaces'=>preg_match('/^[0-9]{1,4}$/D',$places) && (int)$places>0 ? $places : '',
         'cargoGross'=>$decimal($gross),'cargoNet'=>$decimal($net),
         'cargoPackaging'=>$container && in_array($type,['20','40'],true) ? 'CN' : '',
-        'cargoCondition'=>'Новое','points'=>[['address'=>$terminalAddress,'time'=>$slotStart]]]+WORKSPACE_EZZ_CARGO_DEFAULTS;
-    foreach ($details as $point) $fields['points'][]=['address'=>$point['address'],'time'=>''];
+        'cargoCondition'=>'Новое','points'=>[$terminal+['time'=>$slotStart]]]+WORKSPACE_EZZ_CARGO_DEFAULTS;
+    foreach ($details as $point) $fields['points'][]=['address'=>workspace_ezz_source_text($point['address']),'time'=>''];
     if (count($fields['points'])===1) $fields['points'][]=['address'=>'','time'=>''];
     return $fields;
 }
@@ -467,8 +486,10 @@ function workspace_ezz_field_definitions(array $data): array {
         $name=$index===0 ? 'Погрузка' : ('Выгрузка '.($index));
         $prefix='points.'.$index.'.';
         $blocks['Маршрут и сроки'][$prefix.'address']=[$name.' · адрес','text',1000];
-        $blocks['Маршрут и сроки'][$prefix.'owner']=[$name.' · владелец инфраструктуры','text',1000,false];
-        $blocks['Маршрут и сроки'][$prefix.'ownerInn']=[$name.' · ИНН владельца','inn',12,false];
+        if ($index===0) {
+            $blocks['Маршрут и сроки'][$prefix.'owner']=[$name.' · владелец инфраструктуры','text',1000];
+            $blocks['Маршрут и сроки'][$prefix.'ownerInn']=[$name.' · ИНН владельца','inn',12];
+        }
         $blocks['Маршрут и сроки'][$prefix.'time']=[$name.' · дата и время, МСК','datetime-local',16,false];
     }
     $fields=[];
@@ -489,6 +510,9 @@ function workspace_ezz_clean_fields(mixed $input,int $pointCount): array {
         $value=count($parts)===1 ? ($input[$key]??'') : ($input['points'][(int)$parts[1]][$parts[2]]??'');
         if (!is_string($value)) throw new ApiError('ezz_fields','Проверьте тип значений в черновике.');
         $value=trim($value);
+        if (in_array($key,['cargoName','supplyAddress'],true) || (count($parts)===3 && $parts[0]==='points' && $parts[2]==='address')) {
+            $value=workspace_ezz_source_text($value);
+        }
         if (in_array($field['type'],['integer','decimal'],true)) $value=str_replace(',','.',$value);
         if ($field['type']==='packaging') $value=strtoupper($value);
         if (count($parts)===1) $data[$key]=$value;
@@ -551,12 +575,6 @@ function workspace_ezz_validate(array $data): array {
         && workspace_ezz_decimal_compare($data['cargoNet'],$data['cargoGross'])>0) $errors['cargoNet']='Нетто должно быть не больше брутто.';
     if (($data['contractNumber']??'')!=='' && ($data['contractDate']??'')==='') $errors['contractDate']='Укажите дату договора.';
     if (($data['contractDate']??'')!=='' && ($data['contractNumber']??'')==='') $errors['contractNumber']='Укажите номер договора.';
-    foreach ($data['points']??[] as $index=>$point) {
-        if ((($point['owner']??'')==='')!== (($point['ownerInn']??'')==='')) {
-            $key=($point['owner']??'')==='' ? 'owner' : 'ownerInn';
-            $errors['points.'.$index.'.'.$key]='Укажите имя и ИНН владельца.';
-        }
-    }
     return $errors;
 }
 

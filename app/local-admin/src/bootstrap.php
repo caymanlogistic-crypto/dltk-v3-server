@@ -96,8 +96,15 @@ function json_response(array $body,int $status=200): never {
 }
 function app_frame_headers(bool $embeddedCatalog=false): void {
     $ancestors=$embeddedCatalog ? "'self'" : "'none'";
+    $scriptSources="'self'";
+    if (!$embeddedCatalog && (runtime_config()['EZZ_DIADOC_SEND_ENABLED']??null)==='1'
+        && parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)===app_url_path('/vitrine')) {
+        $scriptSources.=' chrome-extension://pfhgbfnnjiafkhfdkmpiflachepdcjod/nmcades_plugin_api.js'
+            .' chrome-extension://iifchhfnnmpdbibifmljnfjhpififfog/nmcades_plugin_api.js'
+            .' chrome-extension://epebfcehmdedogndhlcacafjaacknbcm/nmcades_plugin_api.js';
+    }
     header('X-Frame-Options: '.($embeddedCatalog ? 'SAMEORIGIN' : 'DENY'));
-    header("Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ".configured_origin(runtime_config()['WS_URL'])."; frame-ancestors $ancestors; base-uri 'none'; form-action 'self'");
+    header("Content-Security-Policy: default-src 'self'; script-src $scriptSources; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ".configured_origin(runtime_config()['WS_URL'])."; frame-ancestors $ancestors; base-uri 'none'; form-action 'self'");
 }
 
 function secure_request(bool $documentBot=false): void {
