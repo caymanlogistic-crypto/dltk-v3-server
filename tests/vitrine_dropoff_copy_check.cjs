@@ -195,7 +195,7 @@ function mount(view='',offscreen=false) {
   assert.equal(parse(offscreen.window,{html:provenance.html}),JSON.stringify([[{value:terminal,source:reference}]]));
 
   // The paste budget applies to the actual raw values; dispatch commentary can be much longer.
-  const longDisplay=expected+'\n'+('я'.repeat(5900));
+  const longDisplay=expected+'\n'+('&'.repeat(5900));
   const bulkList=htmlElement('div'),bulkTable=htmlElement('table');
   bulkList.setAttribute('data-dltk-clipboard-dropoff-list','1');
   bulkTable.className='dltk-clipboard-range dltk-clipboard-aligned';
@@ -217,10 +217,12 @@ function mount(view='',offscreen=false) {
     cell.textContent=longDisplay;
     tableLines.push(container+'     '+longDisplay.replaceAll('\n',' '));
   }
-  const rawList=mount().window.VitrineRange.formattedDropoffListValues(listLines.join('\r\n'),bulkList.outerHTML);
+  const bulkListHtml=bulkList.outerHTML,bulkTableHtml=bulkTable.outerHTML;
+  assert.ok(bulkListHtml.length>594000 && bulkTableHtml.length>594000,'Escaped dispatch text exceeds the ordinary HTML budget');
+  const rawList=mount().window.VitrineRange.formattedDropoffListValues(listLines.join('\r\n'),bulkListHtml);
   assert.equal(rawList.length,80);
   assert.equal(rawList[79][0].value,terminal);
-  const rawTable=mount().window.VitrineRange.alignedClipboardValues(tableLines.join('\r\n'),bulkTable.outerHTML);
+  const rawTable=mount().window.VitrineRange.alignedClipboardValues(tableLines.join('\r\n'),bulkTableHtml);
   assert.equal(rawTable.length,40);
   assert.equal(rawTable[39][1].value,terminal);
   console.log('PASS M plain and rich text, single-cell/link provenance, range and list shape, long dispatch data, empty and protected cells');

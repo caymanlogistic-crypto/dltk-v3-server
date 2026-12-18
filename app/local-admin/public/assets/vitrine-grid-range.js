@@ -988,11 +988,14 @@
   // The range request in vitrine-range-paste.js applies the actual UTF-8 byte limit.
   const alignedPasteBudget=99000;
   const alignedPasteCellLimit=20000;
+  // Dispatch comments and instructions may be long and HTML escaping expands their text.
+  // The parsed raw values still use the ordinary paste budget.
+  const dropoffClipboardHtmlBudget=6000000;
 
   function formattedDropoffListValues(text,html='') {
     if (!isTripGrid || typeof html!=='string' || !html.includes(dropoffClipboardListAttribute)) return null;
     if (clipboard?.formattedDropoffList && matchesClipboard(text)) return clipboard.values;
-    if (html.length>alignedPasteBudget*6) throw new Error('Диапазон слишком большой. Вставьте его частями.');
+    if (html.length>dropoffClipboardHtmlBudget) throw new Error('Диапазон слишком большой. Вставьте его частями.');
     const list=new DOMParser().parseFromString(html,'text/html').querySelector('div['+dropoffClipboardListAttribute+']');
     if (!list) return null;
     const values=[],display=[];
@@ -1041,8 +1044,9 @@
       const lengthDifference=clipboard.text.length-text.length;
       if (lengthDifference>=0 && lengthDifference<clipboard.values.length && matchesClipboard(text)) return clipboard.values;
     }
-    if (html.length>alignedPasteBudget*6) {
-      if (isTripGrid && html.includes(dropoffClipboardAttribute)) throw new Error('Диапазон слишком большой. Вставьте его частями.');
+    const formattedDropoff=isTripGrid && html.includes(dropoffClipboardAttribute);
+    if (html.length>(formattedDropoff ? dropoffClipboardHtmlBudget : alignedPasteBudget*6)) {
+      if (formattedDropoff) throw new Error('Диапазон слишком большой. Вставьте его частями.');
       return null;
     }
     const table=new DOMParser().parseFromString(html,'text/html').querySelector('table.'+alignedClipboardClass);
@@ -1059,7 +1063,7 @@
         const value=dropoffClipboardValue(cell,text);
         minimumSize+=value.length;
         if (text.length>alignedPasteCellLimit || value.length>alignedPasteCellLimit || minimumSize>alignedPasteBudget) {
-          if (isTripGrid && html.includes(dropoffClipboardAttribute)) throw new Error('Диапазон слишком большой. Вставьте его частями.');
+          if (formattedDropoff) throw new Error('Диапазон слишком большой. Вставьте его частями.');
           return null;
         }
         cells.push({value});
@@ -1108,6 +1112,8 @@
       if (listValues) return listValues;
       if (provenance?.html?.includes(dropoffClipboardListAttribute)) provenance={...provenance,html:''};
     }
+    if (!wholeRows && isTripGrid && provenance?.html?.includes(dropoffClipboardAttribute) &&
+      provenance.html.length>dropoffClipboardHtmlBudget) throw new Error('Диапазон слишком большой. Вставьте его частями.');
     if (!wholeRows && provenance?.html?.includes('data-dltk-clipboard-dropoff') && isTripGrid) {
       const marker=new DOMParser().parseFromString(provenance.html,'text/html').querySelector('span[data-dltk-clipboard-dropoff]');
       const value=marker?.getAttribute('data-dltk-clipboard-dropoff');
