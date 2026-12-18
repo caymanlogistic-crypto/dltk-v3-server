@@ -311,10 +311,17 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
                     'Комплект изменился при обработке. Проверьте состояние документов в Диадоке.');
                 continue;
             }
-            $outcomes=array_unique(array_column($results,'outcome'));
-            if (in_array('request_inactive',$outcomes,true)) {
+            $outcomes=array_values(array_unique(array_column($results,'outcome')));
+            $v2Prepare=!empty($payload['incomingInvoiceV2']) && $operation['operation']==='prepare';
+            if ($v2Prepare && array_intersect($outcomes,['revoked','rejected'])) {
+                diadoc_invoice_workflow_sync_finish($operation,'failed','operation_failed',$results,0,
+                    'Диадок сообщил об отказе или аннулировании закрывающего документа. Проверьте комплект счёта.');
+            } elseif (in_array('request_inactive',$outcomes,true)) {
                 $inactive=array_values(array_filter($results,static fn(array $result): bool=>$result['outcome']==='request_inactive'));
                 diadoc_invoice_workflow_sync_finish($operation,'failed','operation_failed',$results,0,$inactive[0]['message']);
+            } elseif ($v2Prepare && $operation['workflow_state']==='approved') {
+                $signed=count($results)===count($payload['documents']) && $outcomes===['signed'];
+                diadoc_invoice_workflow_sync_finish($operation,'confirmed',$signed ? 'accepted' : null,$results,300);
             } elseif ($operation['workflow_state']==='approved') {
                 $next=match (true) {
                     $outcomes===['signed']=>'accepted',

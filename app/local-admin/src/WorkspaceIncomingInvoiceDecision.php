@@ -126,13 +126,51 @@ function diadoc_incoming_invoice_view(
     return $view;
 }
 
-function diadoc_incoming_invoice_queue(array $record,string $operation,array $documents,array $package,?string $reason=null): void {
+function diadoc_incoming_invoice_queue(
+    array $record,string $operation,array $documents,array $package,?string $reason=null,?array $retry=null
+): void {
     if (!$documents) return;
     $payload=['documents'=>$documents,'reason'=>$reason,'sourceRevision'=>$record['source_revision'],
         'comparisonRevision'=>$record['comparison_revision'],'comparisonRecords'=>$package['rates']??[],'incomingInvoiceV2'=>true];
+    if ($retry!==null) {
+        $changed=wquery("UPDATE diadoc_invoice_workflow_operations SET state='queued',payload=?,available_at=UTC_TIMESTAMP(6),
+            last_error=NULL,lease_token=NULL,lease_until=NULL,finished_at=NULL
+            WHERE id=? AND workflow_id=? AND operation=? AND state='failed'",
+            [wjson($payload),$retry['id'],$record['id'],$operation])->rowCount();
+        if ($changed!==1) throw new ApiError('invoice_workflow_changed','Операция уже изменилась.',409);
+        return;
+    }
     $key=hash('sha256',wjson([$record['id'],$operation]));
     wquery("INSERT INTO diadoc_invoice_workflow_operations (workflow_id,operation,idempotency_key,payload)
         VALUES (?,?,?,?)",[$record['id'],$operation,$key,wjson($payload)]);
+}
+
+function diadoc_incoming_invoice_retry_revocation(array $record,array $documents,?string $comment): array {
+    $operation=wquery("SELECT id,state,payload FROM diadoc_invoice_workflow_operations
+        WHERE workflow_id=? AND operation='revoke' FOR UPDATE",[$record['id']])->fetch();
+    $previous=json_decode($operation['payload']??'null',true);
+    if ($record['state']!=='operation_failed' || $record['last_action']!=='revoke'
+        || ($operation['state']??null)!=='failed' || !is_array($previous)
+        || !diadoc_invoice_workflow_package_matches($previous['documents']??[])
+        || !diadoc_invoice_workflow_package_matches($documents)) {
+        throw new ApiError('invoice_workflow_changed','Не удалось подтвердить прежний комплект. Проверьте документы перед повтором.',409);
+    }
+    $reason=$previous['reason']??null;
+    if ($comment!==null && $comment!==$reason) {
+        throw new ApiError('invoice_workflow_changed','Для повтора используйте сохранённую причину аннулирования.',409);
+    }
+
+    // Keep previously checked documents in the same order, including ones whose
+    // request is already in Diadoc. Append a newly proved document exactly once.
+    $withIdentity=[];
+    foreach ([...$previous['documents'],...$documents] as $document) {
+        $key=wjson([$document['box_id'],$document['message_id'],$document['entity_id']]);
+        if (isset($withIdentity[$key]) && $withIdentity[$key]['content_sha256']!==$document['content_sha256']) {
+            throw new ApiError('invoice_workflow_changed','Оригинал одного из документов изменился после первой попытки.',409);
+        }
+        $withIdentity[$key]=$document;
+    }
+    return [$operation,array_values($withIdentity),$reason];
 }
 
 function diadoc_incoming_invoice_transport_items(array $closings): array {
@@ -218,6 +256,14 @@ function diadoc_incoming_invoice_decide(
         wquery("UPDATE diadoc_invoice_workflow_operations SET state='cancelled',lease_token=NULL,lease_until=NULL
             WHERE workflow_id=? AND operation='prepare' AND state<>'confirmed'",[$record['id']]);
     }
+    $retry=null;
+    $revocationDocuments=[];
+    if ($action==='revoke' && !$local) {
+        $revocationDocuments=[$documents[0],...$transport];
+        if ($record!==null && $record['last_action']==='revoke') {
+            [$retry,$revocationDocuments,$comment]=diadoc_incoming_invoice_retry_revocation($record,$revocationDocuments,$comment);
+        }
+    }
     $nextCheck=!$local && ($action==='revoke' || !$ready);
     wquery("INSERT INTO diadoc_invoice_workflow
         (document_id,approval_at,bucket,source_revision,comparison_revision,state,has_difference,comparison,
@@ -238,7 +284,7 @@ function diadoc_incoming_invoice_decide(
     }
     if ($action==='revoke') {
         if ($local) diadoc_incoming_invoice_undo_posting($row,$actor);
-        if (!$local) diadoc_incoming_invoice_queue($fresh,'revoke',[$documents[0],...$transport],$package,$comment);
+        if (!$local) diadoc_incoming_invoice_queue($fresh,'revoke',$revocationDocuments,$package,$comment,$retry);
         $hasOnec=function_exists('incoming_invoice_onec_cancel')
             && incoming_invoice_onec_cancel(diadoc_incoming_invoice_source($row),(string)$row['id']);
     }
