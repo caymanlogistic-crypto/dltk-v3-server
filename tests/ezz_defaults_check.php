@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/WorkspaceEzz.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceCatalogs.php';
 
 function ezz_defaults_assert(bool $passed,string $message): void {
     if (!$passed) throw new RuntimeException($message);
@@ -94,6 +95,22 @@ ezz_defaults_assert(workspace_ezz_dadata_full_name([['name'=>'ООО «Прим�
     && workspace_ezz_dadata_full_name([['name'=>'ООО «Пример»']])===''
     && workspace_ezz_dadata_full_name([['fullName'=>'Первая'],['fullName'=>'Вторая']])==='',
     'DaData uses its full legal name and does not guess among conflicting suggestions.');
+$terminal=[['values'=>['Площадка','Терминальная улица, д. 1',"5030091396/КПП\n503001001"]],
+    ['values'=>['Другая запись','','5030092745']]];
+ezz_defaults_assert(workspace_ezz_terminal_inn(' 5053042571/КПП503101001 ')==='5053042571'
+    && workspace_ezz_terminal_inn('123456789012')==='123456789012'
+    && workspace_ezz_terminal_inn('5030091396/5030092745')===''
+    && workspace_ezz_loading_terminal_details($terminal)===['address'=>'Терминальная улица, д. 1','ownerInn'=>'5030091396'],
+    'Only the INN paired with the selected terminal address is used; a different unpaired entry is ignored.');
+$twoOwners=[...$terminal,['values'=>['Площадка','Терминальная улица, д. 1','5030092745']]];
+$twoAddresses=[...$terminal,['values'=>['Площадка','Терминальная улица, д. 2','5030092745']]];
+ezz_defaults_assert(workspace_ezz_loading_terminal_details($twoOwners)===['address'=>'Терминальная улица, д. 1','ownerInn'=>'']
+    && workspace_ezz_loading_terminal_details($twoAddresses)===['address'=>'','ownerInn'=>'']
+    && workspace_ezz_loading_terminal_details([['values'=>['Площадка','','5030091396']]])===['address'=>'','ownerInn'=>''],
+    'Ambiguous or missing terminal data never selects a loading owner.');
+ezz_defaults_assert(workspace_ezz_source_changes(['loading'=>'same'],['loading'=>'same','loadingOwner'=>'new'])===[]
+    && isset(workspace_ezz_source_changes(['loadingOwner'=>'old'],['loadingOwner'=>'new'])['loadingOwner']),
+    'Stored legacy versions remain readable and later changes of the loading owner require source review.');
 $readyDraft['points'][]=['address'=>''];
 ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===97,
     'Each unloading point adds its required address to the readiness calculation.');
