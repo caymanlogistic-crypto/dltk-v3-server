@@ -109,7 +109,7 @@
     }
     const rollback = dialog.querySelector('[data-ezz-rollback]');
     rollback.hidden = !model.canRollback || Boolean(control.confirmSend);
-    rollback.textContent = control.confirmRollback ? 'Подтвердить удаление' : 'Откатить черновик';
+    rollback.textContent = control.confirmRollback ? 'Подтвердить удаление' : (model.pendingSend ? 'Отменить черновик' : 'Откатить черновик');
     const send=dialog.querySelector('[data-ezz-send]');
     send.hidden = (!model.editable && !model.pendingSend) || Boolean(control.confirmRollback);
     send.textContent=model.pendingSend ? (control.confirmSend ? 'Подтвердить повтор' : 'Повторить отправку')
@@ -765,7 +765,9 @@
     if (!control.confirmRollback) {
       control.confirmRollback=true;
       showState(dialog,control.model);
-      setStatus(dialog,'Черновик будет удалён. Последние сохранённые в ЛК данные останутся. Несохранённые изменения формы будут потеряны.');
+      setStatus(dialog,control.model.pendingSend
+        ? 'Диадок проверит и удалит черновик, если он ещё не отправлен. Данные останутся в ЛК.'
+        : 'Черновик будет удалён. Последние сохранённые в ЛК данные останутся. Несохранённые изменения формы будут потеряны.');
       updateProgress(dialog);
       cancel.focus();
       return;
@@ -776,7 +778,7 @@
     dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
     try {
       const model=await request(dialog.dataset.endpoint,{action:'rollback',recordId:Number(control.id),
-        revision:control.model.revision,confirmed:true});
+        revision:control.model.revision,confirmed:true,recoverSend:Boolean(control.model.pendingSend)});
       render(dialog,model);
       setStatus(dialog,'Черновик удалён. ЭЗЗ можно создать заново.');
       window.PlanexNotifications?.show({tone:'success',message:'Черновик ЭЗЗ удалён.'});
