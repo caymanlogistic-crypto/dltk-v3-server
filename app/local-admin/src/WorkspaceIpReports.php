@@ -121,7 +121,9 @@ function workspace_ip_report_data(callable $read,string $report,array $parameter
     if (($response['api_version']??null)!==1 || ($response['schema_version']??null)!==1
         || ($response['report_id']??null)!==$report || !is_array($applied)
         || ($applied['month']??null)!==($parameters['month']??null)
-        || !is_array($data) || ($data['currency']??null)!=='RUB' || workspace_ip_report_date($data['as_of']??null)==='—'
+        || !is_array($data) || ($data['currency']??null)!=='RUB'
+        || (workspace_ip_report_date($data['as_of']??null)==='—'
+            && !(array_key_exists('as_of',$data) && $data['as_of']===null && ($data['invoices_complete']??null)===false))
         || ($applied['source_basis']??null)!=='onec' || ($data['source_basis']??null)!=='onec'
         || !is_array($data['missing_sources']??null) || !array_is_list($data['missing_sources'])
         || count(array_filter($data['missing_sources'],'is_string'))!==count($data['missing_sources'])
