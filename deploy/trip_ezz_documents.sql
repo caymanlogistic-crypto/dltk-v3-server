@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS trip_ezz_documents (
 CREATE TABLE IF NOT EXISTS trip_ezz_transitions (
   record_id BIGINT NOT NULL,
   revision INT UNSIGNED NOT NULL,
-  state ENUM('draft','sent','accepted','rejected') NOT NULL,
+  state ENUM('draft','sent','accepted','rejected','rolled_back') NOT NULL,
   reference_json JSON NOT NULL,
   reason VARCHAR(1000) NOT NULL DEFAULT '',
   observed_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
