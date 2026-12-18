@@ -332,7 +332,7 @@ function workspace_ezz_review_errors(array $payload,array $saved,array $sources,
                 $rejectOld($key,[$value],$payload[$key]??'',$sources['data'][$key]??'');
             }
         }
-        if ($keys===[] && (!$previousDefaults || array_diff_assoc($previousDefaults,array_intersect_key($old,$previousDefaults)))) {
+        if ($keys===[] && !$previousDefaults) {
             foreach ($previous['containerProfiles']??[] as $profile) {
                 if (array_diff_assoc($profile,array_intersect_key($old,$profile))) continue;
                 $keys=WORKSPACE_EZZ_PLACE_DIMENSIONS;

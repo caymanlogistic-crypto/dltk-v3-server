@@ -244,6 +244,9 @@ $oldStandard=array_replace($high,['cargoHeight'=>'2.591']);
 $explicitPlace=['data'=>$oldStandard,'source'=>['placeDefaults'=>$high,'selections'=>['cargoLength'=>['keys'=>WORKSPACE_EZZ_PLACE_DIMENSIONS]]]];
 ezz_defaults_assert(workspace_ezz_review_errors($high,$explicitPlace,$highSource,['container'=>true],[])===[],
     'The reviewed default High Cube may retain identical length and width after an explicit standard selection.');
+$manualStandard=['data'=>$oldStandard,'source'=>['placeDefaults'=>$high,'containerProfiles'=>['40-2.591'=>$oldStandard]]];
+ezz_defaults_assert(workspace_ezz_review_errors($oldStandard,$manualStandard,$highSource,['container'=>true],[])===[],
+    'A manual standard-height override is preserved even if it matches a catalog profile.');
 $oldAuto=['data'=>$high,'source'=>['placeDefaults'=>$high]];
 $small=workspace_ezz_default_place_dimensions('20',[]);
 $smallSource=['data'=>$small,'stamp'=>[],'context'=>['containerType'=>'20']];
