@@ -360,21 +360,30 @@ function workspace_ip_report_details_valid(string $report,array $data): bool {
 function workspace_ip_closing_documents_valid(array $data): bool {
     $summary=$data['closing_documents']??null;
     if (!is_array($summary)) return false;
-    foreach (['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'] as $key) {
+    $counts=array_fill_keys(['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'],0);
+    foreach ($counts as $key=>$unused) {
         if (!array_key_exists($key,$summary) || ($summary[$key]!==null && (!is_int($summary[$key]) || $summary[$key]<0))) return false;
     }
+    $references=['realizations'=>[],'issued_invoices'=>[]];
     foreach ($data['rows'] as $row) {
         if (($row['invoice']['state']??null)!=='posted') continue;
         $documents=$row['closing_documents']??null;
         if (!is_array($documents) || !in_array($documents['status']??null,['confirmed','realization_only','not_found','unknown'],true)) return false;
+        $counts[$documents['status'].'_count']++;
         foreach (['realizations','issued_invoices'] as $kind) {
             if (!is_array($documents[$kind]??null) || !array_is_list($documents[$kind])) return false;
             foreach ($documents[$kind] as $document) {
                 if (!is_array($document) || !is_string($document['reference']??null) || $document['reference']===''
                     || !workspace_ip_report_columns_valid($document,['number','date','amount','vat'])
                     || workspace_ip_report_date($document['date']??null)==='—') return false;
+                $references[$kind][$document['reference']]=true;
             }
         }
+        if ($documents['status']==='confirmed' && (!$documents['realizations'] || !$documents['issued_invoices'])) return false;
+    }
+    foreach ($references as $kind=>$ids) $counts[$kind.'_count']=count($ids);
+    foreach ($counts as $key=>$count) {
+        if ($summary[$key]!==null && $summary[$key]!==$count) return false;
     }
     return true;
 }
