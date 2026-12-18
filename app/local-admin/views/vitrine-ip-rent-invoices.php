@@ -57,7 +57,7 @@ if ($ipRentView==='summary'):
   <p class="analytics-note">Источник — 1С. Основные суммы указаны без НДС.</p>
   <?php $renderIpTable('Счета',['Месяц услуг','Счёт 1С','Дата счёта','Договор','Арендатор',...$amountLabels,
       'Срок оплаты','Статус','До месяца услуг'],$invoices,range(5,10),alertAmounts:$invoiceWarnings,layoutPart:'invoices',secondaryAmounts:$withVatRows,
-      minimumTableWidth:1640,minimumColumnWidths:[80,100,96,75,120,147,147,137,101,120,140,96,130,80]); ?>
+      minimumTableWidth:1700,minimumColumnWidths:[80,100,96,75,120,147,147,137,138,138,140,96,130,80]); ?>
   <p class="analytics-note">Суммы за месяц услуг. Прочерк означает, что значение не подтверждено.</p>
   <?php foreach ($ipData['missing_sources']??[] as $sourceGap): ?>
     <p class="analytics-note"><?= $escape($sourceGap) ?></p>
