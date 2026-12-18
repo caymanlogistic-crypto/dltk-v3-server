@@ -176,6 +176,19 @@ if ($unknownRent['data']['totals']['balance']!==null || $unknownRent['data']['mo
     || $unknownRent['data']['missing_sources']!==['В 1С не известен остаток оплаты.']) {
     throw new RuntimeException('An unknown 1C balance must not conceal independently confirmed invoice amounts');
 }
+$independentAmounts=workspace_ip_reports_page(['report'=>$rent],static function(string $suffix='') use ($rentSource): array {
+    $response=$rentSource($suffix);
+    if ($suffix!=='') {
+        $response['data']['months'][0]['issued_amount']=null;
+        $response['data']['totals']['issued_amount']=null;
+        $response['data']['totals']['difference']=null;
+    }
+    return $response;
+});
+if ($independentAmounts['data']['totals']['issued_amount']!==null
+    || $independentAmounts['data']['totals']['paid_amount']!=='100.00') {
+    throw new RuntimeException('Confirmed payments must remain visible with incomplete net invoice amounts');
+}
 foreach ([['amount_basis'=>'gross'],['source_basis'=>'erp'],['missing_sources'=>[[]]],['months'=>[$rentMonth,$rentMonth]],['rows'=>[['service_month'=>'2026-09']+$rentRow]],
     ['coverage'=>['bank'=>'invalid','invoices'=>null]],['issues'=>[['included'=>true,'reason'=>[]]]]] as $invalidRentData) {
     try {
@@ -327,5 +340,16 @@ if ($tables['Счета']['headings'][7]!=='Остаток к оплате' ||
     $tables['Счета']['rows'][0][7]!=='—' || $tables['Счета']['rows'][0][12]!=='Нет данных об оплате' ||
     $tables['Счета']['secondaryAmounts'][0][5]!=='210 ₽') {
     throw new RuntimeException('The invoice detail must retain net and gross amounts in the correct columns');
+}
+$ipData['rows'][0]['payment_status']='unpaid';
+$ipData['rows'][0]['status']='waiting';
+$ipData['rows'][0]['paid_amount']='0.00';
+$ipData['rows'][0]['balance']='200.00';
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
+ob_end_clean();
+if ($tables['Счета']['rows'][0][7]!=='200 ₽'
+    || $tables['Счета']['rows'][0][12]!=='Не оплачен, срок не указан') {
+    throw new RuntimeException('A confirmed unpaid invoice without a date must keep its balance and payment status');
 }
 echo "IP catalogue, validation, workbook structure and reconciliation passed.\n";
