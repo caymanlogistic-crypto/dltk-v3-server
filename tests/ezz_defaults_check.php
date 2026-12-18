@@ -30,6 +30,17 @@ $readyDraft=[
     'divisibility'=>'Indivisible','vehicleType'=>'Тягач','vehicleWeight'=>'20','vehicleVolume'=>'67.7',
     'sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
 ];
+ezz_defaults_assert(workspace_ezz_source_text("Продукция\r\n\t комплектующие\nдля машин")==='Продукция комплектующие для машин'
+    && workspace_ezz_source_text("Город\nул. Центральная, д. 1")==='Город ул. Центральная, д. 1',
+    'Multiline descriptions and single known addresses retain their text as one line.');
+$multiline=$readyDraft;
+$multiline['cargoName']="Груз\nв упаковке";
+$multiline['supplyAddress']="Город\nПлощадка";
+$multiline['points'][1]['address']="Город\r\nУлица\tд. 1";
+$cleaned=workspace_ezz_clean_fields($multiline,2);
+ezz_defaults_assert($cleaned['cargoName']==='Груз в упаковке' && $cleaned['supplyAddress']==='Город Площадка'
+    && $cleaned['points'][1]['address']==='Город Улица д. 1' && workspace_ezz_readiness($cleaned)===100,
+    'Free-form route and cargo fields are normalized before validation.');
 ezz_defaults_assert(workspace_ezz_readiness($readyDraft)===100,
     'A valid draft with no optional values is fully ready.');
 ezz_defaults_assert(workspace_ezz_readiness(array_replace($readyDraft,['cargoNet'=>'11']))===99,
@@ -68,6 +79,54 @@ ezz_defaults_assert(workspace_ezz_pick_contract([$sole,$expired],'2026-12-17')==
     && workspace_ezz_pick_contract([$sole,array_replace($second,['preferred'=>true])],'2026-12-17')['id']==='second'
     && workspace_ezz_pick_contract([$sole],'2026-03-26')===null,
     'Only a dated, unambiguous contract or an existing valid preference is selected.');
+$senderBox=$readyDraft['shipperBox'];
+$archiveBox=$readyDraft['carrierBox'];
+$recipient='2BM-archive-participant';
+$archiveSource=['inn'=>$readyDraft['carrierInn'],'senderInn'=>$readyDraft['shipperInn'],
+    'senderBox'=>$senderBox,'boxId'=>$archiveBox,'recipientParticipant'=>$recipient,'carrierKpps'=>['123456789'],
+    'evidence'=>[
+        ['documentId'=>1,'messageId'=>'11111111-1111-1111-1111-111111111111','archiveVersion'=>'v1'],
+        ['documentId'=>2,'messageId'=>'22222222-2222-2222-2222-222222222222','archiveVersion'=>'v2'],
+    ]];
+$archiveData=$readyDraft;
+$archiveData['carrierBox']='';
+$archiveData['recipientParticipant']='';
+$archivePayload=['SenderSignatureStatus'=>'SenderSignatureCheckedAndValid',
+    'FileName'=>'ON_ZAKZVGO_'.$recipient.'_2BM-sender_20261218_test',
+    'Participants'=>[
+        ['Participant'=>['Type'=>'Sender','IsCurrentBox'=>true,'BoxId'=>$senderBox]],
+        ['Participant'=>['Type'=>'Recipient','BoxId'=>$archiveBox]],
+    ]];
+$archiveDocs=[];
+foreach ($archiveSource['evidence'] as $item) {
+    $archiveDocs[$item['documentId']]=['message_id'=>$item['messageId'],'archive_version'=>$item['archiveVersion'],
+        'box_id'=>$senderBox,'payload'=>json_encode($archivePayload+['MessageId'=>$item['messageId'],
+            'CounteragentBoxId'=>$archiveBox],JSON_THROW_ON_ERROR)];
+}
+$archiveMap=[20=>$archiveSource];
+ezz_defaults_assert(workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,$archiveDocs,'123456789')
+    ===['carrierBox'=>$archiveBox,'recipientParticipant'=>$recipient],
+    'Two current signed originals support one matching box and participant.');
+ezz_defaults_assert(workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,$archiveDocs,'987654321')===[]
+    && workspace_ezz_archive_carrier(20,array_replace($archiveData,['recipientParticipant'=>'2BM-other']),$archiveMap,$archiveDocs)===[]
+    && workspace_ezz_archive_carrier(20,array_replace($archiveData,['carrierBox'=>$senderBox]),$archiveMap,$archiveDocs)===[]
+    && workspace_ezz_archive_carrier(20,array_replace($archiveData,['shipperBox'=>$archiveBox]),$archiveMap,$archiveDocs)===[],
+    'The proof is declined when the current legal or electronic identity differs.');
+$staleDocs=$archiveDocs;
+$staleDocs[2]['archive_version']='v3';
+$revokedDocs=$archiveDocs;
+$revokedPayload=json_decode($archiveDocs[2]['payload'],true,flags:JSON_THROW_ON_ERROR);
+$revokedDocs[2]['payload']=json_encode($revokedPayload+['RevocationStatus'=>'RevocationAccepted'],JSON_THROW_ON_ERROR);
+$wrongPartyDocs=$archiveDocs;
+$wrongPartyDocs[2]['payload']=json_encode(array_replace($revokedPayload,['CounteragentBoxId'=>$senderBox]),JSON_THROW_ON_ERROR);
+$missingVersion=$archiveMap;
+unset($missingVersion[20]['evidence'][0]['archiveVersion']);
+ezz_defaults_assert(workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,$staleDocs)===[]
+    && workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,$revokedDocs)===[]
+    && workspace_ezz_archive_carrier(20,$archiveData,$missingVersion,$archiveDocs)===[]
+    && workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,$wrongPartyDocs)===[]
+    && workspace_ezz_archive_carrier(20,$archiveData,$archiveMap,[1=>$archiveDocs[1]])===[],
+    'A changed, revoked or missing original invalidates the historical evidence.');
 ezz_defaults_assert(workspace_ezz_duplicate_match('nepu4580443_00001','NEPU4580443_00001','NEPU4580443')==='number'
     && workspace_ezz_duplicate_match('NEPU4580443_00017','NEPU4580443_00001','NEPU4580443')==='container'
     && workspace_ezz_duplicate_match('NEPU45804430_00001','NEPU4580443_00001','NEPU4580443')===null,

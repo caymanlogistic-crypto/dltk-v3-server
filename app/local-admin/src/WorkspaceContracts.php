@@ -6,24 +6,26 @@ require_once __DIR__.'/WorkspaceOnecSync.php';
 const WORKSPACE_CONTRACT_CUSTOMER='СПокупателем';
 const WORKSPACE_CONTRACT_CARRIER='СПоставщиком';
 
-function workspace_contract_party_records(string $resource,array $inns): array {
+function workspace_contract_party_records(string $resource,array $inns,bool $live=false): array {
     if (!$inns) return [];
+    $prefix=$live ? onec_data_schema_prefix() : '';
+    $schema=$prefix!=='' ? rtrim($prefix,'.') : runtime_config()['DB_NAME'];
     $expression="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))";
     $indexFilter='';
     $values=implode(',',array_fill(0,count($inns),'?'));
     $parameters=[$resource,...$inns];
     if (in_array($resource,['counterparties','organizations'],true)
         && count(preg_grep('/^(?:\d{10}|\d{12})$/D',$inns))===count($inns)) {
-        static $indexedInn=null;
-        $indexedInn??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS
-            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='onec_data_records'
-            AND INDEX_NAME='onec_ezz_party_inn' AND COLUMN_NAME='ezz_party_inn' LIMIT 1")->fetchColumn();
-        if ($indexedInn) {
+        static $indexedInn=[];
+        $indexedInn[$schema]??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA=? AND TABLE_NAME='onec_data_records'
+            AND INDEX_NAME='onec_ezz_party_inn' AND COLUMN_NAME='ezz_party_inn' LIMIT 1",[$schema])->fetchColumn();
+        if ($indexedInn[$schema]) {
             $indexFilter=" AND ezz_party_inn IN ($values)";
             array_push($parameters,...$inns);
         }
     }
-    $rows=wquery("SELECT ref_key,payload,$expression AS inn FROM onec_data_records WHERE resource=? AND source_present=1
+    $rows=wquery("SELECT ref_key,payload,$expression AS inn FROM {$prefix}onec_data_records WHERE resource=? AND source_present=1
         AND $expression IN ($values)$indexFilter",$parameters);
     $groups=[];
     foreach ($rows as $row) $groups[$row['inn']][]=$row;
