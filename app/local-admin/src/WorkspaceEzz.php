@@ -8,7 +8,7 @@ require_once __DIR__.'/WorkspaceEzzDiadoc.php';
 require_once __DIR__.'/WorkspaceEzzSend.php';
 require_once __DIR__.'/WorkspaceTripWeights.php';
 
-const WORKSPACE_EZZ_COLUMNS=['EZR','A','B','F','H','I','E','K','S','EZS','C','G','J','AI',WORKSPACE_TRIP_CALCULATED_NET_COLUMN,'AJ','AK'];
+const WORKSPACE_EZZ_COLUMNS=['EZR','A','B','F','H','I','E','K','S','EZS','C','G','J','AI',WORKSPACE_TRIP_CALCULATED_NET_COLUMN,'AJ','AK','O'];
 const WORKSPACE_EZZ_PREVIEW_LABEL='Предпросмотр ЭЗЗ';
 const WORKSPACE_EZZ_STATUS=[
     'saving'=>'Сохраняем черновик',
@@ -125,7 +125,7 @@ function workspace_ezz_manifest(array $table,bool $archive,?bool $groupTripsByDa
     if ($filters) $ids=workspace_filter_table_rows($table,$ids,false,$filters);
     $groupTripsByDate??=workspace_preferences($grid)['settings']['groupTripsByDate'];
     require_once __DIR__.'/WorkspaceTripDates.php';
-    return workspace_trip_manifest_order($table,$ids,$groupTripsByDate,(bool)$filters,includeEmptyDays:false)
+    return workspace_trip_manifest_order($table,$ids,$groupTripsByDate,(bool)$filters,includeEmptyDays:false,preferLoadingDate:true)
         +['columnFilters'=>(object)$filters];
 }
 
@@ -302,7 +302,17 @@ function workspace_ezz_endpoint(string $method): never {
         $points=$input['data']['points']??null;
         if (!is_array($points) || !array_is_list($points)) throw new ApiError('ezz_fields','Проверьте точки маршрута.');
         $data=workspace_ezz_clean_fields($input['data'],count($points));
+        $defaults=[];
+        if ($data['cargoNet']==='') {
+            $default=workspace_ezz_net_from_trip($table,$trip);
+            if ($default!=='') $defaults['cargoNet']=$data['cargoNet']=$default;
+        }
+        if ($data['cargoGross']==='') {
+            $default=workspace_ezz_gross_from_trip($table,$trip);
+            if ($default!=='') $defaults['cargoGross']=$data['cargoGross']=$default;
+        }
         $result=['errors'=>(object)workspace_ezz_validate($data)];
+        $result['defaults']=(object)$defaults;
         if (($input['checkDuplicate']??false)===true) {
             $result['duplicate']=workspace_ezz_duplicate($trip,$data['number'],workspace_ezz_sender());
         }
@@ -355,8 +365,8 @@ function workspace_ezz_endpoint(string $method): never {
     $saved=$pendingRemote ? workspace_ezz_version($document['pending_json'])
         : ($reviewDraft ?? ($document ? workspace_ezz_document_version($document) : null));
     $fields=$saved['data']??$sources['data'];
-    if ($canEdit && ($fields['cargoNet']??'')==='' && $sources['data']['cargoNet']!=='') {
-        $fields['cargoNet']=$sources['data']['cargoNet'];
+    if ($canEdit) foreach (['cargoNet','cargoGross'] as $weight) {
+        if (($fields[$weight]??'')==='' && $sources['data'][$weight]!=='') $fields[$weight]=$sources['data'][$weight];
     }
     $contractChoices=$showSources ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data'],
         $sources['stamp']['contractParties']['shipperKpp']) : [];
@@ -464,7 +474,8 @@ function workspace_ezz_statuses(array $table,mixed $raw,bool $live=false): never
                 $state=$row['ezzState'];
                 $liveRows[$id]=['label'=>$row['values']['EZS'],'state'=>$state,'color'=>$row['ezzStatusColor'],
                     'action'=>$row['ezzAction'],'readiness'=>$row['ezzReadiness'],
-                    'calculatedNet'=>$row['values'][WORKSPACE_TRIP_CALCULATED_NET_COLUMN]??''];
+                    'calculatedNet'=>$row['values'][WORKSPACE_TRIP_CALCULATED_NET_COLUMN]??'',
+                    'sourceValues'=>array_diff_key($row['values'],['EZR'=>true,'EZS'=>true])];
                 if ($state!==null) {
                     $statuses[$id]=$row['values']['EZS'];
                     $colors[$id]=$row['ezzStatusColor'];
@@ -522,7 +533,9 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             ? $sourceCount : count($savedData['points']);
         if (isset($changes['unloading'])) $pointCount=$sourceCount;
         $payload=workspace_ezz_clean_fields($input['data']??null,$pointCount);
-        if ($payload['cargoNet']==='' && $initial['cargoNet']!=='') $payload['cargoNet']=$initial['cargoNet'];
+        foreach (['cargoNet','cargoGross'] as $weight) {
+            if ($payload[$weight]==='' && $initial[$weight]!=='') $payload[$weight]=$initial[$weight];
+        }
         $wanted=['data'=>$payload,'source'=>$stamp];
         $revision=(int)($document['revision']??0);
         if ($expected!==$revision || ($state!==null && $state!=='draft')) {

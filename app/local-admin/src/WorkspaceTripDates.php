@@ -170,7 +170,7 @@ function workspace_trip_date_group_label(string $key): string {
 }
 
 function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsByDate,bool $hasColumnFilters,
-    bool $allowTransitDrafts=false,bool $includeEmptyDays=true): array {
+    bool $allowTransitDrafts=false,bool $includeEmptyDays=true,bool $preferLoadingDate=false): array {
     if (!$groupTripsByDate || !workspace_can('field','F','view',$table['id'])) {
         return ['rowIds'=>workspace_trip_row_order_apply(['flat'=>$ids],$table['id'])['flat'],'tripDateGroups'=>[]];
     }
@@ -185,8 +185,9 @@ function workspace_trip_manifest_order(array $table,array $ids,bool $groupTripsB
             JSON_UNQUOTE(JSON_EXTRACT(values_json,'$.tripClipboardDay')) AS placement FROM records
             WHERE table_id=? AND archived=0 AND row_num IN ($placeholders) ORDER BY row_num",[$table['id'],...$batch]);
         foreach ($rows as $row) {
-            $raw=($row['placement']??'').'|'.($row['trip_date']??'null');
-            $key=$keys[$raw]??=workspace_trip_record_group($row);
+            $raw=($preferLoadingDate ? '' : ($row['placement']??'')).'|'.($row['trip_date']??'null');
+            $key=$keys[$raw]??=($preferLoadingDate
+                ? workspace_trip_date_group_key(json_decode($row['trip_date']??'null',true)) : workspace_trip_record_group($row));
             $id=(int)$row['row_num'];
             $dates[$key][]=$id;
             if ($readTransit && $key==='undated'

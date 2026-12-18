@@ -12,9 +12,9 @@ const WORKSPACE_EZZ_SOURCE_GROUPS=[
     'planDate'=>'«Основное» → C «Слот», F «Дата» и G «Время»',
     'container'=>'«Основное» → H «Номер ктк» и I «Тип»',
     'containerCatalog'=>'Справочник «Типы контейнеров»',
-    'cargo'=>'«Основное» → AI «Вес груза (нетто)», AJ «Места», AK «Характеристики» и I «Тип»',
+    'cargo'=>'«Основное» → J «Вес (брутто)», AI «Вес груза (нетто)», AJ «Места», AK «Характеристики» и I «Тип»',
     'shipper'=>'Настройки организации-отправителя',
-    'vehicle'=>'Типовые требования к перевозке по данным груза',
+    'vehicle'=>'Справочник транспорта, тип контейнера и требования по данным груза',
 ];
 const WORKSPACE_EZZ_CARRIER_FIELDS=['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'];
 const WORKSPACE_EZZ_SHIPPER_FIELDS=['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'];
@@ -58,6 +58,7 @@ function workspace_ezz_grid_sources_cache(array $table,array $trips,array $docum
     if (!$eligible) return [];
     $sender=workspace_ezz_sender();
     $cache=['sender'=>$sender]+workspace_ezz_grid_carrier_sources($table,$eligible);
+    $cache['vehicleTypes']=workspace_ezz_vehicle_types($table,$eligible,$cache['fleet']??[]);
     $links=vitrine_catalog_links($table);
     if (isset($links['E']) && workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) {
         $cache['terminalDirectory']=workspace_terminal_directory_details((int)$links['E']['id']);
@@ -104,6 +105,11 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     $sender=$sourcesCache['sender']??=workspace_ezz_sender();
     $shipperKpp=strlen((string)($sender['inn']??''))===10 ? trim((string)($sender['kpp']??'')) : '';
     $data=workspace_ezz_initial_fields($table,$trip,$row,$details,$sender,$sourcesCache,$refreshCarrierName);
+    $grossDefault='';
+    if ($data['cargoGross']==='' && isset($visible['J'],$visible['AI'])) {
+        $grossDefault=workspace_trip_gross_when_missing((string)($values['AI']??''),(string)($values['J']??''));
+        if ($grossDefault!=='') $data['cargoGross']=$grossDefault;
+    }
     $calculatedNet=null;
     if ($data['cargoNet']==='' && isset($visible['I'],$visible['J'],$visible['AI'])) {
         $calculatedNet=workspace_trip_calculated_net((string)($values['I']??''),(string)($values['J']??''),(string)($values['AI']??''));
@@ -122,7 +128,10 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     $data=array_replace($data,$partyFields);
     $archiveCarrierFields=array_keys($notes);
     if ($calculatedNet!==null) $notes['cargoNet']='Из веса J вычтена масса тары '.$calculatedNet['tare'].' кг.';
-    $vehicleDefaults=workspace_ezz_vehicle_defaults($data,$containerDimensions['volume']??'');
+    if ($grossDefault!=='') $notes['cargoGross']='Вес из столбца J «Вес (брутто)», при пустом брутто груза в AI.';
+    $sourcesCache['vehicleTypes']??=workspace_ezz_vehicle_types($table,[$trip],$sourcesCache['fleet']??[]);
+    $vehicleType=$sourcesCache['vehicleTypes'][(int)$trip['id']]??'';
+    $vehicleDefaults=workspace_ezz_vehicle_defaults($data,$containerDimensions['volume']??'',$vehicleType);
     $data+=$vehicleDefaults;
     if ($readinessOnly) {
         $contract=$sourcesCache['contracts'][$carrierId]??null;
@@ -131,7 +140,9 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     }
     $containerPlaces=isset($visible['AJ']) ? workspace_ezz_container_place_choices(vitrine_container_input((string)($values['H']??'')),
         $containerType,trim((string)($values['AJ']??'')),$containerDimensions) : [];
-    if (isset($vehicleDefaults['vehicleType'])) $notes['vehicleType']='Типовые требования из отправленных ЭЗЗ. Сверьте с условиями рейса.';
+    if (isset($vehicleDefaults['vehicleType'])) $notes['vehicleType']=$vehicleType!==''
+        ? 'Тип автомобиля по номеру тягача в справочнике транспорта.' : 'Типовые требования из отправленных ЭЗЗ. Сверьте с условиями рейса.';
+    if (isset($vehicleDefaults['vehicleVolume'])) $notes['vehicleVolume']='Вместимость по типу контейнера из справочника.';
     if ($data['points'][0]['owner']!=='') $notes['points.0.owner']='Полное наименование DaData по ИНН из справочника «Терминалы».';
     $fromFields=static fn(array $keys): array=>array_intersect_key($data,array_fill_keys($keys,true));
     $groups=[
@@ -427,6 +438,24 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
     foreach ($details as $point) $fields['points'][]=['address'=>workspace_ezz_source_text($point['address']),'time'=>''];
     if (count($fields['points'])===1) $fields['points'][]=['address'=>'','time'=>''];
     return $fields;
+}
+
+function workspace_ezz_net_from_trip(array $table,array $trip): string {
+    if (!workspace_can('field','AI','view',$table['id'])) return '';
+    $values=$trip['values'];
+    $weights=(string)($values['AI']??'');
+    $actual=workspace_trip_actual_net($weights);
+    if ($actual!=='' || !workspace_can('field','J','view',$table['id']) || !workspace_can('field','I','view',$table['id'])) return $actual;
+    return workspace_trip_calculated_net((string)($values['I']??''),(string)($values['J']??''),$weights)['kg']??'';
+}
+
+function workspace_ezz_gross_from_trip(array $table,array $trip): string {
+    if (!workspace_can('field','AI','view',$table['id'])) return '';
+    $values=$trip['values'];
+    $weights=(string)($values['AI']??'');
+    $actual=workspace_trip_actual_gross($weights);
+    if ($actual!=='' || !workspace_can('field','J','view',$table['id'])) return $actual;
+    return workspace_trip_gross_when_missing($weights,(string)($values['J']??''));
 }
 
 function workspace_ezz_field_definitions(array $data): array {
