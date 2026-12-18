@@ -5,11 +5,15 @@ require_once __DIR__.'/IntegrationDiadoc.php';
 const WORKSPACE_EZZ_DIADOC_TYPE='LogisticsOrderRequest';
 const WORKSPACE_EZZ_DIADOC_VERSION='zakzvper_05_01_01';
 
+function workspace_ezz_diadoc_live_draft_enabled(): bool {
+    return !workspace_ezz_fixture_enabled() && (runtime_config()['EZZ_DIADOC_DRAFT_ENABLED']??null)==='1';
+}
+
 function workspace_ezz_diadoc_enabled(): bool {
     $runtime=runtime_config();
-    return !workspace_ezz_fixture_enabled() && ($runtime['EZZ_DIADOC_TRIAL_ENABLED']??null)==='1'
+    return workspace_ezz_diadoc_live_draft_enabled() || (!workspace_ezz_fixture_enabled() && ($runtime['EZZ_DIADOC_TRIAL_ENABLED']??null)==='1'
         && workspace_ezz_archive_guid($runtime['EZZ_DIADOC_TRIAL_BOX_ID']??null)!==null
-        && trim((string)($runtime['EZZ_DIADOC_TRIAL_RECIPIENTS']??''))!=='';
+        && trim((string)($runtime['EZZ_DIADOC_TRIAL_RECIPIENTS']??''))!=='');
 }
 
 function workspace_ezz_transport_enabled(): bool {
@@ -18,6 +22,7 @@ function workspace_ezz_transport_enabled(): bool {
 
 function workspace_ezz_provider_url(array $document): ?string {
     if (workspace_ezz_fixture_enabled()) return app_url_path('/api/workspace/ezz-fixture?recordId='.$document['record_id']);
+    if (workspace_ezz_diadoc_live_draft_enabled() && $document['state']==='draft') return 'https://diadoc.kontur.ru/';
     return workspace_ezz_diadoc_enabled() ? 'https://logist.kontur.ru/' : null;
 }
 
@@ -25,6 +30,13 @@ function workspace_ezz_diadoc_check_boxes(string $sender,string $carrier): void 
     $runtime=runtime_config();
     $from=workspace_ezz_archive_guid($sender);
     $to=workspace_ezz_archive_guid($carrier);
+    if (workspace_ezz_diadoc_live_draft_enabled()) {
+        $own=workspace_ezz_archive_guid(workspace_ezz_sender()['boxId']??null);
+        if ($own===null || $from!==$own || $to===null || $from===$to) {
+            throw new ApiError('ezz_box','Выберите собственный ящик отправителя и ящик перевозчика.',422);
+        }
+        return;
+    }
     $allowed=array_map('workspace_ezz_archive_guid',array_map('trim',explode(',',(string)($runtime['EZZ_DIADOC_TRIAL_RECIPIENTS']??''))));
     if (!workspace_ezz_diadoc_enabled() || $from===null || $to===null || $from===$to
         || $from!==workspace_ezz_archive_guid($runtime['EZZ_DIADOC_TRIAL_BOX_ID']??null)
@@ -34,10 +46,40 @@ function workspace_ezz_diadoc_check_boxes(string $sender,string $carrier): void 
 }
 
 function workspace_ezz_diadoc_check_organizations(string $access,array $data): void {
+    $live=workspace_ezz_diadoc_live_draft_enabled();
+    if ($live) {
+        $own=workspace_ezz_sender();
+        if (($own['inn']??null)!==$data['shipperInn']) {
+            throw new IntegrationServiceError('configuration','Отправитель должен совпадать с собственной организацией ЛК.');
+        }
+        $employee=integration_diadoc_request($access,'/GetMyEmployee',['boxId'=>$data['shipperBox']]);
+        $rights=array_column($employee['Permissions']['Actions']??[],'IsAllowed','Name');
+        if (empty($rights['CreateDocuments']) || empty($rights['DeleteRestoreDocuments'])) {
+            throw new IntegrationServiceError('configuration','Для создания и отката черновика требуется доступ к созданию и удалению документов.');
+        }
+    }
     foreach (['shipper','carrier'] as $side) {
         $organization=integration_diadoc_request($access,'/GetOrganization',['boxId'=>$data[$side.'Box']]);
-        if (($organization['IsTest']??false)!==true || ($organization['Inn']??'')!==$data[$side.'Inn']) {
-            throw new IntegrationServiceError('configuration','Ящик не подтверждён как испытательный ящик указанной организации.');
+        if (($organization['IsTest']??false)!==(!$live) || ($organization['Inn']??'')!==$data[$side.'Inn']) {
+            throw new IntegrationServiceError('configuration',$live
+                ? 'ИНН или тип ящика не совпадает с организацией в Диадоке.'
+                : 'Ящик не подтверждён как испытательный ящик указанной организации.');
+        }
+    }
+}
+
+function workspace_ezz_diadoc_require_new_number(string $access,array $data,?string $ownMessage=null): void {
+    $result=integration_diadoc_request($access,'/V3/GetDocuments',[
+        'boxId'=>$data['shipperBox'],'filterCategory'=>WORKSPACE_EZZ_DIADOC_TYPE.'.Outbound',
+        'documentNumber'=>$data['number']]);
+    if (!is_array($result['Documents']??null)) {
+        throw new IntegrationServiceError('response','Диадок не подтвердил результат поиска заявки по номеру.');
+    }
+    foreach ($result['Documents']??[] as $document) {
+        if (mb_strtolower(trim((string)($document['DocumentNumber']??'')))===mb_strtolower($data['number'])
+            && ($ownMessage===null || ($document['MessageId']??null)!==$ownMessage)
+            && empty($document['IsDeleted']) && empty($document['IsTest'])) {
+            throw new IntegrationServiceError('configuration','В Диадоке уже есть исходящая ЭЗЗ с таким номером.');
         }
     }
 }
@@ -48,7 +90,36 @@ function workspace_ezz_xml_element(DOMElement $parent,string $tag,array $attribu
     return $child;
 }
 
-function workspace_ezz_diadoc_xml(array $data): string {
+function workspace_ezz_diadoc_signer_certificate(string $access,array $data,bool $requireToken=false): string {
+    $result=integration_diadoc_request($access,'/GetMyCertificates',['boxId'=>$data['shipperBox']]);
+    $now=((int)time()+62135596800)*10000000;
+    $certificates=array_values(array_filter($result['Certificates']??[],static fn(array $certificate): bool=>
+        ($certificate['SubjectType']??'')==='LegalEntity' && ($certificate['Inn']??'')===$data['shipperInn']
+        && (int)($certificate['ValidFrom']??0)<=$now && (int)($certificate['ValidTo']??0)>$now
+        && preg_match('/^[A-Fa-f0-9]{40}$/D',(string)($certificate['Thumbprint']??''))));
+    if ($requireToken) {
+        $certificates=array_values(array_filter($certificates,static fn(array $certificate): bool=>
+            in_array('TokenUsage',$certificate['Usages']??[],true)
+            && (!isset($certificate['PrivateKeyValidTo']) || (int)$certificate['PrivateKeyValidTo']>$now)));
+    }
+    $defaults=array_values(array_filter($certificates,static fn(array $cert): bool=>!empty($cert['IsDefault'])));
+    $chosen=count($defaults)===1 ? $defaults[0] : (count($certificates)===1 ? $certificates[0] : null);
+    if (!$chosen) throw new IntegrationServiceError('configuration',$requireToken
+        ? 'Для отправки нужен однозначный действующий сертификат КЭП организации на носителе.'
+        : 'Не найден однозначный действующий сертификат организации-отправителя в Диадоке.');
+    return strtoupper($chosen['Thumbprint']);
+}
+
+function workspace_ezz_diadoc_signers(DOMDocument $doc,array $data,?string $thumbprint=null): DOMElement {
+    $signers=$doc->createElement('Signers');
+    $signers->setAttribute('BoxId',$data['shipperBox']);
+    $signer=workspace_ezz_xml_element($signers,'Signer',['SignerPowersConfirmationMethod'=>'1','SignatureType'=>'1']);
+    if ($thumbprint!==null) workspace_ezz_xml_element($signer,'Certificate',['CertificateThumbprint'=>$thumbprint]);
+    workspace_ezz_xml_element($signer,'Position',['PositionSource'=>$thumbprint===null ? 'Employee' : 'Certificate']);
+    return $signers;
+}
+
+function workspace_ezz_diadoc_xml(array $data,?string $thumbprint=null): string {
     $doc=new DOMDocument('1.0','utf-8');
     $title=$doc->appendChild($doc->createElement('LogisticsOrderRequestSenderTitle'));
     $date=static fn(string $value): string=>implode('.',array_reverse(explode('-',$value)));
@@ -102,7 +173,7 @@ function workspace_ezz_diadoc_xml(array $data): string {
         ['Height'=>$data['cargoHeight'],'Length'=>$data['cargoLength'],'Width'=>$data['cargoWidth']]);
     workspace_ezz_xml_element($order,'VehicleRequirements',
         ['Type'=>$data['vehicleType'],'WeightCapacity'=>$data['vehicleWeight'],'VolumeCapacity'=>$data['vehicleVolume']]);
-    workspace_ezz_xml_element(workspace_ezz_xml_element($title,'Signers',['BoxId'=>$data['shipperBox']]),'Signer');
+    $title->appendChild(workspace_ezz_diadoc_signers($doc,$data,$thumbprint));
     return $doc->saveXML();
 }
 
@@ -118,12 +189,22 @@ function workspace_ezz_diadoc_attachment(array $message): array {
 
 function workspace_ezz_diadoc_save(array $table,int $id,string $operation,int $expected,array $wanted): void {
     $lock='ezz-post-'.$operation;
+    $numberLock=null;
     if (!(bool)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()) {
         throw new ApiError('ezz_pending','Контур завершает предыдущее сохранение.',409);
     }
     try {
+        if (workspace_ezz_diadoc_live_draft_enabled()) {
+            $data=$wanted['data'];
+            $numberLock='ezz-number-'.substr(hash('sha256',workspace_ezz_archive_guid($data['shipperBox']).'|'.mb_strtolower($data['number'])),0,48);
+            if (!(bool)wquery('SELECT GET_LOCK(?,0)',[$numberLock])->fetchColumn()) {
+                $numberLock=null;
+                throw new ApiError('ezz_pending','Заявка с таким номером уже обрабатывается. Повторите проверку.',409);
+            }
+        }
         workspace_ezz_diadoc_send_pending($table,$id,$operation,$expected,$wanted);
     } finally {
+        if ($numberLock!==null) wquery('SELECT RELEASE_LOCK(?)',[$numberLock]);
         wquery('SELECT RELEASE_LOCK(?)',[$lock]);
     }
 }
@@ -159,11 +240,20 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
             if (!$xml) throw new IntegrationServiceError('response','Восстановите черновик у администратора ЭДО.');
         } else {
             workspace_ezz_diadoc_check_organizations($access,$data);
+            $previousNumber=$document['state']==='draft' ? workspace_ezz_document_version($document)['data']['number'] : null;
+            if (workspace_ezz_diadoc_live_draft_enabled() && $previousNumber!==$data['number']) {
+                $trip=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true)[$id]??null);
+                if (workspace_ezz_duplicate($trip,$data['number'],['boxId'=>$data['shipperBox']])==='number') {
+                    throw new IntegrationServiceError('configuration','В ЛК уже есть ЭЗЗ с таким номером.');
+                }
+                workspace_ezz_diadoc_require_new_number($access,$data,$document['message_id']);
+            }
             $query=http_build_query(['boxId'=>$data['shipperBox'],'documentTypeNamedId'=>WORKSPACE_EZZ_DIADOC_TYPE,
                 'documentFunction'=>'default','documentVersion'=>WORKSPACE_EZZ_DIADOC_VERSION,'titleIndex'=>0],'','&',PHP_QUERY_RFC3986);
+            $thumbprint=workspace_ezz_diadoc_live_draft_enabled() ? workspace_ezz_diadoc_signer_certificate($access,$data) : null;
             $xml=integration_diadoc_http(INTEGRATION_DIADOC_API.'/GenerateTitleXml?'.$query,
                 ['Authorization: Bearer '.$access,'Content-Type: application/xml; charset=utf-8','Accept: application/xml'],
-                workspace_ezz_diadoc_xml($data),2_000_000);
+                workspace_ezz_diadoc_xml($data,$thumbprint),2_000_000);
         }
     } catch (IntegrationServiceError $error) {
         if (!$wasAttempted) workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected',$table);
@@ -179,7 +269,7 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
     });
     if (!$start) return;
     try {
-        $body=workspace_ezz_diadoc_post_body($data,$xml,$expected>0 ? $document['message_id'] : null);
+        $body=workspace_ezz_diadoc_post_body($data,$xml,$document['state']==='draft' ? $document['message_id'] : null);
         $result=integration_diadoc_request($access,'/V3/PostMessage',
             ['operationId'=>'ezz-'.$operation.'-'.$expected],$body);
         $attachment=workspace_ezz_diadoc_attachment($result);
@@ -211,13 +301,57 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
 }
 
 function workspace_ezz_diadoc_post_body(array $data,string $xml,?string $previousMessage): array {
-    $body=['FromBoxId'=>$data['shipperBox'],'ToBoxId'=>$data['carrierBox'],'IsDraft'=>true,
+    $body=['FromBoxId'=>$data['shipperBox'],'ToBoxId'=>$data['carrierBox'],'IsDraft'=>true,'StrictDraftValidation'=>true,
         'DocumentAttachments'=>[[
             'SignedContent'=>['Content'=>base64_encode($xml)],'TypeNamedId'=>WORKSPACE_EZZ_DIADOC_TYPE,
             'Function'=>'default','Version'=>WORKSPACE_EZZ_DIADOC_VERSION,
         ]]];
     if ($previousMessage!==null) $body['FromDraftId']=$previousMessage;
     return $body;
+}
+
+/** Only recycle the exact unsigned draft created by this LK revision. */
+function workspace_ezz_diadoc_draft_recycled(array $message,array $document): bool {
+    if (($message['MessageId']??null)!==$document['message_id']
+        || ($message['MessageType']??'')!=='Draft'
+        || !empty($message['DraftIsTransformedToMessageIdList'])
+        || integration_diadoc_id($message['FromBoxId']??null)!==integration_diadoc_id($document['box_id'])) {
+        throw new ApiError('ezz_external_version','Черновик изменён или отправлен в Диадоке. Откат недоступен.',409);
+    }
+    if (!empty($message['DraftIsRecycled'])) return true;
+    $attachment=workspace_ezz_diadoc_attachment($message);
+    $roots=array_filter($message['Entities']??[],static fn(array $entity): bool=>
+        ($entity['EntityType']??'')==='Attachment' && empty($entity['ParentEntityId']));
+    $signatures=array_filter($message['Entities']??[],static fn(array $entity): bool=>($entity['EntityType']??'')==='Signature');
+    if (($attachment['EntityId']??null)!==$document['entity_id'] || count($roots)!==1 || $signatures) {
+        throw new ApiError('ezz_external_version','Состав или подписи черновика изменились. Откат недоступен.',409);
+    }
+    return false;
+}
+
+function workspace_ezz_diadoc_recycle_draft(array $document): void {
+    $box=$document['box_id'];
+    $draft=$document['message_id'];
+    $data=workspace_ezz_document_version($document)['data'];
+    workspace_ezz_diadoc_check_boxes($box,$data['carrierBox']);
+    try {
+        $access=integration_diadoc_access(true);
+        $read=static fn()=>integration_diadoc_request($access,'/V6/GetMessage',['boxId'=>$box,'messageId'=>$draft]);
+        if (workspace_ezz_diadoc_draft_recycled($read(),$document)) return;
+        $query=http_build_query(['boxId'=>$box,'draftId'=>$draft],'','&',PHP_QUERY_RFC3986);
+        try {
+            integration_diadoc_http(INTEGRATION_DIADOC_API.'/RecycleDraft?'.$query,
+                ['Authorization: Bearer '.$access,'Accept: application/json'],'');
+        } catch (IntegrationServiceError $error) {
+            if (!workspace_ezz_diadoc_draft_recycled($read(),$document)) throw $error;
+            return;
+        }
+        if (!workspace_ezz_diadoc_draft_recycled($read(),$document)) {
+            throw new ApiError('ezz_pending','Удаление черновика ещё не подтверждено Диадоком. Повторите откат.',409);
+        }
+    } catch (IntegrationServiceError $error) {
+        throw new ApiError('ezz_diadoc','Диадок не подтвердил удаление черновика. '.$error->getMessage(),502);
+    }
 }
 
 function workspace_ezz_diadoc_message(string $access,string $box,string $start): array {
@@ -291,6 +425,11 @@ function workspace_ezz_diadoc_observe(array $table,int $id): void {
                 throw new IntegrationServiceError('response','Черновик изменён в Контуре. Откройте актуальную версию там.');
             }
             return;
+        }
+        if ($document['state']==='draft') {
+            $attachment=workspace_ezz_sent_message($message,$document);
+        } elseif ($attachment['EntityId']!==$document['entity_id']) {
+            throw new IntegrationServiceError('response','В отправленном документе изменился титул ЭЗЗ.');
         }
         $sentSignature=array_filter($message['Entities']??[],static fn(array $entity): bool=>
             ($entity['EntityType']??'')==='Signature' && ($entity['ParentEntityId']??'')===$attachment['EntityId']

@@ -23,9 +23,14 @@ function workspace_ezz_duplicate(array $trip,string $number,array $sender): ?str
     $senderBox=workspace_ezz_archive_guid($sender['boxId']??null);
     if ($senderBox===null || ($number==='' && !$container)) return null;
     $match=null;
+    $compactBox=str_replace('-','',$senderBox);
     $local=wquery("SELECT COALESCE(payload_json->>'$.number',payload_json->>'$.data.number') AS number
-        FROM trip_ezz_documents WHERE record_id<>? AND box_id IN (?,?) AND message_id IS NOT NULL AND state IS NOT NULL",
-        [(int)$trip['id'],$senderBox,str_replace('-','',$senderBox)]);
+        FROM trip_ezz_documents WHERE record_id<>? AND box_id IN (?,?) AND message_id IS NOT NULL AND state IS NOT NULL
+        UNION ALL
+        SELECT COALESCE(d.pending_json->>'$.number',d.pending_json->>'$.data.number') FROM trip_ezz_documents d
+        JOIN trip_ezz_carrier_replies q USING (record_id) WHERE d.record_id<>? AND q.post_attempted=TRUE
+        AND LOWER(COALESCE(d.pending_json->>'$.shipperBox',d.pending_json->>'$.data.shipperBox')) IN (?,?)",
+        [(int)$trip['id'],$senderBox,$compactBox,(int)$trip['id'],$senderBox,$compactBox]);
     foreach ($local as $document) {
         $found=workspace_ezz_duplicate_match((string)$document['number'],$number,$container);
         if ($found==='number') return $found;

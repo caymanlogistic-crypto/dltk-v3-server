@@ -1,9 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
-require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzCarrierReply.php';
-require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzDiadoc.php';
-require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzDraft.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceEzz.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripExpenseVat.php';
 
 function check_ezz_reply(bool $condition,string $message): void {
@@ -69,9 +67,63 @@ $epd=workspace_ezz_diadoc_epd_status(['LastOuterDocflows'=>[
 ]]);
 check_ezz_reply($epd['NamedId']==='4000211050','Use the order request aggregation status.');
 $draft=workspace_ezz_diadoc_post_body(['shipperBox'=>$sender,'carrierBox'=>$carrier],'<Test/>','v1');
-check_ezz_reply($draft['IsDraft']===true && $draft['FromDraftId']==='v1' && $draft['ToBoxId']===$carrier,'Create a draft version.');
+check_ezz_reply($draft['IsDraft']===true && $draft['StrictDraftValidation']===true
+    && $draft['FromDraftId']==='v1' && $draft['ToBoxId']===$carrier,'Create a validated draft version.');
 $content=$draft['DocumentAttachments'][0]['SignedContent'];
 check_ezz_reply(base64_decode($content['Content'],true)==='<Test/>' && !isset($content['Signature']),'Draft is unsigned.');
+$localDraft=['message_id'=>'draft-1','entity_id'=>'title-1','box_id'=>$sender];
+$remoteDraft=['MessageId'=>'draft-1','MessageType'=>'Draft','FromBoxId'=>$sender,'Entities'=>[
+    ['EntityType'=>'Attachment','EntityId'=>'title-1','FileName'=>'ON_ZAKZVGO_TRAINING.xml'],
+]];
+check_ezz_reply(!workspace_ezz_diadoc_draft_recycled($remoteDraft,$localDraft),'Only the current unsigned draft is eligible.');
+check_ezz_reply(workspace_ezz_diadoc_draft_recycled(['DraftIsRecycled'=>true]+$remoteDraft,$localDraft),
+    'A confirmed earlier deletion is safely repeatable.');
+foreach ([['MessageType'=>'Letter'],['DraftIsTransformedToMessageIdList'=>['another-draft']],
+    ['Entities'=>[...$remoteDraft['Entities'],['EntityType'=>'Signature','ParentEntityId'=>'title-1']]],
+    ['Entities'=>[...$remoteDraft['Entities'],['EntityType'=>'Attachment','EntityId'=>'another-document']]],
+    ['FromBoxId'=>$carrier]] as $changedDraft) {
+    try {
+        workspace_ezz_diadoc_draft_recycled($changedDraft+$remoteDraft,$localDraft);
+        throw new RuntimeException('An unsafe rollback was accepted.');
+    } catch (ApiError $error) {
+        check_ezz_reply($error->publicCode==='ezz_external_version','Do not remove the wrong, changed or signed message.');
+    }
+}
+$localDraft['state']='draft';
+$localDraft['payload_json']=json_encode(['carrierBox'=>$carrier,'_ezzSource'=>[]],JSON_THROW_ON_ERROR);
+$send=workspace_ezz_diadoc_send_body($localDraft,base64_encode('test-signature'),'patched-content/test');
+check_ezz_reply($send['DraftId']==='draft-1' && $send['ToBoxId']===$carrier
+    && $send['DocumentSignatures'][0]===['ParentEntityId'=>'title-1','Signature'=>base64_encode('test-signature'),
+        'PatchedContentId'=>'patched-content/test'],'SendDraft uses the specific prepared and signed title.');
+$letter=['MessageId'=>'letter-1','MessageType'=>'Letter','CreatedFromDraftId'=>'draft-1','FromBoxId'=>$sender,'ToBoxId'=>$carrier,
+    'Entities'=>[...$remoteDraft['Entities'],['EntityType'=>'Signature','ParentEntityId'=>'title-1','SignerBoxId'=>$sender]]];
+check_ezz_reply(workspace_ezz_sent_message($letter,$localDraft)['EntityId']==='title-1','Recognize only the sent letter with the expected signature.');
+foreach ([['MessageType'=>'Draft'],['CreatedFromDraftId'=>'other'],['ToBoxId'=>$sender],['Entities'=>$remoteDraft['Entities']],
+    ['Entities'=>[['EntityType'=>'Attachment','EntityId'=>'another-title','FileName'=>'ON_ZAKZVGO_TRAINING.xml'],
+        ['EntityType'=>'Signature','ParentEntityId'=>'another-title','SignerBoxId'=>$sender]]]] as $wrong) {
+    try {
+        workspace_ezz_sent_message($wrong+$letter,$localDraft);
+        throw new RuntimeException('An unsafe send confirmation was accepted.');
+    } catch (IntegrationServiceError $error) { check_ezz_reply($error->kind==='response','Reject unexpected send confirmation.'); }
+}
+$prepared=['posted'=>true,'operationId'=>'operation','revision'=>2,'messageId'=>'draft-1','entityId'=>'title-1'];
+$observed=['operation_id'=>'operation','revision'=>3];$reference=['messageId'=>'draft-1','entityId'=>'title-1'];
+check_ezz_reply(workspace_ezz_send_retry_matches($prepared,$observed,$reference),'The earlier confirmed send matches its prepared operation.');
+check_ezz_reply(!workspace_ezz_send_retry_matches(['posted'=>false]+$prepared,$observed,$reference)
+    && !workspace_ezz_send_retry_matches($prepared,['operation_id'=>'another']+$observed,$reference)
+    && !workspace_ezz_send_retry_matches($prepared,$observed,['entityId'=>'another-title']+$reference),
+    'An unrelated or never attempted send is not an idempotent success.');
+$pendingDocument=['operation_id'=>'operation','revision'=>2,'message_id'=>'draft-1','entity_id'=>'title-1']+$localDraft;
+$operationId=workspace_ezz_send_operation_id($pendingDocument,$send);
+$pending=['operationId'=>$operationId,'revision'=>2,'body'=>array_reverse($send,true)];
+$pendingDocument['send_pending_json']=json_encode($pending,JSON_THROW_ON_ERROR);
+check_ezz_reply(workspace_ezz_pending_send($pendingDocument)===['operationId'=>$operationId,'revision'=>2,'body'=>$send],
+    'Reuse the persisted signed request and operation ID regardless of JSON property order.');
+$pending['body']['DocumentSignatures'][0]['Signature']=base64_encode('changed-signature');
+try {
+    workspace_ezz_pending_send(['send_pending_json'=>json_encode($pending,JSON_THROW_ON_ERROR)]+$pendingDocument);
+    throw new RuntimeException('An altered pending signature was accepted.');
+} catch (ApiError $error) { check_ezz_reply($error->publicCode==='ezz_pending','Reject an altered signed request.'); }
 
 $organization='a0000000-0000-4000-8000-000000000075';
 $contract=['ВидДоговора'=>'СПоставщиком','Организация_Key'=>$organization,'Номер'=>'У-40/20','Description'=>'Перевозка грузов',
