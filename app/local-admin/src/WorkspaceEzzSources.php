@@ -231,17 +231,15 @@ function workspace_ezz_container_place_choices(?string $container,string $type,s
     return $options;
 }
 
-function workspace_ezz_vehicle_defaults(array $fields,string $volume=''): array {
-    $weight=['vehicleWeight'=>'40'];
-    $name=$fields['cargoName'];
-    if ($fields['cargoPackaging']!=='CN' || $name==='' || preg_match(
-        '/(?:\b(?:adr|imo|un|адр)(?=\b|\d)|опасн|негабарит|рефриж|рефконт|температур|холодов|(?:за)?морож|охлажд|санитар|медикамент|лекарств|фарма|химикат|аэрозол|аккумулятор)/iu',$name)) return $weight;
-    $defaults=['vehicleType'=>'Тягач','other'=>'Отсутствуют'];
-    if (!preg_match('/(?:\bпищ|продукт[ыо]|питан|напит|сок\b|молоч|мяс|рыб|морепродукт|фрукт|овощ|круп|мук[аи]|зерн|сахар|вермишел|кондитер|шоколад|кофе|чай\b|корм|\bпив|\bвин[оа]|вод[аы]\b|консерв)/iu',$name)) {
-        $defaults+=['sanitary'=>'Отсутствуют','food'=>'Отсутствуют'];
-    }
-    if ($volume!=='') $defaults['vehicleVolume']=$volume;
-    return $defaults+$weight;
+function workspace_ezz_default_place_dimensions(string $type,array $dimensions): array {
+    if ($type!=='40') return ['cargoLength'=>'1','cargoWidth'=>'1','cargoHeight'=>'1'];
+    $high=workspace_container_type_dimensions($type,array_filter($dimensions,static fn($value): bool=>is_string($value) && $value!==''));
+    return ['cargoLength'=>$high['length'],'cargoWidth'=>$high['width'],'cargoHeight'=>$high['highHeight']];
+}
+
+function workspace_ezz_vehicle_defaults(): array {
+    return ['vehicleType'=>'Тягач','other'=>'Отсутствуют','sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
+        'vehicleVolume'=>'67.7','vehicleWeight'=>'40'];
 }
 
 function workspace_ezz_contract_covers(array $option,string $date): bool {
