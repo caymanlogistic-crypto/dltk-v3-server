@@ -110,13 +110,86 @@ function workspace_ezz_diadoc_signer_certificate(string $access,array $data,bool
     return strtoupper($chosen['Thumbprint']);
 }
 
-function workspace_ezz_diadoc_signers(DOMDocument $doc,array $data,?string $thumbprint=null): DOMElement {
+// The private runtime pins the representative and the power of attorney together.
+function workspace_ezz_diadoc_mchd_config(array $runtime,string $issuerInn): ?array {
+    if (($runtime['EZZ_DIADOC_MCHD_REQUIRED']??'0')!=='1') return null;
+    $number=workspace_ezz_archive_guid($runtime['EZZ_DIADOC_MCHD_ID']??null);
+    $inn=trim((string)($runtime['EZZ_DIADOC_MCHD_REPRESENTATIVE_INN']??''));
+    $thumbprint=strtoupper(trim((string)($runtime['EZZ_DIADOC_MCHD_CERT_THUMBPRINT']??'')));
+    $position=trim((string)($runtime['EZZ_DIADOC_MCHD_POSITION']??''));
+    if ($number===null || !preg_match('/^[0-9]{10}$/D',$issuerInn) || !preg_match('/^[0-9]{12}$/D',$inn)
+        || !preg_match('/^[A-F0-9]{40}$/D',$thumbprint) || $position==='' || mb_strlen($position)>255) {
+        throw new IntegrationServiceError('configuration','Не настроены подтверждённые реквизиты МЧД и сертификата представителя.');
+    }
+    return ['thumbprint'=>$thumbprint,'fullId'=>['RegistrationNumber'=>$number,'IssuerInn'=>$issuerInn,'RepresentativeInn'=>$inn],
+        'position'=>$position];
+}
+
+function workspace_ezz_diadoc_mchd_certificate(array $certificates,array $profile,int $now): string {
+    $matching=array_values(array_filter($certificates,static fn(array $certificate): bool=>
+        strtoupper((string)($certificate['Thumbprint']??''))===$profile['thumbprint']
+        && ($certificate['SubjectType']??'')==='PhysicalPerson'
+        && ($certificate['Inn']??'')===$profile['fullId']['RepresentativeInn']
+        && (int)($certificate['ValidFrom']??0)<=$now && (int)($certificate['ValidTo']??0)>$now
+        && in_array('TokenUsage',$certificate['Usages']??[],true)
+        && (!isset($certificate['PrivateKeyValidTo']) || (int)$certificate['PrivateKeyValidTo']>$now)));
+    if (count($matching)!==1) {
+        throw new IntegrationServiceError('configuration','Не найден действующий сертификат представителя по МЧД на носителе.');
+    }
+    return $profile['thumbprint'];
+}
+
+function workspace_ezz_diadoc_mchd_valid(array $response): bool {
+    $status=$response['PrevalidateStatus']??[];
+    return ($status['Severity']??null)==='Success' && ($status['StatusNamedId']??null)==='IsValid'
+        && ($status['Errors']??[])===[];
+}
+
+function workspace_ezz_diadoc_signing_profile(string $access,array $data): array {
+    $profile=workspace_ezz_diadoc_mchd_config(runtime_config(),$data['shipperInn']);
+    if ($profile===null) return ['thumbprint'=>workspace_ezz_diadoc_signer_certificate($access,$data,true),'fullId'=>null];
+    $result=integration_diadoc_request($access,'/GetMyCertificates',['boxId'=>$data['shipperBox']]);
+    workspace_ezz_diadoc_mchd_certificate($result['Certificates']??[],$profile,(time()+62135596800)*10000000);
+    $status=integration_diadoc_request($access,'/V2/PrevalidatePowerOfAttorney',['boxId'=>$data['shipperBox']], [
+        'FullId'=>$profile['fullId'],'ConfidantCertificate'=>['Thumbprint'=>$profile['thumbprint']],
+    ]);
+    if (!workspace_ezz_diadoc_mchd_valid($status)) {
+        throw new IntegrationServiceError('configuration','Диадок не подтвердил действительность МЧД и её соответствие сертификату представителя.');
+    }
+    return $profile;
+}
+
+function workspace_ezz_diadoc_signers(DOMDocument $doc,array $data,?string $thumbprint=null,?array $fullId=null,?string $position=null): DOMElement {
     $signers=$doc->createElement('Signers');
     $signers->setAttribute('BoxId',$data['shipperBox']);
-    $signer=workspace_ezz_xml_element($signers,'Signer',['SignerPowersConfirmationMethod'=>'1','SignatureType'=>'1']);
+    $signer=workspace_ezz_xml_element($signers,'Signer',['SignerPowersConfirmationMethod'=>$fullId===null ? '1' : '3','SignatureType'=>'1']);
     if ($thumbprint!==null) workspace_ezz_xml_element($signer,'Certificate',['CertificateThumbprint'=>$thumbprint]);
-    workspace_ezz_xml_element($signer,'Position',['PositionSource'=>$thumbprint===null ? 'Employee' : 'Certificate']);
+    if ($fullId===null) {
+        workspace_ezz_xml_element($signer,'Position',['PositionSource'=>$thumbprint===null ? 'Employee' : 'Certificate']);
+    } else {
+        $positionNode=workspace_ezz_xml_element($signer,'Position',['PositionSource'=>'Manual']);
+        $positionNode->textContent=$position??'';
+        $poa=workspace_ezz_xml_element($signer,'PowerOfAttorney');
+        $electronic=workspace_ezz_xml_element($poa,'Electronic');
+        $storage=workspace_ezz_xml_element($electronic,'Storage',['UseDefault'=>'false']);
+        workspace_ezz_xml_element($storage,'FullId',$fullId);
+    }
     return $signers;
+}
+
+function workspace_ezz_diadoc_mchd_title_matches(string $xml,array $profile): bool {
+    $doc=new DOMDocument();
+    if (!@$doc->loadXML($xml,LIBXML_NONET) || $doc->doctype!==null) return false;
+    $nodes=$doc->getElementsByTagName('ПодпИнфГО');
+    if ($nodes->length!==1) return false;
+    $signer=$nodes->item(0);
+    $poa=$signer->getElementsByTagName('СвДоверЭл');
+    $fio=$signer->getElementsByTagName('ФИО');
+    return $signer->getAttribute('ТипПодпис')==='1' && $signer->getAttribute('СпосПодтПолном')==='3'
+        && $signer->getAttribute('Должн')===$profile['position'] && $poa->length===1 && $fio->length===1
+        && trim($fio->item(0)->getAttribute('Фамилия'))!=='' && trim($fio->item(0)->getAttribute('Имя'))!==''
+        && workspace_ezz_archive_guid($poa->item(0)->getAttribute('НомДовер'))===$profile['fullId']['RegistrationNumber']
+        && trim($poa->item(0)->getAttribute('ДатаДовер'))!=='' && trim($poa->item(0)->getAttribute('ИдСистХран'))!=='';
 }
 
 function workspace_ezz_diadoc_xml(array $data,?string $thumbprint=null): string {
@@ -467,6 +540,12 @@ function workspace_ezz_diadoc_observe(array $table,int $id): void {
         $provider['message_id']=$message['MessageId'];
         $provider['entity_id']=$provider['title_id']=$attachment['EntityId'];
         if ($current['state']==='draft') {
+            // A send reservation may have appeared while the provider message was being read.
+            try {
+                workspace_ezz_sent_message($message,$current);
+            } catch (IntegrationServiceError $error) {
+                throw new ApiError('ezz_diadoc','Статус Контура не получен. '.$error->getMessage(),502);
+            }
             $provider['revision']++;
             $provider['state']='sent';
             workspace_ezz_record_observation($current,$provider);
