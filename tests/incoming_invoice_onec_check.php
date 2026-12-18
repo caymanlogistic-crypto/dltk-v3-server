@@ -1,0 +1,76 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
+require_once __DIR__.'/../app/local-admin/src/Workspace.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceIncomingInvoiceOnecWorker.php';
+
+function check_incoming_onec(bool $passed,string $message): void {
+    if (!$passed) throw new RuntimeException($message);
+}
+
+$invoice=['number'=>'QA-001','date'=>'2026-12-19','sellerInn'=>'7700000001','organizationInn'=>'7700000002',
+    'amountMinor'=>10001,'currency'=>'RUB'];
+$lines=[['tripId'=>10,'grossMinor'=>3000],['tripId'=>12,'grossMinor'=>7001]];
+$snapshot=['invoice'=>$invoice,'lines'=>$lines];
+$initial=['kind'=>'act','number'=>'QA-A1','date'=>'2026-12-19','identity'=>'sample:act1','totalMinor'=>10001];
+$later=['kind'=>'upd','number'=>'QA-U1','date'=>'2026-12-19','identity'=>'sample:upd1','function'=>'СЧФДОП',
+    'totalMinor'=>10001];
+$alt=['kind'=>'upd','number'=>'QA-U2','date'=>'2026-12-19','identity'=>'sample:upd2','function'=>'ДОП',
+    'totalMinor'=>10001];
+$identity=incoming_invoice_onec_identity($invoice);
+check_incoming_onec(is_string($identity),'Stable identity missing');
+check_incoming_onec($identity===incoming_invoice_onec_identity(array_replace($invoice,['amountMinor'=>990])),'Total must not define identity');
+check_incoming_onec(count(incoming_invoice_onec_documents([$initial,$initial]))===1,'Attachment deduplication');
+$documents=incoming_invoice_onec_documents([$initial]);
+$plan=incoming_invoice_onec_plan($snapshot,$documents,$identity,[]);
+check_incoming_onec(array_keys($plan['operations'])===['supplierInvoice','receipt'],'Act-only export');
+$next=incoming_invoice_onec_documents([$initial,$later]);
+$existing=['basisKey'=>array_key_first($documents)];
+$nextPlan=incoming_invoice_onec_plan($snapshot,$next,$identity,$existing);
+check_incoming_onec($nextPlan['operations']['receipt']===$plan['operations']['receipt'],'Late UPD must preserve the receipt');
+check_incoming_onec(isset($nextPlan['operations']['vatInvoice']),'VAT document missing');
+try {
+    incoming_invoice_onec_plan($snapshot,incoming_invoice_onec_documents([$initial,$later,$alt]),$identity,[]);
+    throw new RuntimeException('Ambiguous UPDs must stop before export');
+} catch (IncomingInvoiceOnecReview $error) {
+    check_incoming_onec($error->getMessage()==='ambiguous_closing_document','Unexpected review reason');
+}
+
+$remote=[];$files=[];$events=[];$refs=[];$existingRef='5729924d-a5a2-42e5-8439-73a38413d0e7';
+$remote['supplierInvoice']=['ref'=>$existingRef,'posted'=>true];
+$transport=static function(string $call,array $input) use (&$remote,&$files,&$events,$existingRef): mixed {
+    $events[]=$call;
+    switch ($call) {
+        case 'verifyPlan': return null;
+        case 'find': return $remote[$input['kind']]??null;
+        case 'create':
+            check_incoming_onec(!isset($remote[$input['kind']]),'Repeated creation');
+            if ($input['kind']==='receipt') check_incoming_onec($input['parentRef']===$existingRef,'Receipt must reference actual 1C account');
+            return $remote[$input['kind']]=['ref'=>$input['ref'],'posted'=>false];
+        case 'post': return $remote[$input['kind']]['posted']=true;
+        case 'attach': return $files[$input['ref']]=$input['ref'];
+        default: throw new RuntimeException('Unexpected transport action');
+    }
+};
+$checkpoint=static function(array $newRefs,bool $attempted) use (&$refs): void { $refs=$newRefs; };
+$refs=incoming_invoice_onec_export($plan,$refs,$transport,$checkpoint);
+check_incoming_onec(count($remote)===2 && count($files)===1,'Act setup count');
+$attempts=count(array_keys($events,'create',true));
+$refs=incoming_invoice_onec_export($plan,$refs,$transport,$checkpoint);
+check_incoming_onec(count(array_keys($events,'create',true))===$attempts && count($files)===1,'Retry duplicated results');
+$nextPlan=incoming_invoice_onec_plan($snapshot,$next,$identity,$refs);
+$refs=incoming_invoice_onec_export($nextPlan,$refs,$transport,$checkpoint);
+check_incoming_onec(count($remote)===3 && count($files)===2,'Late UPD duplicated a receipt or missed an attachment');
+check_incoming_onec($remote['vatInvoice']['posted'] && $remote['receipt']['posted'],'Missing post verification');
+
+$part=incoming_invoice_onec_payment_totals($invoice,$lines,3333);
+check_incoming_onec($part['paymentStatus']==='partial' && $part['balanceMinor']===6668
+    && array_sum(array_column($part['trips'],'paidMinor'))===3333,'Cent conservation');
+$full=incoming_invoice_onec_payment_totals($invoice,$lines,10001);
+check_incoming_onec($full['paymentStatus']==='paid' && array_sum(array_column($full['trips'],'balanceMinor'))===0,'Full payment');
+$corrected=incoming_invoice_onec_payment_totals($invoice,$lines,0);
+check_incoming_onec($corrected['paymentStatus']==='unpaid' && $corrected['balanceMinor']===10001,'Payment correction');
+$unknown=incoming_invoice_onec_payment_totals($invoice,[['tripId'=>10,'grossMinor'=>900]],500);
+check_incoming_onec($unknown['trips']===[] && $unknown['paidMinor']===500,'Incomplete trip split must only update the invoice');
+echo "Incoming 1C: plan, exact matched invoice, idempotency, late UPD, and payment allocation OK\n";

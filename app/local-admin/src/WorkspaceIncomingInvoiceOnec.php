@@ -41,6 +41,7 @@ function incoming_invoice_onec_documents(array $documents): array {
     foreach ($documents as $document) {
         if (!is_array($document)) continue;
         $kind=$document['kind']??null;
+        if ($kind==='registry') $document['kind']=$kind='register';
         if (!in_array($kind,['invoice','act','upd','register','vat'],true)) continue;
         $clean=array_intersect_key($document,array_fill_keys(['kind','number','date','identity','sha256','locator','function',
             'sellerInn','buyerInn','sellerKpp','buyerKpp','totalMinor','vatMinor'],true));
@@ -161,13 +162,14 @@ function incoming_invoice_onec_payment_totals(array $invoice,array $lines,int $p
         'paymentStatus'=>$paid===0 ? 'unpaid' : ($paid<$amount ? 'partial' : 'paid')];
 }
 
-function incoming_invoice_onec_status(string $source,string $sourceId): ?array {
+function incoming_invoice_onec_status(string $source,string $sourceId,bool $includeTrips=false): ?array {
     if (!incoming_invoice_onec_storage_ready()) return null;
     $row=incoming_invoice_onec_row($source,$sourceId);
     if ($row===null) return null;
     $snapshot=json_decode($row['snapshot'],true,flags:JSON_THROW_ON_ERROR);
     $paid=(int)wquery('SELECT COALESCE(SUM(amount_minor),0) FROM incoming_invoice_onec_payments
         WHERE source=? AND source_id=?',[$source,$sourceId])->fetchColumn();
-    return ['state'=>$row['state'],'hasOnec'=>incoming_invoice_onec_has_remote($row),'diagnostic'=>$row['diagnostic']]
-        +incoming_invoice_onec_payment_totals($snapshot['invoice'],$snapshot['lines'],$paid);
+    $totals=incoming_invoice_onec_payment_totals($snapshot['invoice'],$snapshot['lines'],$paid);
+    if (!$includeTrips) unset($totals['trips']);
+    return ['state'=>$row['state'],'hasOnec'=>incoming_invoice_onec_has_remote($row),'diagnostic'=>$row['diagnostic']]+$totals;
 }

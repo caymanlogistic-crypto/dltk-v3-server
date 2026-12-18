@@ -26,4 +26,3 @@ CREATE TABLE IF NOT EXISTS incoming_invoice_onec_payments (
     CONSTRAINT incoming_invoice_onec_payment_export FOREIGN KEY (source,source_id)
         REFERENCES incoming_invoice_onec_exports (source,source_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-

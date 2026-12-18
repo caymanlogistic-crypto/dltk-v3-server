@@ -49,15 +49,15 @@ function incoming_invoice_onec_plan(array $snapshot,array $documents,string $ide
     $receiptRef=incoming_invoice_onec_ref($identity,'receipt');
     $taxDocument=($upd['function']??null)==='СЧФДОП' ? $upd : $vat;
     $operations=[
-        'supplierInvoice'=>['ref'=>$sellerInvoiceRef,'document'=>$invoice,'invoiceRef'=>null,'request'=>true],
-        'receipt'=>['ref'=>$receiptRef,'document'=>$basis,'invoiceRef'=>$sellerInvoiceRef,'request'=>true],
+        'supplierInvoice'=>['ref'=>$sellerInvoiceRef,'document'=>$invoice,'parent'=>null],
+        'receipt'=>['ref'=>$receiptRef,'document'=>$basis,'parent'=>'supplierInvoice'],
     ];
     if ($taxDocument!==null) $operations['vatInvoice']=['ref'=>incoming_invoice_onec_ref($identity,'vat-invoice'),
-        'document'=>$taxDocument,'invoiceRef'=>$receiptRef,'request'=>true];
+        'document'=>$taxDocument,'parent'=>'receipt'];
     $attachments=[];
     foreach ($documents as $key=>$document) {
         $attachments[$key]=['ref'=>incoming_invoice_onec_ref($identity,'attachment:'.$key),
-            'document'=>$document,'ownerRef'=>$document['kind']==='invoice' ? $sellerInvoiceRef : $receiptRef];
+            'document'=>$document,'owner'=>$document['kind']==='invoice' ? 'supplierInvoice' : 'receipt'];
     }
     return ['snapshot'=>$snapshot,'operations'=>$operations,'attachments'=>$attachments,'basisKey'=>$basisKey];
 }
@@ -66,30 +66,35 @@ function incoming_invoice_onec_plan(array $snapshot,array $documents,string $ide
 function incoming_invoice_onec_export(array $plan,array $refs,callable $transport,callable $checkpoint): array {
     $transport('verifyPlan',$plan);
     foreach ($plan['operations'] as $kind=>$operation) {
-        $input=$operation+['kind'=>$kind,'snapshot'=>$plan['snapshot']];
+        $input=$operation+['kind'=>$kind,'snapshot'=>$plan['snapshot'],
+            'parentRef'=>$refs[$operation['parent']??'']??null,'knownRef'=>$refs[$kind]??null];
         $document=$transport('find',$input);
-        if ($document===null) {
+        if ($document===null && $input['knownRef']===null) {
             $checkpoint($refs,true);
             $transport('create',$input);
             $document=$transport('find',$input);
         }
-        if (!is_array($document) || ($document['ref']??null)!==$operation['ref']) {
+        $actualRef=onec_data_guid($document['ref']??null);
+        if ($actualRef===null || ($input['knownRef']!==null && $actualRef!==$input['knownRef'])) {
             throw new RuntimeException('external_create_unconfirmed');
         }
-        $refs[$kind]=$operation['ref'];
+        $refs[$kind]=$actualRef;
         if ($kind==='receipt') $refs['basisKey']=$plan['basisKey'];
         $checkpoint($refs,false);
         if (($document['posted']??false)!==true) {
+            $checkpoint($refs,true);
+            $input['knownRef']=$actualRef;
             $transport('post',$input);
             $document=$transport('find',$input);
-            if (($document['posted']??false)!==true || ($document['ref']??null)!==$operation['ref']) {
+            if (($document['posted']??false)!==true || ($document['ref']??null)!==$actualRef) {
                 throw new RuntimeException('external_post_unconfirmed');
             }
         }
     }
     foreach ($plan['attachments'] as $key=>$attachment) {
         if (($refs['attachments'][$key]??null)===$attachment['ref']) continue;
-        if ($transport('attach',$attachment)!==$attachment['ref']) {
+        $checkpoint($refs,true);
+        if ($transport('attach',$attachment+['ownerRef'=>$refs[$attachment['owner']]])!==$attachment['ref']) {
             throw new RuntimeException('external_attachment_unconfirmed');
         }
         $refs['attachments'][$key]=$attachment['ref'];
