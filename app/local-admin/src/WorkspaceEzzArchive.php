@@ -62,15 +62,38 @@ function workspace_ezz_archive_guid(mixed $value): ?string {
     return implode('-', [substr($value,0,8),substr($value,8,4),substr($value,12,4),substr($value,16,4),substr($value,20)]);
 }
 
-function workspace_ezz_archive_carrier(int $carrierId,array $data,array $archiveCarriers): array {
-    $source=$archiveCarriers[$carrierId]??null;
-    if (!$source || ($source['inn']??null)!==$data['carrierInn'] || ($source['senderInn']??null)!==$data['shipperInn']) return [];
-    $document=wquery("SELECT d.box_id,d.message_id,d.payload FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
-        WHERE d.id=? AND d.document_type='LogisticsOrderRequest' AND d.document_direction='Outbound' AND m.archive_version IS NOT NULL",
-        [$source['documentId']])->fetch();
-    if (!$document || workspace_ezz_archive_guid($document['message_id'])!==($source['messageId']??null)) return [];
+function workspace_ezz_archive_carrier_documents(array $archiveCarriers): array {
+    $ids=[];
+    foreach ($archiveCarriers as $source) {
+        foreach ($source['evidence']??[$source] as $evidence) {
+            if (($id=(int)($evidence['documentId']??0))>0) $ids[$id]=true;
+        }
+    }
+    if (!$ids) return [];
+    $ids=array_keys($ids);
+    $marks=implode(',',array_fill(0,count($ids),'?'));
+    return array_column(wquery("SELECT d.id,d.box_id,d.message_id,d.payload,m.archive_version FROM diadoc_documents d
+        JOIN diadoc_messages m USING (box_id,message_id) WHERE d.id IN ($marks)
+        AND d.document_type='LogisticsOrderRequest' AND d.document_direction='Outbound' AND m.archive_version IS NOT NULL",
+        $ids)->fetchAll(),null,'id');
+}
+
+function workspace_ezz_archive_carrier_document_valid(array $source,array $evidence,?array $document): bool {
+    if (!$document || workspace_ezz_archive_guid($document['message_id'])!==($evidence['messageId']??null)
+        || (isset($evidence['archiveVersion']) && $document['archive_version']!==$evidence['archiveVersion'])) return false;
     $payload=json_decode($document['payload'],true,flags:JSON_THROW_ON_ERROR);
-    if (!empty($payload['IsDeleted']) || !empty($payload['IsTest']) || !empty($payload['IsDraft'])) return [];
+    if (!empty($payload['IsDeleted']) || !empty($payload['IsTest']) || !empty($payload['IsDraft'])) return false;
+    if (isset($source['recipientParticipant'])) {
+        if (empty($evidence['archiveVersion']) || $document['archive_version']!==$evidence['archiveVersion']
+            || workspace_ezz_archive_guid($payload['MessageId']??null)!==$evidence['messageId']
+            || workspace_ezz_archive_guid($payload['CounteragentBoxId']??null)!==($source['boxId']??null)
+            || ($payload['SenderSignatureStatus']??null)!=='SenderSignatureCheckedAndValid'
+            || ($payload['RevocationStatus']??'RevocationStatusNone')!=='RevocationStatusNone'
+            || workspace_ezz_archive_guid($document['box_id'])!==($source['senderBox']??null)
+            || !preg_match('/^ON_ZAKZVGO_(2[A-Z0-9]{2}-?[A-Z0-9][A-Z0-9@.\-]{0,155})_/iD',
+                (string)($payload['FileName']??''),$parts)
+            || strcasecmp($parts[1],$source['recipientParticipant'])!==0) return false;
+    }
     $verifiedSender=false;
     $recipients=[];
     foreach ($payload['Participants']??[] as $item) {
@@ -80,8 +103,28 @@ function workspace_ezz_archive_carrier(int $carrierId,array $data,array $archive
             && $box===workspace_ezz_archive_guid($document['box_id'])) $verifiedSender=true;
         if (($party['Type']??'')==='Recipient') $recipients[]=$box;
     }
-    if (!$verifiedSender || count($recipients)!==1 || $recipients[0]===null || $recipients[0]!==($source['boxId']??null)) return [];
-    $fields=['carrierBox'=>$recipients[0]];
+    return $verifiedSender && count($recipients)===1 && $recipients[0]!==null && $recipients[0]===($source['boxId']??null);
+}
+
+function workspace_ezz_archive_carrier(int $carrierId,array $data,array $archiveCarriers,?array $documents=null,string $carrierKpp=''): array {
+    $source=$archiveCarriers[$carrierId]??null;
+    if (!$source || ($source['inn']??null)!==$data['carrierInn'] || ($source['senderInn']??null)!==$data['shipperInn']) return [];
+    $recipient=$source['recipientParticipant']??null;
+    $evidence=$source['evidence']??[$source];
+    if (!is_array($evidence) || !$evidence) return [];
+    if ($recipient!==null && (!is_string($recipient) || $recipient==='' || count($evidence)!==2
+        || count(array_unique(array_column($evidence,'messageId')))!==2
+        || count(array_unique(array_column($evidence,'documentId')))!==2
+        || workspace_ezz_archive_guid($data['shipperBox']??null)!==($source['senderBox']??null)
+        || (($data['carrierBox']??'')!=='' && workspace_ezz_archive_guid($data['carrierBox'])!==($source['boxId']??null))
+        || (($data['recipientParticipant']??'')!=='' && strcasecmp($data['recipientParticipant'],$recipient)!==0)
+        || ($carrierKpp!=='' && !in_array($carrierKpp,$source['carrierKpps']??[],true)))) return [];
+    $documents??=workspace_ezz_archive_carrier_documents([$source]);
+    foreach ($evidence as $item) {
+        if (!workspace_ezz_archive_carrier_document_valid($source,$item,$documents[$item['documentId']]??null)) return [];
+    }
+    $fields=['carrierBox'=>$source['boxId']];
+    if (is_string($recipient) && preg_match('/^[A-Za-z0-9@.\-]{4,46}$/D',$recipient)) $fields['recipientParticipant']=$recipient;
     if (!empty($source['legalName'])) $fields['carrierName']=$source['legalName'];
     return $fields;
 }
