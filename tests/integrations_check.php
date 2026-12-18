@@ -414,7 +414,8 @@ try {
         return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,
             'parameters'=>($expense ? ['month'=>'2026-11','amount_basis'=>'net'] : [])+['source_basis'=>'onec'],
             'data'=>['currency'=>'RUB','source_basis'=>'onec','missing_sources'=>[],'amount_basis'=>$expense ? 'net' : null,
-                'as_of'=>'2026-12-13','rows'=>[],'totals'=>[],'coverage'=>['payments'=>null],'invoices_complete'=>true]];
+                'as_of'=>'2026-12-13','rows'=>[],'totals'=>[],'coverage'=>['payments'=>null],'invoices_complete'=>true,
+                'closing_documents'=>array_fill_keys(['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'],0)]];
     };
     $ipCheck=integrations_check('ip-reports',1,$transport)['lastCheck'];
     verify($ipCheck['outcome']==='ok' && count($ipCheck['checks'])===4

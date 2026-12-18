@@ -23,7 +23,10 @@ const WORKSPACE_IP_EXPENSE_COLUMN_WEIGHTS=[
 const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     'vacant-areas'=>['objects'=>[10,12,6,9,24,21,14,9]],
     'variable-expenses-part-one'=>WORKSPACE_IP_EXPENSE_COLUMN_WEIGHTS,
-    'variable-expenses-part-two'=>WORKSPACE_IP_EXPENSE_COLUMN_WEIGHTS,
+    'variable-expenses-part-two'=>WORKSPACE_IP_EXPENSE_COLUMN_WEIGHTS+[
+        'closing-summary'=>[75,25],
+        'closing-documents'=>[15,25,23,23,19],
+    ],
     'monthly-rent-invoices'=>[
         'months'=>[13,10,11,11,13,11,11,10,10],
         'statuses'=>[15,13,20,13,13,13,13],
@@ -311,6 +314,7 @@ function workspace_ip_report_details_valid(string $report,array $data): bool {
         if (!is_array($data[$section]??[])) return false;
     }
     if (!is_bool($data['invoices_complete']??null)) return false;
+    if ($report==='variable-expenses-part-two' && !workspace_ip_closing_documents_valid($data)) return false;
     if (!workspace_ip_report_columns_valid($data,['overdue_business_days','payment_as_of'])
         || !workspace_ip_report_columns_valid($data['bank_coverage']??[],['first_date','last_date','finished_at'])) return false;
     $coverage=$data['coverage']??null;
@@ -347,6 +351,28 @@ function workspace_ip_report_details_valid(string $report,array $data): bool {
             if (!is_array($days) || !array_is_list($days)) return false;
             foreach ($days as $day) {
                 if (!is_int($day) || $day<1 || $day>31) return false;
+            }
+        }
+    }
+    return true;
+}
+
+function workspace_ip_closing_documents_valid(array $data): bool {
+    $summary=$data['closing_documents']??null;
+    if (!is_array($summary)) return false;
+    foreach (['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'] as $key) {
+        if (!array_key_exists($key,$summary) || ($summary[$key]!==null && (!is_int($summary[$key]) || $summary[$key]<0))) return false;
+    }
+    foreach ($data['rows'] as $row) {
+        if (($row['invoice']['state']??null)!=='posted') continue;
+        $documents=$row['closing_documents']??null;
+        if (!is_array($documents) || !in_array($documents['status']??null,['confirmed','realization_only','not_found','unknown'],true)) return false;
+        foreach (['realizations','issued_invoices'] as $kind) {
+            if (!is_array($documents[$kind]??null) || !array_is_list($documents[$kind])) return false;
+            foreach ($documents[$kind] as $document) {
+                if (!is_array($document) || !is_string($document['reference']??null) || $document['reference']===''
+                    || !workspace_ip_report_columns_valid($document,['number','date','amount','vat'])
+                    || workspace_ip_report_date($document['date']??null)==='—') return false;
             }
         }
     }

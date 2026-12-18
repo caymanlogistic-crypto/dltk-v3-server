@@ -19,7 +19,8 @@ $source=static function(string $suffix='') use ($catalog,$vacancy,$expenses,$exp
     if (!in_array($report,[$vacancy,$expenses,$expensesTwo],true)) throw new RuntimeException('Unexpected upstream route');
     return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,'parameters'=>$parameters,
         'data'=>['currency'=>'RUB','source_basis'=>'onec','missing_sources'=>[],'amount_basis'=>$parameters['amount_basis']??null,'as_of'=>'2026-12-12',
-            'rows'=>[['previous_monthly_rent'=>null]],'totals'=>['count'=>1],'coverage'=>['payments'=>null],'invoices_complete'=>true]];
+            'rows'=>[['previous_monthly_rent'=>null]],'totals'=>['count'=>1],'coverage'=>['payments'=>null],'invoices_complete'=>true,
+            'closing_documents'=>array_fill_keys(['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'],0)]];
 };
 if (workspace_ip_reports_page([],$source)['report']!==$vacancy ||
     workspace_ip_reports_page(['report'=>$expenses],$source)['month']!=='2026-11' ||
@@ -307,6 +308,35 @@ if (count($invoices)!==3 || $invoices[0][7]!==null || $invoices[1][7]!=='07.12.2
     || array_column($tables['Контрольные разницы']['rows'],1)!==['0 ₽','0 ₽','0 ₽',0]) {
     throw new RuntimeException('Workbook calculation must carry invoice details, deadlines and exact reconciliation');
 }
+$partOneData=$ipData;
+$ipSelected=$expensesTwo;
+$ipData['closing_documents']=['confirmed_count'=>1,'realization_only_count'=>1,'not_found_count'=>1,'unknown_count'=>0,
+    'realizations_count'=>2,'issued_invoices_count'=>1];
+$realization=['reference'=>'R1','number'=>'Р-1','date'=>'2026-12-10','amount'=>'1050.00'];
+$vatInvoice=['reference'=>'F1','number'=>'Ф-1','date'=>'2026-12-10','amount'=>'1050.00','vat'=>'50.00'];
+$ipData['rows'][0]['closing_documents']=['status'=>'confirmed','realizations'=>[$realization],'issued_invoices'=>[$vatInvoice]];
+$ipData['rows'][1]['closing_documents']=['status'=>'realization_only','realizations'=>[array_replace($realization,['reference'=>'R2'])],'issued_invoices'=>[]];
+$ipData['rows'][2]['closing_documents']=['status'=>'not_found','realizations'=>[],'issued_invoices'=>[]];
+if (!workspace_ip_closing_documents_valid($ipData)) throw new RuntimeException('Closing documents for part two must be valid');
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
+$partTwoSummary=ob_get_clean();
+if (!str_contains($partTwoSummary,'Переменные расходы · часть 2')
+    || $tables['Начисления и счета']['total']!==['Всего выставлено без НДС',3,'6 500 ₽']
+    || $tables['Закрывающие документы 1С']['rows'][0]!==['Счета с подтверждённым УПД',1]) {
+    throw new RuntimeException('Closing documents must be visible without increasing the amount of invoices');
+}
+$ipCalculation=true;
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
+ob_end_clean();
+if ($tables['Закрывающие документы 1С']['rows'][0]!==['A',null,'Р-1 от 10.12.2026','Ф-1 от 10.12.2026','УПД подтверждён']
+    || $tables['Закрывающие документы 1С']['rows'][1][4]!=='Только реализация') {
+    throw new RuntimeException('Part two must show confirmed closing documents alongside the associated invoice');
+}
+$ipSelected=$expenses;
+$ipCalculation=false;
+$ipData=$partOneData;
 $ipData['incomplete']=['paid'=>1];
 if (workspace_ip_expense_controls($ipData,3)!==[0,0,null,0]) {
     throw new RuntimeException('Unknown payment coverage is not a successful reconciliation');

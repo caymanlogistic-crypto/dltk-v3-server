@@ -2,6 +2,7 @@
 $ipMoney=static fn(mixed $value): string=>workspace_ip_report_decimal($value,'₽');
 $calculation=$ipCalculation;
 $month=$ipReport['month'];
+$partTwo=$ipSelected==='variable-expenses-part-two';
 $totals=$ipData['totals'];
 $collections=$ipData['collections']??[];
 $paymentDate=$ipData['payment_as_of']??null;
@@ -63,6 +64,17 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
   <?php $renderIpTable('Оплата счетов',['Показатель','Счетов','Сумма, ₽'],$payments,[1,2],
       ['Остаток к оплате',null,$ipMoney($totals['balance']??null)],
       alertAmounts:workspace_trip_amount_minor($collections['overdue']['amount']??null)>0 ? [$overdueRow=>2] : [],layoutPart:'payments'); ?>
+  <?php if ($partTwo): $closing=$ipData['closing_documents']; ?>
+    <h3 class="analytics-appendix-title">Закрывающие документы 1С</h3>
+    <?php $renderIpTable('Закрывающие документы 1С',['Показатель','Количество'],[
+        ['Счета с подтверждённым УПД',$closing['confirmed_count']],
+        ['Счета только с реализацией',$closing['realization_only_count']],
+        ['Счета без найденных закрывающих документов',$closing['not_found_count']],
+        ['Счета с неизвестным статусом УПД',$closing['unknown_count']],
+        ['Проведено реализаций',$closing['realizations_count']],
+        ['Выставлено счетов-фактур',$closing['issued_invoices_count']],
+    ],[1],layoutPart:'closing-summary'); ?>
+  <?php endif; ?>
   <p class="analytics-note"><strong>Контроль начислений, НДС и оплат</strong> · <?= $escape($checkLabel) ?>.</p>
   <p class="analytics-note">К распределению входят текущие начисления и положительные перерасчёты поставщиков.</p>
   <?php else:
@@ -100,6 +112,23 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
       ['Счёт 1С','Дата счёта','До НДС','НДС','С НДС','Оплачено','Остаток','Просрочка с, если не оплачен','Статус'],
       $invoiceRows,[2,3,4,5,6],$invoiceTotal,[],2,layoutPart:'invoices',secondaryAmounts:$grossInvoiceRows,
       minimumTableWidth:1200,minimumColumnWidths:[112,96,108,90,110,132,132,140,130]); ?>
+  <?php if ($partTwo):
+    $closingStatuses=['confirmed'=>'УПД подтверждён','realization_only'=>'Только реализация',
+        'not_found'=>'Документы не найдены','unknown'=>'Нет данных'];
+    $documentLabel=static fn(array $documents): ?string=>$documents ? implode(' · ',array_map(
+        static fn(array $document): string=>($document['number']??'—').' от '.workspace_ip_report_date($document['date']),$documents)) : null;
+    $closingRows=[];
+    foreach ($postedRows as $row) {
+        $closing=$row['closing_documents'];
+        $closingRows[]=[$row['invoice']['number']??null,$row['tenant']??null,$documentLabel($closing['realizations']),
+            $documentLabel($closing['issued_invoices']),$closingStatuses[$closing['status']]];
+    }
+  ?>
+    <h3 class="analytics-appendix-title">Закрывающие документы 1С</h3>
+    <?php $renderIpTable('Закрывающие документы 1С',['Счёт 1С','Арендатор','Реализация 1С','Счёт-фактура 1С','Статус УПД'],
+        $closingRows,layoutPart:'closing-documents',minimumTableWidth:920,minimumColumnWidths:[105,150,180,180,140]); ?>
+    <p class="analytics-note">Суммы начисления и оплаты учитываются по счетам 1С. Здесь показаны закрывающие документы по ним.</p>
+  <?php endif; ?>
   <h3 class="analytics-appendix-title">Контрольные разницы</h3>
   <?php $renderIpTable('Контрольные разницы',['Проверка','Разница'],[
       ['Начисления и распределение',workspace_ip_report_minor_label($checks[0])],
