@@ -697,10 +697,19 @@
   const dropoffClipboardAttribute='data-dltk-clipboard-dropoff';
   const dropoffClipboardSourceAttribute='data-dltk-clipboard-dropoff-source';
   const dropoffClipboardListAttribute='data-dltk-clipboard-dropoff-list';
+  function appendClipboardLines(element,text) {
+    for (const [index,line] of text.split(/\r\n?|\n/).entries()) {
+      if (index>0) element.append(document.createElement('br'));
+      element.append(line);
+    }
+  }
+  function clipboardDisplayText(element) {
+    return element.childNodes ? Array.from(element.childNodes,node=>node.nodeName==='BR' ? '\n' : node.textContent).join('') : element.textContent;
+  }
   function dropoffClipboardValue(cell,value) {
     if (!isTripGrid) return value;
     const raw=cell.getAttribute?.(dropoffClipboardAttribute);
-    if (raw && cell.textContent.replace(/\r\n?/g,'\n')===value.replace(/\r\n?/g,'\n')) return raw;
+    if (raw && clipboardDisplayText(cell).replace(/\r\n?/g,'\n')===value.replace(/\r\n?/g,'\n')) return raw;
     return value;
   }
 
@@ -734,8 +743,7 @@
         const item=document.createElement('span');
         const display=displayValues?.[index][0]??value;
         if (display!==value) item.setAttribute(dropoffClipboardAttribute,value);
-        item.setAttribute('style','white-space:pre-wrap');
-        item.textContent=display;
+        appendClipboardLines(item,display);
         list.append(item);
       }
       return list.outerHTML;
@@ -747,10 +755,7 @@
       if (terminalServicesSource) element.setAttribute(terminalServicesClipboardAttribute,JSON.stringify(terminalServicesSource));
       if (formattedDropoff) {
         element.setAttribute(dropoffClipboardAttribute,values[0][0].value);
-        for (const [index,line] of text.split(/\r\n?|\n/).entries()) {
-          if (index>0) element.append(document.createElement('br'));
-          element.append(line);
-        }
+        appendClipboardLines(element,text);
       } else element.textContent=values[0][0].value;
       return element.outerHTML;
     }
@@ -767,9 +772,8 @@
         if (display!==value) {
           cell.setAttribute(dropoffClipboardAttribute,value);
           if (source?.column==='M' && source.table==='vyvoz') cell.setAttribute(dropoffClipboardSourceAttribute,JSON.stringify(source));
-          cell.setAttribute('style','white-space:pre-wrap');
-        }
-        cell.textContent=display;
+          appendClipboardLines(cell,display);
+        } else cell.textContent=display;
         markObserverClipboard(cell,source);
       }
     }
@@ -1001,7 +1005,7 @@
     const values=[],display=[];
     let size=0;
     for (const item of list.querySelectorAll('span')) {
-      const text=item.textContent;
+      const text=clipboardDisplayText(item);
       const value=dropoffClipboardValue(item,text);
       size+=value.length+2;
       if (text.length>alignedPasteCellLimit || value.length>alignedPasteCellLimit || size>alignedPasteBudget) {
@@ -1059,7 +1063,7 @@
       if (row.cells.length!==columnCount) return null;
       const cells=[],display=[];
       for (const cell of row.cells) {
-        const text=cell.textContent;
+        const text=cell.getAttribute?.(dropoffClipboardAttribute) ? clipboardDisplayText(cell) : cell.textContent;
         const value=dropoffClipboardValue(cell,text);
         minimumSize+=value.length;
         if (text.length>alignedPasteCellLimit || value.length>alignedPasteCellLimit || minimumSize>alignedPasteBudget) {
