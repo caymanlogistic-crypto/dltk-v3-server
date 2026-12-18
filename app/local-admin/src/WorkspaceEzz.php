@@ -319,6 +319,7 @@ function workspace_ezz_endpoint(string $method): never {
         'context'=>$sources['context'],
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)$errors,
         'readiness'=>$canPreview ? workspace_ezz_readiness($fields,$errors) : null,
+        'loadingOwnerLookup'=>$mayManage && $showSources && $document===null,
         'duplicate'=>$showSources && !$saved
             ? workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']]) : null,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
