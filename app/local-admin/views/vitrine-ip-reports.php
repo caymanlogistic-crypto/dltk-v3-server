@@ -111,7 +111,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
           </span>
         <?php endforeach; ?>
       </nav>
-      <?php if ($ipSelected==='variable-expenses-part-one'): ?>
+      <?php if (in_array($ipSelected,WORKSPACE_IP_EXPENSE_REPORTS,true)): ?>
       <nav class="vitrine-catalog-actions" aria-label="Листы переменных расходов" data-analytics-tabs>
         <?php foreach ([0=>'Отчёт',1=>'Расчёт'] as $calculation=>$label):
             $active=(bool)$calculation===$ipCalculation; ?>

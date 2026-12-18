@@ -18,7 +18,7 @@ $knownChecks=array_filter($checks,static fn(?int $value): bool=>$value!==null);
 $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChecks)<count($checks) ? 'Недостаточно данных' : 'Сходятся');
 ?>
 <section class="analytics-list">
-  <header class="analytics-report-heading"><h2>Переменные расходы · часть 1</h2></header>
+  <header class="analytics-report-heading"><h2><?= $escape(WORKSPACE_IP_REPORTS[$ipSelected]) ?></h2></header>
   <?php if (count($ipReport['months'])>1): ?>
   <nav class="vitrine-catalog-actions" aria-label="Расчётный месяц">
     <?php foreach ($ipReport['months'] as $availableMonth): ?>

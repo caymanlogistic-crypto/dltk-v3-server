@@ -5,23 +5,26 @@ require_once __DIR__.'/../app/local-admin/src/WorkspaceIpReports.php';
 
 $vacancy='vacant-areas';
 $expenses='variable-expenses-part-one';
+$expensesTwo='variable-expenses-part-two';
 $catalog=['api_version'=>1,'reports'=>[
     ['id'=>$vacancy,'schema_version'=>1,'parameters'=>[]],
     ['id'=>$expenses,'schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-10','2026-11']]]],
+    ['id'=>$expensesTwo,'schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-10','2026-11']]]],
 ]];
-$source=static function(string $suffix='') use ($catalog,$vacancy,$expenses): array {
+$source=static function(string $suffix='') use ($catalog,$vacancy,$expenses,$expensesTwo): array {
     if ($suffix==='') return $catalog;
     [$path,$query]=array_pad(explode('?',$suffix,2),2,'');
     parse_str($query,$parameters);
     $report=substr($path,1);
-    if (!in_array($report,[$vacancy,$expenses],true)) throw new RuntimeException('Unexpected upstream route');
+    if (!in_array($report,[$vacancy,$expenses,$expensesTwo],true)) throw new RuntimeException('Unexpected upstream route');
     return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,'parameters'=>$parameters,
         'data'=>['currency'=>'RUB','source_basis'=>'onec','missing_sources'=>[],'amount_basis'=>$parameters['amount_basis']??null,'as_of'=>'2026-12-12',
             'rows'=>[['previous_monthly_rent'=>null]],'totals'=>['count'=>1],'coverage'=>['payments'=>null],'invoices_complete'=>true]];
 };
 if (workspace_ip_reports_page([],$source)['report']!==$vacancy ||
     workspace_ip_reports_page(['report'=>$expenses],$source)['month']!=='2026-11' ||
-    workspace_ip_reports_page(['report'=>$expenses,'month'=>'2026-10'],$source)['data']['rows'][0]['previous_monthly_rent']!==null) {
+    workspace_ip_reports_page(['report'=>$expenses,'month'=>'2026-10'],$source)['data']['rows'][0]['previous_monthly_rent']!==null ||
+    workspace_ip_reports_page(['report'=>$expensesTwo],$source)['report']!==$expensesTwo) {
     throw new RuntimeException('Default report, published month and unknown data were not preserved');
 }
 foreach (['parameters','data'] as $location) {
@@ -265,6 +268,7 @@ $ipData=['as_of'=>'2026-12-10','invoices_complete'=>true,'payment_as_of'=>'2026-
     'review'=>['invoice_count'=>0,'known_balance'=>'0.00','unknown_balance_count'=>0],
 ]];
 $escape=static fn(string $value): string=>htmlspecialchars($value,ENT_QUOTES,'UTF-8');
+$ipSelected=$expenses;
 $tables=[];
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,

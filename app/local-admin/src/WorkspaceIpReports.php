@@ -9,17 +9,21 @@ const WORKSPACE_IP_RENT_AMOUNTS=['issued_amount','paid_amount','balance','waitin
 const WORKSPACE_IP_REPORTS=[
     'vacant-areas'=>'Свободные площади',
     'variable-expenses-part-one'=>'Переменные расходы · часть 1',
+    'variable-expenses-part-two'=>'Переменные расходы · часть 2',
     'monthly-rent-invoices'=>'Счета за аренду',
+];
+const WORKSPACE_IP_EXPENSE_REPORTS=['variable-expenses-part-one','variable-expenses-part-two'];
+const WORKSPACE_IP_EXPENSE_COLUMN_WEIGHTS=[
+    'charges'=>[62,13,25],
+    'payments'=>[62,13,25],
+    'rental-cost'=>[72,28],
+    'invoices'=>[12,11,11,10,11,11,11,16,13],
+    'checks'=>[72,28],
 ];
 const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     'vacant-areas'=>['objects'=>[10,12,6,9,24,21,14,9]],
-    'variable-expenses-part-one'=>[
-        'charges'=>[62,13,25],
-        'payments'=>[62,13,25],
-        'rental-cost'=>[72,28],
-        'invoices'=>[12,11,11,10,11,11,11,16,13],
-        'checks'=>[72,28],
-    ],
+    'variable-expenses-part-one'=>WORKSPACE_IP_EXPENSE_COLUMN_WEIGHTS,
+    'variable-expenses-part-two'=>WORKSPACE_IP_EXPENSE_COLUMN_WEIGHTS,
     'monthly-rent-invoices'=>[
         'months'=>[13,10,11,11,13,11,11,10,10],
         'statuses'=>[15,13,20,13,13,13,13],
@@ -51,7 +55,8 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
         throw new ApiError('ip_report_not_found','Отчёт не найден.',404);
     }
     $rent=$report==='monthly-rent-invoices';
-    if (!$rent && $month!==null && ($report!=='variable-expenses-part-one' || !workspace_ip_report_is_month($month))) {
+    $expense=in_array($report,WORKSPACE_IP_EXPENSE_REPORTS,true);
+    if (!$rent && $month!==null && (!$expense || !workspace_ip_report_is_month($month))) {
         throw new ApiError('ip_report_month','Выберите доступный месяц.',422);
     }
     if (!$rent && (isset($query['from']) || isset($query['to']))) {
@@ -63,7 +68,7 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
         if ($rent) return ['report'=>$report,'data'=>workspace_ip_rent_all_months($read)];
         $months=[];
         $parameters=[];
-        if ($report==='variable-expenses-part-one') {
+        if ($expense) {
             $rule=$definition['parameters']['month']??[];
             $months=$rule['values']??[];
             if (!is_array($months) || !array_is_list($months) || !$months) {
