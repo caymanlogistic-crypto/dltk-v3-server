@@ -1,0 +1,39 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
+require_once __DIR__.'/../app/local-admin/src/Workspace.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceManualInvoiceImport.php';
+
+function manual_invoice_check(bool $valid,string $label): void {
+    if (!$valid) throw new RuntimeException($label);
+}
+
+$seller='Поставщик: Учебный перевозчик ИНН 222222222260';
+$buyer='Покупатель: Учебный клиент ИНН/КПП 3333333330/333333001';
+$cost='Всего к оплате: 1 200,50';
+$invoice=manual_invoice_page_document("Счёт № 100 от 09.12.2026\n$seller\n$buyer\n$cost");
+$act=manual_invoice_page_document("| Акт № 23 от 9 декабря 2026 г.\nИсполнитель: Учебный перевозчик, ИНН 222222222260\n"
+    ."Заказчик: Учебный клиент, ИНН 3333333330\nИтого: 1 200,50");
+manual_invoice_check($invoice!==null && $invoice['kind']==='invoice' && $invoice['totalMinor']===120050
+    && $invoice['date']==='2026-12-09' && $invoice['buyerKpp']==='333333001','Invoice fields');
+manual_invoice_check($act!==null && $act['kind']==='act' && $act['number']==='23','Act fields');
+manual_invoice_check(manual_invoice_package_evidence([$invoice,$act,$act])['closing']===[$act],
+    'Two copies of the same closing document create one identity');
+manual_invoice_check(manual_invoice_is_local(['box_id'=>MANUAL_INVOICE_BOX])
+    && !manual_invoice_is_local(['box_id'=>'bad','payload'=>['LocalUpload'=>true]]),'Only the reserved local box identifies a manual file');
+foreach ([
+    [[$invoice],'manual_closing_required'],
+    [[array_replace($invoice,['needsRegister'=>true]),$act],'manual_register_required'],
+    [[$invoice,array_replace($act,['totalMinor'=>120051])],'manual_closing_mismatch'],
+    [[$invoice,array_replace($act,['sellerInn'=>null])],'manual_closing_mismatch'],
+    [[$invoice,array_replace($invoice,['number'=>'101']),$act],'manual_invoice_required'],
+] as [$docs,$expected]) {
+    try {
+        manual_invoice_package_evidence($docs);
+        throw new RuntimeException('Unexpected acceptance of '.$expected);
+    } catch (ApiError $error) {
+        manual_invoice_check($error->publicCode===$expected,'Expected '.$expected.', got '.$error->publicCode);
+    }
+}
+echo "Manual incoming invoice recognition checks passed.\n";

@@ -46,6 +46,9 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
       </span>
     <?php endforeach; ?>
   </nav>
+  <?php if ($workingInbox && $categoryTab && !$connectionDetail): ?>
+    <?php require __DIR__.'/vitrine-incoming-invoice-upload.php'; ?>
+  <?php endif; ?>
   <?php if ($batchAction!==null): ?>
   <div class="vitrine-grid-tools">
     <button class="btn btn-primary" type="button" data-diadoc-batch-open aria-haspopup="dialog" disabled><?= $escape($batchLabel) ?></button>

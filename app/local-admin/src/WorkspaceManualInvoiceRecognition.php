@@ -1,0 +1,166 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceSupport.php';
+
+const MANUAL_INVOICE_DOC_HEADER='~^\h*[|│]?\h*(?:(?<invoice>сч[её]т(?:\h+на\h+оплату)?)'
+    .'|(?<act>акт(?:\h+об\h+оказании\h+услуг)?)|(?<upd>УПД|сч[её]т[\h-]*фактура))'
+    .'\h*(?:№|N(?:o\.?|e)?|[NН]е)\h*'.DIADOC_INVOICE_REFERENCE.'~imu';
+const MANUAL_INVOICE_MAX_PAGES=16;
+
+function manual_invoice_amounts(string $text): array {
+    $labels=[
+        '(?:всего|итого?)\h*к\h+оплате',
+        'всего\h+(?:наименований|оказано)[^\r\n]{0,80}?(?:на\h+сумму)',
+        'итого',
+    ];
+    foreach ($labels as $label) {
+        preg_match_all('~'.$label.'\h*[:=]?\h*([0-9][0-9\h]*[.,]\d{2})(?!\d)~iu',$text,$matches);
+        $amounts=array_values(array_unique(array_filter(array_map('diadoc_invoice_register_minor',$matches[1]),
+            static fn(?int $minor): bool=>$minor!==null && $minor>0)));
+        if ($amounts!==[]) return $amounts;
+    }
+    return [];
+}
+
+function manual_invoice_party(string $text,string $labels): array {
+    preg_match_all('~^\h*[|│]?\h*(?:'.$labels.')\b\h*[:.]?\h*(?<block>[^\r\n]*'
+        .'(?:\R\h*(?:\([^\r\n]+\)|ИНН\b[^\r\n]+)){0,2})~miu',$text,$blocks);
+    $inns=$kpps=[];
+    foreach ($blocks['block'] as $block) {
+        if (preg_match('~\bИНН\h*(?:/\h*КПП)?\h*[:№]?\h*(\d{12}|\d{10})(?!\d)~iu',$block,$found)
+            && diadoc_original_invoice_inn_checksum($found[1])) $inns[]=$found[1];
+        if (preg_match('~(?:\bКПП\h*[:№]?\h*|(?<=\d)/)(\d{9})(?!\d)~iu',$block,$found)) $kpps[]=$found[1];
+    }
+    return [array_values(array_unique($inns)),array_values(array_unique($kpps))];
+}
+
+function manual_invoice_page_document(string $text): ?array {
+    $text=preg_replace('~[\x{00a0}\x{202f}]~u',' ',$text)??'';
+    $headers=preg_match_all(MANUAL_INVOICE_DOC_HEADER,$text,$found,PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL);
+    if (!$headers) {
+        if (preg_match('~^\h*[|│]?\h*реестр\b~imu',$text)===1) return ['kind'=>'register'];
+        return null;
+    }
+    $kinds=[];
+    foreach ($found as $heading) {
+        $kind=$heading['invoice']!==null ? 'invoice' : ($heading['act']!==null ? 'act' : 'upd');
+        $kinds[$kind]=$heading;
+    }
+    if (count($kinds)!==1 || $headers!==1) return null;
+    $kind=array_key_first($kinds);
+    $heading=$kinds[$kind];
+    $function=null;
+    if ($kind==='upd') {
+        if (!preg_match('~универсальн\p{L}*\h+передаточн\p{L}*\h+документ|\bУПД\b~iu',$text)) return null;
+        if (preg_match('~\bстатус\h*[:=]?\h*[\[\(]?\h*([12])\b~iu',$text,$status)) {
+            $function=$status[1]==='1' ? 'СЧФДОП' : 'ДОП';
+        }
+    }
+    $date=diadoc_invoice_reference_date(array_map(static fn(?string $value): string=>$value??'',$heading));
+    if ($date===null) return null;
+    [$sellers,$sellerKpps]=manual_invoice_party($text,'поставщик|продавец|исполнитель|получатель');
+    [$buyers,$buyerKpps]=manual_invoice_party($text,'покупатель|заказчик|плательщик');
+    if ($sellers===[] && $kind==='invoice') $sellers=diadoc_original_invoice_text($text)['sellers'];
+    if (($sellers===[] || $buyers===[]) && $kind!=='invoice') {
+        $inns=[];
+        preg_match_all('~\bИНН\h*(?:/\h*КПП)?\h*[:№]?\h*(\d{12}|\d{10})(?!\d)~iu',$text,$foundInns);
+        $inns=array_values(array_unique(array_filter($foundInns[1],'diadoc_original_invoice_inn_checksum')));
+        if (count($inns)===2) {
+            if ($sellers!==[]) $buyers=array_values(array_diff($inns,$sellers));
+            elseif ($buyers!==[]) $sellers=array_values(array_diff($inns,$buyers));
+            elseif ($kind==='act') [$sellers,$buyers]=[[$inns[0]],[$inns[1]]];
+        }
+    }
+    $amounts=manual_invoice_amounts($text);
+    return ['kind'=>$kind,'number'=>mb_strtoupper($heading['number']),'date'=>$date,
+        'sellerInn'=>count($sellers)===1 ? $sellers[0] : null,
+        'buyerInn'=>count($buyers)===1 ? $buyers[0] : null,
+        'sellerKpp'=>count($sellerKpps)===1 ? $sellerKpps[0] : null,
+        'buyerKpp'=>count($buyerKpps)===1 ? $buyerKpps[0] : null,
+        'totalMinor'=>count($amounts)===1 ? $amounts[0] : null,'function'=>$function,
+        'needsRegister'=>diadoc_invoice_mentions_register($text)
+            || preg_match('~\b(?:согласно|по)\h+реестр[ау]\h*(?:№|No|Ne|Nе)\h*\d~iu',$text)===1];
+}
+
+function manual_invoice_pdf_pages(string $path,int $deadline): array {
+    $info=workspace_carrier_register_tool('pdfinfo',[$path],$deadline);
+    if (!preg_match('~^Pages:\h*(\d+)\h*$~m',$info,$found)
+        || (int)$found[1]<1 || (int)$found[1]>MANUAL_INVOICE_MAX_PAGES) {
+        throw new ApiError('manual_pdf_pages','PDF не удалось открыть или число страниц превышает 16.',422);
+    }
+    $count=(int)$found[1];
+    $pdfText=workspace_carrier_register_tool('pdftotext',['-layout','-l',(string)$count,'-enc','UTF-8',$path,'-'],$deadline);
+    $pages=explode("\f",$pdfText);
+    $root=tempnam(private_dir(),'manual-invoice-');
+    if ($root===false) throw new RuntimeException('Manual invoice OCR directory');
+    $image=$root.'.png';
+    try {
+        $result=[];
+        for ($i=1;$i<=$count;$i++) {
+            if (hrtime(true)>=$deadline) throw new ApiError('manual_recognition_timeout','Распознавание заняло слишком много времени.',422);
+            $text=$pages[$i-1]??'';
+            if (!preg_match('~[\p{L}\d]{4}~u',$text)) {
+                if (is_file($image)) unlink($image);
+                workspace_carrier_register_tool('pdftoppm',['-f',(string)$i,'-l',(string)$i,'-singlefile',
+                    '-scale-to','2600','-png',$path,$root],$deadline);
+                if (is_file($image)) {
+                    $size=getimagesize($image);
+                    $mode=$size!==false && $size[0]>$size[1] ? '1' : '6';
+                    $text=workspace_carrier_register_tool('tesseract',[$image,'stdout','-l','rus+eng','--psm',$mode],$deadline);
+                }
+            }
+            $result[$i]=$text;
+        }
+        return $result;
+    } finally {
+        if (is_file($image)) unlink($image);
+        unlink($root);
+    }
+}
+
+function manual_invoice_xml_document(string $bytes): ?array {
+    $upd=diadoc_invoice_support_upd($bytes);
+    if ($upd===null) return null;
+    $facts=diadoc_invoice_support_upd_facts($upd);
+    if ($facts===null) return null;
+    return ['kind'=>'upd','number'=>$facts['number'],'date'=>$facts['date'],'sellerInn'=>$facts['seller'],
+        'buyerInn'=>$facts['buyer'],'totalMinor'=>$facts['total'],'function'=>$upd->getAttribute('Функция')];
+}
+
+function manual_invoice_package_evidence(array $documents): array {
+    $invoices=$closing=$registers=[];
+    foreach ($documents as $doc) {
+        if ($doc['kind']==='register') {
+            $registers[]=$doc;
+            continue;
+        }
+        $key=wjson([$doc['kind'],$doc['sellerInn'],$doc['buyerInn'],$doc['number'],$doc['date'],$doc['totalMinor'],$doc['function']]);
+        if ($doc['kind']==='invoice') $invoices[$key]??=$doc;
+        else $closing[$key]??=$doc;
+    }
+    if (count($invoices)!==1) {
+        throw new ApiError('manual_invoice_required','В комплекте должен быть один распознанный счёт на оплату.',422);
+    }
+    $invoice=reset($invoices);
+    if (!$invoice['sellerInn'] || !$invoice['buyerInn'] || !$invoice['totalMinor']) {
+        throw new ApiError('manual_invoice_facts','Проверьте читаемость ИНН поставщика, ИНН покупателя и суммы счёта.',422);
+    }
+    if (!$closing) throw new ApiError('manual_closing_required','Добавьте УПД или акт к счёту.',422);
+    foreach ($closing as $doc) {
+        foreach (['sellerInn','buyerInn','totalMinor'] as $fact) {
+            if ($doc[$fact]!==$invoice[$fact]) {
+                throw new ApiError('manual_closing_mismatch','Не удалось подтвердить совпадение сторон и суммы счёта с УПД или актом.',422);
+            }
+        }
+        foreach (['sellerKpp','buyerKpp'] as $fact) {
+            if (!empty($doc[$fact]) && !empty($invoice[$fact]) && $doc[$fact]!==$invoice[$fact]) {
+                throw new ApiError('manual_closing_mismatch','КПП в счёте и закрывающем документе различаются.',422);
+            }
+        }
+    }
+    if (count($registers)>1) throw new ApiError('manual_register_ambiguous','Приложите один реестр к счёту.',422);
+    if ($invoice['needsRegister'] && !$registers) throw new ApiError('manual_register_required','В счёте указан реестр. Приложите его к комплекту.',422);
+    return ['invoice'=>$invoice,'closing'=>array_values($closing),'register'=>$registers[0]??null];
+}
