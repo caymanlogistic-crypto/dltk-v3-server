@@ -31,6 +31,7 @@
   const sourceFields = {
     carrier:['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'],
     loading:['supplyAddress','supplyTime','points.0.address','points.0.owner','points.0.ownerInn','points.0.time'],
+    loadingOwner:['points.0.owner','points.0.ownerInn'],
     planDate:['supplyTime','points.0.time'],
     container:['number'],
     cargo:['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'],
@@ -406,6 +407,7 @@
       const model = await request(detailUrl(dialog, control.id));
       if (dialog.open && controls.get(dialog) === control) {
         render(dialog, model);
+        if (model.preview && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
         if (document.activeElement?.matches('[data-ezz-close]')) {
           const first = dialog.querySelector('[data-ezz-fields] summary');
           first?.focus({preventScroll:true});
@@ -636,6 +638,7 @@
   let gridRefreshing = false;
   async function refreshView() {
     if (document.hidden || gridRefreshing) return;
+    scheduleLoadingOwners();
     const dialog = document.querySelector('[data-ezz-dialog]');
     if (dialog?.open) {
       await refresh();
@@ -790,4 +793,81 @@
   }
   window.addEventListener('vitrine-rows-updated',scheduleContractDefaults);
   scheduleContractDefaults();
+
+  const attemptedOwners = new Map();
+  const resolvedOwners = new Map();
+  const refreshedOwnerRows = new Set();
+  let loadingOwnersTimer, loadingOwnersBusy = false;
+  const canLookUpOwner = inn => !resolvedOwners.has(inn) && Date.now() - (attemptedOwners.get(inn) ?? 0) >= 300000;
+
+  function loadingOwnerCandidates(dialog) {
+    const candidates = new Map();
+    for (const row of document.querySelectorAll('[data-ezz-owner-default]')) {
+      const [id, inn] = row.dataset.ezzOwnerDefault.split(':');
+      if (canLookUpOwner(inn)) candidates.set(inn, Number(id));
+    }
+    const control = controls.get(dialog);
+    const point = control?.model?.preview && control.model.data.points[0];
+    if (dialog.open && point?.ownerInn && !point.owner && canLookUpOwner(point.ownerInn)) {
+      candidates.set(point.ownerInn, Number(control.id));
+    }
+    return candidates;
+  }
+
+  function applyResolvedOwner(dialog) {
+    const control = controls.get(dialog);
+    const point = control?.model?.preview && control.model.data.points[0];
+    const name = resolvedOwners.get(point?.ownerInn);
+    if (!dialog.open || !point || point.owner || !name) return;
+    const owner = control.fields.get('points.0.owner');
+    if (!owner || owner.read() || control.fields.get('points.0.ownerInn')?.read() !== point.ownerInn
+        || control.fields.get('points.0.address')?.read() !== point.address) return;
+    owner.field.value = name;
+    owner.field.title = name;
+    point.owner = name;
+    if (control.model.sourceData?.points[0]) control.model.sourceData.points[0].owner = name;
+    if (control.model.errors) delete control.model.errors['points.0.owner'];
+    setFieldError(owner, '');
+    updateProgress(dialog);
+  }
+
+  function scheduleLoadingOwners() {
+    clearTimeout(loadingOwnersTimer);
+    loadingOwnersTimer = setTimeout(async () => {
+      const dialog = document.querySelector('[data-ezz-dialog]');
+      if (!dialog || loadingOwnersBusy) return;
+      loadingOwnersBusy = true;
+      try {
+        let candidates;
+        while ((candidates = [...loadingOwnerCandidates(dialog)]).length) {
+          const batch = candidates.slice(0,4);
+          for (const [inn] of batch) attemptedOwners.set(inn, Date.now());
+          try {
+            const result = await request(dialog.dataset.endpoint, {action:'rememberLoadingOwners', recordIds:batch.map(([, id]) => id)});
+            for (const [inn, name] of Object.entries(result.names ?? {})) resolvedOwners.set(inn, name);
+            applyResolvedOwner(dialog);
+          } catch (error) {
+            notify(error.message);
+          }
+        }
+        applyResolvedOwner(dialog);
+        const rowIds = [];
+        const rowKeys = [];
+        for (const row of document.querySelectorAll('[data-ezz-owner-default]')) {
+          const key = row.dataset.ezzOwnerDefault;
+          if (!resolvedOwners.has(key.split(':')[1]) || refreshedOwnerRows.has(key)) continue;
+          rowKeys.push(key);
+          rowIds.push(row.dataset.rowNumber);
+        }
+        if (rowIds.length) await window.VitrineRows?.refreshManifest({keepViewport:true,keepVisible:true,rowIds});
+        for (const key of rowKeys) refreshedOwnerRows.add(key);
+      } catch (error) {
+        notify(error.message);
+      } finally {
+        loadingOwnersBusy = false;
+      }
+    }, 250);
+  }
+  window.addEventListener('vitrine-rows-updated',scheduleLoadingOwners);
+  scheduleLoadingOwners();
 })();

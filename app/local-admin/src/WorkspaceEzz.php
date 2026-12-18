@@ -141,6 +141,10 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
     $showReadiness=$previewAllowed && isset($visible['EZS']) &&
         !in_array('EZS',$data['preferences']['settings']['hidden']??[],true);
     $sourcesCache=$showReadiness ? workspace_ezz_grid_sources_cache($table,$trips,$documents) : [];
+    $links=vitrine_catalog_links($table);
+    if ($allowed && !$showReadiness && isset($links['E']) && workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) {
+        $sourcesCache['terminalDirectory']=workspace_terminal_directory_details((int)$links['E']['id']);
+    }
     $contracts=$sourcesCache['contracts']??[];
     if (!$showReadiness && $allowed && workspace_role_matrix_can('catalog.contracts')) {
         $eligible=workspace_ezz_unprepared_trips($trips,$documents);
@@ -173,13 +177,18 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
         if (array_key_exists('K',$values)) $values['K']=$row['tripUnload']['label']??$values['K'];
         $contract=$contracts[(int)$trip['carrier_id']]??null;
         $contractDefault=null;
+        $ownerDefault=null;
+        if ($allowed && $trip['mayManage'] && $restriction==='' && !array_key_exists($id,$documents)) {
+            $owner=$canPreview && $showReadiness ? $sources['data']['points'][0] : workspace_ezz_loading_owner($table,$row,$sourcesCache);
+            if ($owner['owner']==='' && $owner['ownerInn']!=='') $ownerDefault=$id.':'.$owner['ownerInn'];
+        }
         if ($allowed && $trip['mayManage'] && $restriction==='' && !array_key_exists($id,$documents)
             && $contract!==null && !$contract['preferred'] && !isset($queuedDefaults[$contract['id']])) {
             $queuedDefaults[$contract['id']]=true;
             $contractDefault=$id.':'.$contract['id'];
         }
         $projected[]=['rowIndex'=>$row['rowIndex'],'recordId'=>$id,'ezzAction'=>$canPrepare || $canPreview || $state!==null,
-            'ezzReadiness'=>$readiness,'ezzContractDefault'=>$contractDefault,
+            'ezzReadiness'=>$readiness,'ezzContractDefault'=>$contractDefault,'ezzOwnerDefault'=>$ownerDefault,
             'values'=>['EZR'=>(string)$row['rowIndex'],'EZS'=>$label]+$values];
     }
     $data['rows']=$projected;
@@ -227,6 +236,9 @@ function workspace_ezz_endpoint(string $method): never {
     $input=$method==='POST' ? wbody() : $_GET;
     if ($method==='POST' && ($input['action']??null)==='rememberSoleContracts') {
         workspace_ezz_remember_sole_contracts($table,$input['recordIds']??null);
+    }
+    if ($method==='POST' && ($input['action']??null)==='rememberLoadingOwners') {
+        workspace_ezz_remember_loading_owners($table,$input['recordIds']??null);
     }
     $id=filter_var($input['recordId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if (!$id) throw new ApiError('ezz_trip','Укажите рейс.');
