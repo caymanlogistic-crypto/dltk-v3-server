@@ -13,8 +13,15 @@ $seller='Поставщик: Учебный перевозчик ИНН 22222222
 $buyer='Покупатель: Учебный клиент ИНН/КПП 3333333330/333333001';
 $cost='Всего к оплате: 1 200,50';
 $invoice=manual_invoice_page_document("Счёт № 100 от 09.12.2026\n$seller\n$buyer\n$cost");
-$act=manual_invoice_page_document("| Акт № 23 от 9 декабря 2026 г.\nИсполнитель: Учебный перевозчик, ИНН 222222222260\n"
-    ."Заказчик: Учебный клиент, ИНН 3333333330\nОснование: счёт на оплату № 100 от 09.12.2026\nИтого: 1 200,50");
+$actText="| Акт № 23 от 9 декабря 2026 г.\nИсполнитель: Учебный перевозчик, ИНН 222222222260\n"
+    ."Заказчик: Учебный клиент, ИНН 3333333330\nОснование: счёт на оплату № 100 от 09.12.2026\nИтого: 1 200,50";
+$act=manual_invoice_page_document($actText);
+$rubleInvoice=manual_invoice_page_document("Счёт № 100 от 09.12.2026\n$seller\n$buyer\n$cost\nВалюта: RUB");
+$foreignInvoice=manual_invoice_page_document("Счёт № 100 от 09.12.2026\n$seller\n$buyer\n$cost\nВалюта: USD");
+$foreignAct=manual_invoice_page_document($actText."\nВалюта: USD");
+manual_invoice_check($rubleInvoice['currencyRubles']===true && $foreignInvoice['currencyRubles']===false
+    && $foreignAct['currencyRubles']===false && manual_invoice_document_linked($rubleInvoice,$foreignAct)
+    && $foreignAct['totalMinor']===$rubleInvoice['totalMinor'],'A USD act can match explicit bill reference, parties and digits');
 manual_invoice_check($invoice!==null && $invoice['kind']==='invoice' && $invoice['totalMinor']===120050
     && $invoice['date']==='2026-12-09' && $invoice['buyerKpp']==='333333001','Invoice fields');
 manual_invoice_check($act!==null && $act['kind']==='act' && $act['number']==='23','Act fields');
@@ -27,6 +34,9 @@ manual_invoice_check(manual_invoice_is_local(['box_id'=>MANUAL_INVOICE_BOX])
     && !manual_invoice_is_local(['box_id'=>'bad','payload'=>['LocalUpload'=>true]]),'Only the reserved local box identifies a manual file');
 foreach ([
     [[$invoice],'manual_closing_required'],
+    [[$foreignInvoice,$act],'manual_invoice_currency'],
+    [[$rubleInvoice,$foreignAct],'manual_invoice_currency'],
+    [[$rubleInvoice,$act,$foreignAct],'manual_invoice_currency'],
     [[array_replace($invoice,['needsRegister'=>true]),$act],'manual_register_required'],
     [[$invoice,array_replace($act,['totalMinor'=>120051])],'manual_closing_mismatch'],
     [[$invoice,array_replace($act,['sellerInn'=>null])],'manual_closing_mismatch'],

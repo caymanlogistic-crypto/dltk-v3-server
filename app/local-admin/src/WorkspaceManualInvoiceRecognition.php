@@ -293,6 +293,9 @@ function manual_invoice_package_evidence(array $documents): array {
             $registers[]=$doc;
             continue;
         }
+        if (($doc['currencyRubles']??null)===false) {
+            throw new ApiError('manual_invoice_currency','В счёте, акте и УПД суммы должны быть указаны в рублях.',422);
+        }
         $key=wjson([$doc['kind'],$doc['sellerInn'],$doc['buyerInn'],$doc['number'],$doc['date'],$doc['totalMinor'],$doc['function']]);
         if ($doc['kind']==='invoice') $invoices[$key]??=$doc;
         else $closing[$key]??=$doc;
