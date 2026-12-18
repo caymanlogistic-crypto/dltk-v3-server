@@ -21,7 +21,8 @@ $readyDraft=[
     'number'=>'TEST_00001','date'=>'2026-12-16',
     'contractName'=>'Договор перевозки','contractNumber'=>'У-1','contractDate'=>'2026-01-12',
     'supplyAddress'=>'Погрузка','supplyTime'=>'2026-12-16T10:00',
-    'points'=>[['address'=>'Погрузка'],['address'=>'Выгрузка']],
+    'points'=>[['address'=>'Погрузка','owner'=>'Площадка','ownerInn'=>'3456789012'],
+        ['address'=>'Выгрузка','owner'=>'Прежнее значение','ownerInn'=>'4567890123']],
     'cargoName'=>'Комплектующие','cargoCondition'=>'Новое','cargoPackaging'=>'CN',
     'cargoPlaces'=>'1','cargoGross'=>'10','cargoVolume'=>'1','cargoLength'=>'1',
     'cargoWidth'=>'1','cargoHeight'=>'1','weighing'=>'01','distribution'=>'NotPossible',
@@ -44,10 +45,28 @@ ezz_defaults_assert($titleXPath->evaluate('string(//Carrier/OrganizationReferenc
     'The carrier phone is represented by the agreed value in the locally generated title.');
 ezz_defaults_assert($titleXPath->evaluate('string(//TransportContract/@DocumentName)')==='Договор перевозки',
     'An Application title has the contract name, number and date.');
+ezz_defaults_assert($titleXPath->evaluate('string(//AddressPoint[@OperationAtPoint="Loading"]/OwnerOrganization/@Inn)')==='3456789012'
+    && $titleXPath->evaluate('count(//AddressPoint[@OperationAtPoint="Unloading"]/OwnerOrganization)')===0.0,
+    'The venue owner is emitted only for loading.');
+$noOwner=$readyDraft;
+$noOwner['points'][0]=['address'=>'Погрузка'];
+$ownerErrors=workspace_ezz_validate($noOwner);
+ezz_defaults_assert(isset($ownerErrors['points.0.owner'],$ownerErrors['points.0.ownerInn'])
+    && !isset($ownerErrors['points.0.time'],$ownerErrors['points.1.owner'],$ownerErrors['points.1.time'])
+    && workspace_ezz_readiness($noOwner)<100,'Loading requires the venue owner and INN. Operation times are optional.');
 $noContract=array_diff_key($readyDraft,array_fill_keys(WORKSPACE_EZZ_CARRIER_CONTRACT,true));
 ezz_defaults_assert(workspace_ezz_readiness($noContract)<100
     && !array_diff(WORKSPACE_EZZ_CARRIER_CONTRACT,array_keys(workspace_ezz_validate($noContract))),
     'An Application cannot reach 100% without all required contract details.');
+$sole=['id'=>'sole','preferred'=>false,'fields'=>['contractDate'=>'2026-03-27'],'expires'=>''];
+$second=array_replace($sole,['id'=>'second']);
+$expired=array_replace($second,['preferred'=>true,'expires'=>'2026-12-16']);
+ezz_defaults_assert(workspace_ezz_pick_contract([$sole,$expired],'2026-12-17')===$sole
+    && workspace_ezz_pick_contract([$sole,$second],'2026-12-17')===null
+    && workspace_ezz_pick_contract([$sole+['ambiguous'=>true]],'2026-12-17')===null
+    && workspace_ezz_pick_contract([$sole,array_replace($second,['preferred'=>true])],'2026-12-17')['id']==='second'
+    && workspace_ezz_pick_contract([$sole],'2026-03-26')===null,
+    'Only a dated, unambiguous contract or an existing valid preference is selected.');
 ezz_defaults_assert(workspace_ezz_duplicate_match('nepu4580443_00001','NEPU4580443_00001','NEPU4580443')==='number'
     && workspace_ezz_duplicate_match('NEPU4580443_00017','NEPU4580443_00001','NEPU4580443')==='container'
     && workspace_ezz_duplicate_match('NEPU45804430_00001','NEPU4580443_00001','NEPU4580443')===null,

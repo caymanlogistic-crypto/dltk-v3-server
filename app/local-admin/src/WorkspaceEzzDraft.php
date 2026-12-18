@@ -22,12 +22,40 @@ const WORKSPACE_EZZ_PLACE_DIMENSIONS=['cargoLength','cargoWidth','cargoHeight'];
 const WORKSPACE_EZZ_POINT_FIELDS=['address','owner','ownerInn','time'];
 const WORKSPACE_EZZ_CARGO_FIELDS=['cargoName','cargoPlaces','cargoGross','cargoNet','cargoPackaging'];
 
-function workspace_ezz_grid_sources_cache(array $table,array $trips,array $documents): array {
-    $eligible=array_filter($trips,static fn(array $trip): bool=>
+function workspace_ezz_unprepared_trips(array $trips,array $documents): array {
+    return array_filter($trips,static fn(array $trip): bool=>
         !array_key_exists((int)$trip['id'],$documents) && workspace_ezz_restriction($trip)==='');
+}
+
+function workspace_ezz_grid_carrier_sources(array $table,array $trips): array {
+    $links=vitrine_catalog_links($table);
+    if (!$trips || !isset($links['S']) || !workspace_can('catalog',(string)$links['S']['id'],'view',$table['id'])) return [];
+    $carrierIds=array_values(array_unique(array_map('intval',array_column($trips,'carrier_id'))));
+    $keys=['ezz_carrier_boxes'];
+    foreach ($carrierIds as $id) array_push($keys,'carrier_details_'.$id,'carrier_fleet_'.$id);
+    $marks=implode(',',array_fill(0,count($keys),'?'));
+    $metadata=[];
+    foreach (wquery('SELECT `key`,value FROM workspace_meta WHERE `key` IN ('.$marks.')',$keys) as $row) {
+        $values=json_decode((string)$row['value'],true);
+        if (is_array($values)) $metadata[$row['key']]=$values;
+    }
+    $cache=['boxes'=>$metadata['ezz_carrier_boxes']??[]];
+    foreach ($carrierIds as $id) {
+        $cache['carrier'][$id]=workspace_carrier_details($metadata['carrier_details_'.$id]??[]);
+        $cache['fleet'][$id]=$metadata['carrier_fleet_'.$id]??[];
+    }
+    return $cache;
+}
+
+function workspace_ezz_document_date(): string {
+    return (new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
+}
+
+function workspace_ezz_grid_sources_cache(array $table,array $trips,array $documents): array {
+    $eligible=workspace_ezz_unprepared_trips($trips,$documents);
     if (!$eligible) return [];
     $sender=workspace_ezz_sender();
-    $cache=['sender'=>$sender];
+    $cache=['sender'=>$sender]+workspace_ezz_grid_carrier_sources($table,$eligible);
     $links=vitrine_catalog_links($table);
     if (isset($links['E']) && workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) {
         $cache['terminalDirectory']=workspace_terminal_directory_details((int)$links['E']['id']);
@@ -35,30 +63,16 @@ function workspace_ezz_grid_sources_cache(array $table,array $trips,array $docum
 
     $participants=[];
     $senderParticipant=(string)($sender['participantId']??'');
-    if (isset($links['S']) && workspace_can('catalog',(string)$links['S']['id'],'view',$table['id'])) {
-        $carrierIds=array_values(array_unique(array_map('intval',array_column($eligible,'carrier_id'))));
-        $keys=['ezz_carrier_boxes'];
-        foreach ($carrierIds as $id) array_push($keys,'carrier_details_'.$id,'carrier_fleet_'.$id);
-        $marks=implode(',',array_fill(0,count($keys),'?'));
-        $metadata=[];
-        foreach (wquery('SELECT `key`,value FROM workspace_meta WHERE `key` IN ('.$marks.')',$keys) as $row) {
-            $values=json_decode((string)$row['value'],true);
-            if (is_array($values)) $metadata[$row['key']]=$values;
-        }
-        $cache['boxes']=$metadata['ezz_carrier_boxes']??[];
-        foreach ($carrierIds as $id) {
-            $carrier=$cache['carrier'][$id]=workspace_carrier_details($metadata['carrier_details_'.$id]??[]);
-            $cache['fleet'][$id]=$metadata['carrier_fleet_'.$id]??[];
-            if ($carrier['edoId']!=='' && ($senderParticipant==='' || (string)($cache['boxes'][$id]??'')==='')) {
-                $participants[strtolower($carrier['edoId'])]=true;
-            }
+    foreach ($cache['carrier']??[] as $id=>$carrier) {
+        if ($carrier['edoId']!=='' && ($senderParticipant==='' || (string)($cache['boxes'][$id]??'')==='')) {
+            $participants[strtolower($carrier['edoId'])]=true;
         }
     }
     $senderBox=workspace_ezz_archive_guid($sender['boxId']??null);
     if ($senderBox!==null && (string)($sender['inn']??'')!=='' && ($participants || $senderParticipant==='')) {
         $cache['gridTitles']=workspace_ezz_mirror_titles_for_grid($senderBox,array_keys($participants),$senderParticipant==='');
     }
-    $cache['contracts']=workspace_ezz_grid_contracts($sender,$cache['carrier']??[]);
+    $cache['contracts']=workspace_ezz_grid_contracts($sender,$cache['carrier']??[],workspace_ezz_document_date());
     return $cache;
 }
 
@@ -384,7 +398,7 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
     $container=vitrine_container_input((string)($values['H']??''));
     $slotStart=workspace_ezz_slot_start((string)($values['C']??''));
     $fields=['number'=>$container ? $container.'_00001' : '',
-        'date'=>(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d'),
+        'date'=>workspace_ezz_document_date(),
         'creator'=>(string)($settings['legalName']??''),
         'shipperName'=>(string)($settings['legalName']??''),'shipperInn'=>(string)($settings['inn']??''),
         'shipperBox'=>(string)($settings['boxId']??''),'carrierName'=>$carrierName ?: trim((string)($fleet['legalName']??'')),
@@ -467,8 +481,10 @@ function workspace_ezz_field_definitions(array $data): array {
         $name=$index===0 ? 'Погрузка' : ('Выгрузка '.($index));
         $prefix='points.'.$index.'.';
         $blocks['Маршрут и сроки'][$prefix.'address']=[$name.' · адрес','text',1000];
-        $blocks['Маршрут и сроки'][$prefix.'owner']=[$name.' · владелец инфраструктуры','text',1000,false];
-        $blocks['Маршрут и сроки'][$prefix.'ownerInn']=[$name.' · ИНН владельца','inn',12,false];
+        if ($index===0) {
+            $blocks['Маршрут и сроки'][$prefix.'owner']=[$name.' · владелец инфраструктуры','text',1000];
+            $blocks['Маршрут и сроки'][$prefix.'ownerInn']=[$name.' · ИНН владельца','inn',12];
+        }
         $blocks['Маршрут и сроки'][$prefix.'time']=[$name.' · дата и время, МСК','datetime-local',16,false];
     }
     $fields=[];
@@ -551,12 +567,6 @@ function workspace_ezz_validate(array $data): array {
         && workspace_ezz_decimal_compare($data['cargoNet'],$data['cargoGross'])>0) $errors['cargoNet']='Нетто должно быть не больше брутто.';
     if (($data['contractNumber']??'')!=='' && ($data['contractDate']??'')==='') $errors['contractDate']='Укажите дату договора.';
     if (($data['contractDate']??'')!=='' && ($data['contractNumber']??'')==='') $errors['contractNumber']='Укажите номер договора.';
-    foreach ($data['points']??[] as $index=>$point) {
-        if ((($point['owner']??'')==='')!== (($point['ownerInn']??'')==='')) {
-            $key=($point['owner']??'')==='' ? 'owner' : 'ownerInn';
-            $errors['points.'.$index.'.'.$key]='Укажите имя и ИНН владельца.';
-        }
-    }
     return $errors;
 }
 

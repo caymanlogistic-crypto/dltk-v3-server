@@ -103,13 +103,14 @@ function workspace_contract_load(string $ref): ?array {
     return $json ? json_decode($json,true,64,JSON_THROW_ON_ERROR) : null;
 }
 
-// Accept the preference in the same transaction as the document, never on a form read.
-function workspace_contract_remember(array $choice): void {
+// Save inside the caller's write transaction. An automatic choice must still match its known preference.
+function workspace_contract_remember(array $choice,?array $expected=null): void {
     if (!workspace_db()->inTransaction()) throw new LogicException('Saving a contract preference requires a transaction.');
     $key=workspace_contract_key($choice['party'],$choice['org'],$choice['kind']);
     $previous=wquery('SELECT value FROM workspace_meta WHERE `key`=? FOR UPDATE',[$key])->fetchColumn();
     $old=$previous ? json_decode($previous,true,16,JSON_THROW_ON_ERROR) : null;
     if (($old['ref']??null)===$choice['ref']) return;
+    if ($expected!==null && ($old['ref']??null)!==$expected['ref']) return;
     wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?) AS incoming ON DUPLICATE KEY UPDATE value=incoming.value',
         [$key,wjson($choice)]);
     workspace_audit(['category'=>'client_invoice','action'=>'set_contract_default','label'=>'Договор по умолчанию',

@@ -88,7 +88,9 @@ function workspace_ezz_diadoc_xml(array $data): string {
         if (!empty($point['time'])) $attributes+=['OperationDate'=>$moscow($point['time']),'OperationDateTimeZone'=>'Specified'];
         $node=workspace_ezz_xml_element($points,'AddressPoint',$attributes);
         $address($node,$point['address']);
-        if (!empty($point['owner'])) workspace_ezz_xml_element($node,'OwnerOrganization',['Name'=>$point['owner'],'Inn'=>$point['ownerInn']]);
+        if ($index===0 && !empty($point['owner'])) {
+            workspace_ezz_xml_element($node,'OwnerOrganization',['Name'=>$point['owner'],'Inn'=>$point['ownerInn']]);
+        }
     }
     $cargo=workspace_ezz_xml_element(workspace_ezz_xml_element($order,'Cargoes'),'Cargo',[
         'Name'=>$data['cargoName'],'Condition'=>$data['cargoCondition'],'ContainerType'=>$data['cargoPackaging'],

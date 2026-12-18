@@ -234,6 +234,11 @@
         dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
       }
       wrapper.hidden = !visible;
+      if (anchor === 'contractNumber') {
+        const displaySelection = visible && Boolean(value) && carrierContract.every(key =>
+          valueOf(key) && !fields.get(key).field.hasAttribute('aria-invalid'));
+        for (const key of carrierContract) fields.get(key).container.hidden = displaySelection;
+      }
     });
   }
 
@@ -327,7 +332,7 @@
       if (note) entry.append(note);
       entry.append(hint);
       sections.get(group).block.append(container);
-      fields.set(key, {field, hint, read, group, required, note, sourceValue});
+      fields.set(key, {field, hint, read, group, required, note, sourceValue, container});
     }
     if (editableFields) {
       const value = key => String(fields.get(key)?.read() ?? '').trim();
@@ -761,4 +766,28 @@
     }
   });
   document.querySelectorAll('[data-ezz-fixture-form] button[type="submit"]').forEach(button => { button.disabled = false; });
+
+  const attemptedContractDefaults = new Set();
+  let contractDefaultsTimer;
+  function scheduleContractDefaults() {
+    clearTimeout(contractDefaultsTimer);
+    contractDefaultsTimer = setTimeout(async () => {
+      const dialog = document.querySelector('[data-ezz-dialog]');
+      if (!dialog) return;
+      const candidates = [...document.querySelectorAll('[data-ezz-contract-default]')]
+        .map(row => row.dataset.ezzContractDefault).filter(key => !attemptedContractDefaults.has(key));
+      for (const key of candidates) attemptedContractDefaults.add(key);
+      const recordIds = [...new Set(candidates.map(key => Number(key.split(':',1)[0])))];
+      for (let start=0; start<recordIds.length; start+=100) {
+        const batch=recordIds.slice(start,start+100);
+        try {
+          await request(dialog.dataset.endpoint, {action:'rememberSoleContracts', recordIds:batch});
+        } catch (error) {
+          notify(error.message);
+        }
+      }
+    }, 250);
+  }
+  window.addEventListener('vitrine-rows-updated',scheduleContractDefaults);
+  scheduleContractDefaults();
 })();
