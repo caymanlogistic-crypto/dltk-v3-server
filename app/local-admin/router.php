@@ -9,7 +9,7 @@ try {
     $workspaceSection = $_GET['section'] ?? 'history';
     if (!in_array($workspaceSection, ['history','reports','catalogs','users','activity','tickets','connections'], true)) $workspaceSection = 'history';
     // Nginx serves these directly; this branch supports PHP development tests.
-    if(preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path)&&is_file(__DIR__.'/public'.$path))return false;
+    if(($path==='/assets/vendor/cadesplugin_api.js' || preg_match('~^/assets/(?:vitrine/)?[a-zA-Z0-9_.-]+\.(?:css|js|svg|ico|woff2)$~',$path))&&is_file(__DIR__.'/public'.$path))return false;
     $diagnosticsRoute = in_array($path, ['/system/diagnostics', '/api/diagnostics/report', '/api/diagnostics/client',
         '/api/diagnostics/live', '/api/diagnostics/live/authorize'], true);
     if ($diagnosticsRoute || $diagnosticsStart !== null) {
