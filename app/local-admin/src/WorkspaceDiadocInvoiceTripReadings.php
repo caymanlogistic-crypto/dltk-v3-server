@@ -521,6 +521,13 @@ function diadoc_invoice_trip_log_failure(Throwable $error,?int $documentId=null)
         $documentId ?? 'batch',get_class($error),basename($error->getFile()),$error->getLine(),$sqlState));
 }
 
+function diadoc_invoice_trip_store_reading(int $id,array $row,string $source,int $version,string $encoded): void {
+    wquery('INSERT INTO diadoc_invoice_trip_readings (invoice_id,invoice_archive_version,source_key,parser_version,reading,checked_at)
+        VALUES (?,?,?,?,?,UTC_TIMESTAMP(6)) AS proposed ON DUPLICATE KEY UPDATE invoice_archive_version=proposed.invoice_archive_version,
+        source_key=proposed.source_key,parser_version=proposed.parser_version,reading=proposed.reading,checked_at=proposed.checked_at',
+        [$id,$row['archive_version'],$source,$version,$encoded]);
+}
+
 function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array {
     $all=wquery(diadoc_invoice_catalog_query())->fetchAll();
     usort($all,static fn(array $left,array $right): int=>(int)$right['id']<=>(int)$left['id']);
@@ -598,12 +605,7 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
             $outcome['errors']++;
             continue;
         }
-        $store=static function() use ($id,$row,$source,$version,$encoded): void {
-            wquery('INSERT INTO diadoc_invoice_trip_readings (invoice_id,invoice_archive_version,source_key,parser_version,reading,checked_at)
-                VALUES (?,?,?,?,?,UTC_TIMESTAMP(6)) AS proposed ON DUPLICATE KEY UPDATE invoice_archive_version=proposed.invoice_archive_version,
-                    source_key=proposed.source_key,parser_version=proposed.parser_version,reading=proposed.reading,checked_at=proposed.checked_at',
-                [$id,$row['archive_version'],$source,$version,$encoded]);
-        };
+        $store=static fn()=>diadoc_invoice_trip_store_reading($id,$row,$source,$version,$encoded);
         if ($historical || $signedCarrierLayout) {
             $stored=workspace_transaction(static function() use ($id,$row,$store): bool {
                 // The mirror locks documents before marking their message pending.

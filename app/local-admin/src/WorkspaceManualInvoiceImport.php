@@ -251,6 +251,25 @@ function manual_invoice_classification(array $invoice): string {
     return $carrier ? 'carriers' : 'terminals';
 }
 
+function manual_invoice_prime_reading(int $id,string $category): bool {
+    if (!in_array($category,['carriers','terminals'],true)) return false;
+    try {
+        $row=wquery(diadoc_invoice_catalog_query(point:true).' AND d.id=? AND d.box_id=?',[$id,MANUAL_INVOICE_BOX])->fetch();
+        if (!$row) return false;
+        $deadline=hrtime(true)+7_000_000_000;
+        $source=diadoc_invoice_trip_source($row,[]);
+        $reading=$category==='terminals'
+            ? diadoc_terminal_service_reading($id,diadoc_invoice_catalog_directories(),$deadline)
+            : diadoc_invoice_trip_extract($row,$source,$row['seller_inn'],$deadline,$source==='invoice');
+        if ($reading===null || hrtime(true)>=$deadline || empty($reading['services'])) return false;
+        diadoc_invoice_trip_store_reading($id,$row,$source,DIADOC_INVOICE_TRIP_READING_VERSION,wjson($reading));
+        return true;
+    } catch (Throwable $error) {
+        diadoc_invoice_trip_log_failure($error,$id);
+        return false;
+    }
+}
+
 function manual_invoice_save(array $package,array $files,int $actor): array {
     $invoice=$package['invoice'];
     if (!manual_invoice_own_organization($invoice)) {
@@ -275,11 +294,12 @@ function manual_invoice_save(array $package,array $files,int $actor): array {
                 'member'=>$entry['member'],'page'=>$doc['page']]];
         },$package['closing']);
         $classification=manual_invoice_classification($invoice);
-        return workspace_transaction(static function() use ($invoice,$package,$key,$message,$version,$actor,$classification): array {
+        $saved=workspace_transaction(static function() use ($invoice,$package,$key,$message,$version,$actor,$classification): array {
             $title='Счёт № '.$invoice['number'].' от '.implode('.',array_reverse(explode('-',$invoice['date'])));
             $payload=['Title'=>$title,'DocumentDate'=>$invoice['date'],'LocalUpload'=>true,'InitialDocumentIds'=>[],
                 'ProformaInvoiceMetadata'=>['Total'=>sprintf('%d.%02d',intdiv($invoice['totalMinor'],100),$invoice['totalMinor']%100),
                     'BuyerInn'=>$invoice['buyerInn'],'SellerInn'=>$invoice['sellerInn']]];
+            if (($invoice['currencyRubles']??null)===true) $payload['ProformaInvoiceMetadata']['Currency']='RUB';
             wquery('INSERT INTO diadoc_messages (box_id,message_id,archive_version,pending) VALUES (?,?,?,0)',
                 [MANUAL_INVOICE_BOX,$message,$version]);
             wquery("INSERT INTO diadoc_documents (box_id,message_id,entity_id,document_type,type_label,document_date,
@@ -315,6 +335,8 @@ function manual_invoice_save(array $package,array $files,int $actor): array {
         }
         throw $error;
     }
+    $saved['readingReady']=manual_invoice_prime_reading($saved['id'],$saved['bucket']);
+    return $saved;
 }
 
 function manual_invoice_upload_endpoint(): never {

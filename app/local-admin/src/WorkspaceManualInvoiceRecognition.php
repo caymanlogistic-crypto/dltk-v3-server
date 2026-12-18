@@ -5,6 +5,7 @@ require_once __DIR__.'/WorkspaceDiadocInvoiceRecognition.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceSupport.php';
 
 require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
+require_once __DIR__.'/WorkspaceDiadocRateProof.php';
 
 const MANUAL_INVOICE_DOC_HEADER='~^\h*[|│]?\h*(?:(?<invoice>сч[её]т(?:\h+на\h+оплату)?)'
     .'|(?<act>акт(?:\h+об\h+оказании\h+услуг)?)|(?<upd>(?:универсальный\h+)?сч[её]т[\h-]*фактура|УПД))'
@@ -159,7 +160,7 @@ function manual_invoice_page_document(string $text): ?array {
         'buyerInn'=>count($buyers)===1 ? $buyers[0] : null,
         'sellerKpp'=>count($sellerKpps)===1 ? $sellerKpps[0] : null,
         'buyerKpp'=>count($buyerKpps)===1 ? $buyerKpps[0] : null,
-        'totalMinor'=>$total,'function'=>$function,'accountingLines'=>$lines,
+        'totalMinor'=>$total,'function'=>$function,'accountingLines'=>$lines,'currencyRubles'=>diadoc_rate_currency_text($text),
         'needsRegister'=>diadoc_invoice_mentions_register($text)
             || preg_match('~\b(?:согласно|по)\h+реестр[ау]\h*(?:№|No|Ne|Nе)\h*\d~iu',$text)===1]
         +manual_invoice_evidence($text);
