@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceWorkflowTransport.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceWorkflowSync.php';
 require_once __DIR__.'/../tools/diadoc-invoice-workflow-preflight.php';
+require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 
 function check_workflow_transport(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -363,5 +364,99 @@ foreach (['partial','no-label','duplicate-id','wrong-target'] as $packetResponse
 }
 check_workflow_transport(count($packetCalls)===4 && $packetCalls[0]===$packetCalls[3],
     'Unconfirmed responses never trigger a second patch and replay uses the same operation ID and payload');
+
+$actMessage='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+$actEntity='cccccccc-cccc-cccc-cccc-cccccccccccc';
+$kitRows=[
+    array_replace($row,['document_type'=>'Nonformalized']),
+    array_replace($row,['entity_id'=>$registerEntity,'document_type'=>'Nonformalized']),
+    array_replace($row,['message_id'=>$actMessage,'entity_id'=>$actEntity,'document_type'=>'Nonformalized']),
+];
+$kitPatches=$kitVisible=[];
+$kitUnavailable=null;
+$kitFailedMessage=null;
+$kitPartialMessage=null;
+$kitRequest=static function(string $path,array $parameters,?array $body) use (
+    &$kitPatches,&$kitVisible,&$kitUnavailable,&$kitFailedMessage,&$kitPartialMessage,$flow,$department
+): array {
+    if ($path==='/GetDocumentActions') {
+        return ['Actions'=>$parameters['entityId']===$kitUnavailable ? [] : [['Type'=>'RequestPrimarySignature']]];
+    }
+    if ($path==='/V5/GetDocflows') {
+        $identity=$body['Requests'][0]['DocumentId'];
+        $doc=['DocumentId'=>$identity,'DocumentInfo'=>['DocumentDirection'=>'Inbound','MessageType'=>'Letter','IsDeleted'=>false,
+            'FullVersion'=>['TypeNamedId'=>'Nonformalized']],'Docflow'=>$flow];
+        $visible=$kitVisible[$identity['EntityId']]??null;
+        if ($visible!==null) $doc['Docflow']['Resolution']=['ResolutionStatus'=>'PrimarySignatureRequested','IsFinished'=>false,
+            'CurrentResolutionEntityId'=>$visible,'ResolutionEntities'=>['Requests'=>[['Entity'=>['EntityId'=>$visible],
+                'RequestType'=>'SignatureRequest','Target'=>['DepartmentId'=>$department]]]]];
+        return ['Documents'=>[$doc]];
+    }
+    check_workflow_transport($path==='/V4/PostMessagePatch','Only PostMessagePatch can mutate a fixture kit');
+    $kitPatches[]=[$parameters,$body];
+    if ($body['MessageId']===$kitFailedMessage) throw new IntegrationServiceError('network','Synthetic loss before remote commit');
+    $entities=[];
+    foreach ($body['ResolutionRequests'] as $entry) {
+        $initial=$entry['InitialDocumentId'];
+        $requestId=diadoc_invoice_workflow_remote_guid(substr(hash('sha256','request/'.$initial),0,32));
+        $kitVisible[$initial]=$requestId;
+        $entities[]=['EntityId'=>$requestId,'ParentEntityId'=>$initial,
+            'ResolutionRequestInfo'=>['RequestType'=>$entry['Type'],'Target'=>['DepartmentId'=>$department]]];
+        if ($body['MessageId']===$kitPartialMessage) break;
+    }
+    return ['MessageId'=>$body['MessageId'],'Entities'=>$entities];
+};
+$kitOperation=['idempotency_key'=>'incoming-kit-operation','result'=>'[]'];
+$kitPayload=['incomingInvoiceV2'=>true,'documents'=>$kitRows];
+$runKit=static function() use (&$kitOperation,&$kitPayload,$config,$kitRequest): array {
+    $inspections=array_map(static fn(array $row): array=>diadoc_invoice_workflow_remote_inspect($row,$config,$kitRequest),
+        $kitPayload['documents']);
+    return diadoc_incoming_invoice_send_signatures($kitOperation,$kitPayload,$inspections,$config,$kitRequest,
+        static function(array $progress,array $next) use (&$kitOperation,&$kitPayload): void {
+            $kitOperation['result']=wjson(array_filter($progress));
+            $kitPayload=json_decode(wjson($next),true,64,JSON_THROW_ON_ERROR);
+        });
+};
+$kitUnavailable=$actEntity;
+check_workflow_transport(array_column($runKit(),'outcome')===['manual_required'] && !$kitPatches,
+    'An unavailable document in the second message prevents writes to the whole kit');
+$kitUnavailable=null;
+$kitFailedMessage=$actMessage;
+try {
+    $runKit();
+    throw new RuntimeException('An unavailable second message must leave the kit pending');
+} catch (IntegrationServiceError $error) { check_workflow_transport($error->kind==='network','Unexpected fixture error'); }
+$saved=json_decode($kitOperation['result'],true,64,JSON_THROW_ON_ERROR);
+check_workflow_transport(count($kitPatches)===2 && count($kitPatches[0][1]['ResolutionRequests'])===2
+    && $kitPatches[0][1]['MessageId']===$message && $kitPatches[1][1]['MessageId']===$actMessage
+    && array_column($saved,'outcome')===['requested','requested'] && count($kitPayload['signaturePackets'])===2,
+    'The first message is grouped and confirmed, and there is no confirmation for the failed second message');
+$kitFailedMessage=null;
+$final=$runKit();
+check_workflow_transport(count($kitPatches)===3 && $kitPatches[1]===$kitPatches[2]
+    && array_column($final,'outcome')===['requested','requested','requested'],
+    'The restart sees the confirmed first message and retries only the second with the exact same operation ID and body');
+check_workflow_transport(array_column($runKit(),'outcome')===['requested','requested','requested'] && count($kitPatches)===3,
+    'A fully confirmed kit performs only reads');
+unset($kitVisible[$entity]);
+check_workflow_transport(array_column($runKit(),'outcome')===['request_inactive'] && count($kitPatches)===3,
+    'A previously confirmed request that disappears requires review and is never recreated');
+
+$kitOperation['result']='[]';
+$kitPayload=['incomingInvoiceV2'=>true,'documents'=>$kitRows];
+$kitPatches=$kitVisible=[];
+$kitPartialMessage=$message;
+try {
+    $runKit();
+    throw new RuntimeException('A partial response must not be accepted');
+} catch (IntegrationServiceError $error) { check_workflow_transport($error->kind==='response','Unexpected fixture error'); }
+$kitPartialMessage=null;
+$partial=$runKit();
+check_workflow_transport(count($kitPatches)===2 && $kitPatches[1][1]['MessageId']===$actMessage
+    && in_array('request_unconfirmed',array_column($partial,'outcome'),true),
+    'An incomplete same-message response is polled without generating a different patch while the other message can proceed');
+$kitVisible[$registerEntity]=$registerRequestId;
+check_workflow_transport(array_column($runKit(),'outcome')===['requested','requested','requested'] && count($kitPatches)===2,
+    'A delayed exact readback closes the remaining gap without another POST');
 
 echo "Diadoc invoice workflow transport tests passed.\n";

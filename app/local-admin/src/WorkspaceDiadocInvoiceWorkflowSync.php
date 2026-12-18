@@ -88,7 +88,13 @@ function diadoc_invoice_workflow_sync_result(array $operation,array $payload,arr
         diadoc_invoice_workflow_remote_inspect($document,$config,$request),$documents);
     if ($operation['operation']==='prepare') {
         if (!empty($payload['incomingInvoiceV2']) && $operation['workflow_state']!=='approved') {
-            return diadoc_incoming_invoice_send_signatures($operation,$payload,$documents,$inspections,$config,$request);
+            return diadoc_incoming_invoice_send_signatures($operation,$payload,$inspections,$config,$request,
+                static function(array $progress,array $next,?array $beforeSend=null) use ($operation): void {
+                    if ($beforeSend!==null && !diadoc_invoice_workflow_sync_current($operation,$beforeSend,true)) {
+                        throw new IntegrationServiceError('invoice_revision','Счёт или сверка изменились перед отправкой документа.');
+                    }
+                    diadoc_invoice_workflow_sync_record_progress($operation,array_filter($progress),$next);
+                });
         }
         return $operation['workflow_state']==='approved'
             ? array_map(static function(array $inspection): array {
@@ -115,41 +121,99 @@ function diadoc_invoice_workflow_sync_result(array $operation,array $payload,arr
 }
 
 function diadoc_incoming_invoice_send_signatures(
-    array $operation,array $payload,array $documents,array $inspections,array $config,?callable $request
+    array $operation,array $payload,array $inspections,array $config,?callable $request,callable $checkpoint
 ): array {
-    $proofs=array_map('diadoc_invoice_workflow_sync_accounting_proof',$inspections);
-    if (!in_array(null,$proofs,true)) return $proofs;
-    $key=static fn(array $document): string=>hash('sha256',wjson(
-        [$document['box_id'],$document['message_id'],$document['entity_id']]));
+    $documents=$payload['documents'];
+    $results=array_map('diadoc_invoice_workflow_sync_accounting_proof',$inspections);
     $previous=$payload['dispatch']??[];
-    foreach ($documents as $index=>$document) {
+    $confirmed=[];
+    foreach (json_decode($operation['result']??'[]',true)??[] as $result) {
+        $identity=$result['evidence']['matchedDocument']??null;
+        if (isset($identity['boxId'],$identity['messageId'],$identity['entityId'])
+            && in_array($result['outcome'],['requested','signed'],true)) {
+            $confirmed[$identity['boxId'].'/'.$identity['messageId'].'/'.$identity['entityId']]=true;
+        }
+    }
+    $seen=[];
+    $pending=[];
+    foreach ($documents as $index=>$row) {
         $inspection=$inspections[$index];
-        if ($proofs[$index]!==null) continue;
+        $document=diadoc_invoice_workflow_remote_document($row);
+        $identity=implode('/',$document);
+        $id=hash('sha256',wjson(array_map('integration_diadoc_id',array_values($document))));
+        if (isset($seen[$id]) || ($inspection['evidence']['matchedDocument']??null)!==$document) {
+            throw new IntegrationServiceError('invoice_packet','Проверьте исходные документы закрывающего комплекта.');
+        }
+        $seen[$id]=true;
+        if ($results[$index]!==null) continue;
         if ($inspection['revoked'] || $inspection['rejected'] || $inspection['revocationRequested']
-            || (!empty($previous[$key($document)]) && !$inspection['canRequestAccounting'])) {
+            || isset($confirmed[$identity]) || (!empty($previous[$id]) && !$inspection['canRequestAccounting'])) {
             return [diadoc_invoice_workflow_sync_inactive_request($inspection)];
         }
         if (!$inspection['canRequestAccounting']) {
             return [['outcome'=>'manual_required','message'=>'Для одного из закрывающих документов нужно подготовить подпись в Диадоке.']];
         }
+        $receipt=$inspection['receiptOnly'];
+        $pending[$id]=['index'=>$index,'document'=>$document,'inspection'=>$inspection,'receipt'=>$receipt,
+            'comment'=>$receipt ? 'Подпишите извещение о получении в карточке входящего документа Диадока.' : ''];
     }
-    $results=$proofs;
-    foreach ($documents as $index=>$document) {
-        if ($results[$index]!==null) continue;
-        $id=$key($document);
-        if (!diadoc_invoice_workflow_sync_current($operation,$payload,true)) {
-            throw new IntegrationServiceError('invoice_revision','Счёт или сверка изменились перед отправкой документа.');
+    if (!$pending) return $results;
+    $unconfirmed=['outcome'=>'request_unconfirmed','message'=>'Диадок ещё не подтвердил поручения по всем документам сообщения.'];
+    $packets=[];
+    foreach ($payload['signaturePackets']??[] as $key=>$members) {
+        $remaining=array_intersect_key($pending,$members);
+        foreach ($remaining as $id=>$entry) {
+            if ($entry['receipt']!==$members[$id]) return [diadoc_invoice_workflow_sync_inactive_request($entry['inspection'])];
         }
-        $payload['dispatch'][$id]=true;
-        diadoc_invoice_workflow_sync_record_progress($operation,array_filter($results),$payload);
-        $results[$index]=diadoc_invoice_workflow_remote_prepare($document,'sign',null,
-            hash('sha256',$operation['idempotency_key'].$id),$config,$request,$inspections[$index]);
-        if ($results[$index]['outcome']==='requested') {
-            $results[$index]['outcome']='request_unconfirmed';
-            $fresh=diadoc_invoice_workflow_remote_inspect($document,$config,$request);
-            $results[$index]=diadoc_invoice_workflow_sync_accounting_proof($fresh)??$results[$index];
+        if (array_diff_key($members,$seen)) {
+            throw new IntegrationServiceError('invoice_packet','Список документов ранее отправленного поручения изменился.');
         }
-        diadoc_invoice_workflow_sync_record_progress($operation,array_filter($results),$payload);
+        if ($remaining && count($remaining)===count($members)) {
+            $packets[$key]=$remaining;
+        } else {
+            // A partial confirmation must not create another patch with a smaller body and a different operation ID.
+            foreach ($remaining as $entry) $results[$entry['index']]=$unconfirmed;
+        }
+        $pending=array_diff_key($pending,$members);
+    }
+    $messages=[];
+    foreach ($pending as $id=>$entry) {
+        if (!empty($previous[$id])) {
+            // Preserve the operation key of a single-document V2 attempt made before packet dispatch.
+            $packets[hash('sha256',$operation['idempotency_key'].$id)]=[$id=>$entry];
+            continue;
+        }
+        $document=$entry['document'];
+        $messages[$document['boxId'].'/'.$document['messageId']][$id]=$entry;
+    }
+    foreach ($messages as $message=>$entries) {
+        ksort($entries,SORT_STRING);
+        $key=hash('sha256',wjson([$operation['idempotency_key'],$message,array_keys($entries)]));
+        $packets[$key]=$entries;
+    }
+    if (!$packets) return $results;
+    $target=diadoc_invoice_workflow_remote_target($config);
+    $request??=diadoc_invoice_workflow_remote_requester();
+    foreach ($packets as $key=>$entries) {
+        $beforeSend=$payload;
+        $entriesByIndex=[];
+        foreach ($entries as $id=>$entry) {
+            $payload['signaturePackets'][$key][$id]=$entry['receipt'];
+            $payload['dispatch'][$id]=true;
+            $entriesByIndex[$entry['index']]=$entry;
+        }
+        $checkpoint($results,$payload,$beforeSend);
+        $sent=diadoc_invoice_workflow_remote_send_packet($entriesByIndex,$target,$key,$request);
+        foreach (array_keys($sent) as $index) {
+            $fresh=diadoc_invoice_workflow_remote_inspect($documents[$index],$config,$request);
+            if ($fresh['revoked'] || $fresh['rejected'] || $fresh['revocationRequested']) {
+                $results[$index]=diadoc_invoice_workflow_sync_inactive_request($fresh);
+                $checkpoint($results,$payload);
+                return array_filter($results);
+            }
+            $results[$index]=diadoc_invoice_workflow_sync_accounting_proof($fresh)??$unconfirmed;
+        }
+        $checkpoint($results,$payload);
     }
     return $results;
 }
