@@ -2,60 +2,40 @@
 
 declare(strict_types=1);
 
+const WORKSPACE_TRIP_EXPENSE_MAX_TITLE = '<b>Исключение по минимальной марже (без НДС)</b>';
+
 function workspace_trip_expense_max_field(mixed $value): string {
     $clean=is_scalar($value) ? trim(preg_replace('/\s+/u',' ',(string)$value)??'') : '';
-    return $clean==='' ? '—' : mb_strimwidth($clean,0,180,'…','UTF-8');
+    $label=$clean==='' ? '—' : mb_strimwidth($clean,0,180,'…','UTF-8');
+    return htmlspecialchars($label,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 }
 
 function workspace_trip_expense_max_amount(?int $minor): string {
     return $minor===null ? '—' : workspace_trip_amount_label($minor).' ₽';
 }
 
-function workspace_trip_expense_max_text(array $record,string $actor,array $values,mixed $previousExpense,?array $rule,
-    int $rejectedAttempts,DateTimeImmutable $time): string {
+function workspace_trip_expense_max_text(string $actor,array $values,?int $minimum): string {
     $day=workspace_trip_display_group($values['F']??null,$values['tripClipboardDay']??null);
-    $dated=workspace_trip_move_date_valid($day);
-    $income=workspace_trip_amount_minor($values['X']??null);
-    $expense=workspace_trip_amount_minor($values['Y']??null);
     $netIncome=workspace_trip_income_net_minor($values['X']??null);
     $netExpense=workspace_trip_expense_net_minor($values['Y']??null,$values['tripExpenseVatRate']??null);
     $margin=$netIncome===null || $netExpense===null ? null : $netIncome-$netExpense;
     $percent=$margin!==null && $netIncome>0 ? ' ('.number_format($margin/$netIncome*100,1,',',' ').' %)' : '';
-    $lines=[
-        'Исключение по минимальной марже',
-        'Автовывоз · рейс №'.$record['row_num'],
-        'День загрузки · '.($dated ? workspace_margin_rule_date_label($day) : '—'),
-        'Клиент · '.workspace_trip_expense_max_field($values['B']??null),
-        'Контейнер · '.workspace_trip_expense_max_field($values['H']??null),
-        'Перевозчик · '.workspace_trip_expense_max_field($values['S']??null),
+    return implode("\n",[
+        WORKSPACE_TRIP_EXPENSE_MAX_TITLE,
+        'День загрузки · '.(workspace_trip_move_date_valid($day) ? workspace_margin_rule_date_label($day) : '—'),
+        'Клиент · <b>'.workspace_trip_expense_max_field($values['B']??null).'</b>',
+        'Перевозчик · <b>'.workspace_trip_expense_max_field($values['S']??null).'</b>',
+        'Расчетная ММ С · '.workspace_trip_expense_max_amount($minimum),
+        'Факт · <b>'.workspace_trip_expense_max_amount($margin).$percent.'</b>',
+        'Доход/Расход · '.workspace_trip_expense_max_amount($netIncome).' / '.workspace_trip_expense_max_amount($netExpense),
         'Сотрудник · '.workspace_trip_expense_max_field($actor),
-        'Сохранено · '.$time->setTimezone(workspace_activity_moscow())->format('d.m.Y H:i:s').' МСК',
-        '',
-        'Доход с НДС · '.workspace_trip_expense_max_amount($income),
-        'Расход до изменения с НДС · '.workspace_trip_expense_max_amount(workspace_trip_amount_minor($previousExpense)),
-        'Сохранённый расход с НДС · '.workspace_trip_expense_max_amount($expense),
-        'Маржа без НДС · '.workspace_trip_expense_max_amount($margin).$percent,
-    ];
-    if ($rule!==null) {
-        $lines[]='Минимальная маржа без НДС · '.workspace_trip_expense_max_amount($rule['minimum']);
-        $lines[]='Лимит расхода без НДС · '.($rule['limit']<0 ? 'доход ниже минимума' : workspace_trip_expense_max_amount($rule['limit']));
-        if ($margin!==null && $margin<$rule['minimum']) {
-            $lines[]='До минимальной маржи без НДС · '.workspace_trip_expense_max_amount($rule['minimum']-$margin);
-        }
-        $lines[]='Редакция правила · '.workspace_margin_rule_date_label($rule['date']);
-    }
-    $lines[]='Отклонённых попыток по рейсу · '.$rejectedAttempts;
-    $link='/analytics?report=exceptions'.($dated ? '&date='.$day.'&trip='.$record['id'] : '');
-    $lines[]='';
-    $lines[]=rtrim(runtime_config()['APP_URL'],'/').app_url_path($link);
-    return implode("\n",$lines);
+    ]);
 }
 
-function workspace_trip_expense_max_enqueue(array $record,string $actor,array $values,mixed $previousExpense,?array $rule): void {
-    $attempts=(int)wquery('SELECT COUNT(*) FROM workspace_trip_expense_attempts WHERE record_id=?',[(int)$record['id']])->fetchColumn();
-    $text=workspace_trip_expense_max_text($record,$actor,$values,$previousExpense,$rule,$attempts,new DateTimeImmutable());
+function workspace_trip_expense_max_enqueue(int $row,string $actor,array $values,?int $minimum): void {
+    $text=workspace_trip_expense_max_text($actor,$values,$minimum);
     wquery('INSERT INTO workspace_trip_expense_max_outbox (row_num,actor_name,message_text) VALUES (?,?,?)',
-        [(int)$record['row_num'],$actor,$text]);
+        [$row,$actor,$text]);
 }
 
 function workspace_trip_expense_max_has_message_text(): bool {
@@ -120,7 +100,8 @@ function workspace_trip_expense_max_run(?callable $transport=null): array {
             $actor=$notification['actor_name'];
             $text=$notification['message_text']??"Сохранён расход с маржой ниже минимума.\nАвтовывоз, строка $number. Автор: $actor.";
             try {
-                $messageId=integration_max_send_message($token,$chatId,$text,true,$transport);
+                $format=str_starts_with($text,WORKSPACE_TRIP_EXPENSE_MAX_TITLE."\n") ? 'html' : null;
+                $messageId=integration_max_send_message($token,$chatId,$text,true,$transport,format:$format);
             } catch (IntegrationServiceError $error) {
                 $delay=30*(2 ** min(7,(int)$notification['attempts']));
                 wquery('UPDATE workspace_trip_expense_max_outbox SET attempts=attempts+1,

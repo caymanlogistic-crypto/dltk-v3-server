@@ -682,7 +682,7 @@ function workspace_undo_reverse(array $change,array &$versions,array &$touchedRe
                 $clientId=$clientLink ? workspace_margin_rule_trip_client_id((int)$clientLink['id'],$clientName,$referenceRecordId) : 0;
                 $rule=workspace_margin_trip_group_date($nextValues)===null ? null
                     : workspace_margin_rule_expense_limit((int)$before['table_id'],$nextValues,$clientId);
-                workspace_trip_expense_max_enqueue($before,$actor['name'],$nextValues,$previousValues['Y']??null,$rule);
+                workspace_trip_expense_max_enqueue((int)$before['row_num'],$actor['name'],$nextValues,$rule['minimum']??null);
             }
         }
     }

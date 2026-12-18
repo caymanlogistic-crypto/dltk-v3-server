@@ -1569,8 +1569,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         workspace_trip_field_color_audit($fieldColorChange,$t,$r,$key,$action,$request,$operation);
         if ($orderChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>'B','label'=>'Статус заказа','before'=>workspace_client_order_status($oldOrderStatus)['label'],'after'=>workspace_client_order_status($nextOrderStatus)['label'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         if (($writeValue || $expenseVatChanged) && $expenseMarginOverride) {
-            workspace_trip_expense_max_enqueue($r,$u['name'],$values,
-                $recalculatedExpense!==null ? $previousExpense : $before,$expenseMarginRule);
+            workspace_trip_expense_max_enqueue((int)$r['row_num'],$u['name'],$values,$expenseMarginRule['minimum']??null);
         }
         if ($before!==$value) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>$key,'label'=>$label,'before'=>$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         elseif ($cancellationChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],
