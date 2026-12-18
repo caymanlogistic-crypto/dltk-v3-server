@@ -98,7 +98,8 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
   <h3 class="analytics-appendix-title">Счета 1С</h3>
   <?php $renderIpTable('Счета 1С',
       ['Счёт 1С','Дата счёта','До НДС','НДС','С НДС','Оплачено','Остаток','Просрочка с, если не оплачен','Статус'],
-      $invoiceRows,[2,3,4,5,6],$invoiceTotal,[],2,layoutPart:'invoices',secondaryAmounts:$grossInvoiceRows); ?>
+      $invoiceRows,[2,3,4,5,6],$invoiceTotal,[],2,layoutPart:'invoices',secondaryAmounts:$grossInvoiceRows,
+      minimumTableWidth:1200,minimumColumnWidths:[112,96,108,90,110,132,132,140,130]); ?>
   <h3 class="analytics-appendix-title">Контрольные разницы</h3>
   <?php $renderIpTable('Контрольные разницы',['Проверка','Разница'],[
       ['Начисления и распределение',workspace_ip_report_minor_label($checks[0])],

@@ -251,7 +251,7 @@ $escape=static fn(string $value): string=>htmlspecialchars($value,ENT_QUOTES,'UT
 $tables=[];
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
-    array $secondaryAmounts=[]) use (&$tables): void {
+    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[]) use (&$tables): void {
     $tables[$label]=compact('headings','rows','total','subtotals','labelSpan','alertAmounts','layoutPart','secondaryAmounts');
 };
 ob_start();
