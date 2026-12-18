@@ -1167,6 +1167,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
             $net=workspace_trip_income_net_minor($value);
             $expenseVatResult['tripVatNet']=$net===null ? null : workspace_trip_amount_label($net);
         }
+        $expenseMarginRule=null;
         $expenseMarginOverride=false;
         $expenseMarginResult=[];
         $updatesExpense=$key==='Y' && $value!=='' && ($value!==$before || $expenseVatChanged);
@@ -1185,7 +1186,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
                     : (int)(vitrine_find_catalog_entry($clientCatalogId,workspace_string($values['B']??''),true)['id']??0);
             }
             $expenseMarginOverride=WorkspaceTripExpenseAttempts::check(
-                $t['id'],(int)$r['id'],$u,$request,$values,$expenseToCheck,$marginClientId);
+                $t['id'],(int)$r['id'],$u,$request,$values,$expenseToCheck,$expenseMarginRule,$marginClientId);
         }
         $driverField=($link['kind']??null)==='fleet-drivers';
         $previousDriver=$driverField ? (int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='P'",[$r['id']])->fetchColumn() : 0;
@@ -1575,7 +1576,7 @@ function vitrine_store(array $body,bool $fromTripTransport=false,?array $table=n
         workspace_trip_field_color_audit($fieldColorChange,$t,$r,$key,$action,$request,$operation);
         if ($orderChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>'B','label'=>'Статус заказа','before'=>workspace_client_order_status($oldOrderStatus)['label'],'after'=>workspace_client_order_status($nextOrderStatus)['label'],'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         if (($writeValue || $expenseVatChanged) && $expenseMarginOverride) {
-            workspace_trip_expense_max_enqueue($body['row'],$u['name']);
+            workspace_trip_expense_max_enqueue($body['row'],$u['name'],$values,$expenseMarginRule['minimum']??null);
         }
         if ($before!==$value) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],'column'=>$key,'label'=>$label,'before'=>$before,'after'=>$value,'action'=>$action,'requestId'=>$request,'operationId'=>$operation]);
         elseif ($cancellationChanged) workspace_audit(['tableId'=>$t['id'],'recordId'=>(int)$r['id'],'row'=>$body['row'],

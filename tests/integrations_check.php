@@ -5,6 +5,10 @@ require __DIR__.'/../app/local-admin/src/Integrations.php';
 require __DIR__.'/../app/local-admin/src/WorkspaceKonturSync.php';
 require __DIR__.'/../app/local-admin/src/WorkspaceTicketMax.php';
 
+foreach (['WorkspaceTripMargin','WorkspaceTripDates','WorkspaceTripRowOrder','WorkspaceMarginRules','WorkspaceTripExpenseMax'] as $module) {
+    require_once __DIR__.'/../app/local-admin/src/'.$module.'.php';
+}
+
 function verify(bool $condition, string $test): void {
     if (!$condition) throw new RuntimeException($test);
 }
@@ -155,6 +159,34 @@ try {
     verify(integration_max_send_message($fakeMaxToken,$maxGroup,'Проверка MAX',false,$maxSend)==='qa-max-mid',
         'MAX returns the message ID for the requested group');
     $ticketUrl='https://example.test/dltk-v3/workspace?section=tickets&ticket=17';
+    $tripValues=['F'=>'2026-12-17','tripClipboardDay'=>'2026-12-18','B'=>'А & Б','S'=>'<Перевозчик>',
+        'X'=>'52000','Y'=>'47500','tripExpenseVatRate'=>'22'];
+    $marginText=workspace_trip_expense_max_text('Сотрудник <смена>',$tripValues,500000);
+    $expectedMarginText=implode("\n",[
+        '<b>Исключение по минимальной марже (без НДС)</b>',
+        'День загрузки · 18.12.2026',
+        'Клиент · <b>А &amp; Б</b>',
+        'Перевозчик · <b>&lt;Перевозчик&gt;</b>',
+        'Расчетная ММ С · 5 000 ₽',
+        'Факт · <b>3 688,52 ₽ (8,7 %)</b>',
+        'Доход/Расход · 42 622,95 ₽ / 38 934,43 ₽',
+        'Сотрудник · Сотрудник &lt;смена&gt;',
+    ]);
+    verify($marginText===$expectedMarginText,'MAX margin message uses the display group, HTML and net amounts');
+    $tripValues['tripExpenseVatRate']='none';
+    verify(str_contains(workspace_trip_expense_max_text('Логист',$tripValues,500000),
+        'Доход/Расход · 42 622,95 ₽ / 47 500 ₽'),'MAX keeps the expense in full without VAT');
+    $tripValues['tripExpenseVatRate']=null;
+    $legacyMargin=workspace_trip_expense_max_text('Логист',$tripValues,null);
+    verify(str_contains($legacyMargin,'Расчетная ММ С · —') && str_contains($legacyMargin,'Факт · <b>—</b>'),
+        'MAX shows unavailable historical amounts without guessing');
+    $maxSendMargin=static function(string $source,string $url,?array $payload) use ($maxGroup,$expectedMarginText): array {
+        verify($payload===['text'=>$expectedMarginText,'notify'=>true,'format'=>'html'],'MAX receives the HTML format');
+        return ['message'=>['body'=>['mid'=>'qa-max-margin'],'recipient'=>['chat_id'=>$maxGroup]]];
+    };
+    verify(integration_max_send_message($fakeMaxToken,$maxGroup,$marginText,true,$maxSendMargin,format:'html')==='qa-max-margin',
+        'MAX returns the receipt for the formatted margin notification');
+
     $shortTicket=workspace_ticket_max_message(17,"Строка 1\nСтрока 2",$ticketUrl);
     verify($shortTicket===['text'=>"Новый тикет ЛК ДЛТК №17\n\nСтрока 1\nСтрока 2\n\n{$ticketUrl}",'attachments'=>[]],
         'MAX ticket message includes its unchanged description and link');
