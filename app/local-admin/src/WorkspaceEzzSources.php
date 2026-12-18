@@ -64,8 +64,26 @@ function workspace_ezz_contract_choice(array $row,string $organization,array $de
         'identity'=>['party'=>$supplier,'org'=>$organization,'kind'=>WORKSPACE_CONTRACT_CARRIER,'ref'=>$reference]]+$option;
 }
 
+// A broken live-cache configuration must not block reading or entering an EZZ.
+// A configured authoritative source is never substituted with an older cache.
+function workspace_ezz_contract_cache_available(): bool {
+    static $available=null;
+    if ($available!==null) return $available;
+    try {
+        $prefix=onec_data_schema_prefix();
+        if ($prefix!=='') wquery("SELECT resource FROM {$prefix}onec_data_records LIMIT 0");
+    } catch (ApiError $error) {
+        if ($error->publicCode!=='configuration_invalid') throw $error;
+        return $available=false;
+    } catch (PDOException $error) {
+        if (!in_array((int)($error->errorInfo[1]??0),[1044,1049,1142,1146],true)) throw $error;
+        return $available=false;
+    }
+    return $available=true;
+}
+
 function workspace_ezz_contract_options(string $organization,array $suppliers,array $defaults): array {
-    if (!$suppliers) return [];
+    if (!$suppliers || !workspace_ezz_contract_cache_available()) return [];
     $prefix=onec_data_schema_prefix();
     $schema=$prefix!=='' ? rtrim($prefix,'.') : runtime_config()['DB_NAME'];
     static $ownerIndexes=[];
@@ -107,7 +125,7 @@ function workspace_ezz_pick_contract(array $choices,string $date): ?array {
 }
 
 function workspace_ezz_grid_contracts(array $sender,array $carriers,string $date): array {
-    if (!$carriers || !workspace_role_matrix_can('catalog.contracts')) return [];
+    if (!$carriers || !workspace_role_matrix_can('catalog.contracts') || !workspace_ezz_contract_cache_available()) return [];
     $inn=(string)($sender['inn']??'');
     if (!preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) return [];
     $prefix=onec_data_schema_prefix();
@@ -158,7 +176,7 @@ function workspace_ezz_grid_contracts(array $sender,array $carriers,string $date
 }
 
 function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fields,string $shipperKpp,?array &$identities=null): array {
-    if (!workspace_role_matrix_can('catalog.contracts')) return [];
+    if (!workspace_role_matrix_can('catalog.contracts') || !workspace_ezz_contract_cache_available()) return [];
     $carrierId=(int)($trip['carrier_id']??0);
     $catalogId=vitrine_catalog_links($table)['S']['id']??null;
     $carrierInn=$fields['carrierInn']??'';
