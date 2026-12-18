@@ -40,10 +40,10 @@ function workspace_ezz_fixture_draft(array $table,int $recordId,string $operatio
         $message=workspace_ezz_fixture_message($operationId,true);
         $receiptLost=false;
         if ($message===null) {
-            if ($expected!==0) throw new ApiError('ezz_conflict','Испытательный черновик изменился.',409);
+            if ($document['state']!==null) throw new ApiError('ezz_conflict','Испытательный черновик изменился.',409);
             wquery("INSERT INTO trip_ezz_fixture_messages
                 (operation_id,revision,state,payload_json,box_id,message_id,entity_id,title_id,external_uuid)
-                VALUES (?,1,'draft',?,?,?,?,?,?)",[$operationId,workspace_ezz_version_json($wanted),$wanted['data']['shipperBox'],
+                VALUES (?,?,'draft',?,?,?,?,?,?)",[$operationId,$expected+1,workspace_ezz_version_json($wanted),$wanted['data']['shipperBox'],
                 workspace_ezz_uuid(),workspace_ezz_uuid(),workspace_ezz_uuid(),$operationId]);
             $receiptLost=(runtime_config()['EZZ_FIXTURE_LOSE_FIRST_RESPONSE']??null)==='1';
         } elseif ($message['state']==='draft' && (int)$message['revision']===$expected) {
