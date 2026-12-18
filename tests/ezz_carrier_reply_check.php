@@ -95,6 +95,47 @@ $send=workspace_ezz_diadoc_send_body($localDraft,base64_encode('test-signature')
 check_ezz_reply($send['DraftId']==='draft-1' && $send['ToBoxId']===$carrier
     && $send['DocumentSignatures'][0]===['ParentEntityId'=>'title-1','Signature'=>base64_encode('test-signature'),
         'PatchedContentId'=>'patched-content/test'],'SendDraft uses the specific prepared and signed title.');
+$mchdRuntime=['EZZ_DIADOC_MCHD_REQUIRED'=>'1','EZZ_DIADOC_MCHD_ID'=>'a0000000-0000-4000-8000-000000000075',
+    'EZZ_DIADOC_MCHD_REPRESENTATIVE_INN'=>'123456789012','EZZ_DIADOC_MCHD_CERT_THUMBPRINT'=>str_repeat('A',40),
+    'EZZ_DIADOC_MCHD_POSITION'=>'Сотрудник'];
+$mchd=workspace_ezz_diadoc_mchd_config($mchdRuntime,'1234567890');
+check_ezz_reply($mchd['fullId']['RepresentativeInn']==='123456789012' && $mchd['position']==='Сотрудник',
+    'A specific power of attorney and certificate are pinned together in runtime.');
+check_ezz_reply(workspace_ezz_diadoc_mchd_config([],'1234567890')===null,'The prior mode remains available for rollback.');
+try {
+    workspace_ezz_diadoc_mchd_config(['EZZ_DIADOC_MCHD_REQUIRED'=>'1'],'1234567890');
+    throw new RuntimeException('An incomplete MChD configuration was accepted.');
+} catch (IntegrationServiceError $error) { check_ezz_reply($error->kind==='configuration','Reject incomplete MChD configuration.'); }
+$cert=['SubjectType'=>'PhysicalPerson','Inn'=>'123456789012','Thumbprint'=>str_repeat('A',40),'ValidFrom'=>10,
+    'ValidTo'=>30,'PrivateKeyValidTo'=>30,'Usages'=>['TokenUsage']];
+check_ezz_reply(workspace_ezz_diadoc_mchd_certificate([['SubjectType'=>'LegalEntity','IsDefault'=>true]+$cert,$cert],$mchd,20)===$mchd['thumbprint'],
+    'Select the configured physical-person certificate even when a legal certificate is default.');
+foreach ([['Inn'=>'123456789999'],['Thumbprint'=>str_repeat('B',40)],['ValidTo'=>19],['PrivateKeyValidTo'=>19],['Usages'=>[]]] as $wrong) {
+    try {
+        workspace_ezz_diadoc_mchd_certificate([$wrong+$cert],$mchd,20);
+        throw new RuntimeException('An unrelated or invalid certificate was accepted.');
+    } catch (IntegrationServiceError $error) { check_ezz_reply($error->kind==='configuration','Reject certificate mismatch.'); }
+}
+check_ezz_reply(workspace_ezz_diadoc_mchd_valid(['PrevalidateStatus'=>['Severity'=>'Success','StatusNamedId'=>'IsValid','Errors'=>[]]])
+    && !workspace_ezz_diadoc_mchd_valid(['PrevalidateStatus'=>['Severity'=>'Warning','StatusNamedId'=>'IsValid']]),
+    'Only successful Diadoc prevalidation permits preparation.');
+$signerDoc=new DOMDocument('1.0','utf-8');
+$signerDoc->appendChild(workspace_ezz_diadoc_signers($signerDoc,['shipperBox'=>$sender],$mchd['thumbprint'],$mchd['fullId'],$mchd['position']));
+$xpath=new DOMXPath($signerDoc);
+check_ezz_reply($xpath->evaluate('string(/Signers/Signer/@SignerPowersConfirmationMethod)')==='3'
+    && $xpath->evaluate('string(/Signers/Signer/Position)')==='Сотрудник'
+    && $xpath->evaluate('string(/Signers/Signer/PowerOfAttorney/Electronic/Storage/@UseDefault)')==='false'
+    && $xpath->evaluate('string(/Signers/Signer/PowerOfAttorney/Electronic/Storage/FullId/@RegistrationNumber)')===$mchd['fullId']['RegistrationNumber'],
+    'PrepareDocumentsToSign receives the explicit power of attorney and representative certificate.');
+$title='<Файл><ПодпИнфГО Должн="Сотрудник" ТипПодпис="1" СпосПодтПолном="3"><ФИО Фамилия="Учебная" Имя="Подпись"/>'
+    .'<СвДоверЭл НомДовер="'.$mchd['fullId']['RegistrationNumber'].'" ДатаДовер="01.08.2026" ИдСистХран="https://m4d.nalog.gov.ru"/></ПодпИнфГО></Файл>';
+check_ezz_reply(workspace_ezz_diadoc_mchd_title_matches($title,$mchd)
+    && !workspace_ezz_diadoc_mchd_title_matches(str_replace('СпосПодтПолном="3"','СпосПодтПолном="1"',$title),$mchd)
+    && !workspace_ezz_diadoc_mchd_title_matches(str_replace($mchd['fullId']['RegistrationNumber'],'00000000-0000-0000-0000-000000000000',$title),$mchd),
+    'Signing is possible only after Diadoc returns the specific authority in the prepared title.');
+$mchdSend=workspace_ezz_diadoc_send_body($localDraft,base64_encode('test-signature'),'patched-content/test',$mchd['fullId']);
+check_ezz_reply($mchdSend['DocumentSignatures'][0]['PowerOfAttorney']===['FullId'=>$mchd['fullId'],'UseDefault'=>false],
+    'SendDraft transmits the same three authority identifiers with the signature.');
 $letter=['MessageId'=>'letter-1','MessageType'=>'Letter','CreatedFromDraftId'=>'draft-1','FromBoxId'=>$sender,'ToBoxId'=>$carrier,
     'Entities'=>[...$remoteDraft['Entities'],['EntityType'=>'Signature','ParentEntityId'=>'title-1','SignerBoxId'=>$sender]]];
 check_ezz_reply(workspace_ezz_sent_message($letter,$localDraft)['EntityId']==='title-1','Recognize only the sent letter with the expected signature.');
@@ -119,6 +160,16 @@ $pending=['operationId'=>$operationId,'revision'=>2,'body'=>array_reverse($send,
 $pendingDocument['send_pending_json']=json_encode($pending,JSON_THROW_ON_ERROR);
 check_ezz_reply(workspace_ezz_pending_send($pendingDocument)===['operationId'=>$operationId,'revision'=>2,'body'=>$send],
     'Reuse the persisted signed request and operation ID regardless of JSON property order.');
+$mchdOperation=workspace_ezz_send_operation_id($pendingDocument,$mchdSend);
+$mchdPending=['operationId'=>$mchdOperation,'revision'=>2,'body'=>$mchdSend];
+check_ezz_reply($mchdOperation!==$operationId
+    && workspace_ezz_pending_send(['send_pending_json'=>json_encode($mchdPending,JSON_THROW_ON_ERROR)]+$pendingDocument)===$mchdPending,
+    'The authority is bound to the send operation ID and persisted for an exact retry.');
+$mchdPending['body']['DocumentSignatures'][0]['PowerOfAttorney']['FullId']['RepresentativeInn']='123456789999';
+try {
+    workspace_ezz_pending_send(['send_pending_json'=>json_encode($mchdPending,JSON_THROW_ON_ERROR)]+$pendingDocument);
+    throw new RuntimeException('An altered pending MChD was accepted.');
+} catch (ApiError $error) { check_ezz_reply($error->publicCode==='ezz_pending','Reject alteration of the pending MChD.'); }
 $pending['body']['DocumentSignatures'][0]['Signature']=base64_encode('changed-signature');
 try {
     workspace_ezz_pending_send(['send_pending_json'=>json_encode($pending,JSON_THROW_ON_ERROR)]+$pendingDocument);
