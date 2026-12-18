@@ -935,7 +935,7 @@
         const hint=document.createElement('p');
         hint.id='client-invoice-base-text-hint';
         hint.className='vitrine-editor-help';
-        showInvoiceText(hint,'Данные рейса для подстановки: '+[...invoiceTextTokens].join(', ')+'.');
+        showInvoiceText(hint,'Данные рейса для подстановки: '+[...invoiceTextTokens].join(', ')+' (фамилия и инициалы, например Иванов И.И.).');
         fieldInput.setAttribute('aria-describedby',hint.id);
         form.append(invoiceTextField(fieldInput),hint);
         firstInput=fieldInput;

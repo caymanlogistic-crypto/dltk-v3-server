@@ -208,6 +208,38 @@ if (trip_billing_print_text($transportText,$trip+['F'=>'24.11.26','O'=>'У 498 �
 ] || trip_billing_print_text($transportText,$trip+['F'=>'—','O'=>'АА1234 77'])['missing']!==['F'=>'F «Дата рейса»','O'=>'O «АМ»']) {
     throw new RuntimeException('An invoice must use the trip date and the tractor plate from their standard fields.');
 }
+$newText='{маршрут} - {сдача}, водитель {водитель}';
+$driverTrip=$trip+['M'=>'Учебный сток','P'=>'Иванов Иван Иванович'];
+if (trip_billing_print_text($newText,$driverTrip)!==[
+    'text'=>'Электроугли - Набережные Челны / Казань - Учебный сток, водитель Иванов И.И.','missing'=>[],
+] || trip_billing_print_text($newText,$trip)['missing']!==['M'=>'M «Сдача»','P'=>'P «ФИО»']
+    || trip_billing_print_text($text,$driverTrip)!==trip_billing_print_text($text,$trip)
+    || client_invoice_text_markup('{сдача} {водитель}')!==
+        '<strong class="vitrine-invoice-token">{сдача}</strong> <strong class="vitrine-invoice-token">{водитель}</strong>') {
+    throw new RuntimeException('Dropoff and driver placeholders must share the standard template and missing-field behavior.');
+}
+foreach ([
+    'Иванов Иван Иванович'=>'Иванов И.И.',
+    '  Иванов  Иван  '=>'Иванов И.',
+    'Иванов И.И.'=>'Иванов И.И.',
+    'Иванов И. И.'=>'Иванов И.И.',
+    'Салтыков-Щедрин Михаил Евграфович'=>'Салтыков-Щедрин М.Е.',
+    "О'Брайен Джон"=>"О'Брайен Д.",
+    'Алиев Али Мамед оглы'=>'Алиев А.М.',
+    'де ла Крус Иван'=>'',
+    'Иванов'=>'',
+    '—'=>'',
+    ''=>'',
+] as $name=>$expectedName) {
+    if (trip_billing_driver_short_name($name)!==$expectedName) {
+        throw new RuntimeException('Driver name in an invoice has an unexpected format.');
+    }
+}
+$structured=['surname'=>'де ла Крус','given_name'=>'Хуан Карлос','patronymic'=>''];
+if (trip_billing_print_text('{водитель}',['P'=>'де ла Крус Хуан Карлос','driverNameParts'=>$structured])!==
+    ['text'=>'де ла Крус Х.','missing'=>[]]) {
+    throw new RuntimeException('A linked driver must use the complete structured surname.');
+}
 $claim=['draft_id'=>73];
 $storage=['BC'=>120000,'BE'=>430000];
 
