@@ -1,6 +1,6 @@
 <?php
 require_once __DIR__.'/../src/WorkspaceManualInvoiceImport.php';
-if (!manual_invoice_upload_allowed()) return;
+if (!manual_invoice_upload_allowed() || !manual_invoice_storage_ready()) return;
 ?>
 <div class="vitrine-grid-tools">
   <button class="btn btn-primary" type="button" aria-haspopup="dialog" data-incoming-invoice-upload-open>Загрузить счёт</button>
@@ -25,4 +25,4 @@ if (!manual_invoice_upload_allowed()) return;
     </div></footer>
   </form>
 </dialog>
-<script defer src="<?= $escape($viewUrl('/assets/vitrine-incoming-invoice-upload.js?v=1')) ?>"></script>
+<script defer src="<?= $escape($viewUrl('/assets/vitrine-incoming-invoice-upload.js?v=2')) ?>"></script>
