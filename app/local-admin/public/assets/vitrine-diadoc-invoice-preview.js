@@ -358,7 +358,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
           : `Оплачено ${currency.format(accounting.paidMinor/100)} · Остаток ${currency.format(accounting.balanceMinor/100)}`
         : '';
       const details=[
-        ['block',workflow?.blockReason],
+        ['block',[workflow?.blockReason,accounting?.state==='review' ? accounting.diagnosticMessage : ''].filter(Boolean).join(' ')],
         ['comment',workflow?.comment ? `Комментарий · ${workflow.comment}` : ''],
         ['signature',workflow?.signatureLabel],
         ['payment',payment],
