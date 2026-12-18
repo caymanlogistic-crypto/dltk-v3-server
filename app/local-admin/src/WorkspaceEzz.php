@@ -155,8 +155,8 @@ function workspace_ezz_grid_documents(array $trips,?array &$archives=null): arra
     $recordIds=array_column($trips,'id');
     $documents=array_column(wquery("SELECT record_id,CASE WHEN send_pending_json IS NOT NULL THEN 'sending' WHEN pending_json IS NOT NULL THEN 'saving' ELSE state END AS state FROM trip_ezz_documents WHERE (state IS NOT NULL OR pending_json IS NOT NULL) AND record_id IN ("
         .implode(',',array_fill(0,count($recordIds),'?')).')',$recordIds)->fetchAll(),'state','record_id');
-    $archives=array_diff_key(workspace_ezz_archived_trips($recordIds),$documents);
-    return $documents+array_fill_keys(array_keys($archives),'archived');
+    $archives=workspace_ezz_archived_trips($recordIds);
+    return array_fill_keys(array_keys($archives),'archived')+$documents;
 }
 
 function workspace_ezz_project_grid(array $data,?array $trips=null): array {
@@ -299,11 +299,8 @@ function workspace_ezz_endpoint(string $method): never {
     $mayManage=$canPrepare && $trip['mayManage'];
     $archive=workspace_ezz_archived_trips([$id])[$id]??null;
     if ($archive!==null) {
-        $local=workspace_ezz_document($id);
-        if (!$local || ($local['state']===null && $local['pending_json']===null && $local['send_pending_json']===null)) {
-            if ($method==='POST') workspace_ezz_require_unissued($id);
-            json_response(workspace_ezz_archived_detail($trip,$archive));
-        }
+        if ($method==='POST') workspace_ezz_require_unissued($id);
+        json_response(workspace_ezz_archived_detail($trip,$archive));
     }
     if ($method==='POST' && ($input['action']??null)==='validatePreview') {
         if ((!workspace_ezz_preview_allowed($canPrepare,workspace_ezz_transport_enabled())
