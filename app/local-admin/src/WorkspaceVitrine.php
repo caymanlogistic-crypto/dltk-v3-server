@@ -177,15 +177,15 @@ function vitrine_pickup_terminal_filter_values(array $table,array $wanted,bool $
 
 function vitrine_data(?array $requestedRows=null,bool $archive=false,?array $filterColumns=null,?array $table=null,
     bool $includeViewOptions=true,bool $includeTerminalItems=false,bool $includeAnalyticsContext=false,bool $fullArchive=false,
-    bool $includeStoredStorageAmount=false,bool $ezzOnly=false,?array $initialPreferences=null): array {
+    bool $includeStoredStorageAmount=false,bool $ezzOnly=false,?array $initialPreferences=null,bool $includeDriverNameParts=false): array {
     return workspace_with_access_snapshot(static fn(): array=>
         vitrine_project_data($requestedRows,$archive,$filterColumns,$table,$includeViewOptions,$includeTerminalItems,
-            $includeAnalyticsContext,$fullArchive,$includeStoredStorageAmount,$ezzOnly,$initialPreferences));
+            $includeAnalyticsContext,$fullArchive,$includeStoredStorageAmount,$ezzOnly,$initialPreferences,$includeDriverNameParts));
 }
 
 function vitrine_project_data(?array $requestedRows,bool $archive,?array $filterColumns,?array $table,
     bool $includeViewOptions,bool $includeTerminalItems=false,bool $includeAnalyticsContext=false,bool $fullArchive=false,
-    bool $includeStoredStorageAmount=false,bool $ezzOnly=false,?array $initialPreferences=null): array {
+    bool $includeStoredStorageAmount=false,bool $ezzOnly=false,?array $initialPreferences=null,bool $includeDriverNameParts=false): array {
     $t=$table??workspace_table();
     if ($archive || ($_GET['archive']??null)==='all') workspace_require_table_archive($t['slug']);
     $columns=array_values(array_filter($t['columns'],fn($f)=>workspace_vitrine_field_visible($f,$t['id'])));
@@ -569,6 +569,12 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     $driverPhones=$readDriverPhones ? workspace_fleet_driver_phone_values(array_values($driverIds)) : [];
     $driverDocuments=$canViewDocuments ? workspace_fleet_documents(array_values($driverIds)) : [];
+    $driverNameParts=[];
+    if ($includeDriverNameParts && $readDriverNames && $driverIds) {
+        $driverNameSlots=implode(',',array_fill(0,count($driverIds),'?'));
+        $driverNameParts=array_column(wquery("SELECT entry_id,surname,given_name,patronymic FROM fleet_driver_profiles
+            WHERE entry_id IN ($driverNameSlots)",array_values($driverIds))->fetchAll(),null,'entry_id');
+    }
     $tripDraft=null;
     if ($filterColumns===null && ($isAvtovyvoz || !empty($manifest['tripGeneralDrafts'])) && !$archive && $canManageRows &&
         ($requestedRows===null || min($requestedRows ?: [0])<0)) {
@@ -808,6 +814,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             $projection=array_intersect_key($displayValues,$filterColumns,$visibleFields);
             if (!$terminalFieldsBlocked && $clientTotal!==null && isset($projection['BL'])) $projection['BL'].=' / '.$clientTotal;
             $projectedRow=['rowIndex'=>(int)$r['row_num'],'values'=>$projection];
+            if (isset($projection['P'],$driverNameParts[$driverId])) {
+                $projectedRow['driverNameParts']=$driverNameParts[$driverId];
+            }
             if ($includeAnalyticsContext && $isAvtovyvoz) {
                 if (isset($projection['Y'])) $projectedRow['expenseVatSavedRate']=$tripExpenseVatRate;
                 if ($analyticsClientLink!==null && isset($projection['B'])) {
