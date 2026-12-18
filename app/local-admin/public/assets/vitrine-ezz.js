@@ -232,7 +232,8 @@
       if (!current) return;
       delete control.selectedSources[anchor];
       const keys = Object.keys(current.values).filter(key => valueOf(key) === current.values[key]);
-      write(Object.fromEntries(keys.map(key => [key,''])));
+      const highDefaults=anchor==='cargoLength' && control.model.context?.containerType==='40' ? control.model.sourceData : null;
+      write(Object.fromEntries(keys.map(key => [key,highDefaults && placeDimensions.includes(key) ? highDefaults[key]??'' : ''])));
     };
     const getOptions = () => {
       const current = control.selectedSources[anchor];
