@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/Workspace.php';
-require_once __DIR__.'/../app/local-admin/src/WorkspaceIncomingInvoiceOnecWorker.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceIncomingInvoiceOnecDemo.php';
 
 function check_incoming_onec(bool $passed,string $message): void {
     if (!$passed) throw new RuntimeException($message);
@@ -87,4 +87,17 @@ check_incoming_onec($corrected['paymentStatus']==='unpaid' && $corrected['balanc
     && array_column($correctedTrips,'paidMinor')===[0,0],'Payment correction');
 $unknown=incoming_invoice_onec_trip_allocation($invoice,[['tripId'=>10,'grossMinor'=>900]],[['amountMinor'=>500]]);
 check_incoming_onec($unknown===[],'Incomplete trip split must only update the invoice');
+try {
+    incoming_invoice_onec_demo_line_values(['text'=>'Хранение','grossMinor'=>10001],[]);
+    throw new RuntimeException('Scanned act with missing tax detail must stop');
+} catch (IncomingInvoiceOnecReview $error) {
+    check_incoming_onec($error->getMessage()==='onec_primary_document_fields','Unverified source amount must be shown as its own problem');
+}
+try {
+    incoming_invoice_onec_demo_line_values(['text'=>'Хранение','grossMinor'=>10001,'netMinor'=>10001,
+        'vatMinor'=>0,'vatRate'=>'none','quantity'=>1],[]);
+    throw new RuntimeException('Missing 1C service mapping must stop');
+} catch (IncomingInvoiceOnecReview $error) {
+    check_incoming_onec($error->getMessage()==='onec_service_mapping','Complete source needs a different mapping problem');
+}
 echo "Incoming 1C: plan, matched invoice, idempotency, late UPD, exact and proportional allocations, correction OK\n";

@@ -222,5 +222,12 @@ function incoming_invoice_onec_status(string $source,string $sourceId): ?array {
     $paid=(int)wquery('SELECT COALESCE(SUM(amount_minor),0) FROM incoming_invoice_onec_payments
         WHERE source=? AND source_id=?',[$source,$sourceId])->fetchColumn();
     $totals=incoming_invoice_onec_payment_totals($snapshot['invoice'],$paid);
-    return ['state'=>$row['state'],'hasOnec'=>incoming_invoice_onec_has_remote($row),'diagnostic'=>$row['diagnostic']]+$totals;
+    $diagnostic=match ($row['diagnostic']) {
+        'onec_primary_document_fields'=>'Для передачи в 1С подтвердите количество, суммы и НДС по акту или УПД.',
+        'onec_service_mapping'=>'Для передачи в 1С сопоставьте услуги и ставки НДС со справочниками 1С.',
+        'upd_function'=>'Для передачи в 1С подтвердите функцию УПД по оригиналу.',
+        default=>null,
+    };
+    return ['state'=>$row['state'],'hasOnec'=>incoming_invoice_onec_has_remote($row),'diagnostic'=>$row['diagnostic'],
+        'diagnosticMessage'=>$diagnostic]+$totals;
 }

@@ -69,13 +69,16 @@ function incoming_invoice_onec_demo_line_values(array $line,array $mapping): arr
     $gross=$line['grossMinor']??null;
     $net=$line['netMinor']??null;
     $vat=$line['vatMinor']??null;
-    $vatRate=(string)($line['vatRate']??'');
-    $quantity=(float)($line['quantity']??0);
-    $product=onec_data_guid($mapping['products'][$text]??null);
-    if (!is_int($gross) || !is_int($net) || !is_int($vat) || $gross<=0 || $net<0 || $vat<0 || $gross!==$net+$vat
-        || $quantity<=0 || $product===null || !isset($mapping['vatRates'][$vatRate])) {
-        throw new IncomingInvoiceOnecReview('onec_service_mapping');
+    $vatRate=$line['vatRate']??null;
+    $quantityRaw=$line['quantity']??null;
+    $quantity=is_numeric($quantityRaw) ? (float)$quantityRaw : 0;
+    if ($text==='' || !is_int($gross) || !is_int($net) || !is_int($vat) || $gross<=0 || $net<0 || $vat<0
+        || $gross!==$net+$vat || !is_finite($quantity) || $quantity<=0 || (!is_string($vatRate) && !is_int($vatRate))
+        || trim((string)$vatRate)==='') {
+        throw new IncomingInvoiceOnecReview('onec_primary_document_fields');
     }
+    $product=onec_data_guid($mapping['products'][$text]??null);
+    if ($product===null || !isset($mapping['vatRates'][$vatRate])) throw new IncomingInvoiceOnecReview('onec_service_mapping');
     return ['text'=>$text,'product'=>$product,'quantity'=>$quantity,'gross'=>$gross/100,'net'=>$net/100,
         'vat'=>$vat/100,'vatRate'=>$mapping['vatRates'][$vatRate],'price'=>$net/100/$quantity];
 }
@@ -201,7 +204,7 @@ function incoming_invoice_onec_demo_source_lines(array $snapshot,array $attachme
             $vat=$tax->length===1 ? trim($tax->item(0)->textContent) : null;
             $noVat=$rate==='без НДС' && $vat==='без НДС';
             if ($noVat && $net===null) $net=$gross;
-            if (!is_numeric($position->getAttribute('КолТов'))) throw new IncomingInvoiceOnecReview('onec_service_mapping');
+            if (!is_numeric($position->getAttribute('КолТов'))) throw new IncomingInvoiceOnecReview('onec_primary_document_fields');
             $lines[]=['text'=>$position->getAttribute('НаимТов'),'grossMinor'=>$gross,'netMinor'=>$net,
                 'vatMinor'=>$noVat ? 0 : workspace_trip_amount_minor($vat),
                 'vatRate'=>$noVat ? 'none' : $rate,'quantity'=>(float)$position->getAttribute('КолТов')];
