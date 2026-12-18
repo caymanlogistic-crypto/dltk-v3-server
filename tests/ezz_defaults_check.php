@@ -12,7 +12,14 @@ ezz_defaults_assert(workspace_ezz_preview_allowed(true,false)
     && !workspace_ezz_preview_allowed(false,false)
     && !workspace_ezz_preview_allowed(true,true)
     && !workspace_ezz_preview_allowed(false,true),
-    'Preview on an accessible trip requires preparation rights and an offline transport.');
+    'Preview on an accessible trip requires EZZ access and an offline transport.');
+
+$palette=array_column(workspace_palette(),'fill','name');
+foreach (['saving'=>'Жёлтый','draft'=>'Жёлтый','sending'=>'Оранжевый','sent'=>'Синий',
+    'accepted'=>'Зелёный','rejected'=>'Красный','archived'=>'Серый'] as $state=>$name) {
+    ezz_defaults_assert(workspace_ezz_status_color($state)===$palette[$name],'Use the system palette for '.$state);
+}
+ezz_defaults_assert(workspace_ezz_status_color(null)===null,'Readiness has no background fill.');
 
 $readyDraft=[
     'creator'=>'Отправитель','shipperName'=>'Отправитель','shipperInn'=>'1234567890',

@@ -260,6 +260,9 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
         throw new ApiError('ezz_diadoc','Контур не сформировал титул. '.$error->getMessage(),502);
     }
     $start=workspace_transaction(static function() use ($table,$id,$expected,$wanted,$xml): bool {
+        workspace_current_role_codes(true);
+        workspace_role_matrix_state(true);
+        workspace_ezz_require($table);
         workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true,true)[$id]??null);
         $document=workspace_ezz_document($id,true);
         if (!$document || (int)$document['revision']!==$expected
@@ -454,6 +457,9 @@ function workspace_ezz_diadoc_observe(array $table,int $id): void {
         throw new ApiError('ezz_diadoc','Статус Контура не получен. '.$error->getMessage(),502);
     }
     workspace_transaction(static function() use ($table,$id,$document,$message,$attachment,$response,$reply,$epd): void {
+        workspace_current_role_codes(true);
+        workspace_role_matrix_state(true);
+        workspace_ezz_require($table);
         $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
         $current=workspace_ezz_document($id,true);
         if (empty($trip['mayManage']) || !$current || $current['revision']!==$document['revision'] || $current['pending_json']!==null) return;

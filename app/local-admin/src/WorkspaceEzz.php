@@ -10,13 +10,30 @@ require_once __DIR__.'/WorkspaceEzzSend.php';
 const WORKSPACE_EZZ_COLUMNS=['EZR','A','B','F','H','I','E','K','S','EZS','C','G','AI','AJ','AK'];
 const WORKSPACE_EZZ_PREVIEW_LABEL='Предпросмотр ЭЗЗ';
 const WORKSPACE_EZZ_STATUS=[
-    'draft'=>'Черновик в Контуре',
+    'saving'=>'Сохраняем черновик',
+    'draft'=>'Черновик в Диадоке',
     'sending'=>'Проверяем отправку ЭЗЗ',
-    'sent'=>'Ждём подтверждения',
-    'accepted'=>'Подтверждена',
-    'rejected'=>'Отклонена',
+    'sent'=>'Передана перевозчику',
+    'accepted'=>'Подписана перевозчиком',
+    'rejected'=>'Отклонена перевозчиком',
     'archived'=>'Оформлена в архиве',
 ];
+
+function workspace_ezz_status_color(?string $state): ?string {
+    static $palette;
+    $name=match ($state) {
+        'saving','draft'=>'Жёлтый',
+        'sending'=>'Оранжевый',
+        'sent'=>'Синий',
+        'accepted'=>'Зелёный',
+        'rejected'=>'Красный',
+        'archived'=>'Серый',
+        default=>null,
+    };
+    if ($name===null) return null;
+    $palette??=array_column(workspace_palette(),'fill','name');
+    return $palette[$name]??null;
+}
 
 function workspace_ezz_requested(array $table): bool {
     return $table['slug']==='vyvoz' && ($_GET['tripView']??null)==='ezz';
@@ -61,8 +78,10 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
     $readAll=$isSuperadmin || in_array('directory_senior_logist',$roles,true);
     $catalogId=(int)(vitrine_catalog_links($table)['S']['id']??0);
     $carrierLogists=null;
+    $visibleSql=$byRecord ? ' AND '.workspace_active_row_visible() : '';
+    $visibleArgs=$byRecord ? ['$.'.$table['carrier_column'],$table['carrier_column']] : [];
     foreach (array_chunk(array_values(array_unique(array_filter($keys,static fn(int $id): bool=>$id>0))),500) as $chunk) {
-        $arguments=[$catalogId,$table['id'],...$chunk];
+        $arguments=[$catalogId,$table['id'],...$visibleArgs,...$chunk];
         $records=wquery("SELECT r.id,r.row_num,r.values_json,c.id AS carrier_id,c.name AS carrier_name,
                     e.name AS status_name
                 FROM records r
@@ -70,7 +89,7 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
                 LEFT JOIN catalog_entries c ON c.id=s.entry_id AND c.active AND c.catalog_id=?
                 LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A' AND v.active
                 LEFT JOIN catalog_entries e ON e.id=v.status_id AND e.active
-                WHERE r.table_id=? AND r.archived=0 AND r.{$key} IN (".implode(',',array_fill(0,count($chunk),'?')).')'
+                WHERE r.table_id=? AND r.archived=0 $visibleSql AND r.{$key} IN (".implode(',',array_fill(0,count($chunk),'?')).')'
                 .($lock ? ' FOR UPDATE OF r' : ''),$arguments)->fetchAll();
         foreach ($records as $record) {
             $values=json_decode($record['values_json'],true,flags:JSON_THROW_ON_ERROR);
@@ -79,8 +98,8 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
                 $carrierLogists??=workspace_carrier_logist_accounts($catalogId,$lock);
                 $logist=(int)($carrierLogists[$record['carrier_id']]??0);
             }
-            $record['mayManage']=$isSuperadmin || $logist===$actor;
-            if (!$readAll && !$record['mayManage']) continue;
+            if (!$readAll && $logist!==$actor) continue;
+            $record['mayManage']=true;
             $record['values']=$values;
             unset($record['values_json']);
             $trips[(int)$record[$key]]=$record;
@@ -126,7 +145,7 @@ function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {
 function workspace_ezz_grid_documents(array $trips): array {
     if (!$trips) return [];
     $recordIds=array_column($trips,'id');
-    $documents=array_column(wquery("SELECT record_id,IF(send_pending_json IS NULL,state,'sending') AS state FROM trip_ezz_documents WHERE (state IS NOT NULL OR pending_json IS NOT NULL) AND record_id IN ("
+    $documents=array_column(wquery("SELECT record_id,CASE WHEN send_pending_json IS NOT NULL THEN 'sending' WHEN pending_json IS NOT NULL THEN 'saving' ELSE state END AS state FROM trip_ezz_documents WHERE (state IS NOT NULL OR pending_json IS NOT NULL) AND record_id IN ("
         .implode(',',array_fill(0,count($recordIds),'?')).')',$recordIds)->fetchAll(),'state','record_id');
     return array_fill_keys(array_keys(workspace_ezz_archived_trips($recordIds)),'archived')+$documents;
 }
@@ -135,7 +154,7 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
     $table=$data['table'];
     $trips??=workspace_ezz_trips($table,array_column($data['rows'],'rowIndex'));
     $documents=workspace_ezz_grid_documents($trips);
-    $allowed=workspace_role_matrix_can('trip.ezz.prepare');
+    $allowed=workspace_role_matrix_can('trip.ezz');
     $transport=workspace_ezz_transport_enabled();
     $previewAllowed=workspace_ezz_preview_allowed($allowed,$transport);
     $visible=array_fill_keys(array_column($data['columns'],'letter'),true);
@@ -200,6 +219,7 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
             $contractDefault=$id.':'.$contract['id'];
         }
         $projected[]=['rowIndex'=>$row['rowIndex'],'recordId'=>$id,'ezzAction'=>$canPrepare || $canPreview || $state!==null,
+            'ezzStatusColor'=>workspace_ezz_status_color($state),
             'ezzReadiness'=>$readiness,'ezzContractDefault'=>$contractDefault,'ezzOwnerDefault'=>$ownerDefault,
             'values'=>['EZR'=>(string)$row['rowIndex'],'EZS'=>$label]+$values];
     }
@@ -258,7 +278,7 @@ function workspace_ezz_endpoint(string $method): never {
     if (!$id) throw new ApiError('ezz_trip','Укажите рейс.');
     $trip=workspace_ezz_trips($table,[$id],true)[$id]??null;
     if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
-    $canPrepare=workspace_role_matrix_can('trip.ezz.prepare');
+    $canPrepare=workspace_role_matrix_can('trip.ezz');
     $mayManage=$canPrepare && $trip['mayManage'];
     if ($method==='POST' && ($input['action']??null)==='validatePreview') {
         if ((!workspace_ezz_preview_allowed($canPrepare,workspace_ezz_transport_enabled())
@@ -275,7 +295,7 @@ function workspace_ezz_endpoint(string $method): never {
         json_response($result);
     }
     if ($method==='POST') {
-        workspace_role_matrix_require('trip.ezz.prepare');
+        workspace_role_matrix_require('trip.ezz');
         workspace_ezz_require_manageable($trip);
         if (!workspace_ezz_transport_enabled()) throw new ApiError('ezz_transport','Подключение для черновиков ЭЗЗ выключено.',503);
         if (($input['action']??null)==='refresh') {
@@ -334,10 +354,12 @@ function workspace_ezz_endpoint(string $method): never {
     $providerUrl=$document && $state && !$pendingRemote && $reviewKind!=='rejected'
         && !$changes && ($state!=='draft' || !$errors) && $mayManage
         ? workspace_ezz_provider_url($document) : null;
-    $label=$pendingSend ? 'Проверяем отправку ЭЗЗ' : ($pendingRemote ? 'Контур сохраняет черновик' : (WORKSPACE_EZZ_STATUS[$state??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика')));
+    $status=$pendingSend ? 'sending' : ($pendingRemote ? 'saving' : $state);
+    $label=WORKSPACE_EZZ_STATUS[$status??'']??($canPreview ? WORKSPACE_EZZ_PREVIEW_LABEL : 'Подготовка черновика');
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
     unset($draftSource['contractChoice']);
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
+        'statusColor'=>workspace_ezz_status_color($status),
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,'preview'=>$canPreview,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
         'context'=>$sources['context'],
@@ -382,7 +404,7 @@ function workspace_ezz_remember_sole_contracts(array $table,mixed $recordIds): n
         workspace_current_role_codes(true);
         workspace_role_matrix_state(true);
         workspace_ezz_require($table);
-        workspace_role_matrix_require('trip.ezz.prepare');
+        workspace_role_matrix_require('trip.ezz');
         workspace_role_matrix_require('catalog.contracts');
         $trips=array_filter(workspace_ezz_trips($table,$recordIds,true,true),static fn(array $trip): bool=>$trip['mayManage']);
         $trips=workspace_ezz_unprepared_trips($trips,workspace_ezz_grid_documents($trips));
@@ -407,14 +429,14 @@ function workspace_ezz_statuses(array $table,mixed $raw): never {
     }
     $trips=workspace_ezz_trips($table,array_map('intval',explode(',',$raw)),true);
     $statuses=[];
+    $colors=[];
     if ($trips) {
-        $keys=array_keys($trips);
-        $rows=wquery("SELECT record_id,IF(send_pending_json IS NULL,state,'sending') AS state FROM trip_ezz_documents WHERE state IS NOT NULL AND record_id IN ("
-            .implode(',',array_fill(0,count($keys),'?')).')',$keys)->fetchAll();
-        foreach ($rows as $row) $statuses[$row['record_id']]=WORKSPACE_EZZ_STATUS[$row['state']];
-        foreach (workspace_ezz_archived_trips($keys) as $recordId=>$archive) $statuses[$recordId]=WORKSPACE_EZZ_STATUS['archived'];
+        foreach (workspace_ezz_grid_documents($trips) as $recordId=>$state) {
+            $statuses[$recordId]=WORKSPACE_EZZ_STATUS[$state];
+            $colors[$recordId]=workspace_ezz_status_color($state);
+        }
     }
-    json_response(['statuses'=>(object)$statuses]);
+    json_response(['statuses'=>(object)$statuses,'colors'=>(object)$colors]);
 }
 
 function workspace_ezz_save(array $table,array $trip,array $input): void {
@@ -427,6 +449,9 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
     $db=workspace_db();
     $db->beginTransaction();
     try {
+        workspace_current_role_codes(true);
+        workspace_role_matrix_state(true);
+        workspace_ezz_require($table);
         $current=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null);
         workspace_ezz_require_unissued($recordId);
         $sources=workspace_ezz_source_snapshot($table,$current);
@@ -551,7 +576,7 @@ function workspace_ezz_rollback_draft(array $table,int $id,array $input): void {
         workspace_current_role_codes(true);
         workspace_role_matrix_state(true);
         workspace_ezz_require($table);
-        workspace_role_matrix_require('trip.ezz.prepare');
+        workspace_role_matrix_require('trip.ezz');
         workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true,true)[$id]??null);
         $current=workspace_ezz_document($id,true);
         if (!$current || $current['operation_id']!==$document['operation_id']

@@ -20,10 +20,25 @@
   };
   const tripButtons = id => [...document.querySelectorAll('[data-ezz-open]')]
     .filter(button => button.dataset.ezzOpen === String(id));
-  function showDocumentStatus(button, label) {
+  function showStatusColor(button,color) {
+    const cell=button.closest('td[data-column="EZS"]');
+    if (!cell) return;
+    button.toggleAttribute('data-ezz-document',Boolean(color));
+    cell.classList.toggle('has-status-color',Boolean(color));
+    if (color) {
+      cell.dataset.statusColor=color;
+      cell.style.setProperty('--status-fill',color);
+    } else {
+      delete cell.dataset.statusColor;
+      cell.style.removeProperty('--status-fill');
+    }
+    window.VitrineDisplay?.paintCell(cell);
+  }
+  function showDocumentStatus(button, label, color) {
     if (button.textContent !== label) button.textContent = label;
     button.removeAttribute('data-ezz-complete');
     button.removeAttribute('aria-label');
+    showStatusColor(button,color);
   }
   const detailUrl = (dialog, id) => dialog.dataset.endpoint + '?recordId=' + encodeURIComponent(id);
   const notify = message => window.PlanexNotifications?.show({tone: 'danger', message});
@@ -98,10 +113,11 @@
         : model.state === 'draft' ? 'Открыть учебный черновик' : 'Открыть учебный документ';
     }
     else link.removeAttribute('href');
-    if (model.state) for (const button of tripButtons(model.recordId)) showDocumentStatus(button, model.label);
+    if (model.statusColor) for (const button of tripButtons(model.recordId)) showDocumentStatus(button,model.label,model.statusColor);
     if (!model.state && Number.isInteger(model.readiness)) {
       for (const button of tripButtons(model.recordId)) {
         const label = model.readiness + '%';
+        showStatusColor(button,null);
         button.textContent = label;
         button.setAttribute('aria-label', 'Готовность ЭЗЗ ' + label + ', открыть карточку');
         button.toggleAttribute('data-ezz-complete', model.readiness === 100);
@@ -863,10 +879,17 @@
     try {
       const ids = buttons.map(button => button.dataset.ezzOpen);
       const result = await request(dialog.dataset.endpoint + '?statuses=' + ids.join(','));
+      const restored=[];
       for (const button of buttons) {
         const label = result.statuses[button.dataset.ezzOpen];
-        if (button.isConnected && label) showDocumentStatus(button, label);
+        if (!button.isConnected) continue;
+        if (label) showDocumentStatus(button,label,result.colors?.[button.dataset.ezzOpen]);
+        else if (button.hasAttribute('data-ezz-document')) {
+          const row=Number(button.closest('td[data-row]')?.dataset.row);
+          if (row>0) restored.push(row);
+        }
       }
+      if (restored.length) await window.VitrineRows?.refreshManifest({rowIds:restored,keepViewport:true,keepVisible:true});
     } catch {
       // The next refresh can recover without replacing the table.
     } finally {

@@ -32,7 +32,6 @@ function workspace_role_matrix_rows(): array {
                 'trip.main'=>['Основное',null],
                 'trip.etrn'=>['ЭТрН',$all],
                 'trip.ezz'=>['ЭЗЗ',$all],
-                'trip.ezz.prepare'=>['Подготовка черновика ЭЗЗ',$all],
                 'trip.expenses'=>['Терминальные расходы',null],
                 'trip.carrier-registers'=>['Реестры перевозчиков',$super],
                 'trip.carrier-invoices'=>['Счета перевозчиков',$super],

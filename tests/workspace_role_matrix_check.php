@@ -47,7 +47,7 @@ if (array_keys($menuRows)!==['trip.row-menu.history','trip.row-menu.archive','tr
 }
 $international=[WORKSPACE_INTERNATIONAL_SENIOR_MANAGER];
 $senior=['directory_senior_manager'];
-$tripDocuments=['trip.etrn','trip.etrn.prepare','trip.ezz','trip.ezz.prepare'];
+$tripDocuments=['trip.etrn','trip.etrn.prepare','trip.ezz'];
 foreach ($tripDocuments as $permission) {
     if (!workspace_role_matrix_can($permission)) throw new RuntimeException('Manager cannot use '.$permission);
     foreach (array_keys(workspace_role_matrix_roles()) as $role) {
