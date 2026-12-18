@@ -222,6 +222,8 @@ function diadoc_invoice_support_candidates(array $row,ZipArchive $zip): array {
             'closing'=>['kind'=>$kind==='УПД' ? 'upd' : 'act',
                 'function'=>$kind==='УПД' ? $upd->getAttribute('Функция') : null,
                 'identity'=>hash('sha256',$bytes),
+                'locator'=>['member'=>$zip->getNameIndex($index),'name'=>$member[1]]
+                    +array_intersect_key($child,array_fill_keys(['box_id','message_id','archive_version'],true)),
                 'transport'=>['document_type'=>(string)$entities[$id]['AttachmentType']]+$child]+$facts];
     }
     return $files;

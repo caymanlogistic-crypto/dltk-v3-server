@@ -140,7 +140,8 @@ function diadoc_incoming_invoice_send_signatures(
         diadoc_invoice_workflow_sync_record_progress($operation,array_filter($results),$payload);
         $results[$index]=diadoc_invoice_workflow_remote_prepare($document,'sign',null,
             hash('sha256',$operation['idempotency_key'].$id),$config,$request,$inspections[$index]);
-        if ($results[$index]['outcome']==='request_unconfirmed') {
+        if ($results[$index]['outcome']==='requested') {
+            $results[$index]['outcome']='request_unconfirmed';
             $fresh=diadoc_invoice_workflow_remote_inspect($document,$config,$request);
             $results[$index]=diadoc_invoice_workflow_sync_accounting_proof($fresh)??$results[$index];
         }

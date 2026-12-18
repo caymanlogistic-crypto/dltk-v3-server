@@ -89,6 +89,8 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
       <strong data-diadoc-workflow-state></strong>
       <div data-diadoc-workflow-block hidden></div>
       <div data-diadoc-workflow-comment hidden></div>
+      <div data-diadoc-workflow-signature hidden></div>
+      <div data-diadoc-workflow-payment hidden></div>
     </div>
     <ul class="vitrine-status-list" data-diadoc-preview-files hidden></ul>
     <?php if ($diadocInvoiceTab!=='unclassified') require __DIR__.'/vitrine-diadoc-invoice-services.php'; ?>

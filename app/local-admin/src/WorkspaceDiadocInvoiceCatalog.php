@@ -80,7 +80,9 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
 function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,bool $archivedRead=false,
     bool $visibility=false,bool $idsOnly=false,bool $manualAssignment=false): string {
     $partner=carrier_inbox_partner_expr();
-    $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
+    // An inbox page starts from the small set of approved IDs. Forcing the date
+    // index would make the optimizer scan original documents to retrieve each page.
+    $index=$point || ($approval && $idsOnly) ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     // Historical dating is read-only evidence and does not change approvals.
     $approvedParserVersion='IF(trips.parser_version BETWEEN '.DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.' AND '
         .max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,
@@ -925,6 +927,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
                 || (diadoc_rate_senior_carrier_inbox($bucket,true) && !diadoc_invoice_workflow_carrier_escalated($workflow)));
         if ($row['approved_bucket']!==null && diadoc_invoice_workflow_storage_ready()
             && (diadoc_invoice_approval_current($row,$bucket,$inn)
+                || (diadoc_rate_full_archive_allowed() && ($workflow['state']??null)==='recheck_required')
                 || diadoc_invoice_workflow_can_view_revocation($row,$bucket,$inn,$workflow,diadoc_rate_full_archive_allowed()))) {
             $item['workflow']=diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$workflow,
                 diadoc_invoice_workflow_documents($row,$item),$originalVerified);

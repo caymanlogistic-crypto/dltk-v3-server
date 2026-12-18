@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+foreach (['WorkspaceManualInvoiceImport.php','WorkspaceIncomingInvoiceOnec.php'] as $component) {
+    $module=__DIR__.'/'.$component;
+    if (is_file($module)) require_once $module;
+}
+
 function diadoc_incoming_invoice_source(array $row): string {
     return $row['box_id']==='00000000000040008000000000000001' ? 'manual' : 'diadoc';
 }
@@ -39,6 +44,7 @@ function diadoc_incoming_invoice_later_closings(array $row,array $holder): array
         try {
             $root=diadoc_invoice_support_root($candidate,$zip);
             $bytes=$root!==null && $root[1][0]<=DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT ? $zip->getFromIndex($root[0]) : false;
+            $name=$root===null ? null : $zip->getNameIndex($root[0]);
         } finally { $zip->close(); }
         if (!is_string($bytes)) continue;
         $upd=$candidate['document_type']==='UniversalTransferDocument' ? diadoc_invoice_support_upd($bytes) : null;
@@ -53,7 +59,9 @@ function diadoc_incoming_invoice_later_closings(array $row,array $holder): array
             || $facts['total']!==$holder['total'] || $facts['date']<$holder['date']) continue;
         unset($candidate['payload'],$candidate['document_date']);
         $closings[]=['kind'=>$upd===null ? 'act' : 'upd','function'=>$upd?->getAttribute('Функция'),
-            'identity'=>hash('sha256',$bytes),'transport'=>$candidate]+$facts;
+            'identity'=>hash('sha256',$bytes),'transport'=>$candidate,
+            'locator'=>['member'=>$name,'name'=>$root[1][1]]
+                +array_intersect_key($candidate,array_fill_keys(['box_id','message_id','archive_version'],true))]+$facts;
     }
     return $closings;
 }
@@ -97,7 +105,14 @@ function diadoc_incoming_invoice_view(
             $urls[]=diadoc_invoice_workflow_document_url(diadoc_invoice_workflow_remote_document($document));
         }
     }
-    $view=['state'=>$state,'revision'=>hash('sha256',wjson([$row['approved_at'],$row['approved_revision'],
+    $source=diadoc_incoming_invoice_source($row);
+    $signature=$source==='diadoc' ? match ($state) {
+        'prepare_pending'=>'Ожидает отправки на подписание',
+        'approved'=>'На подписании',
+        'accepted'=>'Подписан',
+        default=>null,
+    } : null;
+    $view=['state'=>$state,'workflowVersion'=>2,'source'=>$source,'signatureLabel'=>$signature,'revision'=>hash('sha256',wjson([$row['approved_at'],$row['approved_revision'],
         $comparison['revision']??null,$state,$record['updated_at']??null])),'actions'=>$actions,
         'hasDifference'=>$comparison['hasDifference'],'assignedRole'=>null,'comment'=>$record['comment']??null,
         'blockReason'=>$reason,'revocationDocuments'=>$urls,'needsRecheck'=>$state==='recheck_required',
@@ -135,9 +150,35 @@ function diadoc_incoming_invoice_export(array $row,array $snapshot,array $closin
         'sellerInn'=>$snapshot['sellerInn'],'amountMinor'=>$snapshot['total'],'currency'=>'RUB'];
     $lines=array_map(static fn(array $line): array=>['text'=>$line['service'],
         'grossMinor'=>$line['incomingMinor'],'tripId'=>$line['recordId']],$snapshot['lines']);
-    incoming_invoice_onec_enqueue(diadoc_incoming_invoice_source($row),(string)$row['id'],['invoice'=>$invoice,'lines'=>$lines],
-        array_map(static fn(array $doc): array=>array_intersect_key($doc,array_fill_keys(
-            ['kind','number','date','identity','function','locator'],true)),$closings));
+    $documents=array_map(static fn(array $doc): array=>array_intersect_key(
+        $doc+['locator'=>$doc['original']??null],array_fill_keys(['kind','number','date','identity','function','locator'],true)),$closings);
+    $main=diadoc_incoming_invoice_attachment($row,'invoice',$snapshot['number'],$snapshot['date']);
+    if ($main!==null) $documents[]=$main;
+    [$register]=diadoc_invoice_catalog_register($row,$snapshot['sellerInn']);
+    if ($register!==null) {
+        $attachment=diadoc_incoming_invoice_attachment($register,'register',null,null,(int)$register['archive_member']);
+        if ($attachment!==null) $documents[]=$attachment;
+    }
+    incoming_invoice_onec_enqueue(diadoc_incoming_invoice_source($row),(string)$row['id'],
+        ['invoice'=>$invoice,'lines'=>$lines],$documents);
+}
+
+function diadoc_incoming_invoice_attachment(
+    array $row,string $kind,?string $number,?string $date,?int $index=null
+): ?array {
+    $zip=diadoc_invoice_connection_open_archive($row);
+    if ($zip===null) return null;
+    try {
+        $root=$index===null ? diadoc_invoice_support_root($row,$zip) : null;
+        $index??=$root[0]??null;
+        $info=$index===null ? false : $zip->statIndex($index);
+        if (!$info || $info['size']<=0 || $info['size']>DIADOC_PRESENTATION_WORKBOOK_BYTES) return null;
+        $bytes=$zip->getFromIndex($index);
+        if (!is_string($bytes)) return null;
+        return ['kind'=>$kind,'number'=>$number,'date'=>$date,'identity'=>hash('sha256',$bytes),
+            'locator'=>['member'=>$info['name'],'name'=>basename($info['name'])]
+                +array_intersect_key($row,array_fill_keys(['box_id','message_id','archive_version'],true))];
+    } finally { $zip->close(); }
 }
 
 function diadoc_incoming_invoice_decide(
@@ -172,7 +213,7 @@ function diadoc_incoming_invoice_decide(
         wquery("UPDATE diadoc_invoice_workflow_operations SET state='cancelled',lease_token=NULL,lease_until=NULL
             WHERE workflow_id=? AND operation='prepare' AND state<>'confirmed'",[$record['id']]);
     }
-    $nextCheck=!$local && $action==='revoke' || !$local && !$ready;
+    $nextCheck=!$local && ($action==='revoke' || !$ready);
     wquery("INSERT INTO diadoc_invoice_workflow
         (document_id,approval_at,bucket,source_revision,comparison_revision,state,has_difference,comparison,
             decided_by,decided_at,last_action,request_revision,comment,decision_package,ready_at,next_package_check)
