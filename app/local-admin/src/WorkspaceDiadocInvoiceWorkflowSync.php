@@ -27,7 +27,8 @@ function diadoc_invoice_workflow_sync_claim(?int $documentId): ?array {
 
 function diadoc_invoice_workflow_sync_current(array $operation,array $payload,bool $beforeSend): bool {
     $row=wquery(diadoc_invoice_catalog_query(true,true).' AND d.id=?',[$operation['document_id']])->fetch();
-    if (!$row || $row['approved_at']!==$operation['approval_at'] || $row['approved_revision']!==$operation['source_revision']
+    if (!$row || diadoc_incoming_invoice_source($row)==='manual'
+        || $row['approved_at']!==$operation['approval_at'] || $row['approved_revision']!==$operation['source_revision']
         || ($payload['sourceRevision']??null)!==$operation['source_revision']
         || ($payload['comparisonRevision']??null)!==$operation['comparison_revision']
         || !diadoc_invoice_workflow_package_matches($payload['documents'])) return false;

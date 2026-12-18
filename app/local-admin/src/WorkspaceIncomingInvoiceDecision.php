@@ -151,7 +151,8 @@ function diadoc_incoming_invoice_export(array $row,array $snapshot,array $closin
     $lines=array_map(static fn(array $line): array=>['text'=>$line['service'],
         'grossMinor'=>$line['incomingMinor'],'tripId'=>$line['recordId']],$snapshot['lines']);
     $documents=array_map(static fn(array $doc): array=>array_intersect_key(
-        $doc+['locator'=>$doc['original']??null],array_fill_keys(['kind','number','date','identity','function','locator'],true)),$closings);
+        $doc+['locator'=>$doc['original']??null,'sha256'=>$doc['original']['sha256']??$doc['identity']],
+        array_fill_keys(['kind','number','date','identity','sha256','function','locator','sellerInn','buyerInn','sellerKpp','buyerKpp','totalMinor'],true)),$closings);
     $main=diadoc_incoming_invoice_attachment($row,'invoice',$snapshot['number'],$snapshot['date']);
     if ($main!==null) $documents[]=$main;
     [$register]=diadoc_invoice_catalog_register($row,$snapshot['sellerInn']);
@@ -175,7 +176,8 @@ function diadoc_incoming_invoice_attachment(
         if (!$info || $info['size']<=0 || $info['size']>DIADOC_PRESENTATION_WORKBOOK_BYTES) return null;
         $bytes=$zip->getFromIndex($index);
         if (!is_string($bytes)) return null;
-        return ['kind'=>$kind,'number'=>$number,'date'=>$date,'identity'=>hash('sha256',$bytes),
+        $sha=hash('sha256',$bytes);
+        return ['kind'=>$kind,'number'=>$number,'date'=>$date,'identity'=>$sha,'sha256'=>$sha,
             'locator'=>['member'=>$info['name'],'name'=>basename($info['name'])]
                 +array_intersect_key($row,array_fill_keys(['box_id','message_id','archive_version'],true))];
     } finally { $zip->close(); }
@@ -390,6 +392,15 @@ function diadoc_incoming_invoice_post_snapshot(array $row,array $workflow,array 
     $table=workspace_table('vyvoz');
     $terminal=$row['approved_bucket']==='terminals';
     if (diadoc_rate_receipts([$id])) return;
+    $canDecide=diadoc_invoice_workflow_worker_allowed($row['approved_bucket']) || diadoc_invoice_workflow_all_approval_allowed();
+    if (!$canDecide || ($snapshot['hasDifference'] && !diadoc_rate_override_allowed($row['approved_bucket'])
+        && !diadoc_invoice_workflow_all_approval_allowed())) {
+        throw new ApiError('invoice_rate_approval','Право сотрудника согласовать этот счёт больше не действует.',403);
+    }
+    if ($workflow['last_action']!=='approve' || (int)$workflow['decided_by']!==(int)workspace_current_user()['id']
+        || $workflow['source_revision']!==$row['approved_revision']) {
+        throw new ApiError('invoice_rate_approval','Снимок разноски не связан с действующим решением по счёту.',409);
+    }
     if (!is_string($snapshot['identity']??null) || !is_string($snapshot['revision']??null)
         || wquery('SELECT document_id FROM diadoc_invoice_rate_postings WHERE identity_hash=?',[$snapshot['identity']])->fetchColumn()) {
         throw new ApiError('invoice_rate_duplicate','В учёте уже есть разноска по этому счёту.',409);
@@ -445,6 +456,9 @@ function diadoc_incoming_invoice_post_snapshot(array $row,array $workflow,array 
 function diadoc_incoming_invoice_set_rate_pair(
     array $table,array $record,array &$stored,array $actor,string $group,string $number,int $amount,string $request,string $operation
 ): void {
+    // This write is reached only from an approved snapshot with its exact
+    // locked trip IDs and current trip revisions. It only changes the two
+    // provider fields derived from each claimed invoice service.
     $fields=WORKSPACE_TRIP_INVOICE_GROUPS[$group]['provider'];
     foreach (['number'=>$number,'amount'=>workspace_trip_amount_label($amount)] as $key=>$value) {
         $field=$fields[$key];
@@ -455,8 +469,15 @@ function diadoc_incoming_invoice_set_rate_pair(
 
 function diadoc_incoming_invoice_finish_revocation(array $operation,array $results): void {
     workspace_transaction(static function() use ($operation,$results): void {
-        $record=wquery('SELECT decided_by,bucket FROM diadoc_invoice_workflow WHERE id=?',
-            [$operation['workflow_id']])->fetch();
+        $locked=wquery("SELECT o.lease_token,o.state AS operation_state,w.state AS workflow_state,w.decided_by,w.bucket,
+            w.document_id,w.approval_at FROM diadoc_invoice_workflow_operations o
+            JOIN diadoc_invoice_workflow w ON w.id=o.workflow_id
+            WHERE o.id=? AND o.workflow_id=? AND o.operation='revoke' AND o.lease_until>UTC_TIMESTAMP(6) FOR UPDATE",
+            [$operation['id'],$operation['workflow_id']])->fetch();
+        if (!$locked || $locked['lease_token']!==$operation['lease_token'] || $locked['operation_state']!=='processing'
+            || $locked['workflow_state']!==$operation['workflow_state'] || $locked['approval_at']!==$operation['approval_at']
+            || (int)$locked['document_id']!==(int)$operation['document_id']) return;
+        $record=$locked;
         $row=['id'=>$operation['document_id'],'approved_bucket'=>$record['bucket']];
         diadoc_incoming_invoice_as_actor((int)$record['decided_by'],static function() use ($row,$record): void {
             diadoc_incoming_invoice_undo_posting($row,(int)$record['decided_by']);

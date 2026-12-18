@@ -216,10 +216,14 @@ function diadoc_invoice_workflow_package_matches(array $documents): bool {
 function diadoc_invoice_workflow_retains_approval(array $row): bool {
     $record=diadoc_invoice_workflow_record($row);
     if (!diadoc_invoice_workflow_locks_transfer($record)) return false;
-    $payload=wquery("SELECT payload FROM diadoc_invoice_workflow_operations
-        WHERE workflow_id=? AND state<>'cancelled' LIMIT 1",[$record['id']])->fetchColumn();
-    if (!is_string($payload)) return false;
-    $previous=json_decode($payload,true)['documents']??[];
+    if (!empty($record['decision_package'])) {
+        $previous=json_decode($record['decision_package'],true)['invoice']??[];
+    } else {
+        $payload=wquery("SELECT payload FROM diadoc_invoice_workflow_operations
+            WHERE workflow_id=? AND state<>'cancelled' LIMIT 1",[$record['id']])->fetchColumn();
+        if (!is_string($payload)) return false;
+        $previous=json_decode($payload,true)['documents']??[];
+    }
     $current=diadoc_invoice_workflow_documents($row,['archive'=>true,'needsRegister'=>false,'sellerInn'=>$row['approved_inn']]);
     if (!$current || count($previous)!==count($current)) return false;
     $fields=array_fill_keys(['box_id','message_id','entity_id','document_type','content_entities','content_sha256'],true);
@@ -469,8 +473,12 @@ function diadoc_invoice_workflow_request(string $bucket,array $body): array {
         $table=workspace_table('vyvoz');
         $directories=diadoc_invoice_catalog_directories($table);
         [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true,seniorApproval:$seniorApproval);
+        if (!diadoc_incoming_invoice_updated_rules() && diadoc_incoming_invoice_source($row)==='manual') {
+            throw new ApiError('invoice_workflow_unavailable','Обработка загруженных вручную счетов сейчас отключена.',503);
+        }
         [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
-        [$comparison,$rates,$originalVerified]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table);
+        $posted=diadoc_incoming_invoice_updated_rules() && $action==='revoke' ? (diadoc_rate_receipts([$id])[$id]??null) : null;
+        [$comparison,$rates,$originalVerified]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table,$posted);
         $record=diadoc_invoice_workflow_record($row,true);
         $documents=diadoc_invoice_workflow_documents($row,$item);
         $view=diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$record,$documents,$originalVerified);
