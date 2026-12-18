@@ -121,7 +121,10 @@ function diadoc_invoice_trip_lookup(array $containers,bool $terminal,array $dire
         }
     } else {
         $directory=$directories[0];
-        $scope=diadoc_rate_carrier_scope($table);
+        $scope=diadoc_incoming_invoice_updated_rules()
+            && in_array('logist',workspace_current_role_codes(),true)
+            && !array_intersect(['directory_senior_logist','superadmin'],workspace_current_role_codes())
+            ? diadoc_rate_my_carriers($table) : diadoc_rate_carrier_scope($table);
         $actor=$scope===null ? null : (int)workspace_current_user()['id'];
         $index=[];
         foreach (carrier_inbox_trip_candidates((int)$table['id'],$directory,$all) as $trip) {

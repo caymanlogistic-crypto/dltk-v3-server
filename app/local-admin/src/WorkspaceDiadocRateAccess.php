@@ -5,6 +5,10 @@ function diadoc_rate_full_archive_allowed(): bool {
     return in_array('superadmin',workspace_current_role_codes(),true);
 }
 
+function diadoc_incoming_invoice_updated_rules(): bool {
+    return (runtime_config()['DIADOC_INCOMING_INVOICE_WORKFLOW_V2']??null)==='1';
+}
+
 function diadoc_rate_tab_allowed(string $bucket): bool {
     if (diadoc_rate_full_archive_allowed()) return true;
     return in_array($bucket,['carriers','terminals'],true)
@@ -44,19 +48,24 @@ function diadoc_rate_require_tab(string $bucket): void {
     workspace_require('catalog',(string)$catalog,'view',$table['id']);
 }
 
-function diadoc_rate_carrier_scope(array $table,bool $working=false): ?array {
-    $roles=workspace_current_role_codes();
-    if (array_intersect(['superadmin','directory_senior_logist'],$roles)
-        || (!$working && (workspace_role_matrix_can('diadoc.inbox.carriers.all')
-            || diadoc_invoice_workflow_all_approval_allowed()))) return null;
+function diadoc_rate_my_carriers(array $table): array {
     $catalog=vitrine_catalog_links($table)['S']['id']??null;
     $actor=(int)workspace_current_user()['id'];
     return $catalog===null ? [] : array_filter(workspace_carrier_logist_accounts($catalog),
         static fn($user): bool=>(int)$user===$actor);
 }
 
+function diadoc_rate_carrier_scope(array $table,bool $working=false): ?array {
+    if (diadoc_incoming_invoice_updated_rules()) return null;
+    $roles=workspace_current_role_codes();
+    if (array_intersect(['superadmin','directory_senior_logist'],$roles)
+        || (!$working && (workspace_role_matrix_can('diadoc.inbox.carriers.all')
+            || diadoc_invoice_workflow_all_approval_allowed()))) return null;
+    return diadoc_rate_my_carriers($table);
+}
+
 function diadoc_rate_senior_carrier_inbox(string $bucket,bool $working=false): bool {
-    if ($bucket!=='carriers') return false;
+    if ($bucket!=='carriers' || diadoc_incoming_invoice_updated_rules()) return false;
     $roles=workspace_current_role_codes();
     return in_array('directory_senior_logist',$roles,true) && !in_array('superadmin',$roles,true)
         && ($working || (!workspace_role_matrix_can('diadoc.inbox.carriers.all')
@@ -83,7 +92,10 @@ function diadoc_invoice_workflow_all_approval_allowed(): bool {
 
 function diadoc_invoice_workflow_worker_allowed(string $bucket): bool {
     if (diadoc_rate_full_archive_allowed()) return false;
-    if ($bucket==='terminals') return diadoc_rate_override_allowed($bucket);
+    if ($bucket==='terminals') return diadoc_incoming_invoice_updated_rules()
+        ? workspace_role_matrix_can('diadoc.rates.terminals')
+            && (bool)array_intersect(['manager','directory_senior_manager'],workspace_current_role_codes())
+        : diadoc_rate_override_allowed($bucket);
     return $bucket==='carriers' && workspace_role_matrix_can('diadoc.rates.carriers')
         && (bool)array_intersect(['logist','directory_senior_logist'],workspace_current_role_codes());
 }
