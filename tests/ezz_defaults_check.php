@@ -20,6 +20,12 @@ foreach (['saving'=>'Жёлтый','draft'=>'Жёлтый','sending'=>'Оран�
     ezz_defaults_assert(workspace_ezz_status_color($state)===$palette[$name],'Use the system palette for '.$state);
 }
 ezz_defaults_assert(workspace_ezz_status_color(null)===null,'Readiness has no background fill.');
+ezz_defaults_assert(workspace_ezz_archive_status(['status'=>'accepted'])==='accepted'
+    && workspace_ezz_archive_status(['status'=>'rejected'])==='rejected'
+    && workspace_ezz_archive_status(['status'=>'sent'])==='sent'
+    && workspace_ezz_archive_status(['status'=>'draft'])==='archived'
+    && workspace_ezz_archive_status([])==='archived',
+    'Historical statuses reuse confirmed sent and terminal states. Older evidence retains the archive label.');
 
 ezz_defaults_assert(workspace_trip_calculated_net('40','27 000','')===['kg'=>'23300','tare'=>3700]
     && workspace_trip_calculated_net('20','27 000,25','— / 25 000')===['kg'=>'24650.25','tare'=>2350],
