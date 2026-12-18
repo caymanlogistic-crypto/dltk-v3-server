@@ -1,0 +1,2 @@
+# Preserve the signed vendor distribution byte-for-byte on every checkout.
+/app/local-admin/public/assets/vendor/cadesplugin_api.js -text

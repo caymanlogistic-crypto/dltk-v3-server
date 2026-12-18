@@ -37,6 +37,12 @@ class VitrineStyleContract(unittest.TestCase):
     def test_scripts_pass_custom_property_values_only(self):
         for script in ASSETS.rglob('*.js'):
             with self.subTest(script=script.name):
+                # The bundled CryptoPro SDK controls its own extension prompts. Pin the vendor file;
+                # all application scripts still follow the shared Vitrine style contract below.
+                if script == ASSETS / 'vendor' / 'cadesplugin_api.js':
+                    self.assertEqual(hashlib.sha256(script.read_bytes()).hexdigest(),
+                                     'd54cfe9186c4b6dbe9ed73d83f289d31da7b50000b48ba3e7c278e820578086b')
+                    continue
                 source = script.read_text(encoding='utf-8')
                 self.assertNotRegex(source, r'(?i)<style[\s>]|createElement\(\s*["\x27]style["\x27]')
                 self.assertNotRegex(source, r'\.cssText\b|\.insertRule\(|\.adoptedStyleSheets\b|\.animate\(')

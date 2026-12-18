@@ -1,5 +1,6 @@
 <dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog vitrine-trip-history-dialog" id="ezz-dialog" data-ezz-dialog
-        data-endpoint="<?= $escape($viewUrl('/api/workspace/ezz')) ?>" aria-labelledby="ezz-title">
+        data-endpoint="<?= $escape($viewUrl('/api/workspace/ezz')) ?>"
+        data-ezz-signing-src="<?= $escape($viewUrl('/assets/vendor/cadesplugin_api.js')) ?>" aria-labelledby="ezz-title">
   <form data-trip-services-form data-ezz-form novalidate>
     <header class="modal-head">
       <div class="vitrine-services-heading">
@@ -22,7 +23,10 @@
     </div>
     <footer class="modal-foot">
       <button class="btn btn-secondary" type="button" data-ezz-close data-cell-history-close autofocus>Закрыть</button>
-      <button class="btn btn-primary" type="submit" data-ezz-save hidden>Сохранить черновик</button>
+      <button class="btn btn-secondary" type="button" data-ezz-action-cancel hidden>Отмена</button>
+      <button class="btn btn-danger" type="button" data-ezz-rollback hidden>Откатить черновик</button>
+      <button class="btn btn-secondary" type="submit" data-ezz-save hidden>Черновик</button>
+      <button class="btn btn-primary" type="button" data-ezz-send hidden>Отправить</button>
     </footer>
   </form>
 </dialog>
