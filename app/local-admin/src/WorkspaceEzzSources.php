@@ -238,8 +238,8 @@ function workspace_ezz_default_place_dimensions(string $type,array $dimensions):
 }
 
 function workspace_ezz_vehicle_defaults(): array {
-    return ['vehicleType'=>'Тягач','vehicleWeight'=>'40','vehicleVolume'=>'67.7',
-        'sanitary'=>'Отсутствуют','food'=>'Отсутствуют','other'=>'Отсутствуют'];
+    return ['vehicleType'=>'Тягач','other'=>'Отсутствуют','sanitary'=>'Отсутствуют','food'=>'Отсутствуют',
+        'vehicleVolume'=>'67.7','vehicleWeight'=>'40'];
 }
 
 function workspace_ezz_contract_covers(array $option,string $date): bool {
