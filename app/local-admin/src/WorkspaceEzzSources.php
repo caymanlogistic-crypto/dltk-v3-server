@@ -66,14 +66,16 @@ function workspace_ezz_contract_choice(array $row,string $organization,array $de
 
 function workspace_ezz_contract_options(string $organization,array $suppliers,array $defaults): array {
     if (!$suppliers) return [];
-    static $indexedOwner=null;
-    $indexedOwner??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
-        AND TABLE_NAME='onec_data_records' AND INDEX_NAME='onec_ezz_contract_owner' LIMIT 1")->fetchColumn();
+    $prefix=onec_data_schema_prefix();
+    $schema=$prefix!=='' ? rtrim($prefix,'.') : runtime_config()['DB_NAME'];
+    static $ownerIndexes=[];
+    $indexedOwner=$ownerIndexes[$schema]??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=?
+        AND TABLE_NAME='onec_data_records' AND INDEX_NAME='onec_ezz_contract_owner' LIMIT 1",[$schema])->fetchColumn();
     $marks=implode(',',array_fill(0,count($suppliers),'?'));
     $owner="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Owner_Key'))";
     $indexFilter=$indexedOwner ? " AND ezz_contract_owner IN ($marks)" : '';
     $options=[];
-    foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
+    foreach (wquery("SELECT ref_key,payload FROM {$prefix}onec_data_records WHERE resource='contracts' AND source_present=1
         AND $owner IN ($marks)$indexFilter ORDER BY ref_key",$indexedOwner ? [...$suppliers,...$suppliers] : $suppliers) as $row) {
         $option=workspace_ezz_contract_choice($row,$organization,$defaults);
         if ($option===null) continue;
@@ -108,12 +110,15 @@ function workspace_ezz_grid_contracts(array $sender,array $carriers,string $date
     if (!$carriers || !workspace_role_matrix_can('catalog.contracts')) return [];
     $inn=(string)($sender['inn']??'');
     if (!preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) return [];
-    $organizations=workspace_contract_parties('organizations',$inn,strlen($inn)===10 ? trim((string)($sender['kpp']??'')) : '');
+    $prefix=onec_data_schema_prefix();
+    $organizationRows=workspace_contract_party_records('organizations',[$inn],live:true);
+    $organizations=workspace_contract_parties('organizations',$inn,strlen($inn)===10 ? trim((string)($sender['kpp']??'')) : '',
+        $organizationRows[$inn]??[]);
     if (count($organizations)!==1) return [];
     $organization=array_key_first($organizations);
     $inns=array_values(array_unique(array_filter(array_column($carriers,'B'),
         static fn(string $inn): bool=>preg_match('/^(?:\d{10}|\d{12})$/D',$inn)===1)));
-    $partyRows=workspace_contract_party_records('counterparties',$inns);
+    $partyRows=workspace_contract_party_records('counterparties',$inns,live:true);
     $suppliers=[];
     foreach ($carriers as $id=>$carrier) {
         $carrierInn=$carrier['B'];
@@ -134,7 +139,7 @@ function workspace_ezz_grid_contracts(array $sender,array $carriers,string $date
     $selected=[];
     if ($defaultRefs) {
         $marks=implode(',',array_fill(0,count($defaultRefs),'?'));
-        foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='contracts'
+        foreach (wquery("SELECT ref_key,payload FROM {$prefix}onec_data_records WHERE resource='contracts'
             AND source_present=1 AND ref_key IN ($marks)",$defaultRefs) as $row) {
             $option=workspace_ezz_contract_choice($row,$organization,$defaults);
             if ($option!==null && $option['preferred'] && workspace_ezz_contract_covers($option,$date)) {
@@ -162,8 +167,10 @@ function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fie
         || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$carrierInn)
         || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$shipperInn)) return [];
     $kpp=strlen($carrierInn)===10 ? workspace_carrier_entry_details($carrierId)['kpp'] : '';
-    $suppliers=workspace_contract_parties('counterparties',$carrierInn,$kpp);
-    $organizations=workspace_contract_parties('organizations',$shipperInn,$shipperKpp);
+    $partyRows=workspace_contract_party_records('counterparties',[$carrierInn],live:true);
+    $organizationRows=workspace_contract_party_records('organizations',[$shipperInn],live:true);
+    $suppliers=workspace_contract_parties('counterparties',$carrierInn,$kpp,$partyRows[$carrierInn]??[]);
+    $organizations=workspace_contract_parties('organizations',$shipperInn,$shipperKpp,$organizationRows[$shipperInn]??[]);
     if (count($suppliers)!==1 || count($organizations)!==1) return [];
     $supplier=array_key_first($suppliers);
     $organization=array_key_first($organizations);
