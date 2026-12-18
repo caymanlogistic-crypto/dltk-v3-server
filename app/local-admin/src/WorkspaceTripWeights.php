@@ -13,7 +13,7 @@ function workspace_trip_calculated_net_column(): array {
 
 function workspace_trip_calculated_net(string $type,string $gross,string $actualWeights): ?array {
     $actual=trim(explode('/',$actualWeights,2)[0]);
-    if ($actual!=='' && $actual!=='—') return null;
+    if (!in_array($actual,['','—','–','-'],true)) return null;
     $tare=match (trim($type)) {'40'=>3700,'20'=>2350,default=>null};
     $hundredths=workspace_trip_loaded_gross_hundredths($gross);
     if ($tare===null || $hundredths===null || $hundredths<=$tare*100) return null;
@@ -36,20 +36,18 @@ function workspace_trip_weight_decimal(int $hundredths): string {
 }
 
 function workspace_trip_actual_net(string $weights): string {
-    $weights=vitrine_cargo_weights_input($weights)??'';
-    $net=explode('/',$weights,2)[0];
-    return str_replace(',', '.',preg_replace('/[^0-9,]/u','',$net));
+    $net=vitrine_grouped_decimal_input(explode('/',$weights,2)[0],3)??'';
+    return str_replace([' ', ','],['','.'],$net);
 }
 
 function workspace_trip_actual_gross(string $weights): string {
-    $weights=vitrine_cargo_weights_input($weights)??'';
-    $gross=explode('/',$weights,2)[1]??'';
-    return str_replace(',', '.',preg_replace('/[^0-9,]/u','',$gross));
+    $gross=vitrine_grouped_decimal_input(explode('/',$weights,2)[1]??'',3)??'';
+    return str_replace([' ', ','],['','.'],$gross);
 }
 
 function workspace_trip_gross_when_missing(string $actualWeights,string $gross): string {
     $actual=trim(explode('/',$actualWeights,2)[1]??'');
-    if ($actual!=='' && $actual!=='—') return '';
+    if (!in_array($actual,['','—','–','-'],true)) return '';
     $hundredths=workspace_trip_loaded_gross_hundredths($gross);
     return $hundredths===null ? '' : workspace_trip_weight_decimal($hundredths);
 }

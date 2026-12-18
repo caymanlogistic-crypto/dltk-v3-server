@@ -489,6 +489,7 @@ function workspace_ezz_statuses(array $table,mixed $raw,bool $live=false): never
         }
     }
     json_response(['statuses'=>(object)$statuses,'colors'=>(object)$colors,'rows'=>(object)$liveRows,
+        'sourceColumns'=>array_values(array_diff(WORKSPACE_EZZ_COLUMNS,['EZR','EZS'])),
         'observe'=>workspace_ezz_transport_enabled()]);
 }
 
