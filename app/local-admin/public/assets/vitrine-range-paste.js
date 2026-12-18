@@ -98,6 +98,11 @@
       keys.add(String(item.row));
     }
     retry=null;
+    const rowsWithExpense=new Set(data.cells.filter(item=>item.column==='Y' && item.result.value!=='').map(item=>item.row));
+    const removedRows=new Set(data.removedRows??[]);
+    const expenseResets=data.cells.filter(item=>!rowsWithExpense.has(item.row) && !removedRows.has(item.row))
+      .map(item=>item.result.carrierExpenseReset);
+    window.VitrineTripDelivered?.notifyCarrierExpenseReset(expenseResets);
     rows.invalidateRangeRows(keys);
     const saved=new Map(data.cells.map((item,index)=>[
       item.row+':'+item.column,{cell:changes[index].cell && rows.resolveCell(changes[index].cell),result:item.result}

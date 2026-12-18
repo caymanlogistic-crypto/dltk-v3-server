@@ -417,13 +417,14 @@
         }
       }
       dialog.close();
+      const expenseReset=window.VitrineTripDelivered?.notifyCarrierExpenseReset(result.patches.map(patch=>patch.carrierExpenseReset));
       if (result.createdRow) {
         window.VitrineGrid.rememberCreatedTripRows({[origin.dataset.row]:result.createdRow});
         await window.VitrineRows.refreshManifest({keepViewport:true,filledDrafts:[origin.dataset.row]});
       } else if (clearing) {
         await window.VitrineRows.refreshManifest({keepViewport:true,rowIds:[payload.row]});
-        window.PlanexNotifications.show({tone:'success',message:clearingExpense ?
-          'Перевозчик, машина и водитель сняты. Расход очищен.' : 'Машина и водитель сняты с рейса.'});
+        if (!expenseReset) window.PlanexNotifications.show({tone:'success',message:clearingExpense ?
+          'Перевозчик, машина и водитель сняты.' : 'Машина и водитель сняты с рейса.'});
       } else if (result.carrierChanged) await window.VitrineRows.refreshManifest({keepViewport:true});
     } catch (error) {
       cancelled=Boolean(window.VitrineTripDelivered?.cancelled(error));
