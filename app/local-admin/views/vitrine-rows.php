@@ -120,6 +120,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
               $ezzColor=$letter==='EZS' ? ($row['ezzStatusColor']??null) : null;
               $cellStyle=$ezzColor ? '--status-fill: '.$ezzColor : ''; ?>
               <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= (int)$row['rowIndex'] ?>"
+                  <?php if ($letter==='EZS'): ?>data-ezz-record="<?= (int)$row['recordId'] ?>"<?php endif; ?>
                   data-label="<?= $escape($column['label']) ?>" data-kind="text" aria-readonly="true"
                   data-readonly-cell="" class="<?= trim($columnClass($column)) ?><?= $ezzColor ? ' has-status-color' : '' ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?><?php if ($ezzColor): ?> data-status-color="<?= $escape($ezzColor) ?>"<?php endif; ?><?= $cellStyle !== '' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
                 <?php if ($letter==='EZS' && $row['ezzAction']): ?>

@@ -594,7 +594,7 @@ function workspace_search_visible_grid(array $table,string $rows,array $args,str
 }
 
 function workspace_manifest_payload(array $table,bool $archive,?bool $groupTripsByDate=null): array {
-    if (workspace_ezz_requested($table)) return workspace_ezz_manifest($table,$archive);
+    if (workspace_ezz_requested($table)) return workspace_ezz_manifest($table,$archive,$groupTripsByDate);
     $filters=workspace_column_filters($table);
     $terminalPickupFilter=workspace_terminal_pickup_filter($table);
     $ids=workspace_manifest($table,$archive,fullPeriod:(bool)$filters);

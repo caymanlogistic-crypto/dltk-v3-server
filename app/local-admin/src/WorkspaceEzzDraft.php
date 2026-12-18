@@ -104,6 +104,11 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     $sender=$sourcesCache['sender']??=workspace_ezz_sender();
     $shipperKpp=strlen((string)($sender['inn']??''))===10 ? trim((string)($sender['kpp']??'')) : '';
     $data=workspace_ezz_initial_fields($table,$trip,$row,$details,$sender,$sourcesCache,$refreshCarrierName);
+    $calculatedNet=null;
+    if ($data['cargoNet']==='' && isset($visible['I'],$visible['J'],$visible['AI'])) {
+        $calculatedNet=workspace_trip_calculated_net((string)($values['I']??''),(string)($values['J']??''),(string)($values['AI']??''));
+        if ($calculatedNet!==null) $data['cargoNet']=$calculatedNet['kg'];
+    }
     $containerType=trim((string)($values['I']??''));
     $containerKey=$containerType.':'.(int)($references['I']['id']??0);
     $containerDimensions=$sourcesCache['dimensions'][$containerKey]??=workspace_ezz_trip_container_dimensions($table,$row);
@@ -116,6 +121,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     [$partyFields,$notes]=$sourcesCache['partyFields'][$carrierId]??=workspace_ezz_party_defaults($carrierId,$data,$sourcesCache);
     $data=array_replace($data,$partyFields);
     $archiveCarrierFields=array_keys($notes);
+    if ($calculatedNet!==null) $notes['cargoNet']='Из веса J вычтена масса тары '.$calculatedNet['tare'].' кг.';
     $vehicleDefaults=workspace_ezz_vehicle_defaults($data,$containerDimensions['volume']??'');
     $data+=$vehicleDefaults;
     if ($readinessOnly) {
@@ -513,7 +519,17 @@ function workspace_ezz_clean_fields(mixed $input,int $pointCount): array {
         if (in_array($key,['cargoName','supplyAddress'],true) || (count($parts)===3 && $parts[0]==='points' && $parts[2]==='address')) {
             $value=workspace_ezz_source_text($value);
         }
-        if (in_array($field['type'],['integer','decimal'],true)) $value=str_replace(',','.',$value);
+        if (in_array($field['type'],['integer','decimal'],true)) {
+            $value=str_replace(',','.',$value);
+            $partsNumber=explode('.',$value,2);
+            if (preg_match('/[ \x{00A0}\x{202F}]/u',$partsNumber[0])) {
+                $whole=vitrine_compact_input($partsNumber[0],'weight');
+                if ($whole!==null && $whole!=='') {
+                    $partsNumber[0]=str_replace(' ','',$whole);
+                    $value=implode('.',$partsNumber);
+                }
+            }
+        }
         if ($field['type']==='packaging') $value=strtoupper($value);
         if (count($parts)===1) $data[$key]=$value;
         else $data['points'][(int)$parts[1]][$parts[2]]=$value;

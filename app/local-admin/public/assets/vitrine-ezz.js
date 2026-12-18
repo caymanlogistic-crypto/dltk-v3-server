@@ -41,6 +41,13 @@
     button.removeAttribute('aria-label');
     showStatusColor(button,color);
   }
+  function showReadiness(button,percent) {
+    const label=percent+'%';
+    showStatusColor(button,null);
+    if (button.textContent!==label) button.textContent=label;
+    button.setAttribute('aria-label','Готовность ЭЗЗ '+label+', открыть карточку');
+    button.toggleAttribute('data-ezz-complete',percent===100);
+  }
   const detailUrl = (dialog, id) => dialog.dataset.endpoint + '?recordId=' + encodeURIComponent(id);
   const notify = message => window.PlanexNotifications?.show({tone: 'danger', message});
   const eventTime = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Moscow'});
@@ -116,13 +123,7 @@
     else link.removeAttribute('href');
     if (model.statusColor) for (const button of tripButtons(model.recordId)) showDocumentStatus(button,model.label,model.statusColor);
     if (!model.state && Number.isInteger(model.readiness)) {
-      for (const button of tripButtons(model.recordId)) {
-        const label = model.readiness + '%';
-        showStatusColor(button,null);
-        button.textContent = label;
-        button.setAttribute('aria-label', 'Готовность ЭЗЗ ' + label + ', открыть карточку');
-        button.toggleAttribute('data-ezz-complete', model.readiness === 100);
-      }
+      for (const button of tripButtons(model.recordId)) showReadiness(button,model.readiness);
     }
     const rollback = dialog.querySelector('[data-ezz-rollback]');
     rollback.hidden = !model.canRollback || Boolean(control.confirmSend);
@@ -371,7 +372,7 @@
         field.className = 'field-input';
         field.type = editable && ['date','datetime-local'].includes(type) ? type : 'text';
         field.value = options && !editable ? options[value] || value || '' : value || '';
-        field.maxLength = max;
+        field.maxLength = ['integer','decimal'].includes(type) ? max+Math.floor(max/3) : max;
         field.readOnly = !editable;
         if (type === 'integer' || type === 'decimal') field.inputMode = type === 'integer' ? 'numeric' : 'decimal';
         read = () => field.value;
@@ -866,6 +867,27 @@
     }
   }
   let gridRefreshing = false;
+  let liveRefreshTimer=null, liveRefreshRequested=false, remoteStatusPending=false;
+  const lastRemoteStatusCheck=new Map();
+  const liveSourceColumns=new Set(['A','C','E','F','G','H','I','J','K','S','AI','AJ','AK']);
+  function scheduleLiveRefresh() {
+    if (liveRefreshTimer!==null || document.hidden) return;
+    if (gridRefreshing) { liveRefreshRequested=true; return; }
+    liveRefreshTimer=setTimeout(()=>{liveRefreshTimer=null;void refreshView();},200);
+  }
+  function observeVisibleStatus(dialog,candidates) {
+    if (remoteStatusPending || !dialog.isConnected || dialog.open || document.hidden) return;
+    const now=Date.now();
+    const candidate=candidates.filter(item=>now-(lastRemoteStatusCheck.get(item.id)??0)>=30000)
+      .sort((a,b)=>(lastRemoteStatusCheck.get(a.id)??0)-(lastRemoteStatusCheck.get(b.id)??0))[0];
+    if (!candidate) return;
+    remoteStatusPending=true;
+    lastRemoteStatusCheck.set(candidate.id,now);
+    void request(dialog.dataset.endpoint,{recordId:Number(candidate.id),action:'observeStatus'})
+      .then(result=>{if (result.state!==candidate.state) scheduleLiveRefresh();})
+      .catch(()=>{/* A subsequent read can recover when Diadoc is available. */})
+      .finally(()=>{remoteStatusPending=false;});
+  }
   async function refreshView() {
     if (document.hidden || gridRefreshing) return;
     scheduleLoadingOwners();
@@ -874,31 +896,53 @@
       await refresh();
       return;
     }
-    const buttons = [...document.querySelectorAll('[data-ezz-open]')].slice(0,160);
-    if (!dialog || buttons.length===0) return;
+    const cells = [...document.querySelectorAll('td[data-ezz-record]:not([hidden])')].slice(0,100);
+    if (!dialog || cells.length===0) return;
     gridRefreshing = true;
     try {
-      const ids = buttons.map(button => button.dataset.ezzOpen);
-      const result = await request(dialog.dataset.endpoint + '?statuses=' + ids.join(','));
-      const restored=[];
-      for (const button of buttons) {
-        const label = result.statuses[button.dataset.ezzOpen];
-        if (!button.isConnected) continue;
-        if (label) showDocumentStatus(button,label,result.colors?.[button.dataset.ezzOpen]);
-        else if (button.hasAttribute('data-ezz-document')) {
-          const row=Number(button.closest('td[data-row]')?.dataset.row);
-          if (row>0) restored.push(row);
+      const ids=cells.map(cell=>cell.dataset.ezzRecord);
+      const result=await request(dialog.dataset.endpoint+'?live=1&statuses='+ids.join(','));
+      if (!result.rows) {
+        for (const cell of cells) {
+          const button=cell.querySelector('[data-ezz-open]');
+          const label=result.statuses?.[cell.dataset.ezzRecord];
+          if (button && label) showDocumentStatus(button,label,result.colors?.[cell.dataset.ezzRecord]);
         }
+        return;
       }
-      if (restored.length) await window.VitrineRows?.refreshManifest({rowIds:restored,keepViewport:true,keepVisible:true});
+      const reload=[],remote=[];
+      for (const cell of cells) {
+        if (!cell.isConnected) continue;
+        const id=cell.dataset.ezzRecord, state=result.rows?.[id];
+        const button=cell.querySelector('[data-ezz-open]');
+        if (!state || Boolean(button)!==state.action) {
+          const row=Number(cell.dataset.row);
+          if (row>0) reload.push(row);
+          continue;
+        }
+        if (button && Number.isInteger(state.readiness)) showReadiness(button,state.readiness);
+        else if (button) showDocumentStatus(button,state.label,state.color);
+        else if (cell.textContent.trim()!==state.label) cell.textContent=state.label;
+        const net=cell.parentElement.querySelector('td[data-column="NET"]');
+        if (net && net.textContent!==state.calculatedNet) net.textContent=state.calculatedNet;
+        if (result.observe && ['draft','sent','sending'].includes(state.state)) remote.push({id,state:state.state});
+      }
+      if (reload.length) await window.VitrineRows?.refreshManifest({rowIds:reload,keepViewport:true,keepVisible:true});
+      observeVisibleStatus(dialog,remote);
     } catch {
       // The next refresh can recover without replacing the table.
     } finally {
       gridRefreshing = false;
+      if (liveRefreshRequested) { liveRefreshRequested=false;scheduleLiveRefresh(); }
     }
   }
   window.setInterval(refreshView, 12000);
   window.addEventListener('focus', refreshView);
+  window.addEventListener('workspace:event',({detail})=>{
+    if (detail?.data?.tableSlug==='vyvoz' && (['row.changed','trip.row.reordered'].includes(detail.event)
+      || (detail.event==='cell.changed' && liveSourceColumns.has(detail.data.column)))) scheduleLiveRefresh();
+    else if (['catalog.changed','directory.changed','roles.permissions.changed'].includes(detail?.event)) scheduleLiveRefresh();
+  });
 
   function wrapTab(dialog, event) {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -984,6 +1028,7 @@
     const opener = control.button.isConnected ? control.button : tripButtons(control.id)[0];
     (opener ?? document.querySelector('#workspace'))?.focus({preventScroll:true});
     controls.delete(event.target);
+    scheduleLiveRefresh();
   }, true);
   document.addEventListener('submit', event => {
     const form = event.target;
