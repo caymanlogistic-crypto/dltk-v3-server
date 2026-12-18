@@ -6,7 +6,7 @@ function diadoc_rate_full_archive_allowed(): bool {
 }
 
 function diadoc_incoming_invoice_updated_rules(): bool {
-    return (runtime_config()['DIADOC_INCOMING_INVOICE_WORKFLOW_V2']??null)==='1';
+    return function_exists('runtime_config') && (runtime_config()['DIADOC_INCOMING_INVOICE_WORKFLOW_V2']??null)==='1';
 }
 
 function diadoc_rate_tab_allowed(string $bucket): bool {
