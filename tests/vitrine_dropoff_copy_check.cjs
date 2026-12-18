@@ -25,12 +25,13 @@ function htmlElement(tag) {
     const [kind,css]=selector.split('.');
     return (!kind || element.tag===kind) && (!css || element.classList.contains(css));
   };
-  const element={tag,className:'',classList:{add:name=>classes.push(name),contains:name=>element.className.split(' ').includes(name)||classes.includes(name)},
+  const element={tag,nodeName:tag.toUpperCase(),className:'',classList:{add:name=>classes.push(name),contains:name=>element.className.split(' ').includes(name)||classes.includes(name)},
     setAttribute:(name,value)=>attributes.set(name,value),getAttribute:name=>attributes.get(name)??null,
     append:value=>children.push(value),
     insertRow(){const row=htmlElement('tr');children.push(row);return row;},
     insertCell(){const cell=htmlElement('td');children.push(cell);return cell;},
     get rows(){return children;},get cells(){return children;},
+    get childNodes(){return children.length ? children.map(child=>typeof child==='string' ? {nodeName:'#text',textContent:child} : child) : [{nodeName:'#text',textContent:contents}];},
     get textContent(){return children.length ? children.map(child=>typeof child==='string' ? child : child.textContent).join('') : contents;},
     set textContent(value){contents=value;children.length=0;},
     querySelectorAll(selector){return children.filter(child=>typeof child!=='string').flatMap(child=>
@@ -138,6 +139,7 @@ function mount(view='',offscreen=false) {
   const rectangular=await copy();
   assert.equal(rectangular['text/plain'],'"'+expected+'"\tУчебная заявка');
   assert.match(rectangular['text/html'],/data-dltk-clipboard-dropoff=/);
+  assert.match(rectangular['text/html'],/<br>Сток сдачи/);
   const rectangularRaw=JSON.stringify([[{value:terminal,source:reference},{value:'Учебная заявка'}]]);
   const crossTabRect=mount().window.VitrineRange.parse(rectangular['text/plain'],false,{html:rectangular['text/html']});
   assert.equal(JSON.stringify(crossTabRect),rectangularRaw);
@@ -153,6 +155,7 @@ function mount(view='',offscreen=false) {
   const list=await copy();
   assert.equal(list['text/plain'],expected+'\r\nУчебная заявка');
   assert.match(list['text/html'],/data-dltk-clipboard-dropoff-list/);
+  assert.match(list['text/html'],/<br>Сток сдачи/);
   assert.equal(list['application/x-dltk-range'],undefined);
   const listRaw=JSON.stringify([[{value:terminal}],[{value:'Учебная заявка'}]]);
   assert.equal(JSON.stringify(window.VitrineRange.parse(list['text/plain'],false,{html:list['text/html']})),listRaw);
@@ -163,6 +166,7 @@ function mount(view='',offscreen=false) {
   const aligned=window.VitrineRange.clipboardText(),alignedHtml=window.VitrineRange.clipboardHtml();
   assert.equal(aligned,expected.replaceAll('\n',' ')+'     Учебная заявка');
   assert.match(alignedHtml,/data-dltk-clipboard-dropoff=/);
+  assert.match(alignedHtml,/<br>Сток сдачи/);
   assert.equal(JSON.stringify(mount().window.VitrineRange.alignedClipboardValues(aligned,alignedHtml)),JSON.stringify([[{value:terminal},{value:'Учебная заявка'}]]));
   assert.equal(mount().window.VitrineRange.alignedClipboardValues(aligned+'!',alignedHtml),null);
   adjacent.textContent='';
