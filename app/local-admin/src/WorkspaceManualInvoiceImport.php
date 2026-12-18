@@ -13,7 +13,8 @@ function manual_invoice_is_local(array $row): bool {
 }
 
 function manual_invoice_upload_allowed(): bool {
-    return (bool)array_intersect(['logist','manager','directory_senior_logist','directory_senior_manager'],
+    return (runtime_config()['DIADOC_INCOMING_INVOICE_WORKFLOW_V2']??'')==='1'
+        && (bool)array_intersect(['logist','manager','directory_senior_logist','directory_senior_manager'],
         workspace_current_role_codes()) && (diadoc_rate_tab_allowed('carriers') || diadoc_rate_tab_allowed('terminals'));
 }
 

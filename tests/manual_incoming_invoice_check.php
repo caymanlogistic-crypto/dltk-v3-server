@@ -14,7 +14,7 @@ $buyer='Покупатель: Учебный клиент ИНН/КПП 33333333
 $cost='Всего к оплате: 1 200,50';
 $invoice=manual_invoice_page_document("Счёт № 100 от 09.12.2026\n$seller\n$buyer\n$cost");
 $act=manual_invoice_page_document("| Акт № 23 от 9 декабря 2026 г.\nИсполнитель: Учебный перевозчик, ИНН 222222222260\n"
-    ."Заказчик: Учебный клиент, ИНН 3333333330\nИтого: 1 200,50");
+    ."Заказчик: Учебный клиент, ИНН 3333333330\nОснование: счёт на оплату № 100 от 09.12.2026\nИтого: 1 200,50");
 manual_invoice_check($invoice!==null && $invoice['kind']==='invoice' && $invoice['totalMinor']===120050
     && $invoice['date']==='2026-12-09' && $invoice['buyerKpp']==='333333001','Invoice fields');
 manual_invoice_check($act!==null && $act['kind']==='act' && $act['number']==='23','Act fields');
@@ -27,6 +27,8 @@ foreach ([
     [[array_replace($invoice,['needsRegister'=>true]),$act],'manual_register_required'],
     [[$invoice,array_replace($act,['totalMinor'=>120051])],'manual_closing_mismatch'],
     [[$invoice,array_replace($act,['sellerInn'=>null])],'manual_closing_mismatch'],
+    [[$invoice,array_replace($act,['invoiceRefs'=>[]])],'manual_closing_unlinked'],
+    [[$invoice,array_replace($act,['invoiceRefs'=>['101/2026-12-09']])],'manual_closing_unlinked'],
     [[$invoice,array_replace($invoice,['number'=>'101']),$act],'manual_invoice_required'],
 ] as [$docs,$expected]) {
     try {

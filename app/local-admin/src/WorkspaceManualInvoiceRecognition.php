@@ -39,6 +39,39 @@ function manual_invoice_party(string $text,string $labels): array {
     return [array_values(array_unique($inns)),array_values(array_unique($kpps))];
 }
 
+function manual_invoice_evidence(string $text): array {
+    $details=[];
+    preg_match_all('~\bсч[её]т\h+(?:на\h+оплату\h*)?№\h*'.DIADOC_INVOICE_REFERENCE.'~iu',$text,
+        $references,PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL);
+    $links=[];
+    foreach ($references as $reference) {
+        $date=diadoc_invoice_reference_date(array_map(static fn(?string $value): string=>$value??'',$reference));
+        if ($date!==null) $links[]=mb_strtoupper($reference['number']).'/'.$date;
+    }
+    preg_match_all('~\bреестр[ау]?\h*(?:№|N(?:o\.?|e)?|[NН]е)\h*([\p{L}\d][\p{L}\d./-]{0,40})~iu',$text,$registries);
+    foreach (preg_split('~\R~u',$text) ?: [] as $line) {
+        if (!preg_match('~(?<![A-Z0-9])[A-Z]{4}\d{7}(?![A-Z0-9])~i',$line)
+            || !preg_match('~(?<!\d)\d{1,2}\.\d{1,2}\.\d{4}(?!\d)~',$line)) continue;
+        $line=mb_strtolower(trim((string)preg_replace('~[\h|│]+~u',' ',$line)));
+        if ($line!=='') $details[]=$line;
+    }
+    $details=array_values(array_unique($details));
+    sort($details,SORT_STRING);
+    return ['invoiceRefs'=>array_values(array_unique($links)),
+        'registryNumbers'=>array_values(array_unique(array_map('mb_strtoupper',$registries[1]))),'serviceEvidence'=>$details];
+}
+
+function manual_invoice_document_linked(array $invoice,array $closing): bool {
+    $ref=$invoice['number'].'/'.$invoice['date'];
+    $links=$closing['invoiceRefs']??[];
+    if ($links) return $links===[$ref];
+    if ($invoice['date']!==$closing['date']) return false;
+    $registry=$invoice['registryNumbers']??[];
+    if (count($registry)===1 && $registry===($closing['registryNumbers']??[])) return true;
+    $service=$invoice['serviceEvidence']??[];
+    return $service!==[] && $service===($closing['serviceEvidence']??[]);
+}
+
 function manual_invoice_page_document(string $text): ?array {
     $text=preg_replace('~[\x{00a0}\x{202f}]~u',' ',$text)??'';
     $headers=preg_match_all(MANUAL_INVOICE_DOC_HEADER,$text,$found,PREG_SET_ORDER|PREG_UNMATCHED_AS_NULL);
@@ -95,7 +128,8 @@ function manual_invoice_page_document(string $text): ?array {
         'buyerKpp'=>count($buyerKpps)===1 ? $buyerKpps[0] : null,
         'totalMinor'=>count($amounts)===1 ? $amounts[0] : null,'function'=>$function,
         'needsRegister'=>diadoc_invoice_mentions_register($text)
-            || preg_match('~\b(?:согласно|по)\h+реестр[ау]\h*(?:№|No|Ne|Nе)\h*\d~iu',$text)===1];
+            || preg_match('~\b(?:согласно|по)\h+реестр[ау]\h*(?:№|No|Ne|Nе)\h*\d~iu',$text)===1]
+        +manual_invoice_evidence($text);
 }
 
 function manual_invoice_ocr_page(string $image,int $deadline): string {
@@ -128,7 +162,7 @@ function manual_invoice_pdf_pages(string $path,int $deadline): array {
             if (!preg_match('~[\p{L}\d]{4}~u',$text)) {
                 if (is_file($image)) unlink($image);
                 workspace_carrier_register_tool('pdftoppm',['-f',(string)$i,'-l',(string)$i,'-singlefile',
-                    '-scale-to','2000','-png',$path,$root],$deadline);
+                    '-scale-to','1800','-png',$path,$root],$deadline);
                 if (is_file($image)) {
                     $text=manual_invoice_ocr_page($image,$deadline);
                 }
@@ -147,8 +181,15 @@ function manual_invoice_xml_document(string $bytes): ?array {
     if ($upd===null) return null;
     $facts=diadoc_invoice_support_upd_facts($upd);
     if ($facts===null) return null;
+    $links=[];
+    $xp=new DOMXPath($upd->ownerDocument);
+    foreach ($xp->query('.//*[local-name()="ОснПер"]',$upd) as $basis) {
+        if (!$basis instanceof DOMElement) continue;
+        $links[]=$basis->getAttribute('НаимОсн').' № '.$basis->getAttribute('НомОсн').' от '.$basis->getAttribute('ДатаОсн');
+    }
     return ['kind'=>'upd','number'=>$facts['number'],'date'=>$facts['date'],'sellerInn'=>$facts['seller'],
-        'buyerInn'=>$facts['buyer'],'totalMinor'=>$facts['total'],'function'=>$upd->getAttribute('Функция')];
+        'buyerInn'=>$facts['buyer'],'totalMinor'=>$facts['total'],'function'=>$upd->getAttribute('Функция')]
+        +manual_invoice_evidence(implode("\n",$links));
 }
 
 function manual_invoice_xlsx_reading(array $sheets): ?array {
@@ -215,6 +256,9 @@ function manual_invoice_package_evidence(array $documents): array {
             if (!empty($doc[$fact]) && !empty($invoice[$fact]) && $doc[$fact]!==$invoice[$fact]) {
                 throw new ApiError('manual_closing_mismatch','КПП в счёте и закрывающем документе различаются.',422);
             }
+        }
+        if (!manual_invoice_document_linked($invoice,$doc)) {
+            throw new ApiError('manual_closing_unlinked','Не удалось подтвердить связь УПД или акта со счётом. Проверьте номер основания, реестр или строки услуг.',422);
         }
     }
     if (count($registers)>1) throw new ApiError('manual_register_ambiguous','Приложите один реестр к счёту.',422);
