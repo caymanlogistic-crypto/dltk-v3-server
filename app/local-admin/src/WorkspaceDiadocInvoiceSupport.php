@@ -418,7 +418,7 @@ function diadoc_invoice_support_accounting_lines(array $closing,int $deadline): 
     try {
         if (file_put_contents($path,$bytes)!==strlen($bytes)) return [];
         $info=workspace_carrier_register_tool('pdfinfo',[$path],$deadline);
-        if (!preg_match('/^Pages:\h+([1-4])\h*$/mi',$info,$found)) return [];
+        if (!preg_match('/^Pages:\h+([1-4])\h*\r?$/mi',$info,$found)) return [];
         $text=workspace_carrier_register_tool('pdftotext',['-layout','-l',$found[1],'-enc','UTF-8',$path,'-'],$deadline);
     } finally { unlink($path); }
     if ($text==='') return [];

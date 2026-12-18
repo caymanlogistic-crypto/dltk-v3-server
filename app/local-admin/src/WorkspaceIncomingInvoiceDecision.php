@@ -193,8 +193,10 @@ function diadoc_incoming_invoice_export_pdf_lines(array $approved,array $closing
     require_once __DIR__.'/WorkspaceCarrierRegisterReconciliation.php';
     if (!$approved || array_sum(array_column($approved,'incomingMinor'))!==$total) return null;
     $result=null;
+    $deadline=hrtime(true)+4_000_000_000;
     foreach ($closings as $doc) {
-        $printed=$doc['accountingLines']??[];
+        $printed=$doc['accountingLines']??(function_exists('diadoc_invoice_support_accounting_lines')
+            ? diadoc_invoice_support_accounting_lines($doc,$deadline) : []);
         if (!$printed) continue;
         if (count($printed)!==count($approved)) return null;
         $assignment=[];
@@ -229,9 +231,7 @@ function diadoc_incoming_invoice_export(array $row,array $snapshot,array $closin
         'sellerInn'=>$snapshot['sellerInn'],'amountMinor'=>$snapshot['total'],'currency'=>'RUB'];
     $lines=array_map(static fn(array $line): array=>['text'=>$line['service'],
         'grossMinor'=>$line['incomingMinor'],'tripId'=>$line['recordId']],$snapshot['lines']);
-    if (diadoc_incoming_invoice_source($row)==='manual') {
-        $lines=diadoc_incoming_invoice_export_pdf_lines($snapshot['lines'],$closings,$snapshot['total'])??$lines;
-    }
+    $lines=diadoc_incoming_invoice_export_pdf_lines($snapshot['lines'],$closings,$snapshot['total'])??$lines;
     $documents=array_map(static fn(array $doc): array=>array_intersect_key(
         $doc+['locator'=>$doc['original']??null,'sha256'=>$doc['original']['sha256']??$doc['identity']],
         array_fill_keys(['kind','number','date','identity','sha256','function','locator','sellerInn','buyerInn','sellerKpp','buyerKpp','totalMinor'],true)),$closings);
