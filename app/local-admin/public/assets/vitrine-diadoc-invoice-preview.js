@@ -100,6 +100,23 @@ window.VitrineDiadocRenderTrips=(section,reading)=>{
   section.hidden=false;
 };
 
+function diadocPreviewLink(file,href) {
+  const link=document.createElement('a');
+  link.textContent=file.format ? file.name+' · '+file.format : file.name;
+  link.href=href;
+  link.target='_blank';
+  link.rel='noopener';
+  link.className='vitrine-cell-link';
+  link.setAttribute('aria-label',link.textContent+' — открыть в новой вкладке');
+  return link;
+}
+
+window.VitrineDiadocAppendRelatedPreviews=(container,previews)=>{
+  for (const file of previews??[]) {
+    if (file.previewUrl) container.append(diadocPreviewLink(file,file.previewUrl));
+  }
+};
+
 window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=null)=>{
   if (!services) return;
   services.hidden=true;
@@ -109,7 +126,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const rows=reading.services??[];
   const rateRows=reading.carrierRates??[];
   if (matched===null && !rows.length && !rateRows.length && reading.state!=='review' && !reading.serviceReview
-    && comparison?.state!=='posted') return;
+    && comparison?.state!=='posted' && !comparison?.messages?.length) return;
   const heading=services.querySelector('h3');
   heading.dataset.originalTitle??=heading.textContent;
   heading.textContent=matched===null ? heading.dataset.originalTitle : 'Сверка по рейсам';
@@ -417,14 +434,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       party.hidden=!party.textContent;
       for (const file of item.previews??[]) {
         const row=document.createElement('li');
-        const preview=document.createElement('a');
-        preview.textContent=file.format ? file.name+' · '+file.format : file.name;
-        preview.href=file.previewUrl??url({preview:file.index,version:item.archiveVersion});
-        preview.target='_blank';
-        preview.rel='noopener';
-        preview.className='vitrine-cell-link';
-        preview.setAttribute('aria-label',preview.textContent+' — открыть в новой вкладке');
-        row.append(preview);
+        row.append(diadocPreviewLink(file,file.previewUrl??url({preview:file.index,version:item.archiveVersion})));
         if (!item.rawArchive && Number.isInteger(file.index)) {
           const download=document.createElement('a');
           download.className='vitrine-cell-link';
@@ -456,7 +466,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         approve.hidden=false;
         footer.hidden=false;
       }
-      const registerNotice=item.needsRegister && !comparison?.messages?.includes('Нужен реестр.');
+      const registerNotice=item.needsRegister && !comparison?.messages?.some(message=>
+        message==='Нужен реестр.' || message==='Нужен исправленный реестр.');
       status.textContent=item.recognitionMessage || (registerNotice ? 'Нужен реестр.' : (!item.needsRegister && files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : ''));

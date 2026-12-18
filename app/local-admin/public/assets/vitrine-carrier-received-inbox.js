@@ -305,13 +305,14 @@
     const original=find('files');
     original.replaceChildren(...item.files.map(file=>link(connectionView && file.original ? 'Скачать счёт · '+file.name : file.name,
       url(root.dataset.endpoint,{document:item.id,file:file.index,version:item.archiveVersion}))));
+    if (connectionView) window.VitrineDiadocAppendRelatedPreviews?.(original,item.previews);
     if (connectionView && item.rawArchive && item.archive && item.archiveVersion) {
       original.append(link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion})));
     }
     if (connectionView) {
       const reading=item.tripReading;
       const matched=new URLSearchParams(location.search).get('services')==='matched' ? item.matchedServices : null;
-      window.VitrineDiadocRenderServices?.(root.querySelector('[data-diadoc-preview-services]'),reading,matched,item.rateComparison);
+      window.VitrineDiadocRenderServices?.(root.querySelector(':scope > [data-diadoc-preview-services]'),reading,matched,item.rateComparison);
       if (item.bundleUrl) original.append(link('Скачать счёт и реестр',item.bundleUrl));
       window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
       original.hidden=!original.childElementCount;
