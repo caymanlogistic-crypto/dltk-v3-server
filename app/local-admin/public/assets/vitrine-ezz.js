@@ -942,10 +942,11 @@
         if (button && Number.isInteger(state.readiness)) showReadiness(button,state.readiness);
         else if (button) showDocumentStatus(button,state.label,state.color);
         else if (cell.textContent.trim()!==state.label) cell.textContent=state.label;
-        for (const [column,source] of Object.entries(state.sourceValues??{})) {
-          const sourceCell=cell.parentElement.querySelector(`td[data-column="${column}"]`);
+        const values=state.sourceValues??{};
+        for (const column of result.sourceColumns??Object.keys(values)) {
+          const sourceCell=cell.parentElement.querySelector(`td[data-readonly-cell][data-column="${column}"]`);
           if (!sourceCell || sourceCell.querySelector('button')) continue;
-          const value=String(source??'');
+          const value=String(column==='NET' ? (state.calculatedNet??'') : (values[column]??''));
           if (sourceCell.textContent.trim()===value.trim()) continue;
           sourceCell.textContent=value;
           if (column==='F') reload.push(Number(cell.dataset.row));

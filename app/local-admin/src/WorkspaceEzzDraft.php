@@ -412,9 +412,7 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
     $terminal=workspace_ezz_loading_owner($table,$row,$sourcesCache);
     $terminalAddress=$terminal['address'];
     $values=$row['values']??[];
-    $weights=vitrine_cargo_weights_input((string)($values['AI']??''))??'';
-    $decimal=static fn(string $value): string=>str_replace(',', '.',preg_replace('/[^0-9,]/u','',$value));
-    [$net,$gross]=array_pad(explode('/',$weights,2),2,'');
+    $weights=(string)($values['AI']??'');
     $places=trim((string)($values['AJ']??''));
     $type=trim((string)($values['I']??''));
     $container=vitrine_container_input((string)($values['H']??''));
@@ -432,7 +430,7 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
         'supplyAddress'=>$terminalAddress,'supplyTime'=>$slotStart,
         'cargoName'=>workspace_ezz_source_text((string)($values['AK']??'')),
         'cargoPlaces'=>preg_match('/^[0-9]{1,4}$/D',$places) && (int)$places>0 ? $places : '',
-        'cargoGross'=>$decimal($gross),'cargoNet'=>$decimal($net),
+        'cargoGross'=>workspace_trip_actual_gross($weights),'cargoNet'=>workspace_trip_actual_net($weights),
         'cargoPackaging'=>$container && in_array($type,['20','40'],true) ? 'CN' : '',
         'cargoCondition'=>'Новое','points'=>[$terminal+['time'=>$slotStart]]]+WORKSPACE_EZZ_CARGO_DEFAULTS;
     foreach ($details as $point) $fields['points'][]=['address'=>workspace_ezz_source_text($point['address']),'time'=>''];

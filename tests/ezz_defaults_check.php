@@ -29,6 +29,11 @@ ezz_defaults_assert(workspace_trip_gross_when_missing('20 000','24 000')==='2400
     && workspace_trip_gross_when_missing('20 000 / 21 000','24 000')===''
     && workspace_trip_gross_when_missing('20 000 / неверно','24 000')==='',
     'Use J only if the actual cargo gross in AI is empty.');
+ezz_defaults_assert(workspace_trip_actual_net('20 000 / —')==='20000'
+    && workspace_trip_actual_gross('20 000 / —')===''
+    && workspace_trip_gross_when_missing('20 000 / —','24 000')==='24000'
+    && workspace_trip_actual_gross('неизвестно / 20 000')==='20000',
+    'Preserve an independently valid actual weight in legacy pairs with an empty or malformed counterpart.');
 foreach ([['40','27 000','20 000'],['20','27 000','20 000 / 21 000'],['45','27 000',''],
     ['40','',''],['40','3 700',''],['20','неизвестно',''],['40','50 001','']] as [$type,$gross,$actual]) {
     ezz_defaults_assert(workspace_trip_calculated_net($type,$gross,$actual)===null,
