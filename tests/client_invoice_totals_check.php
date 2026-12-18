@@ -37,6 +37,21 @@ if (array_column($sources,'original')!==[1600000,740000,5944000]
     throw new RuntimeException('A manual line split must preserve the source amount and deduplicate claims.');
 }
 
+$manualTextOption=[$manualProduct=>['preset'=>$base+['text'=>'ПРР {сдача}, водитель {водитель}']]];
+foreach ([
+    [[], 'Для текста ручной услуги нужен доступ к M «Сдача», P «ФИО»'],
+    [['M'=>true], 'Для текста ручной услуги нужен доступ к P «ФИО». Для текста ручной услуги заполните M «Сдача»'],
+    [['M'=>true,'P'=>true], 'Для текста ручной услуги заполните M «Сдача», P «ФИО»'],
+] as [$visible,$message]) {
+    try {
+        trip_billing_composition_sources($amounts,$manual,$manualTextOption,
+            [319=>['row'=>319,'newTextFieldsVisible'=>$visible]],[],['billingGroups'=>$groups]);
+        throw new RuntimeException('Missing fields in the manual line must block the invoice.');
+    } catch (ApiError $error) {
+        if ($error->httpStatus!==409 || $error->publicMessage!==$message) throw $error;
+    }
+}
+
 [$ledger,$ledgerAliases]=terminal_invoice_client_bill_amounts(['tripSources'=>array_values($sources),
     'lines'=>array_column($sources,'line')]);
 if ($ledger!==['319:BJ'=>7544000,'319:BG'=>740000] || $ledgerAliases!==[$manualKey=>true]) {
@@ -182,6 +197,63 @@ if (trip_billing_gross_by_record($savedInvoice)!==[31=>13500,64=>4514]) {
 $marked=client_invoice_text_markup('<контейнер> {контейнер} (примечание) {неизвестно} {дата рейса}');
 if ($marked!=='&lt;контейнер&gt; <strong class="vitrine-invoice-token">{контейнер}</strong> (примечание) {неизвестно} <strong class="vitrine-invoice-token">{дата рейса}</strong>') {
     throw new RuntimeException('Template display must escape literal text and mark only supported substitutions.');
+}
+$text='Организация автодоставки контейнера {контейнер} по маршруту {маршрут}';
+$literal="{дата  рейса} {дата\nрейса}";
+if (client_invoice_text_markup($literal)!==$literal || trip_billing_print_text($literal,[])!==['text'=>$literal,'missing'=>[]]) {
+    throw new RuntimeException('Template display and billing must agree on exact placeholder spelling.');
+}
+$trip=['H'=>'RBGU4278585','E'=>'Электроугли','K'=>"Набережные Челны\nКазань"];
+if (trip_billing_print_text($text,$trip)!==[
+    'text'=>'Организация автодоставки контейнера RBGU4278585 по маршруту Электроугли - Набережные Челны / Казань',
+    'missing'=>[],
+]) throw new RuntimeException('Unexpected trip wording for an invoice.');
+if (trip_billing_print_text($text,['H'=>'RBGU4278585','E'=>'Электроугли','K'=>'—'])['missing']!==['K'=>'K «Адрес выгрузки»']) {
+    throw new RuntimeException('A missing route endpoint must block preparation of the invoice.');
+}
+if (trip_billing_print_text('Терминальная обработка контейнера {контейнер}',$trip)!==
+    ['text'=>'Терминальная обработка контейнера RBGU4278585','missing'=>[]]
+    || trip_billing_print_text('Текст вручную',[])!==['text'=>'Текст вручную','missing'=>[]]) {
+    throw new RuntimeException('Unreferenced trip fields must remain optional.');
+}
+$transportText=$text.', {дата рейса}, {госномер}';
+if (trip_billing_print_text($transportText,$trip+['F'=>'24.11.26','O'=>'У 498 ОЕ 48 / АА1234 77'])!==[
+    'text'=>'Организация автодоставки контейнера RBGU4278585 по маршруту Электроугли - Набережные Челны / Казань, 24.11.2026, У498ОЕ48',
+    'missing'=>[],
+] || trip_billing_print_text($transportText,$trip+['F'=>'—','O'=>'АА1234 77'])['missing']!==['F'=>'F «Дата рейса»','O'=>'O «АМ»']) {
+    throw new RuntimeException('An invoice must use the trip date and the tractor plate from their standard fields.');
+}
+$newText='{маршрут} - {сдача}, водитель {водитель}';
+$driverTrip=$trip+['M'=>'Учебный сток','P'=>'Иванов Иван Иванович'];
+if (trip_billing_print_text($newText,$driverTrip)!==[
+    'text'=>'Электроугли - Набережные Челны / Казань - Учебный сток, водитель Иванов И.И.','missing'=>[],
+] || trip_billing_print_text($newText,$trip)['missing']!==['M'=>'M «Сдача»','P'=>'P «ФИО»']
+    || trip_billing_print_text($text,$driverTrip)!==trip_billing_print_text($text,$trip)
+    || client_invoice_text_markup('{сдача} {водитель}')!==
+        '<strong class="vitrine-invoice-token">{сдача}</strong> <strong class="vitrine-invoice-token">{водитель}</strong>') {
+    throw new RuntimeException('Dropoff and driver placeholders must share the standard template and missing-field behavior.');
+}
+foreach ([
+    'Иванов Иван Иванович'=>'Иванов И.И.',
+    '  Иванов  Иван  '=>'Иванов И.',
+    'Иванов И.И.'=>'Иванов И.И.',
+    'Иванов И. И.'=>'Иванов И.И.',
+    'Салтыков-Щедрин Михаил Евграфович'=>'Салтыков-Щедрин М.Е.',
+    "О'Брайен Джон"=>"О'Брайен Д.",
+    'Алиев Али Мамед оглы'=>'Алиев А.М.',
+    'де ла Крус Иван'=>'',
+    'Иванов'=>'',
+    '—'=>'',
+    ''=>'',
+] as $name=>$expectedName) {
+    if (trip_billing_driver_short_name($name)!==$expectedName) {
+        throw new RuntimeException('Driver name in an invoice has an unexpected format.');
+    }
+}
+$structured=['surname'=>'де ла Крус','given_name'=>'Хуан Карлос','patronymic'=>''];
+if (trip_billing_print_text('{водитель}',['P'=>'де ла Крус Хуан Карлос','driverNameParts'=>$structured])!==
+    ['text'=>'де ла Крус Х.','missing'=>[]]) {
+    throw new RuntimeException('A linked driver must use the complete structured surname.');
 }
 $claim=['draft_id'=>73];
 $storage=['BC'=>120000,'BE'=>430000];

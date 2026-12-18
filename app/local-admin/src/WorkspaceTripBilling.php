@@ -247,8 +247,28 @@ function trip_billing_saved_by_record(array $ids): array {
     return $result;
 }
 
+function trip_billing_driver_short_name(string $name,?array $profile=null): string {
+    if ($profile!==null && trim($profile['surname']??'')!=='' && trim($profile['given_name']??'')!=='') {
+        $parts=array_values(array_filter(array_map(static fn(string $part): string=>preg_replace('/\s+/u',' ',trim($part))??'',
+            [$profile['surname'],$profile['given_name'],$profile['patronymic']??'']),'strlen'));
+    } else {
+        $parts=preg_split('/[\s.]+/u',trim($name),-1,PREG_SPLIT_NO_EMPTY) ?: [];
+        if (count($parts)===4 && in_array(mb_strtolower($parts[3]),['оглы','угли','улы','кызы','кизи','гызы'],true)) {
+            array_pop($parts);
+        }
+    }
+    if (count($parts)<2 || count($parts)>3) return '';
+    foreach ($parts as $part) {
+        if (!preg_match("/^\\p{L}[\\p{L}\\p{M}]*(?:[ '’-]\\p{L}[\\p{L}\\p{M}]*)*$/uD",$part)) return '';
+    }
+    $surname=array_shift($parts);
+    $initials=array_map(static fn(string $part): string=>mb_strtoupper(mb_substr($part,0,1)).'.',$parts);
+    return $surname.' '.implode('',$initials);
+}
+
 function trip_billing_print_text(string $text,array $values): array {
-    $labels=['H'=>'H «Контейнер»','E'=>'E «Постановка»','K'=>'K «Адрес выгрузки»','F'=>'F «Дата рейса»','O'=>'O «АМ»'];
+    $labels=['H'=>'H «Контейнер»','E'=>'E «Постановка»','K'=>'K «Адрес выгрузки»','F'=>'F «Дата рейса»','O'=>'O «АМ»',
+        'M'=>'M «Сдача»','P'=>'P «ФИО»'];
     $prepared=[];
     $missing=[];
     foreach (TRIP_BILLING_TEXT_FIELDS as $token=>$fields) {
@@ -265,12 +285,18 @@ function trip_billing_print_text(string $text,array $values): array {
                 $plate=workspace_fleet_plate_format($tractor);
                 $value=$plate===null ? '' : (preg_replace('/\s+/u','',$plate)??$plate);
             }
+            if ($field==='P') $value=trip_billing_driver_short_name($value,$values['driverNameParts']??null);
             if (in_array($value,['','—','-'],true)) $missing[$field]=$labels[$field];
             $parts[]=preg_replace('/\\R/u',' / ',$value)??$value;
         }
         $prepared[$token]=implode(' - ',$parts);
     }
     return ['text'=>strtr($text,$prepared),'missing'=>$missing];
+}
+
+function trip_billing_missing_text_fields(array $missing,array $visible): array {
+    $denied=array_diff_key(array_intersect_key($missing,['M'=>true,'P'=>true]),$visible);
+    return [array_diff_key($missing,$denied),$denied];
 }
 
 function trip_billing_storage_sources(array $terminal,array $storage,array $scope,array $covered): array {
@@ -323,9 +349,9 @@ function trip_billing_issued_amounts(array $claims): array {
 function trip_billing_projection(array $table,array $records,bool $includeDrafts,bool $keepIssued=false): array {
     if (!$records) return [[],[],[],[]];
     $numbers=array_map('intval',array_column($records,'row_num'));
-    $fields=array_fill_keys(['A','B','E','F','H','K','O','X','AQ','AW','BL','DC','CU','CV','CY','CZ','DJ','DK','BF','BM','BN','BP','BQ',
+    $fields=array_fill_keys(['A','B','E','F','H','K','M','O','P','X','AQ','AW','BL','DC','CU','CV','CY','CZ','DJ','DK','BF','BM','BN','BP','BQ',
         ...array_keys(TRIP_BILLING_TRANSPORT_EXTRAS),...WORKSPACE_TRIP_SERVICE_FIELDS],true);
-    $projection=vitrine_data($numbers,false,$fields,$table,false,true);
+    $projection=vitrine_data($numbers,false,$fields,$table,false,true,includeDriverNameParts:true);
     $ids=array_map('intval',array_column($records,'id'));
     $claims=trip_billing_claims($ids);
     return [array_column($projection['rows'],null,'rowIndex'),$claims,
@@ -351,6 +377,12 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
     $manualProducts=empty($template['details']['billingGroups']) ? []
         : array_diff_key(array_intersect_key($byProduct,$products),array_flip($fieldsByProduct));
     $columns=array_column($table['columns'],'label','letter');
+    $newTextFieldsVisible=[];
+    foreach ($table['columns'] as $column) {
+        if (in_array($column['letter'],['M','P'],true) && workspace_vitrine_field_visible($column,$table['id'])) {
+            $newTextFieldsVisible[$column['letter']]=true;
+        }
+    }
     $rows=[];
     $hasValue=static fn(mixed $value): bool=>!in_array(trim((string)$value),['','-','—'],true);
     $actor=(int)workspace_current_user()['id'];
@@ -447,6 +479,9 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         }
         $lines=[];
         $printValues=$v;
+        if (isset($v['P'],$data['driverNameParts'])) {
+            $printValues['driverNameParts']=$data['driverNameParts'];
+        }
         if (!empty($data['tripUnloadPoints'])) {
             $printValues['K']=implode(' / ',array_column($data['tripUnloadPoints'],'address'));
         }
@@ -477,11 +512,15 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             $price=trip_billing_price_for_quantity($amount,(int)$vat,$sourceQuantity);
             $printed=trip_billing_print_text($line['text'],$printValues);
             if ($printed['missing']) {
-                $reason[]='Для текста счёта заполните '.implode(', ',$printed['missing']);
-                foreach ($printed['missing'] as $field=>$name) {
+                [$fillable,$denied]=trip_billing_missing_text_fields($printed['missing'],$newTextFieldsVisible);
+                foreach ($denied as $name) {
+                    $reason[]='Для текста счёта нужен доступ к '.$name;
+                }
+                foreach ($fillable as $field=>$name) {
                     $message='Заполнить '.$name;
                     $repairs['trip:'.$field.':']??=['message'=>$message,'action'=>'trip','field'=>$field,'product'=>null];
                 }
+                if ($fillable) $reason[]='Для текста счёта заполните '.implode(', ',$fillable);
                 continue;
             }
             if (mb_strlen($printed['text'])>1000) {
@@ -517,7 +556,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
             'gross'=>$keepIssued ? $issuedAmounts[$id] : workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
             'documents'=>array_values($documents),'lines'=>$lines,'serviceAmounts'=>$serviceAmounts,
             'repairs'=>$keepIssued ? [] : array_values($repairs),'otherClaims'=>$otherClaims,'legacyGroups'=>$legacy,
-            'printValues'=>$printValues,
+            'printValues'=>$printValues,'newTextFieldsVisible'=>$newTextFieldsVisible,
             'individual'=>($template['details']['templateKind']??null)==='individual'];
     }
     return [$rows,$template];
