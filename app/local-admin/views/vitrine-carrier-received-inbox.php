@@ -15,6 +15,7 @@ if ($searchValue!=='') $query['q']=$searchValue;
 if ($filter) $query['fromTrip']='1';
 if ($systemLayout) $query['layoutScope']='system';
 $back=$query;
+if (!empty($diadocInvoiceInbox) && in_array($_GET['filter']??null,['mine','different'],true)) $back['filter']=$_GET['filter'];
 $before=filter_var($_GET['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
 if ($before) $back['before']=$before;
 $toggle=$query;

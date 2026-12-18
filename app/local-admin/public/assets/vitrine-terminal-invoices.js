@@ -35,6 +35,8 @@
   }
   function endpoint(query={},page=false) {
     const url=new URL(page ? root.dataset.page : root.dataset.endpoint,location.href);
+    const mode=params.get('filter');
+    if (mode && url.pathname.endsWith(page ? '/incoming-invoices' : '/api/diadoc-invoices')) url.searchParams.set('filter',mode);
     for (const [key,value] of Object.entries(query)) if (value!==null && value!=='') url.searchParams.set(key,value);
     return url;
   }

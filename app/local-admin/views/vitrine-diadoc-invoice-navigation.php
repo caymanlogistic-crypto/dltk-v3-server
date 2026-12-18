@@ -9,6 +9,10 @@ $categoryTab=in_array($diadocInvoiceTab,['carriers','terminals'],true);
 $summaryHidden=$categoryTab && ($_GET['hidden']??null)==='1';
 $workingInbox=!empty($diadocInvoiceInbox);
 $invoicePage=$workingInbox ? '/incoming-invoices' : '/diadoc-invoices';
+$filterEnabled=$workingInbox && (runtime_config()['DIADOC_INCOMING_INVOICE_WORKFLOW_V2']??'')==='1';
+$inboxMode=$_GET['filter']??'all';
+$inboxMode=$filterEnabled && in_array($inboxMode,['all','mine','different'],true) ? $inboxMode : 'all';
+$inboxModeQuery=$inboxMode==='all' ? [] : ['filter'=>$inboxMode];
 $batchTransfer=$categoryTab && !$connectionDetail && !$summaryHidden && diadoc_rate_full_archive_allowed();
 $batchRecall=$diadocInvoiceTab==='sent' && diadoc_rate_full_archive_allowed() && diadoc_invoice_recall_enabled();
 $batchAction=$batchRecall ? 'recall-approval-batch' : ($batchTransfer ? 'approve-batch' : null);
@@ -28,7 +32,7 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
     <?php if ($categoryTab && !$connectionDetail && ($workingInbox || $summaryHidden)): ?>
     <a class="vitrine-tariff-back vitrine-cell-link" data-diadoc-summary-toggle<?= $summaryHidden ? '' : ' hidden' ?>
        href="<?= $escape($viewUrl($invoicePage.'?'.http_build_query(
-           ['tab'=>$diadocInvoiceTab]+$invoiceLayout+($summaryHidden ? [] : ['hidden'=>'1'])))) ?>">
+           ['tab'=>$diadocInvoiceTab]+$invoiceLayout+$inboxModeQuery+($summaryHidden ? [] : ['hidden'=>'1'])))) ?>">
       <?= $summaryHidden ? 'Вернуться к сводке' : 'Скрытые счета' ?>
     </a>
     <?php endif; ?>
@@ -37,7 +41,7 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
     <?php foreach ($invoiceTabs as $kind=>$label): ?>
       <?php if ($kind!==$firstInvoiceTab): ?><span class="cell-muted" aria-hidden="true">│</span><?php endif; ?>
       <span class="vitrine-catalog-actions">
-        <a class="vitrine-tariff-back vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl($invoicePage.'?'.http_build_query(['tab'=>$kind]+$invoiceLayout))) ?>"<?= $diadocInvoiceTab===$kind ? ' aria-current="page"' : '' ?>>
+        <a class="vitrine-tariff-back vitrine-cell-link analytics-tab" href="<?= $escape($viewUrl($invoicePage.'?'.http_build_query(['tab'=>$kind]+$invoiceLayout+$inboxModeQuery))) ?>"<?= $diadocInvoiceTab===$kind ? ' aria-current="page"' : '' ?>>
           <?php if ($diadocInvoiceTab===$kind): ?><strong><?php endif; ?><?= $escape($label) ?><?php if ($kind==='unclassified'): ?><span data-diadoc-invoice-pending-count></span><?php elseif ($kind==='sent'): ?><span data-diadoc-invoice-sent-count aria-live="polite"></span><?php endif; ?><?php if ($diadocInvoiceTab===$kind): ?></strong><?php endif; ?>
         </a>
         <?php if ($diadocInvoiceTab===$kind && !$connectionDetail): ?>
@@ -47,6 +51,10 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
     <?php endforeach; ?>
   </nav>
   <?php if ($workingInbox && $categoryTab && !$connectionDetail): ?>
+    <?php if ($filterEnabled): ?>
+    <div class="vitrine-catalog-actions" data-incoming-invoice-filter="<?= $escape($inboxMode) ?>"
+         data-incoming-invoice-mine-label="<?= $diadocInvoiceTab==='terminals' ? 'Только мои терминалы' : 'Только мои перевозчики' ?>"></div>
+    <?php endif; ?>
     <?php require __DIR__.'/vitrine-incoming-invoice-upload.php'; ?>
   <?php endif; ?>
   <?php if ($batchAction!==null): ?>

@@ -4,7 +4,7 @@
   if (!root) return;
   const find=name=>root.querySelector('[data-carrier-inbox-'+name+']');
   const page=new URL(location.href);
-  const filters=Object.fromEntries(['q','before','document','fromTrip','layoutScope','hidden'].map(key=>[key,page.searchParams.get(key)]));
+  const filters=Object.fromEntries(['q','before','document','fromTrip','layoutScope','hidden','filter'].map(key=>[key,page.searchParams.get(key)]));
   const inboxTab=root.dataset.inboxTab||'incoming';
   const overview=['sent','archive'].includes(inboxTab);
   const connectionView=inboxTab!=='incoming';
@@ -39,7 +39,7 @@
   function link(label,href) { const result=node('a',label,'vitrine-cell-link'); result.href=href; return result; }
   function status(text) { message.textContent=text;message.hidden=!text; }
   function local(params) { return url(root.dataset.page,{tab:inboxTab,q:filters.q,fromTrip:filters.fromTrip,
-    layoutScope:filters.layoutScope,hidden:filters.hidden,...params}); }
+    layoutScope:filters.layoutScope,hidden:filters.hidden,filter:filters.filter,...params}); }
   function row(index,values,detail=false) {
     const tr=node('tr');
     tr.dataset.vitrineRow='';

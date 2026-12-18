@@ -8,6 +8,33 @@
   const filterDirectory=grid?.filterDirectory?.bind(grid) ?? window.VitrineCarrierRegisterSearch;
   const field = form?.elements.q;
   let timer;
+  const invoiceFilter = document.querySelector('[data-incoming-invoice-filter]');
+  if (invoiceFilter) {
+    const initial = invoiceFilter.dataset.incomingInvoiceFilter;
+    const options = [
+      {value:'all',label:'Показать все'},
+      {value:'mine',label:invoiceFilter.dataset.incomingInvoiceMineLabel},
+      {value:'different',label:'Только счета с расхождениями'},
+    ];
+    const selector = window.VitrineSelect.create(options,initial,{showLabels:true,floating:true});
+    selector.field.setAttribute('aria-label','Отбор входящих счетов');
+    invoiceFilter.append(selector.element);
+    selector.field.addEventListener('change',()=>{
+      const mode=selector.resolveValue();
+      if (mode===initial || !options.some(option=>option.value===mode)) return;
+      clearTimeout(timer);
+      const url=new URL(location.href);
+      if (mode==='all') url.searchParams.delete('filter');
+      else url.searchParams.set('filter',mode);
+      url.searchParams.delete('before');
+      url.searchParams.delete('from');
+      if (field) {
+        const query=field.value.trim();
+        if (query) url.searchParams.set('q',query); else url.searchParams.delete('q');
+      }
+      location.assign(url);
+    });
+  }
   const visibility = document.querySelector('[data-directory-visibility]');
   if (visibility) {
     const modes = new Map([['Активные',''],['Архив','1']]);
