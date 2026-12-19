@@ -684,7 +684,13 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
     $key=$bucket==='terminals' ? 'id' : 'document';
     [$related,$ambiguous]=diadoc_invoice_catalog_register($row,$inn);
     $item=diadoc_invoice_catalog_item($row,$inn,$name)+($files ? diadoc_invoice_presentation_files($row) : []);
-    if ($files && $item['archive']) array_push($item['previews'],...diadoc_invoice_support_previews($row,$bucket));
+    $hasUpd=false;
+    if ($files && $item['archive']) {
+        foreach (diadoc_invoice_support_previews($row,$bucket) as $preview) {
+            $item['previews'][]=$preview;
+            $hasUpd=$hasUpd || ($preview['kind']??null)==='upd';
+        }
+    }
     $review=!$related && isset(diadoc_package_register_reviews([$row])[$id]);
     $item['needsRegister']=!$related && ($ambiguous || $review || ((int)$row['register_flags'] & DIADOC_REGISTER_REQUESTED));
     $evidence=[];
@@ -704,15 +710,18 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
         $item['matchedServices']=diadoc_invoice_trip_matched_services($evidence);
         $item['needsRegister']=$item['needsRegister'] && !$reading['originalComplete'];
     }
-    if ($related && $files) {
-        $parameters=[
-            'tab'=>$bucket,$key=>$id,'version'=>$row['archive_version'],'registerVersion'=>$related['archive_version'],
-        ];
-        if (empty($related['is_attachment'])) {
+    $item['hasRegister']=$item['archive'] && $related!==null;
+    if ($files && ($related || $hasUpd)) {
+        $parameters=['tab'=>$bucket,$key=>$id,'version'=>$row['archive_version']];
+        if ($related) $parameters['registerVersion']=$related['archive_version'];
+        if ($related && empty($related['is_attachment'])) {
             $item['previews'][]=['name'=>'Реестр к счёту','original'=>false,'previewUrl'=>app_url_path('/api/diadoc-invoices?'
                 .http_build_query(['register'=>1]+$parameters))];
         }
-        if ($item['archive']) $item['bundleUrl']=app_url_path('/api/diadoc-invoices?'.http_build_query(['bundle'=>1]+$parameters));
+        if ($item['archive']) {
+            $item['bundleUrl']=app_url_path('/api/diadoc-invoices?'.http_build_query(['bundle'=>1]+$parameters));
+            if ($hasUpd) $item['bundleLabel']='Скачать комплект счёта';
+        }
     }
     return [$item,$evidence];
 }
@@ -840,12 +849,19 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         [$related]=diadoc_invoice_catalog_register($row,$inn);
         $version=is_string($_GET['version']??null) ? $_GET['version'] : '';
         if (!hash_equals($row['archive_version'],$version)) throw new ApiError('archive_changed','Архив обновился. Откройте карточку заново.',409);
-        if (!$related) throw new ApiError('not_found','Связанный реестр не найден.',404);
         $registerVersion=is_string($_GET['registerVersion']??null) ? $_GET['registerVersion'] : '';
-        if (!hash_equals($related['archive_version'],$registerVersion)) {
+        if ($related && !hash_equals($related['archive_version'],$registerVersion)) {
             throw new ApiError('archive_changed','Архив реестра обновился. Откройте карточку заново.',409);
         }
-        if ($bundle!==null) diadoc_invoice_pair_download($row,$related);
+        if ($bundle!==null) {
+            if (!$related && array_key_exists('registerVersion',$_GET)) {
+                throw new ApiError('not_found','Связанный реестр не найден.',404);
+            }
+            $updFiles=array_filter(diadoc_invoice_support_files($row),static fn(array $file): bool=>isset($file['preview']['upd']));
+            if (!$related && !$updFiles) throw new ApiError('not_found','Связанные реестр и УПД не найдены.',404);
+            diadoc_invoice_bundle_download($row,$related,$updFiles);
+        }
+        if (!$related) throw new ApiError('not_found','Связанный реестр не найден.',404);
         $index=(int)$related['archive_member'];
         if ($download) diadoc_invoice_connection_download($related,$index,$registerVersion);
         $downloadUrl=app_url_path('/api/diadoc-invoices?'.http_build_query(['tab'=>$bucket,$key=>$id,'register'=>1,'download'=>1,

@@ -429,7 +429,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       }
       const item=data.document??data;
       approval=item.approval??null;
-      hasWorkflowRegister=Boolean(item.hasRegister || item.bundleUrl);
+      hasWorkflowRegister=Boolean(item.hasRegister);
       party.textContent=item.partyName??'';
       party.hidden=!party.textContent;
       for (const file of item.previews??[]) {
@@ -475,6 +475,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (approval?.hidden) status.textContent=[status.textContent,'Верните счёт в сводку перед передачей.'].filter(Boolean).join(' ');
       if (item.bundleUrl) {
         bundle.href=item.bundleUrl;
+        bundle.textContent=item.bundleLabel || 'Скачать счёт и реестр';
         bundle.hidden=false;
         footer.hidden=false;
       }

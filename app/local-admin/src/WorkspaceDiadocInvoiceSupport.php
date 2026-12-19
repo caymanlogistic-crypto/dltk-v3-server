@@ -238,14 +238,20 @@ function diadoc_invoice_support_preview(array $row,string $bucket,int $index,str
 }
 
 function diadoc_invoice_support_previews(array $row,string $bucket): array {
+    $previews=[];
+    foreach (diadoc_invoice_support_files($row) as $index=>$file) {
+        $preview=diadoc_invoice_support_preview($row,$bucket,$index,$file['name'],$file['preview']['format']);
+        if (isset($file['preview']['upd'])) $preview['kind']='upd';
+        $previews[]=$preview;
+    }
+    return $previews;
+}
+
+function diadoc_invoice_support_files(array $row): array {
     $zip=diadoc_invoice_connection_open_archive($row);
     if ($zip===null) return [];
     try {
-        $previews=[];
-        foreach (diadoc_invoice_support_candidates($row,$zip) as $index=>$file) {
-            $previews[]=diadoc_invoice_support_preview($row,$bucket,$index,$file['name'],$file['preview']['format']);
-        }
-        return $previews;
+        return diadoc_invoice_support_candidates($row,$zip);
     } finally { $zip->close(); }
 }
 
