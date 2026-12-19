@@ -459,6 +459,13 @@ $kitVisible[$registerEntity]=$registerRequestId;
 check_workflow_transport(array_column($runKit(),'outcome')===['requested','requested','requested'] && count($kitPatches)===2,
     'A delayed exact readback closes the remaining gap without another POST');
 
+$kitPatches=[];
+$kitVisible=[$entity=>$requestId];
+$oldTargetResults=diadoc_invoice_workflow_sync_result(['operation'=>'prepare','workflow_state'=>'prepare_pending'],
+    ['incomingInvoiceV2'=>true,'documents'=>[$kitRows[0],$kitRows[2]]],$config,$kitRequest,observePreparation:true);
+check_workflow_transport(array_column($oldTargetResults,'outcome')===['requested','manual_required'] && !$kitPatches,
+    'A partly dispatched V2 kit can still observe its previous recipient without writing tasks after a signer change');
+
 $revokeTaskCalls=[];
 $loseTaskResponse=true;
 $revokeActions=['RequestRevocation','RequestApprovement'];

@@ -62,7 +62,9 @@ function diadoc_invoice_workflow_sync_current(array $operation,array $payload,bo
     return diadoc_invoice_workflow_comparison_current($row,$payload);
 }
 
-function diadoc_invoice_workflow_sync_result(array $operation,array $payload,array $config,?callable $request): array {
+function diadoc_invoice_workflow_sync_result(
+    array $operation,array $payload,array $config,?callable $request,bool $observePreparation=false
+): array {
     $documents=$payload['documents'];
     if ($operation['operation']==='revoke') {
         $request??=diadoc_invoice_workflow_remote_requester();
@@ -105,6 +107,15 @@ function diadoc_invoice_workflow_sync_result(array $operation,array $payload,arr
     $inspections=array_map(static fn(array $document): array=>
         diadoc_invoice_workflow_remote_inspect($document,$config,$request),$documents);
     if ($operation['operation']==='prepare') {
+        if ($observePreparation) {
+            return array_map(static function(array $inspection): array {
+                if ($inspection['revoked'] || $inspection['rejected']) {
+                    return ['outcome'=>$inspection['revoked'] ? 'revoked' : 'rejected','evidence'=>$inspection['evidence']];
+                }
+                return diadoc_invoice_workflow_sync_accounting_proof($inspection)
+                    ?? ['outcome'=>'manual_required','message'=>'Проверьте ранее начатое поручение прежнему получателю в Диадоке.'];
+            },$inspections);
+        }
         if (!empty($payload['incomingInvoiceV2']) && $operation['workflow_state']!=='approved') {
             return diadoc_incoming_invoice_send_signatures($operation,$payload,$inspections,$config,$request,
                 static function(array $progress,array $next,?array $beforeSend=null) use ($operation): void {
@@ -449,11 +460,18 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
         }
         try {
             $operationConfig=$config;
+            $observePreparation=false;
             if ($operation['operation']==='prepare') {
                 if (!empty($payload['incomingInvoiceV2'])) {
                     $person=diadoc_incoming_invoice_signer_target($config);
-                    if ($operation['workflow_state']==='approved' && !empty($payload['accountingTarget'])) {
-                        $person=$payload['accountingTarget'];
+                    $pinned=$payload['accountingTarget']??[];
+                    $beganDispatch=!empty($payload['dispatch']) || !empty($payload['signaturePackets']);
+                    if ($pinned && $pinned!==$person && ($operation['workflow_state']==='approved' || $beganDispatch)) {
+                        $observePreparation=$operation['workflow_state']!=='approved';
+                        $person=$pinned;
+                    } elseif ($person && $pinned && $pinned!==$person && !$beganDispatch) {
+                        // A target saved before the first POST can still be replaced by the configured signer.
+                        unset($payload['accountingTarget']);
                     }
                     if (!$person) {
                         diadoc_invoice_workflow_sync_finish($operation,'awaiting_diadoc',null,$previous,300,
@@ -481,7 +499,7 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
                         [wjson($payload),$operation['id'],$operation['lease_token']]);
                 }
             }
-            $results=diadoc_invoice_workflow_sync_result($operation,$payload,$operationConfig,$request);
+            $results=diadoc_invoice_workflow_sync_result($operation,$payload,$operationConfig,$request,$observePreparation);
             if (!diadoc_invoice_workflow_sync_current($operation,$payload,false)) {
                 diadoc_invoice_workflow_sync_finish($operation,'failed','operation_failed',$results,0,
                     'Комплект изменился при обработке. Проверьте состояние документов в Диадоке.');
