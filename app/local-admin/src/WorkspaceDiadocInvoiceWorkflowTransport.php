@@ -458,15 +458,23 @@ function diadoc_invoice_workflow_remote_patch_request_id(
     return $requestId;
 }
 
-function diadoc_invoice_workflow_remote_revocation_task(array $document,array $target,string $key,callable $request): string {
+function diadoc_invoice_workflow_revocation_task_comment(?string $reason): string {
+    $instruction='Откройте исходный документ и подпишите предложение об аннулировании в Диадоке.';
+    return $reason===null || trim($reason)==='' ? $instruction
+        : mb_substr($instruction.' Причина: '.trim($reason),0,500,'UTF-8');
+}
+
+function diadoc_invoice_workflow_remote_revocation_task(
+    array $document,array $target,string $key,string $comment,callable $request
+): string {
     $user=diadoc_invoice_workflow_remote_guid($target['TargetUserId']??null);
-    if ($user===null || count($target)!==1 || $key==='') {
+    if ($user===null || count($target)!==1 || $key==='' || !mb_check_encoding($comment,'UTF-8') || mb_strlen($comment,'UTF-8')>500) {
         throw new IntegrationServiceError('invoice_packet','Укажите сотрудника для аннулирования в Диадоке.');
     }
     $label=DIADOC_INVOICE_REVOCATION_TASK_LABEL;
     $body=['BoxId'=>$document['boxId'],'MessageId'=>$document['messageId'],'ResolutionRequests'=>[[
         'InitialDocumentId'=>$document['entityId'],'Type'=>'ApprovementRequest','TargetUserId'=>$user,
-        'Comment'=>'Откройте исходный документ и подпишите предложение об аннулировании в Диадоке.','Labels'=>[$label],
+        'Comment'=>$comment,'Labels'=>[$label],
     ]]];
     $operationId=diadoc_invoice_workflow_remote_guid(substr(hash('sha256',wjson([$key,$body])),0,32));
     $patch=$request('/V4/PostMessagePatch',['operationId'=>$operationId],$body);
