@@ -17,7 +17,7 @@ foreach ($ipData['rows'] as $row) {
         workspace_ip_report_decimal($row['previous_monthly_rent']??null,'₽'),$row['vacant_days']??null];
 }
 $vacancyTotalRow=static fn(array $item,string $label): array=>[
-    $label.' · '.($item['count']??0).' шт.',null,null,
+    $label.' · '.(isset($item['count']) ? $item['count'].' шт.' : '—'),null,null,
     workspace_ip_report_decimal($item['area_m2']??null,'м²'),'','',
     workspace_ip_report_decimal($item['previous_monthly_rent']??null,'₽'),'',
 ];
@@ -35,6 +35,9 @@ foreach ($ipData['subtotals']??[] as $item) {
 ?>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Свободные площади</h2></header>
+  <?php foreach ($ipData['missing_sources']??[] as $sourceGap): ?>
+    <p class="analytics-note"><?= $escape($sourceGap) ?></p>
+  <?php endforeach; ?>
   <?php $renderIpTable('Свободные объекты',
       ['Объект','Тип объекта','Этаж','Площадь, м²','Последний арендатор','Период последней аренды','Последняя аренда, ₽/мес.','Простой, дней'],
       $vacancyRows,[3,6,7],$vacancyTotalRow($ipData['totals'],'Всего'),$vacancySubtotals,3,layoutPart:'objects'); ?>
