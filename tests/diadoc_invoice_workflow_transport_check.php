@@ -459,4 +459,75 @@ $kitVisible[$registerEntity]=$registerRequestId;
 check_workflow_transport(array_column($runKit(),'outcome')===['requested','requested','requested'] && count($kitPatches)===2,
     'A delayed exact readback closes the remaining gap without another POST');
 
+$revokeTaskCalls=[];
+$loseTaskResponse=true;
+$revokeActions=['RequestRevocation','RequestApprovement'];
+$revokeTransport=static function(string $path,array $parameters,?array $body) use (
+    &$revokeTaskCalls,&$loseTaskResponse,&$revokeActions,$requestId,$user
+): array {
+    if ($path==='/GetDocumentActions') return ['Actions'=>array_map(static fn(string $type): array=>['Type'=>$type],$revokeActions)];
+    check_workflow_transport($path==='/V4/PostMessagePatch','Only an internal task can be written by the fixture');
+    $revokeTaskCalls[]=[$parameters,$body];
+    if ($loseTaskResponse) throw new IntegrationServiceError('network','Synthetic loss before task confirmation');
+    $entry=$body['ResolutionRequests'][0];
+    return ['MessageId'=>$body['MessageId'],'Entities'=>[['EntityId'=>$requestId,'ParentEntityId'=>$entry['InitialDocumentId'],
+        'Labels'=>$entry['Labels'],'ResolutionRequestInfo'=>['RequestType'=>$entry['Type'],'Target'=>['UserId'=>$user]]]]];
+};
+$revokePayload=['documents'=>[$kitRows[0]],'incomingInvoiceV2'=>true];
+$revokeFlows=[[]];
+$waiting=['outcome'=>'manual_required'];
+$sent=['outcome'=>'revocation_requested'];
+$revokeResults=[$waiting];
+$targetUser=['TargetUserId'=>$user];
+$runRevoke=static function() use (&$revokePayload,&$revokeFlows,&$revokeResults,&$targetUser,$revokeTransport): array {
+    return diadoc_incoming_invoice_revocation_tasks(['idempotency_key'=>'fixture-revoke'],
+        $revokePayload,$revokeFlows,$revokeResults,$targetUser,$revokeTransport,
+        static function(array $progress,array $next) use (&$revokePayload): void {
+            $revokePayload=json_decode(wjson($next),true,64,JSON_THROW_ON_ERROR);
+        });
+};
+$revokeFlows[0]['Resolution']=['ResolutionStatus'=>'PrimarySignatureRequested','IsFinished'=>false];
+check_workflow_transport($runRevoke()===$revokeResults && !$revokeTaskCalls,'An active request for signature is not overwritten');
+$revokeFlows=[[]];
+try {
+    $runRevoke();
+    throw new RuntimeException('An uncertain task must remain retryable');
+} catch (IntegrationServiceError $error) { check_workflow_transport($error->kind==='network','Unexpected fixture error'); }
+$loseTaskResponse=false;
+$task=$runRevoke();
+check_workflow_transport(count($revokeTaskCalls)===2 && $revokeTaskCalls[0]===$revokeTaskCalls[1]
+    && $revokeTaskCalls[0][1]['ResolutionRequests'][0]['TargetUserId']===$user
+    && $revokeTaskCalls[0][1]['ResolutionRequests'][0]['Labels']===[DIADOC_INVOICE_REVOCATION_TASK_LABEL]
+    && $task[0]['outcome']==='manual_required' && isset($task[0]['evidence']['revocationTaskId']),
+    'Task retry is idempotent and only creates an internal named task while cancellation remains pending');
+$observed=['ResolutionStatus'=>'ApprovementRequested','IsFinished'=>false,'CurrentResolutionEntityId'=>$requestId,
+    'ResolutionEntities'=>['Requests'=>[['Entity'=>['EntityId'=>$requestId,'ParentEntityId'=>$entity,
+        'Labels'=>[DIADOC_INVOICE_REVOCATION_TASK_LABEL]],'RequestType'=>'ApprovementRequest','Target'=>['UserId'=>$user]]]]];
+$revokeFlows[0]['Resolution']=$observed;
+check_workflow_transport(isset($runRevoke()[0]['evidence']['revocationTaskId']) && count($revokeTaskCalls)===2,
+    'An observed task with the intended document, direction and recipient performs no further writes');
+$revokeFlows[0]['Resolution']['ResolutionEntities']['Requests'][0]['Entity']['ParentEntityId']=$registerEntity;
+check_workflow_transport(!isset($runRevoke()[0]['evidence']['revocationTaskId']) && count($revokeTaskCalls)===2,
+    'A task for a different parent cannot confirm the handoff');
+
+$revokePayload['documents'][]=$kitRows[2];
+$revokeResults=[$sent,$waiting];
+$revokeFlows=[[],[]];
+$targetUser=['TargetUserId'=>$supplier];
+check_workflow_transport(count($runRevoke())===2 && count($revokeTaskCalls)===2,
+    'A changed configuration must not send a revocation task to a different person');
+$targetUser=['TargetUserId'=>$user];
+$revokeActions=['RequestRevocation'];
+check_workflow_transport(count($runRevoke())===2 && count($revokeTaskCalls)===2,
+    'A document with no approvement action retains the ordinary Diadoc route');
+$revokeActions=['RequestRevocation','RequestApprovement'];
+$late=$runRevoke();
+check_workflow_transport(count($revokeTaskCalls)===3 && $revokeTaskCalls[2][1]['MessageId']===$actMessage
+    && $revokeTaskCalls[2][0]!==$revokeTaskCalls[0][0] && array_column($late,'outcome')===['revocation_requested','manual_required'],
+    'A late closing receives its own task; the sent invoice revocation is preserved');
+$expectedRevocationPackage=['closings'=>[['transport'=>$kitRows[2]]]];
+check_workflow_transport(!diadoc_incoming_invoice_revocation_has_closings(['documents'=>[$kitRows[0]]],$expectedRevocationPackage)
+    && diadoc_incoming_invoice_revocation_has_closings($revokePayload,$expectedRevocationPackage),
+    'Known closing documents missing from the transport package cannot be treated as sent');
+
 echo "Diadoc invoice workflow transport tests passed.\n";

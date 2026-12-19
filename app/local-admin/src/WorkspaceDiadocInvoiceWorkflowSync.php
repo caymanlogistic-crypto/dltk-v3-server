@@ -66,9 +66,11 @@ function diadoc_invoice_workflow_sync_result(array $operation,array $payload,arr
     $documents=$payload['documents'];
     if ($operation['operation']==='revoke') {
         $request??=diadoc_invoice_workflow_remote_requester();
-        return array_map(static function(array $row) use ($request): array {
+        $flows=[];
+        $results=array_map(static function(array $row) use ($request,&$flows): array {
             $document=diadoc_invoice_workflow_remote_document($row);
             $remote=diadoc_invoice_workflow_remote_docflow($row,$document,$request);
+            $flows[]=$remote['Docflow'];
             $revocation=$remote['Docflow']['Revocation']??[];
             $status=$revocation['RevocationStatus']??null;
             [$outcome,$message]=match (true) {
@@ -83,6 +85,16 @@ function diadoc_invoice_workflow_sync_result(array $operation,array $payload,arr
             return ['outcome'=>$outcome,'message'=>$message,'documentUrl'=>diadoc_invoice_workflow_document_url($document),
                 'evidence'=>['revocationStatus'=>$status,'document'=>$document]];
         },$documents);
+        $target=diadoc_invoice_workflow_remote_target($config);
+        if (empty($payload['incomingInvoiceV2']) || ($config['DIADOC_INCOMING_INVOICE_WORKFLOW_V2']??null)!=='1'
+            || !isset($target['TargetUserId'])) return $results;
+        return diadoc_incoming_invoice_revocation_tasks($operation,$payload,$flows,$results,$target,$request,
+            static function(array $progress,array $next) use ($operation): void {
+                if (!diadoc_invoice_workflow_sync_current($operation,$next,true)) {
+                    throw new IntegrationServiceError('invoice_revision','Комплект изменился перед передачей поручения.');
+                }
+                diadoc_invoice_workflow_sync_record_progress($operation,$progress,$next);
+            });
     }
     $inspections=array_map(static fn(array $document): array=>
         diadoc_invoice_workflow_remote_inspect($document,$config,$request),$documents);
@@ -116,6 +128,46 @@ function diadoc_invoice_workflow_sync_result(array $operation,array $payload,arr
         $action=in_array('RejectParticipantTitleSigning',$inspection['actions'],true) ? 'reject' : 'revoke';
         $results[]=diadoc_invoice_workflow_remote_prepare($document,$action,$payload['reason']??null,
             $operation['idempotency_key'],$config,$request,$inspection);
+    }
+    return $results;
+}
+
+function diadoc_incoming_invoice_revocation_tasks(
+    array $operation,array $payload,array $flows,array $results,array $target,callable $request,callable $checkpoint
+): array {
+    $targetUser=$target['TargetUserId'];
+    $pinned=$payload['revocationTaskTarget']??$targetUser;
+    foreach ($payload['documents'] as $index=>$source) {
+        if ($results[$index]['outcome']!=='manual_required') continue;
+        $document=diadoc_invoice_workflow_remote_document($source);
+        $key=hash('sha256',wjson($document));
+        $resolution=$flows[$index]['Resolution']??[];
+        $taskId=diadoc_invoice_workflow_remote_target_request_id($resolution,['TargetUserId'=>$pinned],true,
+            DIADOC_INVOICE_REVOCATION_TASK_LABEL,$document['entityId']);
+        $oldTask=$payload['revocationTasks'][$key]??null;
+        $pending=($resolution['IsFinished']??null)===false || in_array($resolution['ResolutionStatus']??null,
+            ['PrimarySignatureRequested','ApprovementRequested','ApprovementSignatureRequested','ActionsRequested'],true);
+        if ($taskId!==null) {
+            $payload['revocationTaskTarget']=$pinned;
+            $payload['revocationTasks'][$key]=['id'=>$taskId];
+        } elseif ($pinned===$targetUser && empty($oldTask['id']) && !$pending) {
+            $actions=$request('/GetDocumentActions',$document,null);
+            $available=array_column($actions['Actions']??[],'Type');
+            if (in_array('RequestApprovement',$available,true) && in_array('RequestRevocation',$available,true)) {
+                $payload['revocationTaskTarget']=$pinned;
+                $payload['revocationTasks'][$key]=['id'=>null];
+                $checkpoint($results,$payload);
+                $taskId=diadoc_invoice_workflow_remote_revocation_task($document,$target,$operation['idempotency_key'],$request);
+                $payload['revocationTasks'][$key]=['id'=>$taskId];
+            }
+        }
+        if ($taskId!==null) {
+            $results[$index]['evidence']['revocationTaskId']=$taskId;
+            $results[$index]['message']='Поручение передано подписанту. Ожидается отправка предложения в Диадоке.';
+            if (($oldTask['id']??null)!==$taskId) $checkpoint($results,$payload);
+        } elseif ($pinned!==$targetUser || !empty($oldTask['id'])) {
+            $results[$index]['message']='Проверьте ранее переданное поручение на аннулирование в Диадоке.';
+        }
     }
     return $results;
 }
@@ -322,6 +374,7 @@ function diadoc_invoice_workflow_sync_finish(array $operation,string $state,?str
         if ($workflowState===null && $error!==null) {
             wquery('UPDATE diadoc_invoice_workflow SET updated_at=UTC_TIMESTAMP(6) WHERE id=?',[$operation['workflow_id']]);
         }
+        if ($operation['operation']==='revoke' && $operation['workflow_state']==='revoked' && $workflowState==='operation_failed') return;
         if ($workflowState===null) return;
         wquery("UPDATE diadoc_invoice_workflow SET state=?,
             approved_at=IF(? IN ('approved','accepted'),COALESCE(approved_at,UTC_TIMESTAMP(6)),approved_at),
@@ -342,6 +395,12 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
         $payload=json_decode($operation['payload'],true);
         $previous=json_decode($operation['result']??'[]',true)??[];
         if (!is_array($payload) || empty($payload['documents']) || !diadoc_invoice_workflow_sync_current($operation,$payload,true)) {
+            if ($operation['operation']==='revoke' && !empty($payload['incomingInvoiceV2']) && !empty($payload['documents'])
+                && !diadoc_invoice_workflow_package_matches($payload['documents'])) {
+                diadoc_invoice_workflow_sync_finish($operation,'awaiting_diadoc',null,$previous,300,
+                    'Ожидается доступ к оригиналам документов комплекта.');
+                continue;
+            }
             $wasRequested=(bool)array_intersect(['sending','requested','request_unconfirmed','awaiting_signature','signed'],
                 array_column($previous,'outcome'));
             diadoc_invoice_workflow_sync_finish($operation,'failed','operation_failed',$previous,0,$wasRequested
@@ -406,7 +465,14 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
                 && (!empty($payload['incomingInvoiceV2']) ? !array_diff($outcomes,['revoked','revocation_requested'])
                     : $outcomes===['revoked'])) {
                 if (!empty($payload['incomingInvoiceV2'])) {
-                    diadoc_incoming_invoice_finish_revocation($operation,$results);
+                    $stored=wquery('SELECT decision_package FROM diadoc_invoice_workflow WHERE id=?',[$operation['workflow_id']])->fetchColumn();
+                    $package=json_decode(is_string($stored) ? $stored : 'null',true);
+                    if (is_array($package) && diadoc_incoming_invoice_revocation_has_closings($payload,$package)) {
+                        diadoc_incoming_invoice_finish_revocation($operation,$results);
+                    } else {
+                        diadoc_invoice_workflow_sync_finish($operation,'awaiting_diadoc',null,$results,300,
+                            'Ожидается доступ к оригиналу связанного акта или УПД.');
+                    }
                 } else diadoc_invoice_workflow_sync_finish($operation,'confirmed','revoked',$results,0);
             } elseif (array_intersect($outcomes,['disabled','unsupported','reason_required','reason_invalid'])) {
                 $errors=array_values(array_filter($results,static fn(array $result): bool=>

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/IntegrationDiadoc.php';
 
 const DIADOC_INVOICE_RECEIPT_TASK_LABEL='dltk-receipt';
+const DIADOC_INVOICE_REVOCATION_TASK_LABEL='dltk-invoice-revoke';
 
 function diadoc_invoice_workflow_remote_inspect(
     array $row,?array $config=null,?callable $request=null,bool $readDocumentFallback=true
@@ -408,7 +409,9 @@ function diadoc_invoice_workflow_remote_signer_matches(
     return false;
 }
 
-function diadoc_invoice_workflow_remote_target_request_id(array $resolution,array $target,bool $receipt): ?string {
+function diadoc_invoice_workflow_remote_target_request_id(
+    array $resolution,array $target,bool $receipt,string $taskLabel=DIADOC_INVOICE_RECEIPT_TASK_LABEL,?string $parent=null
+): ?string {
     if (!$target) return null;
     $status=$resolution['ResolutionStatus']??null;
     $current=integration_diadoc_id($resolution['CurrentResolutionEntityId']??null);
@@ -423,15 +426,19 @@ function diadoc_invoice_workflow_remote_target_request_id(array $resolution,arra
         || ($resolution['IsFinished']??null)!==false) return null;
     if ($current===null) return null;
     foreach ($resolution['ResolutionEntities']['Requests']??[] as $item) {
+        $explicitParent=$item['Entity']['ParentEntityId']??$item['InitialDocumentId']??null;
         if (($item['RequestType']??null)!==($receipt ? 'ApprovementRequest' : 'SignatureRequest')
             || integration_diadoc_id($item['Entity']['EntityId']??null)!==$current
-            || ($receipt && !in_array(DIADOC_INVOICE_RECEIPT_TASK_LABEL,$item['Entity']['Labels']??[],true))) continue;
+            || ($receipt && !in_array($taskLabel,$item['Entity']['Labels']??[],true))
+            || ($parent!==null && $explicitParent!==null && integration_diadoc_id($explicitParent)!==integration_diadoc_id($parent))) continue;
         return diadoc_invoice_workflow_remote_same_target($item['Target']??[],$target) ? $current : null;
     }
     return null;
 }
 
-function diadoc_invoice_workflow_remote_patch_request_id(array $patch,array $document,array $target,bool $receipt): ?string {
+function diadoc_invoice_workflow_remote_patch_request_id(
+    array $patch,array $document,array $target,bool $receipt,string $taskLabel=DIADOC_INVOICE_RECEIPT_TASK_LABEL
+): ?string {
     if (integration_diadoc_id($patch['MessageId']??null)!==integration_diadoc_id($document['messageId'])
         || !is_array($patch['Entities']??null)) return null;
     $requestId=null;
@@ -441,13 +448,30 @@ function diadoc_invoice_workflow_remote_patch_request_id(array $patch,array $doc
         if (($info['RequestType']??null)===($receipt ? 'ApprovementRequest' : 'SignatureRequest')
             && integration_diadoc_id($entity['ParentEntityId']??null)===integration_diadoc_id($document['entityId'])
             && is_array($entity['Labels']??[])
-            && in_array(DIADOC_INVOICE_RECEIPT_TASK_LABEL,$entity['Labels']??[],true)===$receipt
+            && in_array($taskLabel,$entity['Labels']??[],true)===$receipt
             && is_array($receivedTarget) && diadoc_invoice_workflow_remote_same_target($receivedTarget,$target)) {
             if ($requestId!==null) return null;
             $requestId=integration_diadoc_id($entity['EntityId']??null);
             if ($requestId===null) return null;
         }
     }
+    return $requestId;
+}
+
+function diadoc_invoice_workflow_remote_revocation_task(array $document,array $target,string $key,callable $request): string {
+    $user=diadoc_invoice_workflow_remote_guid($target['TargetUserId']??null);
+    if ($user===null || count($target)!==1 || $key==='') {
+        throw new IntegrationServiceError('invoice_packet','Укажите сотрудника для аннулирования в Диадоке.');
+    }
+    $label=DIADOC_INVOICE_REVOCATION_TASK_LABEL;
+    $body=['BoxId'=>$document['boxId'],'MessageId'=>$document['messageId'],'ResolutionRequests'=>[[
+        'InitialDocumentId'=>$document['entityId'],'Type'=>'ApprovementRequest','TargetUserId'=>$user,
+        'Comment'=>'Откройте исходный документ и подпишите предложение об аннулировании в Диадоке.','Labels'=>[$label],
+    ]]];
+    $operationId=diadoc_invoice_workflow_remote_guid(substr(hash('sha256',wjson([$key,$body])),0,32));
+    $patch=$request('/V4/PostMessagePatch',['operationId'=>$operationId],$body);
+    $requestId=diadoc_invoice_workflow_remote_patch_request_id($patch,$document,$target,true,$label);
+    if ($requestId===null) throw new IntegrationServiceError('response','Диадок не подтвердил поручение об аннулировании.');
     return $requestId;
 }
 

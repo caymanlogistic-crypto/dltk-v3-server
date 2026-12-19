@@ -128,6 +128,8 @@ function diadoc_incoming_invoice_queue(
     $payload=['documents'=>$documents,'reason'=>$reason,'sourceRevision'=>$record['source_revision'],
         'comparisonRevision'=>$record['comparison_revision'],'comparisonRecords'=>$package['rates']??[],'incomingInvoiceV2'=>true];
     if ($retry!==null) {
+        $previous=json_decode($retry['payload'],true,64,JSON_THROW_ON_ERROR);
+        $payload+=array_intersect_key($previous,['revocationTaskTarget'=>true,'revocationTasks'=>true]);
         $changed=wquery("UPDATE diadoc_invoice_workflow_operations SET state='queued',payload=?,available_at=UTC_TIMESTAMP(6),
             last_error=NULL,lease_token=NULL,lease_until=NULL,finished_at=NULL
             WHERE id=? AND workflow_id=? AND operation=? AND state='failed'",
@@ -178,6 +180,25 @@ function diadoc_incoming_invoice_transport_items(array $closings): array {
             ['box_id','message_id','entity_id','document_type','archive_version'],true))+['content_sha256'=>$content];
     }
     return $result;
+}
+
+function diadoc_incoming_invoice_transport_key(array $row): ?string {
+    $keys=[];
+    foreach (['box_id','message_id','entity_id'] as $name) {
+        $key=integration_diadoc_id($row[$name]??null);
+        if ($key===null) return null;
+        $keys[]=$key;
+    }
+    return implode('/',$keys);
+}
+
+function diadoc_incoming_invoice_revocation_has_closings(array $payload,array $package): bool {
+    $present=array_fill_keys(array_map('diadoc_incoming_invoice_transport_key',$payload['documents']),true);
+    foreach ($package['closings']??[] as $closing) {
+        $key=diadoc_incoming_invoice_transport_key($closing['transport']??[]);
+        if ($key===null || !isset($present[$key])) return false;
+    }
+    return true;
 }
 
 function diadoc_incoming_invoice_export_line_identity(string $text): array {
@@ -396,10 +417,17 @@ function diadoc_incoming_invoice_refresh_package(int $id): bool {
         [$id,$mode])->fetch();
     if (!$operation || in_array($operation['state'],['processing','failed','cancelled'],true)) return false;
     $known=array_column($package['closings'],null,'identity');
-    $new=array_diff_key(array_column($closing,null,'identity'),$known);
-    $transport=diadoc_incoming_invoice_transport_items(array_values($new));
-    if (!$transport) return false;
+    $current=array_column($closing,null,'identity');
+    $new=array_diff_key($current,$known);
     $payload=json_decode($operation['payload'],true,64,JSON_THROW_ON_ERROR);
+    $remaining=$new;
+    if ($revoke) {
+        $present=array_fill_keys(array_map('diadoc_incoming_invoice_transport_key',$payload['documents']),true);
+        $remaining=array_filter(array_replace($known,$current),static fn(array $candidate): bool=>
+            !isset($present[diadoc_incoming_invoice_transport_key($candidate['transport']??[])]));
+    }
+    $transport=diadoc_incoming_invoice_transport_items(array_values($remaining));
+    if (!$transport && (!$revoke || !$new)) return false;
     $payload['documents']=array_merge($payload['documents'],$transport);
     $package['closings']=array_values($known+$new);
     wquery("UPDATE diadoc_invoice_workflow_operations SET state='queued',payload=?,available_at=UTC_TIMESTAMP(6),finished_at=NULL
