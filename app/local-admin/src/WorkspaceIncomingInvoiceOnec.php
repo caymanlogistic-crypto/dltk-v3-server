@@ -226,6 +226,8 @@ function incoming_invoice_onec_status(string $source,string $sourceId): ?array {
         'onec_primary_document_fields'=>'Для передачи в 1С подтвердите количество, суммы и НДС по акту или УПД.',
         'onec_service_mapping'=>'Для передачи в 1С сопоставьте услуги и ставки НДС со справочниками 1С.',
         'upd_function'=>'Для передачи в 1С подтвердите функцию УПД по оригиналу.',
+        'onec_payment_source'=>'Не удалось получить полный перечень оплат из 1С. Сохранены предыдущие подтверждённые суммы.',
+        'onec_attachment_mapping'=>'Для передачи файлов в 1С требуется подтвердить тип хранилища и доступ к содержимому.',
         default=>null,
     };
     return ['state'=>$row['state'],'hasOnec'=>incoming_invoice_onec_has_remote($row),'diagnostic'=>$row['diagnostic'],

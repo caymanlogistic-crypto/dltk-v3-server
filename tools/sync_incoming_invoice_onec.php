@@ -29,7 +29,7 @@ try {
         $json=@file_get_contents($path,false,null,0,131073);
         if ($json===false || strlen($json)>131072) throw new IncomingInvoiceOnecReview('onec_mapping');
         $mapping=json_decode($json,true,flags:JSON_THROW_ON_ERROR);
-        if (!is_array($mapping) || !isset($mapping['supplierInvoice'],$mapping['receipt'],$mapping['attachment'],$mapping['payments'])) {
+        if (!is_array($mapping) || !isset($mapping['supplierInvoice'],$mapping['receipt'],$mapping['attachments'])) {
             throw new IncomingInvoiceOnecReview('onec_mapping');
         }
         if (!incoming_invoice_onec_storage_ready() || !incoming_invoice_onec_trip_payment_storage_ready()) {

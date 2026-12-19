@@ -100,4 +100,34 @@ try {
 } catch (IncomingInvoiceOnecReview $error) {
     check_incoming_onec($error->getMessage()==='onec_service_mapping','Complete source needs a different mapping problem');
 }
+$paymentRef='8e5100fb-cfec-43bd-853c-4c080952f50a';
+$paymentLines=[['Ref_Key'=>$paymentRef,'LineNumber'=>'1','СчетНаОплату_Key'=>$existingRef,'СуммаПлатежа'=>'0.25'],
+    ['Ref_Key'=>$paymentRef,'LineNumber'=>'2','СчетНаОплату_Key'=>$existingRef,'СуммаПлатежа'=>'0.25']];
+$paymentParent=['Ref_Key'=>$paymentRef,'Posted'=>true,'DeletionMark'=>false,'НеПодтвержденоВыпискойБанка'=>false,
+    'РасшифровкаПлатежа'=>[...$paymentLines,['LineNumber'=>'3','СчетНаОплату_Key'=>$identity,'СуммаПлатежа'=>'30.00']]];
+$verified=incoming_invoice_onec_demo_match_payments($existingRef,$paymentLines,static fn()=> $paymentParent);
+check_incoming_onec(count($verified)===1 && $verified[0]['amountMinor']===50,'Equal price lines must not be deduplicated');
+$pendingPayment=incoming_invoice_onec_demo_match_payments($existingRef,$paymentLines,
+    static fn()=>array_replace($paymentParent,['НеПодтвержденоВыпискойБанка'=>true]));
+check_incoming_onec($pendingPayment===[],'Unconfirmed bank statement must not count');
+try {
+    incoming_invoice_onec_demo_match_payments($existingRef,[$paymentLines[0]],static fn()=> $paymentParent);
+    throw new RuntimeException('Partial payment response must stop');
+} catch (RuntimeException $error) {
+    check_incoming_onec($error->getMessage()==='external_payments_unconfirmed','Incomplete payment should preserve prior amounts');
+}
+try {
+    incoming_invoice_onec_demo_match_payments($existingRef,[$paymentLines[0],$paymentLines[0]],static fn()=> $paymentParent);
+    throw new RuntimeException('Repeating an exact line should stop');
+} catch (IncomingInvoiceOnecReview $error) {
+    check_incoming_onec($error->getMessage()==='payment_reference','Duplicate line must be rejected');
+}
+$fileBytes='synthetic DLTK 1C test';
+$fileMeta=['Description'=>'test.txt','ВладелецФайла_Key'=>$existingRef,'ФайлХранилище_Base64Data'=>base64_encode($fileBytes)];
+check_incoming_onec(incoming_invoice_onec_demo_attachment_matches($fileMeta,$fileMeta,'ФайлХранилище_Base64Data',hash('sha256',$fileBytes)),
+    'Verified attachment bytes');
+check_incoming_onec(!incoming_invoice_onec_demo_attachment_matches(array_diff_key($fileMeta,['ФайлХранилище_Base64Data'=>true]),
+    $fileMeta,'ФайлХранилище_Base64Data',hash('sha256',$fileBytes)),'File reservation without content must not count');
+check_incoming_onec(!incoming_invoice_onec_demo_attachment_matches(array_replace($fileMeta,['ФайлХранилище_Base64Data'=>base64_encode('corrupt')]),
+    $fileMeta,'ФайлХранилище_Base64Data',hash('sha256',$fileBytes)),'Corrupt bytes must not count');
 echo "Incoming 1C: plan, matched invoice, idempotency, late UPD, exact and proportional allocations, correction OK\n";

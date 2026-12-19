@@ -58,7 +58,11 @@ function incoming_invoice_onec_demo_refs(array $invoice): array {
     $seller=incoming_invoice_onec_demo_one_ref('Catalog_Контрагенты','DeletionMark eq false and ИНН eq '
         .incoming_invoice_onec_demo_filter($invoice['sellerInn'])
         .(empty($invoice['sellerKpp']) ? '' : ' and КПП eq '.incoming_invoice_onec_demo_filter($invoice['sellerKpp'])));
-    $currency=incoming_invoice_onec_demo_one_ref('Catalog_Валюты',"DeletionMark eq false and Code eq '643'");
+    $currencies=incoming_invoice_onec_demo_list('Catalog_Валюты',['$top'=>100,'$select'=>'Ref_Key,Code,DeletionMark']);
+    $rubles=array_values(array_filter($currencies,static fn(array $row): bool=>($row['Code']??null)==='643'
+        && ($row['DeletionMark']??true)===false));
+    $currency=onec_data_guid($rubles[0]['Ref_Key']??null);
+    if (count($currencies)>=100 || count($rubles)!==1 || $currency===null) throw new IncomingInvoiceOnecReview('onec_reference_ambiguous');
     $contract=incoming_invoice_onec_demo_one_ref('Catalog_ДоговорыКонтрагентов',"DeletionMark eq false and Owner_Key eq guid'$seller'"
         ." and Организация_Key eq guid'$organization' and ВалютаВзаиморасчетов_Key eq guid'$currency' and ВидДоговора eq 'СПоставщиком'");
     return ['organization'=>$organization,'seller'=>$seller,'currency'=>$currency,'contract'=>$contract];
@@ -112,6 +116,7 @@ function incoming_invoice_onec_demo_document(array $input,array $map,array $comm
     $document=$input['document'];
     $payload=incoming_invoice_onec_demo_map($fields,$common+[
         'number'=>$document['number'],'date'=>$document['date'].'T00:00:00','parent'=>$input['parentRef']??null,
+        'upd'=>($document['kind']??null)==='upd','vatTotal'=>array_sum(array_column($lineValues,'vat')),
     ])+($map['defaults']??[]);
     if (isset($map['lines'])) {
         $lines=[];
@@ -214,57 +219,109 @@ function incoming_invoice_onec_demo_source_lines(array $snapshot,array $attachme
     return $snapshot['lines'];
 }
 
+function incoming_invoice_onec_demo_attachment_map(array $mapping,string $owner,array $published): array {
+    $resources=['supplierInvoice'=>'Catalog_СчетНаОплатуПоставщикаПрисоединенныеФайлы',
+        'receipt'=>'Catalog_ПоступлениеТоваровУслугПрисоединенныеФайлы'];
+    $map=$mapping['attachments'][$owner]??[];
+    if (!isset($resources[$owner]) || ($map['resource']??null)!==$resources[$owner] || !isset($published[$resources[$owner]])
+        || !is_array($map['fields']??null) || ($map['fields']['owner']??null)!=='ВладелецФайла_Key'
+        || ($map['fields']['content']??null)!=='ФайлХранилище_Base64Data' || !isset($map['fields']['name'])) {
+        throw new IncomingInvoiceOnecReview('onec_attachment_mapping');
+    }
+    foreach ($map['fields'] as $field) incoming_invoice_onec_demo_field($field);
+    return $map;
+}
+
+function incoming_invoice_onec_demo_attachment_matches(array $data,array $payload,string $contentField,string $sha): bool {
+    $content=$data[$contentField]??null;
+    if (!is_string($content)) return false;
+    $bytes=base64_decode($content,true);
+    if ($bytes===false || !hash_equals($sha,hash('sha256',$bytes))) return false;
+    unset($payload[$contentField]);
+    return incoming_invoice_onec_demo_matches($data,$payload);
+}
+
 function incoming_invoice_onec_demo_attachment(array $input,array $map): string {
     [$name,$bytes]=incoming_invoice_onec_demo_original($input['document']);
-    $hash=$input['document']['sha256'];
-    $payload=incoming_invoice_onec_demo_map($map['fields'],['name'=>$name,
-        'owner'=>$input['ownerRef'],'sha256'=>$hash,'content'=>base64_encode($bytes)])+($map['defaults']??[]);
-    $fields=array_values(array_diff_key($map['fields'],['content'=>true]));
-    $url=incoming_invoice_onec_demo_url($map['resource'],$input['ref'],['$select'=>implode(',',['Ref_Key',...$fields])]);
-    $reply=trip_billing_demo_onec_request('GET',$url);
+    $payload=incoming_invoice_onec_demo_map($map['fields'],['name'=>$name,'owner'=>$input['ownerRef'],
+        'sha256'=>$input['document']['sha256'],'size'=>strlen($bytes),'extension'=>pathinfo($name,PATHINFO_EXTENSION),
+        'content'=>base64_encode($bytes)])+($map['defaults']??[]);
+    $url=incoming_invoice_onec_demo_url($map['resource'],$input['ref'],['$select'=>implode(',', ['Ref_Key',...array_keys($payload)])]);
+    $responseLimit=23000000;
+    $reply=trip_billing_demo_onec_request('GET',$url,null,null,$responseLimit);
     if ($reply['http']===404) {
-        trip_billing_demo_onec_request('POST',incoming_invoice_onec_demo_url($map['resource']),['Ref_Key'=>$input['ref']]+$payload);
-        $reply=trip_billing_demo_onec_request('GET',$url);
+        trip_billing_demo_onec_request('POST',incoming_invoice_onec_demo_url($map['resource']),['Ref_Key'=>$input['ref']]+$payload,null,$responseLimit);
+        $reply=trip_billing_demo_onec_request('GET',$url,null,null,$responseLimit);
     }
-    unset($payload[$map['fields']['content']]);
     if ($reply['http']!==200 || ($reply['data']['Ref_Key']??null)!==$input['ref']
-        || !incoming_invoice_onec_demo_matches($reply['data'],$payload)) throw new RuntimeException('external_attachment_unconfirmed');
+        || !incoming_invoice_onec_demo_attachment_matches($reply['data'],$payload,$map['fields']['content'],$input['document']['sha256'])) {
+        throw new RuntimeException('external_attachment_unconfirmed');
+    }
     return $input['ref'];
 }
 
-function incoming_invoice_onec_demo_payments(string $invoiceRef,array $map): array {
-    $result=[];
-    $unallocated=[];
-    $fields=$map['fields'];
-    $ref=incoming_invoice_onec_demo_field($fields['invoice']);
-    $posted=incoming_invoice_onec_demo_field($fields['posted']);
-    $key=incoming_invoice_onec_demo_field($fields['payment']);
-    $tripField=isset($fields['trip']) ? incoming_invoice_onec_demo_field($fields['trip']) : null;
-    for ($skip=0;$skip<10000;$skip+=100) {
-        $rows=incoming_invoice_onec_demo_list($map['resource'],['$top'=>100,'$skip'=>$skip,'$orderby'=>incoming_invoice_onec_demo_field($map['order']),
-            '$filter'=>"$ref eq guid'$invoiceRef' and $posted eq true",'$select'=>implode(',',array_values($fields))]);
-        foreach ($rows as $row) {
-            $payment=onec_data_guid($row[$key]??null);
-            $amount=workspace_trip_amount_minor($row[$fields['amount']]??null);
-            if ($payment===null || $amount===null || $amount<=0 || ($row[$ref]??null)!==$invoiceRef || ($row[$posted]??null)!==true) {
-                throw new IncomingInvoiceOnecReview('payment_reference');
-            }
-            $result[$payment]??=['ref'=>$payment,'invoiceRef'=>$invoiceRef,'amountMinor'=>0,'tripAmounts'=>[]];
-            $result[$payment]['amountMinor']+=$amount;
-            $trip=$tripField===null ? null : ($row[$tripField]??null);
-            if ($trip===null || $trip==='') {
-                $unallocated[$payment]=true;
-                continue;
-            }
-            $trip=filter_var($trip,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-            if ($trip===false) throw new IncomingInvoiceOnecReview('payment_trip_split');
-            $result[$payment]['tripAmounts'][$trip]=($result[$payment]['tripAmounts'][$trip]??0)+$amount;
+function incoming_invoice_onec_demo_payment_line(array $line,string $invoiceRef): array {
+    $number=filter_var($line['LineNumber']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $amount=workspace_trip_amount_minor($line['СуммаПлатежа']??null);
+    if ($number===false || $amount===null || $amount<=0 || ($line['СчетНаОплату_Key']??null)!==$invoiceRef) {
+        throw new IncomingInvoiceOnecReview('payment_reference');
+    }
+    return [$number,$amount];
+}
+
+function incoming_invoice_onec_demo_match_payments(string $invoiceRef,array $rows,callable $readParent): array {
+    $groups=[];
+    foreach ($rows as $line) {
+        $ref=onec_data_guid($line['Ref_Key']??null);
+        [$number,$amount]=incoming_invoice_onec_demo_payment_line($line,$invoiceRef);
+        if ($ref===null || isset($groups[$ref][$number])) throw new IncomingInvoiceOnecReview('payment_reference');
+        $groups[$ref][$number]=$amount;
+    }
+    $payments=[];
+    foreach ($groups as $ref=>$lines) {
+        $parent=$readParent($ref);
+        if (!is_array($parent) || ($parent['Ref_Key']??null)!==$ref || !is_bool($parent['Posted']??null)
+            || !is_bool($parent['DeletionMark']??null) || !is_bool($parent['НеПодтвержденоВыпискойБанка']??null)) {
+            throw new RuntimeException('external_payments_unconfirmed');
         }
+        if (!$parent['Posted'] || $parent['DeletionMark'] || $parent['НеПодтвержденоВыпискойБанка']) continue;
+        $details=$parent['РасшифровкаПлатежа']??null;
+        if (!is_array($details) || !array_is_list($details)) throw new RuntimeException('external_payments_unconfirmed');
+        $actual=[];
+        foreach ($details as $line) {
+            if (($line['СчетНаОплату_Key']??null)!==$invoiceRef) continue;
+            [$number,$amount]=incoming_invoice_onec_demo_payment_line($line,$invoiceRef);
+            if (isset($actual[$number])) throw new IncomingInvoiceOnecReview('payment_reference');
+            $actual[$number]=$amount;
+        }
+        if ($lines!=$actual) throw new RuntimeException('external_payments_unconfirmed');
+        $payments[]=['ref'=>$ref,'invoiceRef'=>$invoiceRef,'amountMinor'=>array_sum($actual)];
+    }
+    return $payments;
+}
+
+function incoming_invoice_onec_demo_payments(string $invoiceRef): array {
+    $resource='Document_СписаниеСРасчетногоСчета_РасшифровкаПлатежа';
+    $header='Document_СписаниеСРасчетногоСчета';
+    $matched=[];
+    for ($skip=0;$skip<10000;$skip+=100) {
+        $url=incoming_invoice_onec_demo_url($resource,null,['$top'=>100,'$skip'=>$skip,'$orderby'=>'Ref_Key,LineNumber',
+            '$filter'=>"СчетНаОплату_Key eq guid'$invoiceRef'",'$select'=>'Ref_Key,LineNumber,СчетНаОплату_Key,СуммаПлатежа']);
+        $reply=trip_billing_demo_onec_request('GET',$url);
+        $page=$reply['data'];
+        $rows=$page['value']??null;
+        if ($reply['http']!==200 || !is_array($rows) || !array_is_list($rows) || count($rows)>100
+            || (count($rows)<100 && !empty($page['@odata.nextLink']??$page['odata.nextLink']??null))) {
+            throw new IncomingInvoiceOnecReview('onec_payment_source');
+        }
+        array_push($matched,...$rows);
         if (count($rows)<100) {
-            foreach ($unallocated as $payment=>$_) {
-                if ($result[$payment]['tripAmounts']) throw new IncomingInvoiceOnecReview('payment_trip_split');
-            }
-            return array_values($result);
+            return incoming_invoice_onec_demo_match_payments($invoiceRef,$matched,static function(string $ref) use ($header): ?array {
+                $url=incoming_invoice_onec_demo_url($header,$ref,
+                    ['$select'=>'Ref_Key,Posted,DeletionMark,НеПодтвержденоВыпискойБанка,РасшифровкаПлатежа']);
+                $read=trip_billing_demo_onec_request('GET',$url);
+                return $read['http']===200 ? $read['data'] : null;
+            });
         }
     }
     throw new RuntimeException('external_payments_unconfirmed');
@@ -275,17 +332,14 @@ function incoming_invoice_onec_demo_transport(array $mapping,array $metadata): C
     $common=$lineValues=[];
     return static function(string $action,array $input) use ($mapping,$published,&$common,&$lineValues): mixed {
         if ($action==='verifyPlan') {
-            foreach (array_keys($input['operations']+['attachment'=>null,'payments'=>null]) as $kind) {
+            foreach (array_keys($input['operations']) as $kind) {
                 $map=$mapping[$kind]??[];
                 $resource=$map['resource']??'';
                 if (!isset($published[$resource]) || !is_array($map['fields']??null)) throw new IncomingInvoiceOnecReview('onec_mapping');
                 foreach ($map['fields'] as $field) incoming_invoice_onec_demo_field($field);
-                $required=match ($kind) {
-                    'attachment'=>['name','owner','sha256','content'], 'payments'=>['invoice','posted','payment','amount'],
-                    default=>['number','date','organization','seller','amount','contract','currency'],
-                };
+                $required=['number','date','organization','seller','amount','contract','currency'];
                 if (array_diff($required,array_keys($map['fields']))) throw new IncomingInvoiceOnecReview('onec_mapping');
-                if (!in_array($kind,['attachment','payments','supplierInvoice'],true) && !isset($map['fields']['parent'])) {
+                if ($kind!=='supplierInvoice' && !isset($map['fields']['parent'])) {
                     throw new IncomingInvoiceOnecReview('onec_mapping');
                 }
             }
@@ -297,6 +351,7 @@ function incoming_invoice_onec_demo_transport(array $mapping,array $metadata): C
                 throw new IncomingInvoiceOnecReview('onec_service_totals');
             }
             foreach ($input['attachments'] as $attachment) {
+                incoming_invoice_onec_demo_attachment_map($mapping,$attachment['owner'],$published);
                 incoming_invoice_onec_demo_original($attachment['document']);
             }
             $common=incoming_invoice_onec_demo_refs($invoice)+['amount'=>$invoice['amountMinor']/100];
@@ -305,8 +360,15 @@ function incoming_invoice_onec_demo_transport(array $mapping,array $metadata): C
             }
             return null;
         }
-        if ($action==='payments') return incoming_invoice_onec_demo_payments($input['invoiceRef'],$mapping['payments']);
-        if ($action==='attach') return incoming_invoice_onec_demo_attachment($input,$mapping['attachment']);
+        if ($action==='payments') {
+            if (!isset($published['Document_СписаниеСРасчетногоСчета'], $published['Document_СписаниеСРасчетногоСчета_РасшифровкаПлатежа'])) {
+                throw new IncomingInvoiceOnecReview('onec_payment_source');
+            }
+            return incoming_invoice_onec_demo_payments($input['invoiceRef']);
+        }
+        if ($action==='attach') {
+            return incoming_invoice_onec_demo_attachment($input,incoming_invoice_onec_demo_attachment_map($mapping,$input['owner'],$published));
+        }
         $map=$mapping[$input['kind']];
         $payload=incoming_invoice_onec_demo_document($input,$map,$common,$lineValues);
         return match ($action) {
