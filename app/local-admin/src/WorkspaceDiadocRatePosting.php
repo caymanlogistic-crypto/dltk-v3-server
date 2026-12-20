@@ -73,6 +73,31 @@ function diadoc_rate_registry_aggregate_proof(array $reading): bool {
         && !array_filter($services,static fn(array $line): bool=>!is_int($line['amountMinor']??null) || $line['amountMinor']<0);
 }
 
+function diadoc_rate_registry_transport_rows_verified(array $reading): bool {
+    // A register parser can supply dates on each priced row even when the generic
+    // container reader could not extract any dated pairs from the PDF.
+    if (($reading['state']??null)!=='partial' || !empty($reading['pairs'])
+        || !diadoc_rate_registry_aggregate_proof($reading)) return false;
+    $containers=array_count_values($reading['undated']??[]);
+    if (count($containers)!==count($reading['services'])) return false;
+    $trips=[];
+    foreach ($reading['services'] as $line) {
+        $container=$line['container']??'';
+        $date=$line['date']??null;
+        $trip=$line['tripResult']['row']??0;
+        if (($containers[$container]??0)!==1 || !preg_match('/^[A-Z]{4}\d{7}$/D',$container)
+            || !is_string($date) || workspace_carrier_register_date($date)!==$date
+            || ($line['dateTo']??$date)!==$date || !empty($line['dateConflict'])
+            || ($line['source']??null)!=='register' || ($line['fields']??null)!==['Y','CW','CX']
+            || ($line['label']??null)!=='Ставка за рейс' || $line['amountMinor']<=0
+            || ($line['registerTripTotalMinor']??null)!==$line['amountMinor']
+            || ($line['tripResult']['state']??null)!=='found' || $trip<=0 || isset($trips[$trip])) return false;
+        unset($containers[$container]);
+        $trips[$trip]=true;
+    }
+    return !$containers && (bool)$trips;
+}
+
 function diadoc_rate_registry_trip_totals(array $reading): array {
     $byTrip=[];
     foreach ($reading['services']??[] as $line) {
