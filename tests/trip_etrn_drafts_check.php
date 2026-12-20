@@ -141,6 +141,31 @@ expect_etrn(workspace_trip_etrn_address_details($address,[['address'=>str_replac
     'A different house is not an address match');
 expect_etrn(workspace_trip_etrn_address_details($address,[$building,['fias_id'=>'qa-other-house']+$building])===[],
     'Different building identities are ambiguous');
+expect_etrn(workspace_trip_etrn_address_details('Россия, 127000, Москва, ул. Учебная, 7 строение 2',[$building])
+    ===workspace_trip_etrn_address_details($address,[$building]),'A terminal address may omit the house prefix');
+expect_etrn(workspace_trip_etrn_address_details('127000, Москва, ул. Учебная, 7 строение 2',
+    [['address'=>str_replace('д 7 стр 2','д 7, стр 2',$building['address'])]+$building])
+    ===workspace_trip_etrn_address_details($address,[$building]),'A comma before the building part does not change the match');
+expect_etrn(workspace_trip_etrn_address_details('Россия, 127001, Москва, ул. Учебная, 7 строение 2',[$building])===[],
+    'An explicit postal code still has to match');
+expect_etrn(workspace_trip_etrn_address_details('127000, Москва, ул. Учебная, 8 строение 2',[$building])===[],
+    'The exact house and building are required even when the house prefix is omitted');
+$loadingFields=['number'=>'TSTU 0000001','cargoName'=>'Комплектующие','cargoPlaces'=>'12','consignorInn'=>'7700000001'];
+expect_etrn(workspace_trip_etrn_loading_defaults($loadingFields,'7700000001')===
+    ['mark'=>'Комплектующие','loadingPlaces'=>'12','containerCode'=>'ME','signerPosition'=>'Диспетчер'],
+    'Loading defaults use cargo and the selected DLTK shipper');
+expect_etrn(workspace_trip_etrn_loading_defaults(array_replace($loadingFields,['number'=>'ЗАКАЗ-41','cargoPlaces'=>'10000']),'7700000002')
+    ===['mark'=>'Комплектующие'],'Do not infer a container, an out-of-range count or a third-party position');
+$points=[
+    1=>['address'=>'Обычная точка','active'=>true,'review_required'=>false,'phone'=>'+79990000001'],
+    2=>['address'=>'Переадресация','active'=>true,'review_required'=>false,'phone'=>'+79990000002'],
+    3=>['address'=>'Точка на проверке','active'=>true,'review_required'=>true,'phone'=>'+79990000003'],
+];
+$redirect=workspace_trip_etrn_redirection_points([
+    ['pointId'=>1,'redirected'=>false],['pointId'=>2,'redirected'=>true],['pointId'=>3,'redirected'=>true],
+],$points);
+expect_etrn(array_keys($redirect)===[2,3] && preg_replace('/\D/','',$redirect[2]['phone'])==='79990000002'
+    && $redirect[3]['phone']==='','Use only the contact of a confirmed redirected point');
 $tripRow=['values_json'=>wjson(['F'=>'12.12.26','H'=>'TSTU0000001','E'=>'Учебный терминал','K'=>'Учебная выгрузка'])];
 $route=['deliveries'=>['Учебная выгрузка']];
 $earlier=['number'=>'TSTU0000001','orderNumber'=>'','orderDate'=>'','origin'=>$address,'destination'=>'Учебная выгрузка','waybillDate'=>'',
@@ -149,7 +174,28 @@ $manual=['number'=>'ТН-123','orderNumber'=>'ЗАКАЗ-456','waybillDate'=>'20
 $stamps=workspace_trip_etrn_manual_sources($earlier,$tripRow,$route);
 $later=array_replace($earlier,['waybillDate'=>'2026-12-14','orderNumber'=>'TSTU0000001','orderDate'=>'2026-12-12',
     'originRegion'=>'77','originCity'=>'г Москва','originStreet'=>'ул Учебная','originBuilding'=>'7 стр 2',
-    'loadingTimezone'=>'+03:00','loaderMode'=>'1']);
+    'loadingTimezone'=>'+03:00','loaderMode'=>'1','mark'=>'Комплектующие','loadingPlaces'=>'12',
+    'containerCode'=>'ME','signerPosition'=>'Диспетчер']);
+expect_etrn(workspace_trip_etrn_manual_sources($later,$tripRow,$route)===$stamps,
+    'New loading defaults preserve manually confirmed fields of unchanged trips');
+$redirectStamps=workspace_trip_etrn_manual_sources($later,$tripRow,$route+['redirectionPoints'=>$redirect]);
+expect_etrn($redirectStamps['redirectPhone']!==$stamps['redirectPhone'],'Track the selected redirect points for new drafts');
+$manualRedirect=['redirectPhone'=>'+79990000009'];
+[,,$identities]=workspace_trip_etrn_effective_fields($earlier,$stamps,[],[],$manualRedirect);
+$oldDocument=['manualSources'=>['redirectPhone'=>$stamps['consignor']],'partyIdentities'=>$identities];
+[$retained,$previous]=workspace_trip_etrn_effective_fields($later,$redirectStamps,$manualRedirect,$oldDocument);
+expect_etrn(($retained['redirectPhone']??'')===$manualRedirect['redirectPhone'] && !$previous,
+    'Old drafts with only a manually edited phone preserve the value');
+$newRoute=['deliveries'=>['Другая выгрузка'],'redirectionPoints'=>$redirect];
+$newStamps=workspace_trip_etrn_manual_sources($later,$tripRow,$newRoute);
+$oldDocument['manualSources']['destination']=$stamps['destination'];
+[$retained,$previous]=workspace_trip_etrn_effective_fields($later,$newStamps,$manualRedirect,$oldDocument);
+expect_etrn(($retained['redirectPhone']??'')==='' && $previous===$manualRedirect,
+    'An old phone requires confirmation when there is a known change to its destination');
+$newDocument=['manualSources'=>['redirectPhone'=>$redirectStamps['redirectPhone']],'partyIdentities'=>$identities];
+[$retained,$previous]=workspace_trip_etrn_effective_fields($later,$newStamps,$manualRedirect,$newDocument);
+expect_etrn(($retained['redirectPhone']??'')==='' && $previous===$manualRedirect,
+    'New phone edits are bound to the selected destinations');
 [$values,$prior]=workspace_trip_etrn_effective_fields($later,workspace_trip_etrn_manual_sources($later,$tripRow,$route),
     $manual,['manualSources'=>$stamps]);
 expect_etrn(array_diff_assoc($manual,$values)===[] && $prior===[],
