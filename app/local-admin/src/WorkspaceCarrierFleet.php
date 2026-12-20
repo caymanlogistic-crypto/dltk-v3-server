@@ -42,7 +42,7 @@ function workspace_carrier_fleet_card(int $catalogId, int $entryId): array {
         unset($row);
     }
     unset($rows);
-    return ['id'=>$entryId,'name'=>$entry['name'],'legalName'=>$state['legalName']??'',
+    return ['id'=>$entryId,'name'=>$entry['name'],'legalName'=>workspace_carrier_official_name(workspace_carrier_entry_details($entryId),$state),
         'workingName'=>$state['workingName']??'','revision'=>(int)($state['revision']??0),
         'summary'=>workspace_carrier_fleet_summary($lists),
         'canEdit'=>(bool)$entry['active'] && workspace_carrier_fleet_can_edit($catalogId)]+$lists;

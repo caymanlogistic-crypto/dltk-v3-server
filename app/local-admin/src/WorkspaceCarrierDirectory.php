@@ -39,10 +39,17 @@ function workspace_carrier_edo_operator(string $id): string {
     return workspace_edo_operator_names()[strtolower($code)]??$code;
 }
 
+function workspace_carrier_official_name(array $details,array $fleet): string {
+    $name=trim((string)($fleet['legalName']??''));
+    $automatic=$fleet['legalNameDadata']??null;
+    if (($automatic['value']??null)===$name && ($automatic['inn']??null)!==($details['B']??'')) return '';
+    return $name;
+}
+
 function workspace_carrier_values(array $details,string $logist='',array $fleet=[]): array {
     return ['B'=>$details['B']??'', 'C'=>$details['edoId']??'',
         'D'=>workspace_carrier_edo_operator($details['edoId']??''), 'E'=>$logist,
-        'G'=>trim($fleet['legalName']??''), 'H'=>trim($fleet['workingName']??''), 'I'=>''];
+        'G'=>workspace_carrier_official_name($details,$fleet), 'H'=>trim($fleet['workingName']??''), 'I'=>''];
 }
 
 function workspace_carrier_entry_details(int $entryId): array {

@@ -344,7 +344,13 @@ function workspace_ezz_endpoint(string $method): never {
         }
         json_response($result);
     }
-    if ($method==='POST') {
+    $lookupCarrierName=$method==='POST' && ($input['action']??null)==='resolveCarrierName';
+    if ($lookupCarrierName) {
+        workspace_role_matrix_require('trip.ezz');
+        workspace_ezz_require_manageable($trip);
+        workspace_ezz_resolve_carrier_name($table,$trip,$input['carrierId']??null,$input['inn']??null);
+        $trip=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true)[$id]??null);
+    } elseif ($method==='POST') {
         workspace_role_matrix_require('trip.ezz');
         workspace_ezz_require_manageable($trip);
         if (!workspace_ezz_transport_enabled()) throw new ApiError('ezz_transport','Подключение для черновиков ЭЗЗ выключено.',503);
@@ -380,7 +386,11 @@ function workspace_ezz_endpoint(string $method): never {
     $canPreview=($document['state']??null)===null && empty($document['pending_json'])
         && $eligible && workspace_ezz_preview_allowed($canPrepare,$transport);
     $showSources=$canEdit || $canPreview;
-    $sources=workspace_ezz_source_snapshot($table,$trip,refreshCarrierName:$showSources && $document===null);
+    $sources=workspace_ezz_source_snapshot($table,$trip);
+    if ($lookupCarrierName && ((int)$trip['carrier_id']!==$input['carrierId']
+        || $sources['data']['carrierInn']!==$input['inn'] || !$showSources || $document!==null)) {
+        throw new ApiError('ezz_changed','Перевозчик изменился. Откройте актуальные данные рейса.',409);
+    }
     $notes=$showSources ? $sources['notes'] : [];
     if ($canPreview && isset($notes['carrierBox'])) {
         $notes['carrierBox']='Ящик из архивной ЭЗЗ. Сверьте его с реквизитами перевозчика.';
@@ -421,6 +431,8 @@ function workspace_ezz_endpoint(string $method): never {
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)$errors,
         'readiness'=>$canPreview || $canEdit ? min($review ? 99 : 100,workspace_ezz_readiness($fields,$errors)) : null,
         'loadingOwnerLookup'=>$mayManage && $showSources && $document===null,
+        'sourceCarrier'=>$showSources ? (int)$trip['carrier_id'] : null,
+        'carrierNameLookup'=>$method==='GET' && $mayManage && $showSources && $document===null && $sources['carrierNameLookup'],
         'duplicate'=>$showSources && $state===null
             ? workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']]) : null,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,

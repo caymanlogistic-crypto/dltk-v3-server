@@ -12,14 +12,92 @@ function workspace_ezz_dadata_full_name(array $companies): string {
     return count($names)===1 ? reset($names) : '';
 }
 
-function workspace_ezz_dadata_carrier_name(string $inn,bool $refresh): string {
+function workspace_ezz_dadata_exact_name(array $companies,string $inn): string {
+    if (count($companies)!==1) return '';
+    $company=reset($companies);
+    return ($company['inn']??null)===$inn && ($company['status']??null)==='ACTIVE'
+        ? workspace_ezz_dadata_full_name($companies) : '';
+}
+
+function workspace_ezz_dadata_carrier_name(string $inn,bool $refresh,bool $verifiedIdentity=false): string {
     if (!preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) return '';
-    return workspace_trip_etrn_party_lookup('dadata',['full-legal-name',$inn],$refresh,
-        static fn(array $keys): string=>workspace_ezz_dadata_full_name(
-            integration_dadata_find_company($keys['apiKey'],$inn,transport:
-                static fn(string $service,string $url,array $data,array $headers): array=>
-                    integration_http_json($service,$url,$data+(strlen($inn)===10 ? ['branch_type'=>'MAIN'] : []),
-                        $headers,timeout:1),completeWithin:2)));
+    $lookup=static function (bool $refresh) use ($inn,$verifiedIdentity): string {
+        return workspace_trip_etrn_party_lookup('dadata',[$verifiedIdentity ? 'ezz-official-carrier-name-v1' : 'full-legal-name',$inn],
+            $refresh,static function (array $keys) use ($inn,$verifiedIdentity): string {
+                $companies=integration_dadata_find_company($keys['apiKey'],$inn,transport:
+                    static fn(string $service,string $url,array $data,array $headers): array=>
+                        integration_http_json($service,$url,$data+(strlen($inn)===10 ? ['branch_type'=>'MAIN'] : []),
+                            $headers,timeout:1),completeWithin:2);
+                return $verifiedIdentity ? workspace_ezz_dadata_exact_name($companies,$inn)
+                    : workspace_ezz_dadata_full_name($companies);
+            });
+    };
+    if (!$refresh || !$verifiedIdentity) return $lookup($refresh);
+    $cached=$lookup(false);
+    if ($cached!=='') return $cached;
+    $path=private_dir().'/ezz-carrier-name-'.hash('sha256',$inn).'.lock';
+    $lock=@fopen($path,'c');
+    if ($lock===false) return '';
+    try {
+        if (!@chmod($path,0600) || !flock($lock,LOCK_EX|LOCK_NB)) return $lookup(false);
+        return $lookup(true);
+    } finally {
+        fclose($lock);
+    }
+}
+
+function workspace_ezz_carrier_name_candidate(array $table,array $trip,bool $lock=false): ?array {
+    if (!$trip['mayManage'] || workspace_ezz_restriction($trip)!=='') return null;
+    $recordId=(int)$trip['id'];
+    $id=(int)$trip['carrier_id'];
+    $catalog=(int)(vitrine_catalog_links($table)['S']['id']??0);
+    if (!$catalog || !workspace_can('field','S','view',$table['id'])
+        || !workspace_can('catalog',(string)$catalog,'view',$table['id'])
+        || workspace_ezz_archived_trips([$recordId]) || workspace_ezz_document($recordId,$lock)!==null) return null;
+    $active=wquery("SELECT e.id FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
+        WHERE e.id=? AND e.catalog_id=? AND e.active=TRUE AND c.kind='carriers' AND NOT EXISTS (
+            SELECT 1 FROM workspace_meta m WHERE m.`key`=CONCAT('catalog_deleted_client_',e.id))"
+        .($lock?' FOR UPDATE OF e':''),[$id,$catalog])->fetchColumn();
+    if (!$active) return null;
+    $details=workspace_carrier_details(workspace_client_catalog_metadata('carrier_details_'.$id,$lock));
+    $inn=$details['B'];
+    if (!preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) return null;
+    $fleet=workspace_client_catalog_metadata('carrier_fleet_'.$id,$lock);
+    return compact('id','catalog','inn','fleet')+['name'=>workspace_carrier_official_name($details,$fleet)];
+}
+
+function workspace_ezz_resolve_carrier_name(array $table,array $trip,mixed $id,mixed $inn,?callable $lookup=null): void {
+    $candidate=workspace_ezz_carrier_name_candidate($table,$trip);
+    if ($candidate===null || $candidate['id']!==$id || $candidate['inn']!==$inn) {
+        throw new ApiError('ezz_changed','Перевозчик изменился. Откройте актуальные данные рейса.',409);
+    }
+    if ($candidate['name']!=='') return;
+    $lookup??=static fn(string $inn): string=>workspace_ezz_dadata_carrier_name($inn,true,verifiedIdentity:true);
+    $name=$lookup($candidate['inn']);
+    if ($name==='' || !workspace_carrier_fleet_can_edit($candidate['catalog'])) return;
+    workspace_transaction(static function () use ($table,$trip,$candidate,$name): void {
+        workspace_current_role_codes(true);
+        workspace_role_matrix_state(true);
+        workspace_ezz_require($table);
+        workspace_role_matrix_require('trip.ezz');
+        $recordId=(int)$trip['id'];
+        $freshTrip=workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null;
+        $fresh=$freshTrip===null ? null : workspace_ezz_carrier_name_candidate($table,$freshTrip,true);
+        if ($fresh===null || $fresh['id']!==$candidate['id'] || $fresh['catalog']!==$candidate['catalog']
+            || $fresh['inn']!==$candidate['inn'] || $fresh['name']!==''
+            || !workspace_carrier_fleet_can_edit($fresh['catalog'])) return;
+        $id=$fresh['id'];
+        $fleet=$fresh['fleet'];
+        $previous=$fleet['legalName']??'';
+        $fleet['legalName']=$name;
+        $fleet['legalNameDadata']=['inn'=>$fresh['inn'],'value'=>$name];
+        $fleet['revision']=(int)($fleet['revision']??0)+1;
+        wquery('INSERT INTO workspace_meta VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+            ['carrier_fleet_'.$id,wjson($fleet)]);
+        workspace_audit(['category'=>'catalog','action'=>'edit','column'=>'G','label'=>'Официальное наименование перевозчика',
+            'before'=>['carrierId'=>$id,'legalName'=>$previous],
+            'after'=>['carrierId'=>$id,'legalName'=>$name,'inn'=>$fresh['inn'],'source'=>'DaData']]);
+    },stableAccess:true);
 }
 
 require_once __DIR__.'/WorkspaceFleetPhones.php';

@@ -46,6 +46,21 @@ foreach ([['40','27 000','20 000'],['20','27 000','20 000 / 21 000'],['45','27 0
         'Do not replace actual net or calculate from unsupported or invalid source weights.');
 }
 
+$carrierInn='1234567890';
+$otherInn='1234567891';
+$carrierName='Общество с ограниченной ответственностью «Учебный перевозчик»';
+$company=['inn'=>$carrierInn,'status'=>'ACTIVE','fullName'=>$carrierName];
+ezz_defaults_assert(workspace_ezz_dadata_exact_name([$company],$carrierInn)===$carrierName
+    && workspace_ezz_dadata_exact_name([$company],$otherInn)===''
+    && workspace_ezz_dadata_exact_name([$company,$company],$carrierInn)===''
+    && workspace_ezz_dadata_exact_name([array_replace($company,['status'=>'LIQUIDATED'])],$carrierInn)==='',
+    'Only an unambiguous active result with the exact INN may fill the carrier directory.');
+$found=['legalName'=>$carrierName,'legalNameDadata'=>['inn'=>$carrierInn,'value'=>$carrierName]];
+ezz_defaults_assert(workspace_carrier_values(['B'=>$carrierInn],fleet:$found)['G']===$carrierName
+    && workspace_carrier_values(['B'=>$otherInn],fleet:$found)['G']===''
+    && workspace_carrier_values(['B'=>$otherInn],fleet:array_replace($found,['legalName'=>'Задано вручную']))['G']==='Задано вручную',
+    'Invalidate the previously looked-up directory name after an INN change and preserve manually recorded names.');
+
 $readyDraft=[
     'creator'=>'Отправитель','shipperName'=>'Отправитель','shipperInn'=>'1234567890',
     'shipperBox'=>'12345678-1234-1234-1234-123456789abc','shipperPhone'=>'+7 900 000 00 01',
