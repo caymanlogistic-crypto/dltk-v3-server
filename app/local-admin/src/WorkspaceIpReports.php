@@ -16,14 +16,14 @@ const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     'vacant-areas'=>['objects'=>[10,12,6,9,24,21,14,9]],
     'variable-expenses'=>[
         'months'=>[16,21,21,21,21],
-        'month-detail'=>[63,37],
+        'divider'=>[100],
         'summary'=>[49,17,17,17],
         'payments'=>[49,17,17,17],
         'invoices'=>[23,6,12,17,10,10,12,10],
     ],
     'monthly-rent-invoices'=>[
         'months'=>[13,10,11,11,13,11,11],
-        'month-detail'=>[63,37],
+        'divider'=>[100],
         'invoices'=>[10,11,11,9,14,15,15,13,9,10,12,11,11,8],
         'review'=>[10,12,22,12,44],
     ],

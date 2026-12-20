@@ -15,7 +15,8 @@ if ($ipRentView==='summary'):
     foreach ($ipData['months'] as $index=>$month) {
         $serviceMonth=$month['service_month'];
         $months[]=[$monthLabel($serviceMonth),$month['issued_count'],...$summaryCells($month)];
-        $monthLinks[]=['id'=>'ip-month-'.$serviceMonth,'href'=>$ipUrl('monthly-rent-invoices',$serviceMonth)];
+        $monthLinks[]=['id'=>'ip-month-'.$serviceMonth,'href'=>$ipUrl('monthly-rent-invoices',$serviceMonth),
+            'active'=>$serviceMonth===($ipPanelMonth??null)];
         if (workspace_trip_amount_minor($month['overdue_amount'])>0) $monthWarnings[$index]=6;
     }
     $totals=$ipData['totals']; ?>
@@ -32,41 +33,12 @@ if ($ipRentView==='summary'):
     <p class="analytics-note"><?= $escape($sourceGap) ?></p>
   <?php endforeach; ?>
 </section>
-<?php if ($selectedData!==null):
-    [$issued,$paid,$balance,$waiting,$overdue]=$summaryCells($selectedData);
-    $monthDialogTitle='Счета за аренду за '.$monthLabel($selected).' (без НДС)';
-    $monthDialogRows=[
-        ['Выставлено',$issued],['Оплачено по 1С',$paid],['Остаток к оплате',$balance],
-        ['Ждёт оплаты',$waiting],['Просрочено',$overdue],
-        ['Выставлено счетов',$selectedData['issued_count']],
-        ['До начала месяца услуг',$selectedData['issued_before_month_count']],
-        ['Погашено счетов',$selectedData['settled_count']],
-        ['Ждут оплаты',$selectedData['waiting_count']],
-        ['Просрочено счетов',$selectedData['overdue_count']],
-    ];
-    $monthDialogWarnings=workspace_trip_amount_minor($selectedData['overdue_amount'])>0 ? [4=>[1]] : [];
-    $monthDialogNotes=$ipData['missing_sources']??[];
-    $monthDialogClose=$ipUrl('monthly-rent-invoices').'#ip-month-'.$selected;
-    $monthDialogDetails=$ipUrl('monthly-rent-invoices',$selected,'invoices');
-    $monthDialogDetailsLabel='Все счета за месяц';
-    require __DIR__.'/vitrine-ip-month-dialog.php';
+<?php if (($ipPanelMonth??null)!==null):
+    $monthPanelTitle='Счета за аренду за '.$monthLabel($ipPanelMonth);
+    $monthPanelView='vitrine-ip-rent-invoice-table.php';
+    require __DIR__.'/vitrine-ip-month-panel.php';
 endif; ?>
-<?php else:
-    $statuses=['settled'=>'Погашен','waiting'=>'Ждёт оплаты','overdue'=>'Просрочен'];
-    $unknownStatuses=['paid'=>'Оплачен','unpaid'=>'Не оплачен, срок не указан','partial'=>'Частично оплачен, срок не указан','unknown'=>'Нет данных об оплате'];
-    $invoices=[];
-    $invoiceWarnings=$withVatRows=[];
-    foreach ($ipData['rows'] as $row) {
-        if ($selectedData!==null && $row['service_month']!==$selected) continue;
-        $index=count($invoices);
-        $status=$row['status']==='waiting' && empty($row['due_date'])
-            ? $unknownStatuses[$row['payment_status']] : ($statuses[$row['status']]??$unknownStatuses[$row['payment_status']]);
-        $invoices[]=[$monthLabel($row['service_month']),$row['invoice_number']??null,workspace_ip_report_date($row['invoice_date']),
-            $row['contract_number']??null,$row['tenant']??null,...$amountCells($row),workspace_ip_report_date($row['due_date']??null),
-            $status,$row['issued_before_month'] ? 'Да' : '—'];
-        $withVatRows[$index]=array_combine(range(5,10),$amountCells($row['amounts_with_vat']));
-        if (workspace_trip_amount_minor($row['overdue_amount'])>0) $invoiceWarnings[$index]=9;
-    } ?>
+<?php else: ?>
 <section class="analytics-list">
   <header class="analytics-report-heading">
     <h2>Счета за аренду<?= $selectedData===null ? '' : ' за '.$escape($monthLabel($selected)) ?></h2>
@@ -74,13 +46,6 @@ endif; ?>
     <a class="vitrine-tariff-back" href="<?= $escape($ipUrl('monthly-rent-invoices',$selected)) ?>">К сводке за месяц</a>
     <?php endif; ?>
   </header>
-  <p class="analytics-note">Источник — 1С. Основные суммы указаны без НДС.</p>
-  <?php $renderIpTable('Счета',['Месяц услуг','Счёт 1С','Дата счёта','Договор','Арендатор',...$amountLabels,
-      'Срок оплаты','Статус','До месяца услуг'],$invoices,range(5,10),alertAmounts:$invoiceWarnings,layoutPart:'invoices',secondaryAmounts:$withVatRows,
-      minimumTableWidth:1700,minimumColumnWidths:[80,100,96,75,120,147,147,137,138,138,140,96,130,80]); ?>
-  <p class="analytics-note">Суммы за месяц услуг. Прочерк означает, что значение не подтверждено.</p>
-  <?php foreach ($ipData['missing_sources']??[] as $sourceGap): ?>
-    <p class="analytics-note"><?= $escape($sourceGap) ?></p>
-  <?php endforeach; ?>
+  <?php require __DIR__.'/vitrine-ip-rent-invoice-table.php'; ?>
 </section>
 <?php endif; ?>

@@ -393,6 +393,8 @@ if (array_column($invoiceDetails['rows'],2)!==['ПРОСРОЧЕН','ЧАСТИ�
     throw new RuntimeException('The detail must show actual posted invoices, payments and overdue balances in status order');
 }
 $ipReport=$monthlyExpenses;
+$ipWidthScope='personal';
+$ipPanelMonth=null;
 $_GET=[];
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-month-overview.php';
@@ -404,20 +406,26 @@ if ($expenseOverviewTable['rows'][0][0]!=='10.2026'
     || $expenseOverviewTable['rowLinks'][1]['href']!=='/ip-reports?report=variable-expenses&month=2026-11'
     || !str_contains($expenseOverview,'В 1С не известен остаток оплаты.')
     || str_contains($expenseOverview,'Покрытие исходных дат счетов')
-    || str_contains($expenseOverview,'data-ip-month-dialog')) {
+    || str_contains($expenseOverview,'id="analytics-panel"')) {
     throw new RuntimeException('Variable expenses must start with the per-month table and closed details');
 }
 $_GET=['month'=>'2026-11'];
+$ipPanelMonth='2026-11';
+$tables=[];
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-month-overview.php';
-$expenseDialog=ob_get_clean();
-if ($tables['Сводка за месяц']['rows'][6]!==['Просроченный остаток','10,95 ₽']
-    || !str_contains($expenseDialog,'data-ip-month-dialog')
-    || !str_contains($expenseDialog,'Регистр оплаты счетов 1С ещё не загружен.')
-    || !str_contains($expenseDialog,'view=month')) {
-    throw new RuntimeException('The selected month must open a summary with a link to the full expense detail');
+$expensePanel=ob_get_clean();
+if (array_keys($tables)!==['Переменные расходы по месяцам','Выставление','Оплата','Оплата по арендаторам']
+    || $tables['Оплата']['rows'][2]!==['Просроченный остаток','10,95 ₽','—','10,95 ₽']
+    || count($tables['Оплата по арендаторам']['rows'])!==5
+    || !$tables['Переменные расходы по месяцам']['rowLinks'][1]['active']
+    || !str_contains($expensePanel,'class="analytics-panel"') || !str_contains($expensePanel,'data-ip-month-divider')
+    || !str_contains($expensePanel,'#ip-month-2026-11') || str_contains($expensePanel,'<dialog')
+    || !str_contains($expensePanel,'Регистр оплаты счетов 1С ещё не загружен.')) {
+    throw new RuntimeException('The selected month must show the three full expense tables beside the overview');
 }
 $_GET=[];
+$ipPanelMonth=null;
 
 $ipData=['as_of'=>'2026-12-12','rows'=>[
     ['object'=>'А','type_label'=>'Офис','previous_tenant'=>'Учебный арендатор','previous_start'=>'2025-01-01','previous_end'=>'2025-12-31'],
@@ -450,6 +458,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
     $tables[$label]=compact('headings','rows','total','secondaryAmounts','rowLinks');
 };
 $ipData=$unknownRent['data'];
+$ipSelected='monthly-rent-invoices';
 $ipRentView='summary';
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
@@ -462,14 +471,21 @@ if ($tables['Отчёт по месяцам услуг']['headings'][4]!=='Ос�
     throw new RuntimeException('Monthly rent must display one linked summary without control and unknown payment columns');
 }
 $_GET=['month'=>'2026-10'];
+$ipPanelMonth='2026-10';
+$ipData['rows'][]=array_replace($ipData['rows'][0],['service_month'=>'2026-11']);
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
-$rentDialog=ob_get_clean();
-if ($tables['Сводка за месяц']['rows'][2]!==['Остаток к оплате','—']
-    || !str_contains($rentDialog,'data-ip-month-dialog') || !str_contains($rentDialog,'view=invoices')) {
-    throw new RuntimeException('The selected rent month must show its 1C balances and link to that month’s invoices');
+$rentPanel=ob_get_clean();
+if (count($tables['Счета']['headings'])!==14 || count($tables['Счета']['rows'])!==1
+    || $tables['Счета']['rows'][0][0]!=='10.2026' || $tables['Счета']['secondaryAmounts'][0][5]!=='210 ₽'
+    || !$tables['Отчёт по месяцам услуг']['rowLinks'][0]['active']
+    || !str_contains($rentPanel,'class="analytics-panel"') || !str_contains($rentPanel,'data-ip-month-divider')
+    || !str_contains($rentPanel,'#ip-month-2026-10') || str_contains($rentPanel,'<dialog')) {
+    throw new RuntimeException('The selected rent month must show every invoice column and only that month’s invoices');
 }
+array_pop($ipData['rows']);
 $_GET=[];
+$ipPanelMonth=null;
 $ipRentView='invoices';
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';

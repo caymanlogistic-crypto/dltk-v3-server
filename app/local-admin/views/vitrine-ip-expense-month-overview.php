@@ -16,7 +16,7 @@ foreach ($ipReport['monthSummaries'] as $month=>$summary) {
     if ($overdue>0) $monthWarnings[count($months)]=4;
     if ($overdue===0) $values[3]=null;
     $months[]=[substr($month,5).'.'.substr($month,0,4),...array_map($money,$values)];
-    $monthLinks[]=['id'=>'ip-month-'.$month,'href'=>$ipUrl('variable-expenses',$month)];
+    $monthLinks[]=['id'=>'ip-month-'.$month,'href'=>$ipUrl('variable-expenses',$month),'active'=>$month===($ipPanelMonth??null)];
     $notes=array_merge($notes,$summary['notes']);
 }
 $totalValues=array_map(static fn(?int $minor): string=>$money(
@@ -33,16 +33,8 @@ if ($totals[3]===0) $totalValues[3]='—';
     <p class="analytics-note"><?= $escape($note) ?></p>
   <?php endforeach; ?>
 </section>
-<?php if (isset($_GET['month'])):
-    $selected=$ipReport['month'];
-    $monthDialogTitle='Переменные расходы за '.substr($selected,5).'.'.substr($selected,0,4).' (без НДС)';
-    [$issuance,$payment]=workspace_ip_expense_amount_rows($ipData);
-    $monthDialogRows=[];
-    foreach ($issuance+$payment as $label=>$value) $monthDialogRows[]=[$label,$value];
-    $monthDialogWarnings=[2=>[0,1],6=>[0,1]];
-    $monthDialogNotes=workspace_ip_expense_source_notes($ipData['missing_sources']);
-    $monthDialogClose=$ipUrl('variable-expenses').'#ip-month-'.$selected;
-    $monthDialogDetails=$ipUrl('variable-expenses',$selected,'month');
-    $monthDialogDetailsLabel='Все счета за месяц';
-    require __DIR__.'/vitrine-ip-month-dialog.php';
+<?php if (($ipPanelMonth??null)!==null):
+    $monthPanelTitle='Переменные расходы за '.substr($ipPanelMonth,5).'.'.substr($ipPanelMonth,0,4);
+    $monthPanelView='vitrine-ip-expense-summary.php';
+    require __DIR__.'/vitrine-ip-month-panel.php';
 endif; ?>
