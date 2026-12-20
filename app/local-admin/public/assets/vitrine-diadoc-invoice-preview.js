@@ -379,10 +379,14 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
             ? 'Оплачен' : `Оплачено ${paidAmount} · Остаток ${balanceAmount}`;
         }
       }
+      const waitingForClosing=waiting && workflow.waitingForClosing!==false;
+      const defaultClosingReason=waitingForClosing && workflow.blockReason==='Решение сохранено. Ожидается УПД или акт.';
+      const signatureLabel=waiting ? (waitingForClosing ? 'Ожидает УПД или акт' : '') : workflow?.signatureLabel;
       const details=[
-        ['block',[workflow?.blockReason,accounting?.state==='review' ? accounting.diagnosticMessage : ''].filter(Boolean).join(' ')],
+        ['block',[defaultClosingReason ? '' : workflow?.blockReason,
+          accounting?.state==='review' ? accounting.diagnosticMessage : ''].filter(Boolean).join(' ')],
         ['comment',workflow?.comment ? `Комментарий · ${workflow.comment}` : ''],
-        ['signature',waiting ? 'Ожидает УПД или акт' : workflow?.signatureLabel],
+        ['signature',signatureLabel],
       ];
       for (const [field,text] of details) {
         const element=workflowStatus.querySelector(`[data-diadoc-workflow-${field}]`);
