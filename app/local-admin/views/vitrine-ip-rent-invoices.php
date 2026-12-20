@@ -6,6 +6,7 @@ $amountLabels=['Выставлено','Оплачено по 1С','Остато�
 $amountCells=static fn(array $row): array=>array_map(static fn(string $key): string=>$money($row[$key]),$amountColumns);
 $selected=$_GET['month']??null;
 $selectedData=workspace_ip_report_is_month($selected) ? (array_column($ipData['months'],null,'service_month')[$selected]??null) : null;
+$sourceNotes=workspace_ip_report_source_notes($ipData['missing_sources']??[]);
 
 if ($ipRentView==='summary'):
     $summaryCells=static fn(array $row): array=>array_slice($amountCells($row),0,5);
@@ -26,15 +27,12 @@ if ($ipRentView==='summary'):
       $months,range(1,6),['Итого',$totals['distinct_invoice_count'],...$summaryCells($totals)],
       alertAmounts:$monthWarnings,layoutPart:'months',alertTotalAmount:workspace_trip_amount_minor($totals['overdue_amount'])>0 ? 6 : null,
       minimumTableWidth:825,minimumColumnWidths:[90,95,119,119,119,119,119],rowLinks:$monthLinks); ?>
-  <p class="analytics-note">Источник — 1С. В итоге указано число уникальных счетов за период.
-    Остаток к оплате включает все непогашенные суммы, в том числе суммы с неизвестным сроком оплаты.
-    <?php if (in_array(null,$totals,true)): ?>Прочерк означает, что в 1С недостаточно данных для показателя.<?php endif; ?></p>
-  <?php foreach ($ipData['missing_sources']??[] as $sourceGap): ?>
+  <?php foreach ($sourceNotes as $sourceGap): ?>
     <p class="analytics-note"><?= $escape($sourceGap) ?></p>
   <?php endforeach; ?>
 </section>
 <?php if (($ipPanelMonth??null)!==null):
-    $monthPanelTitle='Счета за аренду за '.$monthLabel($ipPanelMonth);
+    $monthPanelTitle='Счета за аренду за '.$monthLabel($ipPanelMonth).' (без НДС)';
     $monthPanelView='vitrine-ip-rent-invoice-table.php';
     require __DIR__.'/vitrine-ip-month-panel.php';
 endif; ?>
@@ -47,5 +45,8 @@ endif; ?>
     <?php endif; ?>
   </header>
   <?php require __DIR__.'/vitrine-ip-rent-invoice-table.php'; ?>
+  <?php foreach ($sourceNotes as $sourceGap): ?>
+    <p class="analytics-note"><?= $escape($sourceGap) ?></p>
+  <?php endforeach; ?>
 </section>
 <?php endif; ?>
