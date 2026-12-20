@@ -24,6 +24,7 @@ function diadoc_incoming_invoice_closings(array $row,?array &$expected=null): ar
     } finally { $zip->close(); }
     $closings=array_column($files,'closing');
     if ($holder!==null || $expected!==null) array_push($closings,...diadoc_incoming_invoice_later_closings($row,$holder,$expected));
+    if ($expected!==null) return $closings;
     return array_values(array_column($closings,null,'identity'));
 }
 
@@ -39,15 +40,17 @@ function diadoc_incoming_invoice_later_closings(array $row,?array $holder,?array
     $reverse=$linked ? ' OR (d.message_id,d.entity_id) IN ('.implode(',',array_fill(0,count($linked),'(?,?)')).')' : '';
     $scope=$expected===null ? 'AND d.message_id<>?' : 'AND (d.message_id<>? OR d.entity_id<>?)';
     $availability=$expected===null ? 'AND m.pending=0 AND m.archive_version IS NOT NULL' : '';
+    $dateScope=$expected===null ? 'AND d.document_date>=?' : '';
     $parameters=$expected===null ? [$row['box_id'],$row['message_id']] : [$row['box_id'],$row['message_id'],$row['entity_id']];
+    if ($expected===null) $parameters[]=$holder['date'];
     $rows=wquery("SELECT d.box_id,d.message_id,d.entity_id,d.document_type,d.document_date,d.payload,m.archive_version,m.pending AS archive_pending
         FROM diadoc_documents d LEFT JOIN diadoc_messages m USING (box_id,message_id)
-        WHERE d.box_id=? $scope $availability AND (d.document_date IS NULL OR d.document_date>=?) AND d.document_direction='Inbound'
+        WHERE d.box_id=? $scope $availability $dateScope AND d.document_direction='Inbound'
             AND d.document_type IN ('UniversalTransferDocument','AcceptanceCertificate','XmlAcceptanceCertificate','Nonformalized')
             AND (JSON_CONTAINS(d.payload->'$.InitialDocumentIds',JSON_OBJECT('EntityId',?,'MessageId',?))$reverse)
             AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
             AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')
-        ORDER BY d.id LIMIT 13",[...$parameters,$holder['date']??$row['document_date']??'1000-01-01',
+        ORDER BY d.id LIMIT 13",[...$parameters,
         diadoc_invoice_workflow_remote_guid($row['entity_id']),diadoc_invoice_workflow_remote_guid($row['message_id']),
         ...array_merge([], ...array_values($linked))])->fetchAll();
     if (count($rows)>12) {
@@ -96,7 +99,8 @@ function diadoc_incoming_invoice_view(
     array $row,array $item,array $comparison,?array $record,array $documents,bool $originalVerified
 ): array {
     $bucket=$row['approved_bucket'];
-    $state=$record['state']??($comparison['state']==='posted' ? 'posted' : 'review');
+    $state=diadoc_incoming_invoice_display_state($record)??($comparison['state']==='posted' ? 'posted' : 'review');
+    $decisionPackage=json_decode($record['decision_package']??'null',true);
     $actions=[];
     $reason=null;
     $worker=diadoc_invoice_workflow_worker_allowed($bucket);
@@ -117,7 +121,7 @@ function diadoc_incoming_invoice_view(
         $actions=[];
     }
     $messages=[
-        'waiting_support'=>json_decode($record['decision_package']??'null',true)['waitReason']??'Решение сохранено. Ожидается УПД или акт.',
+        'waiting_support'=>$decisionPackage['waitReason']??'Решение сохранено. Ожидается УПД или акт.',
         'recheck_required'=>'Данные изменились. Счёт возвращён администратору на сверку.',
         'revoke_pending'=>'В Диадоке требуется подписать предложения об аннулировании. ЛК проверяет отправку.',
     ];
@@ -134,15 +138,13 @@ function diadoc_incoming_invoice_view(
             $urls[]=diadoc_invoice_workflow_document_url(diadoc_invoice_workflow_remote_document($document));
         }
     }
-    if ($state==='prepare_pending') {
-        $reason=json_decode($record['decision_package']??'null',true)['waitReason']??$reason;
-    }
     $source=diadoc_incoming_invoice_source($row);
     $signature=diadoc_incoming_invoice_signature_label($source,$state);
     $view=['state'=>$state,'workflowVersion'=>2,'source'=>$source,'signatureLabel'=>$signature,'revision'=>hash('sha256',wjson([$row['approved_at'],$row['approved_revision'],
         $comparison['revision']??null,$state,$record['updated_at']??null])),'actions'=>$actions,
         'hasDifference'=>$comparison['hasDifference'],'assignedRole'=>null,'comment'=>$record['comment']??null,
         'blockReason'=>$reason,'revocationDocuments'=>$urls,'needsRecheck'=>$state==='recheck_required',
+        'waitingForClosing'=>$state==='waiting_support' && ($decisionPackage['waitingForClosing']??true),
         'approvedAt'=>$record['approved_at']??null,'acceptedAt'=>$record['accepted_at']??null];
     if (function_exists('incoming_invoice_onec_status')) {
         $view['accounting']=incoming_invoice_onec_status(diadoc_incoming_invoice_source($row),(string)$row['id']);
@@ -277,7 +279,8 @@ function diadoc_incoming_invoice_export_pdf_lines(array $approved,array $closing
 
 function diadoc_incoming_invoice_export(array $row,array $snapshot,array $package,?array $registerOriginal=null): void {
     $closings=$package['closings'];
-    if (!function_exists('incoming_invoice_onec_enqueue') || !$closings || !empty($package['waitReason'])) return;
+    $manifest=$package['accountingManifest']??null;
+    if (!function_exists('incoming_invoice_onec_enqueue') || !$closings || $manifest===null || !empty($package['waitReason'])) return;
     $invoice=['number'=>$snapshot['number'],'date'=>$snapshot['date'],'organizationInn'=>$closings[0]['buyer']??$closings[0]['buyerInn']??null,
         'sellerInn'=>$snapshot['sellerInn'],'amountMinor'=>$snapshot['total'],'currency'=>'RUB'];
     $lines=array_map(static fn(array $line): array=>['text'=>$line['service'],
@@ -290,18 +293,12 @@ function diadoc_incoming_invoice_export(array $row,array $snapshot,array $packag
     if ($main===null) return;
     $documents[]=$main;
     $registerRequired=!empty($package['registerRequired']);
-    if (diadoc_incoming_invoice_source($row)==='manual') {
-        [$register]=diadoc_invoice_catalog_register($row,$snapshot['sellerInn']);
-        if ($register!==null) {
-            $registerRequired=true;
-            $registerOriginal=diadoc_incoming_invoice_attachment($register,'register',null,null,(int)$register['archive_member']);
-        }
-    }
     if ($registerRequired && $registerOriginal===null) return;
     if ($registerOriginal!==null) $documents[]=$registerOriginal;
-    $manifest=array_map(static fn(array $document): array=>array_intersect_key($document,['kind'=>true,'identity'=>true]),$documents);
+    if (!diadoc_incoming_invoice_manifest_matches($manifest,
+        diadoc_incoming_invoice_manifest_from_documents($row,$registerRequired,$documents))) return;
     incoming_invoice_onec_enqueue(diadoc_incoming_invoice_source($row),(string)$row['id'],
-        ['invoice'=>$invoice,'lines'=>$lines,'package'=>['registerRequired'=>$registerRequired,'requiredAttachments'=>$manifest]],$documents);
+        ['invoice'=>$invoice,'lines'=>$lines,'package'=>$manifest],$documents);
 }
 
 function diadoc_incoming_invoice_attachment(
@@ -343,6 +340,14 @@ function diadoc_incoming_invoice_decide(
         $package['closings']=$closings;
         $package['registerRequired']=!empty($item['needsRegister']) || ((int)($row['register_flags']??0)&DIADOC_REGISTER_IN_PACKAGE)!==0;
         $transport=diadoc_incoming_invoice_transport_items($closings);
+        if ($action==='approve' && $local) {
+            [$register]=diadoc_invoice_catalog_register($row,$snapshot['sellerInn']);
+            if ($register!==null) {
+                $package['registerRequired']=true;
+                $registerOriginal=diadoc_incoming_invoice_attachment($register,'register',null,null,(int)$register['archive_member']);
+            }
+            $package['accountingManifest']=diadoc_incoming_invoice_accounting_manifest($row,$package,$registerOriginal);
+        }
     }
     $ready=$action==='approve' && ($local ? (bool)$closings : $package['waitReason']===null);
     $state=$action==='revoke' ? ($local ? 'revoked' : 'revoke_pending')
@@ -660,11 +665,10 @@ function diadoc_incoming_invoice_set_rate_pair(
     }
 }
 
-function diadoc_incoming_invoice_visible_payments(array $row,array $receipt,array $table): array {
-    if (!function_exists('incoming_invoice_onec_trip_payments_visible') || !terminal_invoice_visible($table,'H')) return [];
-    $snapshot=json_decode($receipt['snapshot'],true,64,JSON_THROW_ON_ERROR);
+function diadoc_incoming_invoice_visible_trips(array $lines,array $table): array {
+    if (!terminal_invoice_visible($table,'H')) return [];
     $expected=[];
-    foreach ($snapshot['lines']??[] as $line) {
+    foreach ($lines as $line) {
         if (!empty($line['recordId']) && !empty($line['trip']) && empty($line['old'])) {
             $expected[(int)$line['recordId']]=(int)$line['trip'];
         }
@@ -680,6 +684,14 @@ function diadoc_incoming_invoice_visible_payments(array $row,array $receipt,arra
         $allowed=array_fill_keys(array_column(vitrine_data($numbers,false,['H'=>true],$table,false)['rows'],'rowIndex'),true);
         foreach ($current as $trip) if (isset($allowed[$trip['row_num']])) $visible[(int)$trip['id']]=(int)$trip['row_num'];
     }
+    return $visible;
+}
+
+function diadoc_incoming_invoice_visible_payments(array $row,array $receipt,array $table): array {
+    if (!function_exists('incoming_invoice_onec_trip_payments_visible')) return [];
+    $snapshot=json_decode($receipt['snapshot'],true,64,JSON_THROW_ON_ERROR);
+    $visible=diadoc_incoming_invoice_visible_trips($snapshot['lines']??[],$table);
+    if (!$visible) return [];
     $payment=incoming_invoice_onec_trip_payments_visible(diadoc_incoming_invoice_source($row),(string)$row['id'],array_keys($visible));
     return array_map(static function(array $entry) use ($visible): array {
         $number=$visible[$entry['tripId']];

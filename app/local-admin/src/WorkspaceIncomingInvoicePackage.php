@@ -2,14 +2,16 @@
 declare(strict_types=1);
 
 function diadoc_incoming_invoice_signature_package_reason(
-    array $expected,array $closings,array $transport,string $invoiceStatus,bool $registerRequired,?string $registerKey
+    array $expected,array $closings,array $transport,string $invoiceStatus,bool $registerRequired,?string $registerKey,
+    ?bool &$waitingForClosing=null
 ): ?string {
     if ($invoiceStatus!=='current') return 'Ожидается доступ к оригиналу счёта или его реестра.';
     $present=array_fill_keys(array_map('diadoc_incoming_invoice_transport_key',$transport),true);
     $missing=[];
     foreach ($expected as $key=>$kind) {
-        if ($kind==='register' ? $registerKey===null : !isset($present[$key])) $missing[$kind]=true;
+        if ($kind==='register' ? $key!==$registerKey : !isset($present[$key])) $missing[$kind]=true;
     }
+    $waitingForClosing=!$closings || !$transport || isset($missing['act']) || isset($missing['upd']);
     if ($registerRequired && $registerKey===null) $missing['register']=true;
     if (isset($missing['unknown'])) return 'Уточняется состав связанных документов Диадока.';
     if ($missing) {
@@ -55,8 +57,11 @@ function diadoc_incoming_invoice_prepare_package(array $row,array $package,?stri
         : diadoc_incoming_invoice_attachment($register,'register',null,null,(int)$register['archive_member']);
     if ($registerKey!==$package['registerOriginalKey']) $original=null;
     $status=diadoc_invoice_workflow_package_status($package['invoice']??[],true);
+    $waitingForClosing=false;
     $package['waitReason']=diadoc_incoming_invoice_signature_package_reason($expected,$package['closings'],$transport,
-        $status,$package['registerRequired'],$original===null ? null : $registerKey);
+        $status,$package['registerRequired'],$original===null ? null : $registerKey,$waitingForClosing);
+    $package['waitingForClosing']=$waitingForClosing;
+    $package['accountingManifest']=diadoc_incoming_invoice_accounting_manifest($row,$package,$original);
     return [$package,$transport,$original,$status];
 }
 
@@ -71,7 +76,7 @@ function diadoc_incoming_invoice_prepare_wait_reason(array $operation,array $pay
     $stored=json_decode($record['decision_package']??'null',true);
     if (!is_array($stored)) return 'Уточняется состав оригиналов перед отправкой на подписание.';
     [$package,$transport,,$status]=diadoc_incoming_invoice_prepare_package($row,$stored,$row['approved_inn']);
-    if ($status==='changed') return null;
+    if ($status==='changed') return 'Оригиналы комплекта изменились. Счёт требует повторной проверки.';
     if ($package['waitReason']===null && !diadoc_incoming_invoice_prepare_transport_covers($transport,$payload['documents'])) {
         $package['waitReason']='Состав комплекта обновился. Ожидается постановка всех закрывающих документов на подписание.';
     }
@@ -92,10 +97,103 @@ function diadoc_incoming_invoice_original_pending(array $operation): bool {
         [$operation['document_id'],$operation['approval_at'],$operation['source_revision']])->fetchColumn();
 }
 
+function diadoc_incoming_invoice_display_state(?array $record): ?string {
+    $state=$record['state']??null;
+    if (!in_array($state,['prepare_pending','approved','accepted'],true)) return $state;
+    $package=json_decode($record['decision_package']??'null',true);
+    return empty($package['waitReason']) ? $state : 'waiting_support';
+}
+
 function diadoc_incoming_invoice_prepare_transport_covers(array $expected,array $actual): bool {
+    if (count($expected)!==count($actual)) return false;
     $queued=array_fill_keys(array_map('diadoc_incoming_invoice_transport_key',$actual),true);
+    if (count($queued)!==count($actual)) return false;
     foreach ($expected as $document) {
         if (!isset($queued[diadoc_incoming_invoice_transport_key($document)])) return false;
     }
     return true;
+}
+
+function diadoc_incoming_invoice_manifest_from_documents(array $row,bool $registerRequired,array $documents): array {
+    return ['registerRequired'=>$registerRequired,'approvalAt'=>$row['approved_at'],'approvalRevision'=>$row['approved_revision'],
+        'requiredAttachments'=>array_map(static fn(array $document): array=>['kind'=>$document['kind'],'identity'=>$document['identity']],$documents)];
+}
+
+function diadoc_incoming_invoice_accounting_manifest(array $row,array $package,?array $register): ?array {
+    $required=!empty($package['registerRequired']);
+    if (empty($package['closings']) || !empty($package['waitReason']) || ($required && $register===null)) return null;
+    $invoice=diadoc_incoming_invoice_attachment($row,'invoice',null,null);
+    if ($invoice===null) return null;
+    return diadoc_incoming_invoice_manifest_from_documents($row,$required,
+        [...$package['closings'],$invoice,...($register===null ? [] : [$register])]);
+}
+
+function diadoc_incoming_invoice_manifest_matches(?array $current,array $remote): bool {
+    if (!$current || ($current['registerRequired']??null)!==($remote['registerRequired']??null)
+        || ($current['approvalAt']??null)!==($remote['approvalAt']??null)
+        || ($current['approvalRevision']??null)!==($remote['approvalRevision']??null)
+        || !is_array($current['requiredAttachments']??null) || !is_array($remote['requiredAttachments']??null)) return false;
+    $keys=static function(array $documents): array {
+        $result=[];
+        foreach ($documents as $document) $result[]=wjson([$document['kind']??null,$document['identity']??null]);
+        sort($result,SORT_STRING);
+        return $result;
+    };
+    return $keys($current['requiredAttachments'])===$keys($remote['requiredAttachments']);
+}
+
+function diadoc_incoming_invoice_onec_package_ready(string $source,string $sourceId,array $manifest): bool {
+    if (!ctype_digit($sourceId) || (int)$sourceId<1) return false;
+    $row=wquery(diadoc_invoice_catalog_query(point:true,approval:true).' AND d.id=?',[(int)$sourceId])->fetch();
+    if (!$row || $source!==diadoc_incoming_invoice_source($row) || $row['revoked'] || $row['review_revoked']) return false;
+    $record=diadoc_invoice_workflow_record($row);
+    if (($record['last_action']??null)!=='approve' || !in_array($record['state'],['prepare_pending','approved','accepted'],true)) return false;
+    $package=json_decode($record['decision_package']??'null',true);
+    if (!is_array($package)) return false;
+    if ($source==='manual') {
+        if (diadoc_invoice_workflow_package_status($package['invoice']??[],true)!=='current') return false;
+        $package['closings']=diadoc_incoming_invoice_closings($row);
+        [$registry]=diadoc_invoice_catalog_register($row,$row['approved_inn']);
+        $register=$registry===null ? null
+            : diadoc_incoming_invoice_attachment($registry,'register',null,null,(int)$registry['archive_member']);
+        $package['registerRequired']=!empty($package['registerRequired']) || $registry!==null;
+        $current=diadoc_incoming_invoice_accounting_manifest($row,$package,$register);
+    } else {
+        [$package]=diadoc_incoming_invoice_prepare_package($row,$package,$row['approved_inn']);
+        $current=$package['accountingManifest'];
+    }
+    return diadoc_incoming_invoice_manifest_matches($current,$manifest);
+}
+
+function diadoc_incoming_invoice_accounting_package_ready(array $row,array $workflow,array $operation,array $manifest): bool {
+    $package=json_decode($workflow['decision_package']??'null',true);
+    if (!is_array($package) || !empty($package['waitReason']) || ($workflow['last_action']??null)!=='approve'
+        || !in_array($workflow['state']??null,['approved','accepted'],true)
+        || !diadoc_incoming_invoice_manifest_matches($package['accountingManifest']??null,$manifest)) return false;
+    if (diadoc_incoming_invoice_source($row)==='manual') return true;
+    if (($operation['state']??null)!=='confirmed') return false;
+    $known=[];
+    diadoc_incoming_invoice_later_closings($row,null,$known);
+    $zip=diadoc_invoice_connection_open_archive($row);
+    if ($zip===null) return false;
+    try { diadoc_invoice_support_candidates($row,$zip,$known,onlyExpected:true); }
+    finally { $zip->close(); }
+    if (array_diff_assoc($known,$package['expectedOriginals']??[])) return false;
+
+    $payload=json_decode($operation['payload']??'null',true);
+    $results=json_decode($operation['result']??'null',true);
+    if (!is_array($results) || !diadoc_invoice_workflow_package_matches($payload['documents']??[])
+        || !diadoc_invoice_workflow_package_matches($package['invoice']??[])) return false;
+    $confirmed=[];
+    foreach ($results as $result) {
+        $doc=$result['evidence']['matchedDocument']??[];
+        if (!in_array($result['outcome']??null,['requested','signed'],true)) continue;
+        $key=diadoc_incoming_invoice_transport_key(['box_id'=>$doc['boxId']??null,
+            'message_id'=>$doc['messageId']??null,'entity_id'=>$doc['entityId']??null]);
+        if ($key!==null) $confirmed[$key]=true;
+    }
+    foreach ($package['closings'] as $closing) {
+        if (!isset($confirmed[diadoc_incoming_invoice_transport_key($closing['transport']??[])])) return false;
+    }
+    return !empty($package['closings']);
 }

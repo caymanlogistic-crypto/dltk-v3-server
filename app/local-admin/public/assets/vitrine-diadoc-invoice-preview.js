@@ -27,13 +27,15 @@ const diadocWorkflowStates={
 };
 
 window.VitrineDiadocWorkflowLabel=workflow=>{
+  if (workflow?.workflowVersion===2 && workflow.state==='waiting_support') return 'Согласован · ожидает УПД или акт';
   if (workflow?.workflowVersion===2 && ['prepare_pending','approved','accepted'].includes(workflow.state)) return 'Согласован';
   return Object.hasOwn(diadocWorkflowStates,workflow?.state) ? diadocWorkflowStates[workflow.state] : '';
 };
 
 window.VitrineDiadocWorkflowDocument=(link,workflow,posted=false)=>{
   const decision=workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
-  const label=workflow?.workflowVersion===2 && workflow.signatureLabel
+  const label=workflow?.workflowVersion===2 && workflow.state==='waiting_support' ? decision
+    : workflow?.workflowVersion===2 && workflow.signatureLabel
     ? [decision,workflow.signatureLabel].join(' · ')
     : posted ? diadocPostingLabel : decision;
   if (!label) return link;
@@ -386,6 +388,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (operation==='revoke') {
         button.textContent=workflow?.source==='manual' ? 'Аннулировать' : 'Аннулировать в Диадоке';
       }
+      if (operation==='approve') button.textContent=workflow?.workflowVersion===2 ? 'Передать в бухгалтерию' : 'Согласовать';
     }
     const urls=workflow?.revocationDocuments??[];
     while (revocationLinks.length>2) revocationLinks.pop().remove();
@@ -638,6 +641,11 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         }
         workflowDraft=null;
         renderWorkflow(data.workflow);
+        if (operation==='approve' && data.workflow.workflowVersion===2 && data.workflow.state==='waiting_support') {
+          window.PlanexNotifications.show({tone:'info',message:data.workflow.waitingForClosing
+            ? 'Счёт согласован. Передадим в бухгалтерию, когда поступит УПД или акт.'
+            : 'Счёт согласован. Передадим в бухгалтерию, когда будет доступен полный комплект.'});
+        }
         if (data.workflow.warning) window.PlanexNotifications.show({tone:'warning',message:data.workflow.warning});
         refreshTransferList=true;
         workflowNeedsReload=true;

@@ -168,7 +168,7 @@ function diadoc_invoice_support_kind(mixed $type,mixed $title): ?string {
     return null;
 }
 
-function diadoc_invoice_support_candidates(array $row,ZipArchive $zip,?array &$expected=null): array {
+function diadoc_invoice_support_candidates(array $row,ZipArchive $zip,?array &$expected=null,bool $onlyExpected=false): array {
     $json=$zip->getFromName('diadoc-message.json',2_000_000);
     $manifest=is_string($json) ? json_decode($json,true) : null;
     $message=$row['message_id']; $invoice=$row['entity_id'];
@@ -203,7 +203,7 @@ function diadoc_invoice_support_candidates(array $row,ZipArchive $zip,?array &$e
             $expected[$row['box_id'].'/'.$message.'/'.$id]=$register ? 'register' : $support[$id];
         }
     }
-    if (!$support || count($support)>12) return [];
+    if ($onlyExpected || !$support || count($support)>12) return [];
     $deadline=hrtime(true)+3_000_000_000;
     $holder=diadoc_invoice_support_holder($row,$zip,$deadline);
     if ($holder===null) return [];

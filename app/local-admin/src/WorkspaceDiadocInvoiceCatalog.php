@@ -478,7 +478,9 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             $id=$document['id'];
             $saved=$receipts[$id]??null;
             if ($workingInbox) {
-                $document['workflow']=['state'=>$workflows[$id]['state']
+                $state=diadoc_incoming_invoice_updated_rules() ? diadoc_incoming_invoice_display_state($workflows[$id]??null)
+                    : ($workflows[$id]['state']??null);
+                $document['workflow']=['state'=>$state
                     ?? ($saved!==null ? 'posted'
                         : ($terminal && !diadoc_incoming_invoice_updated_rules() ? 'senior_review' : 'review'))];
                 if (diadoc_incoming_invoice_updated_rules()) {

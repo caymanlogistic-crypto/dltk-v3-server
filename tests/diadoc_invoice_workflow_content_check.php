@@ -92,6 +92,23 @@ try {
         || !diadoc_incoming_invoice_prepare_transport_covers([$act,$upd],[$act,$upd])) {
         throw new RuntimeException('Recovery requires all expected originals and refresh must fill the old partial queue');
     }
+    $registerA=diadoc_incoming_invoice_transport_key(['entity_id'=>$registerId]+$unsigned);
+    $registerB=diadoc_incoming_invoice_transport_key(['entity_id'=>$signatureId]+$unsigned);
+    if (diadoc_incoming_invoice_signature_package_reason($expected+[$registerA=>'register',$registerB=>'register'],
+        $closings,[$act,$upd],'current',true,$registerA)===null
+        || diadoc_incoming_invoice_prepare_transport_covers([$act,$upd],[$act,$upd,$unsigned])) {
+        throw new RuntimeException('An unrelated register must not fill a required registry slot or add the source invoice to signature dispatch');
+    }
+    $manifestRow=['approved_at'=>'2026-12-19 10:00:00.000000','approved_revision'=>str_repeat('a',64)];
+    $manifestDocs=[['kind'=>'invoice','identity'=>'bill-a'],['kind'=>'upd','identity'=>'upd-a']];
+    $oldManifest=diadoc_incoming_invoice_manifest_from_documents($manifestRow,false,$manifestDocs);
+    $lateManifest=diadoc_incoming_invoice_manifest_from_documents($manifestRow,false,[...$manifestDocs,['kind'=>'act','identity'=>'act-a']]);
+    if (diadoc_incoming_invoice_manifest_matches($oldManifest,$lateManifest)
+        || diadoc_incoming_invoice_manifest_matches($oldManifest,array_replace($oldManifest,['approvalRevision'=>str_repeat('b',64)]))
+        || diadoc_incoming_invoice_display_state(['state'=>'accepted','decision_package'=>wjson(['waitReason'=>'Ожидается акт'])])!=='waiting_support'
+        || diadoc_incoming_invoice_display_state(['state'=>'accepted','decision_package'=>wjson(['waitReason'=>null])])!=='accepted') {
+        throw new RuntimeException('A late required original blocks the old accounting snapshot and exposes waiting even after old signature confirmation');
+    }
     $review=['state'=>'review','lines'=>[['key'=>'idle','supplement'=>'idle','issue'=>'Нет суммы простоя в рейсе','old'=>false]]];
     if (diadoc_invoice_workflow_block_reason($review,[$unsigned])===null
         || diadoc_invoice_workflow_block_reason($review,[$unsigned],true)!==null
