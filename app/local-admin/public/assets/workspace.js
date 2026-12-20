@@ -58,6 +58,9 @@
      const weights=columns.map(column=>Number(column.dataset.ipColumnWeight));
      table.dataset.ipColumnsReady='';
      const minimumTableWidth=Number(wrap.dataset.ipTableWidth)||0;
+     if (minimumTableWidth && monthLayout && wrap.closest('.analytics-panel')) {
+       table.style.setProperty('--ip-table-minimum',`${minimumTableWidth}px`);
+     }
      const minimumColumnWidths=columns.map(column=>Number(column.dataset.ipColumnMinimum)||0);
      attachColumns({scope:wrap.dataset.ipColumnLayout,wrap,columns,headers,weights,editable,minimumTableWidth,minimumColumnWidths});
    }

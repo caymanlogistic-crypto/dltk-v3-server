@@ -71,7 +71,7 @@ $standalone=!($ipInMonthPanel??false);
       ['Арендатор','Часть','Счёт 1С','Статус','Выставлено','Поступило','Осталось оплатить','Просрочка с'],
       $invoiceRows,[4,5,6],alertAmounts:$overdueAmounts,layoutPart:'invoices',
       minimumTableWidth:$standalone ? 1050 : WORKSPACE_IP_EXPENSE_INVOICES_PANEL_WIDTH,
-      minimumColumnWidths:$standalone ? [180,60,120,160,119,119,135,105] : [90,46,88,98,87,84,113,78]); ?>
+      minimumColumnWidths:$standalone ? [180,60,120,160,119,119,135,105] : [106,46,88,103,87,84,92,78]); ?>
 <?php if ($standalone): ?>
 </section>
 <?php endif; ?>

@@ -30,7 +30,7 @@ $ipUrl=static function(string $report,?string $month=null,?string $view=null) us
 };
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
-    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[],array $rowLinks=[]) use ($escape,$ipSelected,$ipWidthScope,$compactExpensePanel): void {
+    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[],array $rowLinks=[]) use ($escape,$ipSelected,$ipWidthScope): void {
     $weights=WORKSPACE_IP_REPORT_COLUMN_WEIGHTS[$ipSelected][$layoutPart]??[];
     $layout=['direction'=>'ip','report'=>$ipSelected,'part'=>$layoutPart];
     if ($ipWidthScope==='system') $layout['layoutScope']='system';
@@ -42,7 +42,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
         <?php endforeach; ?>
       </tr>
     <?php }; ?>
-    <div class="ws-scroll<?= $compactExpensePanel && $layoutPart!=='invoices' ? ' ip-reports-page' : '' ?>" role="region" aria-label="<?= $escape($label) ?>" tabindex="0"
+    <div class="ws-scroll" role="region" aria-label="<?= $escape($label) ?>" tabindex="0"
          data-ip-column-layout="<?= $escape(http_build_query($layout)) ?>"<?= $minimumTableWidth===null ? '' : ' data-ip-table-width="'.$minimumTableWidth.'"' ?>>
       <table class="ws-table" aria-label="<?= $escape($label) ?>">
         <colgroup>
@@ -110,8 +110,8 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
 <a class="vitrine-skip" href="#workspace">К отчётам ИП</a>
 <div class="app app--workspace">
   <?php require __DIR__.'/vitrine-topbar.php'; ?>
-  <main class="content ui-detail-card analytics-page<?= $compactExpensePanel ? '' : ' ip-reports-page' ?>" id="workspace" tabindex="-1" data-analytics-width-scope="<?= $ipWidthScope ?>">
-    <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header<?= $compactExpensePanel ? ' ip-reports-page' : '' ?>" aria-label="Отчёты ИП">
+  <main class="content ui-detail-card analytics-page ip-reports-page" id="workspace" tabindex="-1" data-analytics-width-scope="<?= $ipWidthScope ?>">
+    <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header" aria-label="Отчёты ИП">
       <h1><strong>ИП</strong></h1>
       <nav class="vitrine-catalog-actions" aria-label="Отчёты ИП">
         <?php foreach (WORKSPACE_IP_REPORTS as $id=>$title): ?>
