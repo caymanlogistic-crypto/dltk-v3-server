@@ -15,7 +15,8 @@ function diadoc_sync_start(): DateTimeImmutable {
 }
 
 function integration_diadoc_http(string $url, array $headers, ?string $post=null, int $limit=16777216): string {
-    return integration_http_bytes(INTEGRATION_DIADOC_TITLE,$url,$headers,$post,$limit);
+    return integration_http_bytes(INTEGRATION_DIADOC_TITLE,$url,$headers,$post,$limit,
+        captureValidationBody:str_starts_with($url,INTEGRATION_DIADOC_API.'/'));
 }
 
 function integration_diadoc_json(string $body): array {

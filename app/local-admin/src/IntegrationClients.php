@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 final class IntegrationServiceError extends RuntimeException {
-    public function __construct(public readonly string $kind, string $message, public readonly ?int $httpStatus=null) {
+    public function __construct(public readonly string $kind, string $message, public readonly ?int $httpStatus=null,
+        public readonly ?string $validationBody=null) {
         parent::__construct($message);
     }
 }
@@ -10,7 +11,7 @@ final class IntegrationServiceError extends RuntimeException {
 const INTEGRATION_MAX_API='https://platform-api2.max.ru';
 
 function integration_http_bytes(string $service,string $url,array $headers,?string $post=null,int $limit=16777216,
-    int $timeout=60): string {
+    int $timeout=60,bool $captureValidationBody=false): string {
     if (!function_exists('curl_init')) {
         throw new IntegrationServiceError('unavailable','На сервере недоступен HTTP-клиент интеграций.');
     }
@@ -35,7 +36,8 @@ function integration_http_bytes(string $service,string $url,array $headers,?stri
     $status=curl_getinfo($handle,CURLINFO_RESPONSE_CODE);
     if ($status!==200) {
         $kind=match ($status) {400,401,403=>'credentials',429=>'rate_limit',default=>'upstream'};
-        throw new IntegrationServiceError($kind,$service.' отклонил запрос (HTTP '.$status.').',$status);
+        $validationBody=$captureValidationBody && in_array($status,[400,422],true) ? mb_strcut($body,0,8192,'UTF-8') : null;
+        throw new IntegrationServiceError($kind,$service.' отклонил запрос (HTTP '.$status.').',$status,$validationBody);
     }
     return $body;
 }
