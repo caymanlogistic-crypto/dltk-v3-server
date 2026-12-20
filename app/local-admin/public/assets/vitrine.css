@@ -4394,7 +4394,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine-diadoc-invoice-summary:not(:has(> :not([hidden]))) { display:none; }
 .vitrine-diadoc-invoice-summary > [data-diadoc-workflow-status] {
-  flex:0 1 clamp(185px,24%,320px);
+  flex:0 1 30%;
   min-inline-size:0;
   display:flex;
   flex-direction:column;
@@ -4404,6 +4404,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-diadoc-invoice-summary [data-diadoc-workflow-state] { font-weight:700; }
 .vitrine-diadoc-invoice-payment {
   display:flex;
+  flex:0 1 25%;
   flex-wrap:wrap;
   gap:4px 16px;
   min-inline-size:0;
@@ -4413,7 +4414,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine-diadoc-invoice-payment dd { margin:2px 0 0; font-weight:600; overflow-wrap:anywhere; }
 .vitrine-diadoc-invoice-files {
   display:grid;
-  flex:1 1 270px;
+  flex:1 1 0;
   gap:4px;
   min-inline-size:0;
   margin:0;
@@ -4431,6 +4432,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 @media (max-width:760px) {
   .vitrine .vitrine-diadoc-invoice-summary { column-gap:12px; }
   .vitrine-diadoc-invoice-summary > [data-diadoc-workflow-status] { flex:1 1 155px; }
+  .vitrine-diadoc-invoice-payment { flex-basis:auto; }
   .vitrine-diadoc-invoice-files { flex-basis:100%; }
 }
 .vitrine-diadoc-services { margin-block:12px; }
