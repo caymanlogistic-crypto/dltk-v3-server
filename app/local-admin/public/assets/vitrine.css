@@ -4466,6 +4466,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .display-column-controls button:is(:hover,:focus-visible) { background:var(--surface-muted); color:var(--text-main); }
 .vitrine .display-column-controls .display-column-drag { cursor:grab; touch-action:none; }
 .vitrine [data-freeze-columns] th[data-column] .vitrine-column-letter { margin-inline-end:55px; overflow:hidden; }
+.vitrine .vitrine-table[data-ezz-grid] th[data-column] .vitrine-column-letter { margin-inline-end:64px; }
 .vitrine.display-column-dragging,.vitrine.display-column-dragging * { cursor:grabbing !important; user-select:none; }
 .vitrine :is(.vitrine-table,[data-analytics-column-order])[data-column-dragging]
   :is(th,td):is([data-column],[data-analytics-column-key]) { transition:translate 120ms ease-out; }
@@ -5356,10 +5357,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-table [data-column="C"] { --vitrine-cell-default:var(--vitrine-default-width-C,190px); }
 .vitrine .vitrine-table [data-column="D"] { --vitrine-cell-default:var(--vitrine-default-width-D,190px); }
 .vitrine .vitrine-table .vitrine-time-column[data-column] { --vitrine-cell-default:var(--time-column-width,64px); }
-.vitrine .vitrine-table[data-ezz-grid] [data-column="EZR"] { --vitrine-cell-default:84px; }
+.vitrine .vitrine-table[data-ezz-grid] [data-column="EZR"] { --vitrine-cell-default:106px; }
 .vitrine .vitrine-table[data-ezz-grid] [data-column="EZS"] { --vitrine-cell-default:172px; }
 .vitrine .vitrine-table[data-ezz-grid] :is([data-column="H"],[data-column="F"],[data-column="J"]) { --vitrine-cell-default:112px; }
-.vitrine .vitrine-table[data-ezz-grid] :is([data-column="I"],[data-column="G"],[data-column="AJ"]) { --vitrine-cell-default:84px; }
+.vitrine .vitrine-table[data-ezz-grid] :is([data-column="I"],[data-column="G"],[data-column="AJ"]) { --vitrine-cell-default:100px; }
 .vitrine .vitrine-table[data-ezz-grid] :is([data-column="S"],[data-column="C"],[data-column="B"]) { --vitrine-cell-default:144px; }
 .vitrine .vitrine-table[data-ezz-grid] [data-column="NET"] { --vitrine-cell-default:160px; }
 .vitrine .vitrine-table[data-ezz-grid] :is([data-column="E"],[data-column="AI"],[data-column="A"]) { --vitrine-cell-default:128px; }
