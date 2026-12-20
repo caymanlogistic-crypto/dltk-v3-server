@@ -32,13 +32,18 @@ function integration_ip_reports_field_valid(string $field,string $value): bool {
 }
 
 function integration_ip_reports_get(array $keys,string $suffix,bool $managed,?callable $transport=null): array {
+    [$url,$token]=integration_ip_reports_credentials($keys,$managed);
+    return ($transport??'integration_http_json')(INTEGRATION_IP_REPORTS_TITLE,$url.$suffix,null,
+        ['Authorization: Bearer '.$token],integration_ip_reports_local_host(parse_url($url,PHP_URL_HOST)));
+}
+
+function integration_ip_reports_credentials(array $keys,bool $managed): array {
     $url=$keys['apiUrl']??'';
     $token=$keys['token']??'';
     if (!integration_ip_reports_url_valid($url,$managed) || !integration_ip_reports_field_valid('token',$token)) {
         throw new IntegrationServiceError('configuration','Проверьте адрес API и токен ИП Яковлева.');
     }
-    return ($transport??'integration_http_json')(INTEGRATION_IP_REPORTS_TITLE,$url.$suffix,null,
-        ['Authorization: Bearer '.$token],integration_ip_reports_local_host(parse_url($url,PHP_URL_HOST)));
+    return [$url,$token];
 }
 
 function integration_ip_reports_check(array $keys,?callable $transport): array {
