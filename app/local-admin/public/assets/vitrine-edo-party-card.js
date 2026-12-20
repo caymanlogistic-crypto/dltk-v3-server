@@ -2,6 +2,7 @@
   const card = document.getElementById('edo-party-card');
   if (!card) return;
   const form = card.querySelector('[data-edo-party-form]');
+  const formBody = card.querySelector('.modal-body');
   const fields = Object.fromEntries([...form.querySelectorAll('input[name]')].map(field => [field.name, field]));
   const status = card.querySelector('[data-edo-status]');
   const lookup = card.querySelector('[data-edo-dadata]');
@@ -11,12 +12,13 @@
   const candidateBox = card.querySelector('[data-edo-dadata-choice]');
   const save = form.querySelector('button[type="submit"]');
   const close = card.querySelector('[data-edo-close]');
+  const closeIcon = card.querySelector('[data-edo-close-icon]');
   const leave = card.querySelector('[data-edo-leave]');
   const actions = card.querySelector('[data-edo-actions]');
   const discard = card.querySelector('[data-edo-discard]');
   const stay = card.querySelector('[data-edo-stay]');
   const labels = document.getElementById('edo-party-title');
-  let row, revision, original, returnFocus, operator, candidates, choices;
+  let row, revision, original, returnFocus, lastFieldFocus, operator, candidates, choices;
   let canEdit = false;
   let busy = false;
   let phoneBound = false;
@@ -55,7 +57,7 @@
     diadoc.disabled = !canEdit || busy || !validInn || !operator?.resolveValue();
     lookupNote.hidden = !canEdit || !validInn || fields.B.value.trim().length !== 10 || !!fields.C.value.trim();
     save.disabled = !canEdit || busy;
-    close.disabled = busy;
+    close.disabled = closeIcon.disabled = busy;
   }
 
   function askToClose() {
@@ -79,7 +81,7 @@
     leave.hidden = true;
     actions.hidden = false;
     message('');
-    close.focus();
+    (lastFieldFocus ?? close).focus();
   }
 
   async function open(id, trigger) {
@@ -120,6 +122,7 @@
         picker.textContent = operators.find(option => option.value === currentOperator)?.label || '—';
       }
       original = JSON.stringify(values());
+      lastFieldFocus = null;
       labels.textContent = row ? 'Контрагент ЭДО' : 'Добавить контрагента ЭДО';
       candidateBox.hidden = true;
       leave.hidden = true;
@@ -143,7 +146,12 @@
     return Number.isSafeInteger(id) && id > 0 ? {id,cell} : null;
   }
 
-  document.querySelector('[data-edo-party-add]')?.addEventListener('click', event => open(0,event.currentTarget));
+  const add = document.querySelector('[data-edo-party-add]');
+  if (add) {
+    add.addEventListener('click', event => open(0,event.currentTarget));
+    window.addEventListener('vitrine-tab-ready', () => { add.disabled = false; }, {once:true});
+  }
+  formBody.addEventListener('focusin', event => { lastFieldFocus = event.target; });
   document.addEventListener('dblclick', event => {
     const target = targetCell(event);
     if (!target || card.open) return;
@@ -180,13 +188,18 @@
     message('');
     try {
       const result = await request(row,{action:'dadata',inn:input.B,kpp:input.C});
-      if (fields.B.value.trim() !== input.B || fields.C.value.trim() !== input.C) return;
+      const current = values();
+      if (current.B !== input.B || current.C !== input.C) {
+        message('Реквизиты изменились во время поиска. Запустите поиск повторно.');
+        return;
+      }
       candidates = result.choices;
       const normalize = value => value.toLocaleLowerCase('ru').replace(/[^\p{L}\p{N}]/gu,'');
       const [first] = candidates;
-      const sameName = normalize(first.values.A) === normalize(input.A);
-      if (candidates.length === 1 && (!input.A || sameName) && (!input.D || input.D === first.values.D)) {
-        if (sameName) first.values.A = input.A;
+      const sameName = normalize(first.values.A) === normalize(current.A);
+      const unchanged = current.A === input.A && current.D === input.D;
+      if (candidates.length === 1 && unchanged && (!current.A || sameName) && (!current.D || current.D === first.values.D)) {
+        if (sameName) first.values.A = current.A;
         applyCandidate(first);
         return;
       }
@@ -197,7 +210,8 @@
       choices.field.setAttribute('aria-labelledby','edo-dadata-choice-label');
       candidateBox.querySelector('[data-edo-choices]').replaceChildren(choices.element);
       candidateBox.hidden = false;
-      message(candidates.length > 1 ? 'Выберите подходящую организацию по КПП.' :
+      message(candidates.length > 1 ? 'Выберите подходящую организацию по КПП.' : !unchanged ?
+        'Ввод изменился во время поиска. Сверьте результат перед подстановкой.' :
         'Название или ОГРН в карточке отличается от данных DaData. Сверьте результат перед подстановкой.');
       choices.field.focus();
     } catch (error) {
@@ -230,7 +244,10 @@
     try {
       const result = await request(row,{action:'diadoc',inn:input.B,kpp:input.C,operator:input.E});
       const current = values();
-      if (current.B !== input.B || current.C !== input.C || current.E !== input.E) return;
+      if (current.B !== input.B || current.C !== input.C || current.E !== input.E || current.F !== input.F) {
+        message('Данные изменились во время поиска. ID ЭДО в карточке сохранён.');
+        return;
+      }
       fields.F.value = result.id;
       message('ID ЭДО подставлен. Сохраните карточку.');
       fields.F.focus();
@@ -247,6 +264,7 @@
     event.preventDefault();
     if (busy || !canEdit || !leave.hidden) return;
     busy = true;
+    formBody.inert = true;
     updateButtons();
     message('');
     try {
@@ -256,6 +274,7 @@
       window.PlanexNotifications?.show({message:'Карточка сохранена.',tone:'success'});
     } catch (error) {
       if (card.open) {
+        formBody.inert = false;
         message(error.message,'danger');
         (error.message.includes('телефон') ? fields.K : fields.A).focus();
       } else {
@@ -263,11 +282,12 @@
       }
     } finally {
       busy = false;
+      formBody.inert = false;
       updateButtons();
     }
   });
   close.addEventListener('click', askToClose);
-  card.querySelector('[data-edo-close-icon]').addEventListener('click', askToClose);
+  closeIcon.addEventListener('click', askToClose);
   stay.addEventListener('click', cancelLeave);
   discard.addEventListener('click', () => card.close());
   card.addEventListener('cancel', event => {event.preventDefault();askToClose();});

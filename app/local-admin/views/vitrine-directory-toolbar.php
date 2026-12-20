@@ -72,7 +72,7 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
     <?php if (!$isCroneDirectory && !$isDatabaseDumpDirectory) require __DIR__.($embeddedCatalog || $edoPartyCard ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
     <?php if ($edoPartyCard && $catalogGrid['canEdit'] && !$archive): ?>
-    <button class="btn btn-primary" type="button" data-edo-party-add>Добавить</button>
+    <button class="btn btn-primary" type="button" data-edo-party-add disabled>Добавить</button>
     <?php endif; ?>
     <?php if ($canUploadExcel): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-directory-import
