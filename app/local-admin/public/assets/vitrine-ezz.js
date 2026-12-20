@@ -190,8 +190,9 @@
     const control = controls.get(dialog);
     const label = model.state || model.pendingRemote ? model.label : '';
     if (opening || !controls.get(dialog).sourceChanges || !model.editable) {
-      const message = model.preview ? ['Предпросмотр · Ручной ввод действует до закрытия',duplicateLabels[model.duplicate]].filter(Boolean).join(' · ')
-        : [label, model.reason, model.sourceMessage, duplicateLabels[model.duplicate]].filter(Boolean).join(' · ');
+      const duplicate = duplicateLabels[model.duplicate] ?? '';
+      const message = model.preview ? duplicate
+        : [label, model.reason, model.sourceMessage, duplicate].filter(Boolean).join(' · ');
       setStatus(dialog, message);
     }
     const link = dialog.querySelector('[data-ezz-provider]');
