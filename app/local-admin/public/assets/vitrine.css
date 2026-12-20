@@ -4869,6 +4869,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 #ezz-dialog .vitrine-ezz-field-control .vitrine-select-chevron { inset-inline-end:40px; }
 #ezz-dialog .vitrine-ezz-field-control > .vitrine-cell-icon {
   inset-block:1px; inset-inline-end:1px; z-index:1;
+  font:600 15px/1 var(--font);
 }
 #ezz-dialog .vitrine-ezz-field-control > .vitrine-cell-icon:focus-visible { outline-offset:-4px; }
 #ezz-dialog .vitrine-ezz-source-picker { grid-column:1 / -1; max-inline-size:520px; }

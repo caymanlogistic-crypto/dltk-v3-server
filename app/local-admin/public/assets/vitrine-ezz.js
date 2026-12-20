@@ -5,54 +5,62 @@
 
   function createFieldHelp(dialog) {
     let open;
-    function close(restoreFocus=false) {
-      if (!open) return;
-      const {button,note}=open;
-      open=null;
-      note.hidden=true;
-      button.setAttribute('aria-expanded','false');
-      button.removeAttribute('aria-describedby');
-      if (restoreFocus) button.focus({preventScroll:true});
+    function clearButton(button) {
+      button.setAttribute('aria-expanded', 'false');
+      button.removeAttribute('aria-controls');
     }
-    function field(label,help,id) {
-      if (!help) return {};
-      const button=document.createElement('button');
-      button.type='button';
-      button.className='vitrine-cell-icon';
-      button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8a4 4 0 1 1 6.4 3.2C13 12.2 12 13 12 15m0 4h.01"/></svg>';
-      button.dataset.ezzFieldHelpControl='';
-      button.setAttribute('aria-label','Как заполняется поле «'+label+'»');
-      button.setAttribute('aria-expanded','false');
-      const note=document.createElement('div');
-      note.id=id+'-help';
-      note.className='vitrine-invoice-difference';
-      note.dataset.ezzFieldHelpControl='';
-      note.hidden=true;
-      const source=document.createElement('div');
-      source.textContent='Источник — '+help.source;
-      const explanation=document.createElement('div');
-      explanation.textContent=help.text;
-      note.append(source,explanation);
-      button.setAttribute('aria-controls',note.id);
-      button.addEventListener('click',()=>{
-        const wasOpen=!note.hidden;
+    function close(restoreFocus = false) {
+      if (!open) return;
+      const {button, balloon} = open;
+      open = null;
+      clearButton(button);
+      balloon.close();
+      if (restoreFocus && button.getClientRects().length) button.focus({preventScroll:true});
+    }
+    function field(label, help, id) {
+      if (!help) return null;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'vitrine-cell-icon';
+      button.textContent = '?';
+      button.dataset.ezzFieldHelpControl = '';
+      button.setAttribute('aria-label', 'Как заполняется поле «' + label + '»');
+      button.setAttribute('aria-expanded', 'false');
+      button.addEventListener('click', () => {
+        const wasOpen = open?.button === button;
         close();
         if (wasOpen) return;
-        note.hidden=false;
-        button.setAttribute('aria-expanded','true');
-        button.setAttribute('aria-describedby',note.id);
-        open={button,note};
+
+        const content = document.createElement('div');
+        content.id = id + '-help';
+        const source = document.createElement('div');
+        source.textContent = 'Источник — ' + help.source;
+        const explanation = document.createElement('div');
+        explanation.textContent = help.text;
+        content.append(source, explanation);
+        const balloon = window.PlanexNotifications?.show({
+          tone:'info', title:label, message:source.textContent + ' ' + help.text, content,
+          persistent:true,
+          onDismiss() {
+            if (open?.button !== button) return;
+            open = null;
+            clearButton(button);
+          },
+        });
+        if (!balloon) return;
+        open = {button, balloon};
+        button.setAttribute('aria-expanded', 'true');
+        button.setAttribute('aria-controls', content.id);
       });
-      return {button,note};
+      return button;
     }
-    dialog.addEventListener('keydown',event=>{
-      if (event.key==='Escape' && !event.defaultPrevented && open?.button.getClientRects().length
-        && !open.button.closest('[hidden],[inert],details:not([open])')) {
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.defaultPrevented && open) {
         event.preventDefault();
         close(true);
       }
     });
-    return {field,close};
+    return {field, close};
   }
 
   function helpForField(dialog, label, key, id) {
@@ -334,11 +342,10 @@
     label.textContent = title;
     picker.field.id = 'ezz-source-' + anchor;
     label.htmlFor = picker.field.id;
-    const {button, note} = helpForField(dialog, title, helpKey, picker.field.id);
+    const helpButton = helpForField(dialog, title, helpKey, picker.field.id);
     const entry = document.createElement('div');
     entry.className = 'vitrine-ezz-field-entry';
-    entry.append(fieldControl(picker.element,button));
-    if (note) entry.append(note);
+    entry.append(fieldControl(picker.element, helpButton));
     wrapper.append(label,entry);
     fields.get(anchor).field.closest('.vitrine-invoice-party-fields').append(wrapper);
     control.sourcePickers.push(() => {
@@ -415,7 +422,7 @@
       caption.htmlFor = id;
       caption.textContent = label + (editableFields ? (required ? ' *' : ' (необязательно)') : '');
       const helpKey = model.state === 'archived' && ['number','date'].includes(key) ? 'archive.' + key : key;
-      const {button, note: helpNote} = helpForField(dialog, label, helpKey, id);
+      const helpButton = helpForField(dialog, label, helpKey, id);
       hint.id = id + '-error';
       const sourceValue = fieldValue(model.sourceData ?? {}, key);
       const boxConfirmed = key === 'carrierBox' && model.state && (!model.sourceReview
@@ -455,13 +462,12 @@
         if (field.value.length > 35) field.title = field.value;
         element = field;
       }
-      entry.append(fieldControl(element,button));
+      entry.append(fieldControl(element, helpButton));
       field.id = id;
       field.setAttribute('aria-describedby', note && !note.hidden ? hint.id + ' ' + note.id : hint.id);
       if (required && editable) field.setAttribute('aria-required', 'true');
       if (note) entry.append(note);
       entry.append(hint);
-      if (helpNote) entry.append(helpNote);
       sections.get(group).block.append(container);
       fields.set(key, {field, hint, read, group, required, note, sourceValue, container});
     }
@@ -1166,6 +1172,7 @@
   document.addEventListener('change', updateFieldFeedback);
   document.addEventListener('close', event => {
     if (!event.target.matches('[data-ezz-dialog]') || event.target.open) return;
+    fieldHelp.get(event.target)?.helper.close();
     const control = controls.get(event.target);
     if (!control) return;
     clearTimeout(control.validationTimer);
