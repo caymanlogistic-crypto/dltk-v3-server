@@ -2,10 +2,16 @@
 $statuses=['settled'=>'Погашен','waiting'=>'Ждёт оплаты','overdue'=>'Просрочен'];
 $unknownStatuses=['paid'=>'Оплачен','unpaid'=>'Не оплачен, срок не указан','partial'=>'Частично оплачен, срок не указан','unknown'=>'Нет данных об оплате'];
 $monthPanel=$ipInMonthPanel??false;
+$invoiceRows=$ipData['rows'];
+if ($selectedData!==null) {
+    $invoiceRows=array_filter($invoiceRows,static fn(array $row): bool=>$row['service_month']===$selected);
+}
+if ($monthPanel) {
+    $invoiceRows=workspace_ip_report_invoices_by_tenant($invoiceRows,'status','settled');
+}
 $invoices=[];
 $invoiceWarnings=$withVatRows=[];
-foreach ($ipData['rows'] as $row) {
-    if ($selectedData!==null && $row['service_month']!==$selected) continue;
+foreach ($invoiceRows as $row) {
     $index=count($invoices);
     if (workspace_trip_amount_minor($row['overdue_amount'])>0) $invoiceWarnings[$index]=$monthPanel ? 5 : 9;
     if ($monthPanel) {

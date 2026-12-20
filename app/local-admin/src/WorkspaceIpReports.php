@@ -27,11 +27,26 @@ const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     'monthly-rent-invoices'=>[
         'months'=>[13,10,11,11,13,11,11],
         'divider'=>[100],
+        'month-issuance'=>[70,30],
+        'month-payments'=>[70,30],
         'month-invoices'=>[15,14,24,16,17,14],
         'invoices'=>[10,11,11,9,14,15,15,13,9,10,12,11,11,8],
         'review'=>[10,12,22,12,44],
     ],
 ];
+
+function workspace_ip_report_invoices_by_tenant(array $rows,string $statusField,string $paidStatus): array {
+    $name=static fn(array $row): string=>str_replace('ё','е',mb_strtolower(trim((string)($row['tenant']??'')),'UTF-8'));
+    usort($rows,static function(array $left,array $right) use ($statusField,$paidStatus,$name): int {
+        $paymentOrder=(($left[$statusField]??null)===$paidStatus)<=>(($right[$statusField]??null)===$paidStatus);
+        if ($paymentOrder!==0) return $paymentOrder;
+
+        $leftName=$name($left);
+        $rightName=$name($right);
+        return (($leftName==='')<=>($rightName==='')) ?: strcmp($leftName,$rightName);
+    });
+    return $rows;
+}
 
 function workspace_ip_reports_request(string $suffix=''): array {
     [$keys,$version]=workspace_ip_reports_connection();

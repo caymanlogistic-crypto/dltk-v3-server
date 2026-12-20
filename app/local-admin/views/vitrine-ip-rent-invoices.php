@@ -33,7 +33,7 @@ if ($ipRentView==='summary'):
 </section>
 <?php if (($ipPanelMonth??null)!==null):
     $monthPanelTitle='Счета за аренду за '.$monthLabel($ipPanelMonth).' (без НДС)';
-    $monthPanelView='vitrine-ip-rent-invoice-table.php';
+    $monthPanelView='vitrine-ip-rent-month.php';
     require __DIR__.'/vitrine-ip-month-panel.php';
 endif; ?>
 <?php else: ?>
