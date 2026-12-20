@@ -24,7 +24,7 @@ const WORKSPACE_EZZ_STATUS=[
     'archived'=>'Оформлена в архиве',
 ];
 
-function workspace_ezz_status_color(?string $state): ?string {
+function workspace_ezz_status_color(?string $state,?array $archive=null): ?string {
     static $palette;
     $name=match ($state) {
         'saving','draft'=>'Жёлтый',
@@ -32,7 +32,7 @@ function workspace_ezz_status_color(?string $state): ?string {
         'sent'=>'Синий',
         'accepted'=>'Зелёный',
         'rejected'=>'Красный',
-        'archived'=>'Серый',
+        'archived'=>workspace_ezz_archive_status($archive??[])==='sent' ? 'Синий' : 'Серый',
         default=>null,
     };
     if ($name===null) return null;
@@ -255,7 +255,7 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
             $contractDefault=$id.':'.$contract['id'];
         }
         $projected[]=['rowIndex'=>$row['rowIndex'],'recordId'=>$id,'ezzAction'=>$canPrepare || $canPreview || $state!==null,
-            'ezzState'=>$state,'ezzStatusColor'=>workspace_ezz_status_color($state),
+            'ezzState'=>$state,'ezzStatusColor'=>workspace_ezz_status_color($state,$archives[$id]??null),
             'ezzReadiness'=>$readiness,'ezzContractDefault'=>$contractDefault,'ezzOwnerDefault'=>$ownerDefault,
             'values'=>['EZR'=>(string)$row['rowIndex'],'EZS'=>$label]+$values];
     }
@@ -525,7 +525,7 @@ function workspace_ezz_statuses(array $table,mixed $raw,bool $live=false): never
             foreach (workspace_ezz_grid_documents($trips,$archives) as $recordId=>$state) {
                 $displayStatus=isset($archives[$recordId]) ? workspace_ezz_archive_status($archives[$recordId]) : $state;
                 $statuses[$recordId]=WORKSPACE_EZZ_STATUS[$displayStatus];
-                $colors[$recordId]=workspace_ezz_status_color($state);
+                $colors[$recordId]=workspace_ezz_status_color($state,$archives[$recordId]??null);
             }
         }
     }
