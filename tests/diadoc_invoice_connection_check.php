@@ -210,6 +210,15 @@ check_invoice_connection(diadoc_invoice_catalog_party($row,$directories,$boxes)[
 check_invoice_connection(!str_contains(diadoc_invoice_catalog_query(),'records')
     && !str_contains(diadoc_invoice_catalog_query(),'carrier_invoice_diadoc_intake'),
     'Invoice catalogue must not use trip matches or reconciliations');
+check_invoice_connection(!str_contains(diadoc_invoice_catalog_page_query(true,120),'FORCE INDEX')
+    && !str_contains(diadoc_invoice_catalog_page_query(false,120),'FORCE INDEX'),
+    'Active registry and inbox pages must let MySQL choose an index for eligible IDs');
+check_invoice_connection(substr_count(diadoc_invoice_catalog_page_query(true,120,archivedRead:true),
+    'FORCE INDEX (diadoc_document_type_date)')===1,
+    'The archive keeps its date index only for eligible IDs');
+check_invoice_connection(str_contains(diadoc_invoice_catalog_query(),'FORCE INDEX (diadoc_document_type_date)')
+    && !str_contains(diadoc_invoice_catalog_query(point:true),'FORCE INDEX'),
+    'Bulk scans retain their own plan and point or duplicate lookups use the optimizer');
 
 $row['seller_inn']=$terminal;
 $row['id']=71;
