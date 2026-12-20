@@ -36,7 +36,7 @@
 
   function writable(cell) {
     return cell && !cell.matches('[data-readonly-cell],[data-derived-source],[aria-readonly="true"]') &&
-      !['client-managers','client-unload-points','unload-contacts'].includes(cell.dataset.kind) &&
+      !['client-managers','carrier-logists','client-unload-points','unload-contacts'].includes(cell.dataset.kind) &&
       cell.dataset.draftType!=='password' && cell.dataset.kind!=='password';
   }
 
