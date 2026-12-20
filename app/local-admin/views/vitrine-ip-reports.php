@@ -20,6 +20,7 @@ if ($ipReport!==null && workspace_ip_report_is_month($requestedMonth)) {
         $ipPanelMonth=$ipReport['month'];
     }
 }
+$compactExpensePanel=$ipSelected==='variable-expenses' && $ipPanelMonth!==null;
 $ipUrl=static function(string $report,?string $month=null,?string $view=null) use ($viewUrl,$ipWidthScope): string {
     $query=['report'=>$report];
     if ($month!==null) $query['month']=$month;
@@ -29,7 +30,7 @@ $ipUrl=static function(string $report,?string $month=null,?string $view=null) us
 };
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
-    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[],array $rowLinks=[]) use ($escape,$ipSelected,$ipWidthScope): void {
+    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[],array $rowLinks=[]) use ($escape,$ipSelected,$ipWidthScope,$compactExpensePanel): void {
     $weights=WORKSPACE_IP_REPORT_COLUMN_WEIGHTS[$ipSelected][$layoutPart]??[];
     $layout=['direction'=>'ip','report'=>$ipSelected,'part'=>$layoutPart];
     if ($ipWidthScope==='system') $layout['layoutScope']='system';
@@ -41,9 +42,9 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
         <?php endforeach; ?>
       </tr>
     <?php }; ?>
-    <div class="ws-scroll" role="region" aria-label="<?= $escape($label) ?>" tabindex="0"
+    <div class="ws-scroll<?= $compactExpensePanel && $layoutPart!=='invoices' ? ' ip-reports-page' : '' ?>" role="region" aria-label="<?= $escape($label) ?>" tabindex="0"
          data-ip-column-layout="<?= $escape(http_build_query($layout)) ?>"<?= $minimumTableWidth===null ? '' : ' data-ip-table-width="'.$minimumTableWidth.'"' ?>>
-      <table class="ws-table" aria-label="<?= $escape($label) ?>"<?= $minimumTableWidth===null ? '' : ' style="min-inline-size:'.$minimumTableWidth.'px"' ?>>
+      <table class="ws-table" aria-label="<?= $escape($label) ?>">
         <colgroup>
           <?php foreach ($weights as $index=>$weight): ?>
             <col data-ip-column-weight="<?= $weight ?>"<?= isset($minimumColumnWidths[$index]) ? ' data-ip-column-minimum="'.$minimumColumnWidths[$index].'"' : '' ?>>
@@ -100,7 +101,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=invoice-overlay-8',
       ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=15'] : []),'vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=10',
-      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=9',
+      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=10',
       'workspace-activity.js?v=legacy-tables'] as $name): ?>
     <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
@@ -109,8 +110,8 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
 <a class="vitrine-skip" href="#workspace">К отчётам ИП</a>
 <div class="app app--workspace">
   <?php require __DIR__.'/vitrine-topbar.php'; ?>
-  <main class="content ui-detail-card analytics-page ip-reports-page" id="workspace" tabindex="-1" data-analytics-width-scope="<?= $ipWidthScope ?>">
-    <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header" aria-label="Отчёты ИП">
+  <main class="content ui-detail-card analytics-page<?= $compactExpensePanel ? '' : ' ip-reports-page' ?>" id="workspace" tabindex="-1" data-analytics-width-scope="<?= $ipWidthScope ?>">
+    <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar analytics-header<?= $compactExpensePanel ? ' ip-reports-page' : '' ?>" aria-label="Отчёты ИП">
       <h1><strong>ИП</strong></h1>
       <nav class="vitrine-catalog-actions" aria-label="Отчёты ИП">
         <?php foreach (WORKSPACE_IP_REPORTS as $id=>$title): ?>
@@ -143,8 +144,8 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-ip-reports>
         <div class="analytics-layout<?= $ipPanelMonth===null ? '' : ' has-panel' ?>"<?=
-            $ipPanelMonth!==null && $ipSelected==='variable-expenses'
-                ? ' style="--analytics-panel-min:'.(WORKSPACE_IP_EXPENSE_INVOICES_PANEL_WIDTH+28).'px"' : '' ?>>
+            $compactExpensePanel
+                ? ' data-ip-panel-minimum="'.(WORKSPACE_IP_EXPENSE_INVOICES_PANEL_WIDTH+28).'"' : '' ?>>
           <?php if ($ipReport===null): ?>
           <section class="analytics-list">
             <header class="analytics-report-heading"><h2><?= $escape($ipSelected==='monthly-rent-invoices'
