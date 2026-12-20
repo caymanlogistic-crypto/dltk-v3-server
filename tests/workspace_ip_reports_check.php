@@ -308,12 +308,17 @@ $ipSelected=$expenseSummary;
 $ipData['parts'][$expenses]['totals']['posted']='80.45';
 $ipData['parts'][$expensesTwo]['totals']['posted']='50.50';
 $ipData['totals']['posted']='100.95';
+$ipData['totals']['without_compensation']='912.34';
+$ipData['totals']['balance']='25.95';
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-summary.php';
 $combinedExpenseSummary=ob_get_clean();
-if (!str_contains($combinedExpenseSummary,'Суммы без НДС')
-    || !in_array(['Выставлено','80,45 ₽','50,50 ₽','100,95 ₽'],$tables['Итоги по двум частям']['rows'],true)) {
-    throw new RuntimeException('The combined report must display both parts and the authoritative total from ERP');
+if (!str_contains($combinedExpenseSummary,'Суммы без НДС') || array_keys($tables)!==['Выставление','Оплата']
+    || !in_array(['Выставлено','80,45 ₽','50,50 ₽','100,95 ₽'],$tables['Выставление']['rows'],true)
+    || !in_array(['Остаток к оплате','—','—','25,95 ₽'],$tables['Оплата']['rows'],true)
+    || in_array('Осталось без компенсации',array_column([...$tables['Выставление']['rows'],...$tables['Оплата']['rows']],0),true)
+    || [$tables['Выставление']['layoutPart'],$tables['Оплата']['layoutPart']]!==['summary','payments']) {
+    throw new RuntimeException('The summary must group issuance and payments with separate column layouts');
 }
 
 $ipData=['as_of'=>'2026-12-12','rows'=>[
