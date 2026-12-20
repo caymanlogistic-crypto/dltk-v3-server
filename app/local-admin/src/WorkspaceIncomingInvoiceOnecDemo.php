@@ -6,6 +6,13 @@ require_once __DIR__.'/WorkspaceTripBillingDemo.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceSupport.php';
 require_once __DIR__.'/DiadocArchive.php';
 
+const INCOMING_ONEC_RECEIPT_ACCOUNTING_HEADER = ['СпособЗачетаАвансов','Комментарий'];
+const INCOMING_ONEC_RECEIPT_ACCOUNTING_LINE = [
+    'СчетЗатрат_Key','СчетЗатратНУ_Key','СчетУчетаНДС_Key','ПодразделениеЗатрат_Key','СпособУчетаНДС',
+    'Субконто1','Субконто1_Type','Субконто2','Субконто2_Type',
+    'СубконтоНУ1','СубконтоНУ1_Type','СубконтоНУ2','СубконтоНУ2_Type',
+];
+
 function incoming_invoice_onec_demo_metadata(): array {
     $settings=integration_onec_parameters('onec-demo');
     return integration_onec_http(['metadata'=>INTEGRATION_ONEC_URL.'$metadata'],integrations_enabled_keys('onec-demo'),
@@ -109,6 +116,71 @@ function incoming_invoice_onec_demo_matches(array $data,array $payload): bool {
         } elseif ($actual!==$expected) return false;
     }
     return true;
+}
+
+function incoming_invoice_onec_demo_operation_map(
+    array $mapping,string $kind,array $common,array $lineValues,array $document
+): array {
+    $map=$mapping[$kind];
+    if (!in_array($kind,['receipt','supplierInvoice'],true) || !isset($mapping['receiptAccountingProfiles'])) return $map;
+    $profiles=$mapping['receiptAccountingProfiles'];
+    if (!is_array($profiles) || !array_is_list($profiles)) throw new IncomingInvoiceOnecReview('onec_receipt_accounting_scope');
+    $products=array_values(array_unique(array_column($lineValues,'product')));
+    $matched=null;
+    foreach ($profiles as $profile) {
+        if (!is_array($profile) || !isset($profile['organizationRef'],$profile['currencyRef'],$profile['serviceProductRef'])
+            || onec_data_guid($profile['organizationRef'])!==$profile['organizationRef']
+            || onec_data_guid($profile['currencyRef'])!==$profile['currencyRef']
+            || onec_data_guid($profile['serviceProductRef'])!==$profile['serviceProductRef']) {
+            throw new IncomingInvoiceOnecReview('onec_receipt_accounting_scope');
+        }
+        if ($profile['organizationRef']!==$common['organization'] || $profile['currencyRef']!==$common['currency']
+            || !in_array($profile['serviceProductRef'],$products,true)) continue;
+        if ($matched!==null || count($products)!==1 || ($kind==='receipt' && ($map['lines']??null)!=='Услуги')) {
+            throw new IncomingInvoiceOnecReview('onec_receipt_accounting_scope');
+        }
+        $matched=$profile;
+    }
+    if ($matched===null) return $map;
+    if ($kind==='supplierInvoice') {
+        if (isset($matched['invoiceCommentPrefix'])) {
+            $map['createComment']=incoming_invoice_onec_demo_profile_comment($matched['invoiceCommentPrefix'],'Счёт',$document);
+        }
+        return $map;
+    }
+    $header=$matched['defaults']??[];
+    $line=$matched['lineDefaults']??[];
+    if (!is_array($header) || !is_array($line) || array_diff_key($header,['СпособЗачетаАвансов'=>true])
+        || array_diff_key($line,array_fill_keys(INCOMING_ONEC_RECEIPT_ACCOUNTING_LINE,true))) {
+        throw new IncomingInvoiceOnecReview('onec_receipt_accounting_fields');
+    }
+    foreach ($header+$line as $field=>$value) {
+        if (!is_string($value) || trim($value)==='' || (str_ends_with($field,'_Key') && onec_data_guid($value)!==$value)) {
+            throw new IncomingInvoiceOnecReview('onec_receipt_accounting_fields');
+        }
+    }
+    if (isset($matched['commentPrefix'])) {
+        $label=match ($document['kind']??null) {
+            'upd'=>'УПД',
+            'act'=>'Акт',
+            default=>null,
+        };
+        if ($label===null) throw new IncomingInvoiceOnecReview('onec_receipt_accounting_fields');
+        $header['Комментарий']=incoming_invoice_onec_demo_profile_comment($matched['commentPrefix'],$label,$document);
+    }
+    $map['defaults']=array_replace($map['defaults']??[],$header);
+    $map['lineDefaults']=array_replace($map['lineDefaults']??[],$line);
+    return $map;
+}
+
+function incoming_invoice_onec_demo_profile_comment(mixed $prefix,string $label,array $document): string {
+    if (!is_string($prefix) || trim($prefix)==='' || !is_string($document['number']??null)
+        || incoming_invoice_onec_date($document['date']??null)===null) {
+        throw new IncomingInvoiceOnecReview('onec_receipt_accounting_fields');
+    }
+    $comment=trim($prefix).' · '.$label.' №'.$document['number'].' от '.$document['date'];
+    if (mb_strlen($comment,'UTF-8')>250) throw new IncomingInvoiceOnecReview('onec_receipt_accounting_fields');
+    return $comment;
 }
 
 function incoming_invoice_onec_demo_document(array $input,array $map,array $common,array $lineValues): array {
@@ -362,7 +434,8 @@ function incoming_invoice_onec_demo_transport(array $mapping,array $metadata): C
             }
             $common=incoming_invoice_onec_demo_refs($invoice)+['amount'=>$invoice['amountMinor']/100];
             foreach ($input['operations'] as $kind=>$operation) {
-                incoming_invoice_onec_demo_document($operation,$mapping[$kind],$common,$lineValues);
+                $map=incoming_invoice_onec_demo_operation_map($mapping,$kind,$common,$lineValues,$operation['document']);
+                incoming_invoice_onec_demo_document($operation,$map,$common,$lineValues);
             }
             return null;
         }
@@ -375,12 +448,13 @@ function incoming_invoice_onec_demo_transport(array $mapping,array $metadata): C
         if ($action==='attach') {
             return incoming_invoice_onec_demo_attachment($input,incoming_invoice_onec_demo_attachment_map($mapping,$input['owner'],$published));
         }
-        $map=$mapping[$input['kind']];
+        $map=incoming_invoice_onec_demo_operation_map($mapping,$input['kind'],$common,$lineValues,$input['document']);
         $payload=incoming_invoice_onec_demo_document($input,$map,$common,$lineValues);
         return match ($action) {
             'find'=>incoming_invoice_onec_demo_find($input,$map,$payload),
             'create'=>trip_billing_demo_onec_request('POST',incoming_invoice_onec_demo_url($map['resource']),
-                ['Ref_Key'=>$input['ref'],'Posted'=>false]+$payload),
+                ['Ref_Key'=>$input['ref'],'Posted'=>false]+$payload
+                    +(isset($map['createComment']) ? ['Комментарий'=>$map['createComment']] : [])),
             'post'=>trip_billing_demo_onec_request('POST',incoming_invoice_onec_demo_url($map['resource'],$input['knownRef'],[],true)),
             default=>throw new LogicException('Unknown 1C operation'),
         };
