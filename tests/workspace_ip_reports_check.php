@@ -359,20 +359,20 @@ $ipData['missing_sources']=[
     'Покрытие исходных дат счетов 1С начинается 2026-09-15.',
     'Регистр оплаты счетов 1С ещё не загружен.',
 ];
-$expenseInvoiceRow=static function(string $number,string $collection,string $payment,?string $paid,?string $balance): array {
-    return ['tenant'=>'Учебный арендатор','expense_part'=>2,'invoice'=>[
+$expenseInvoiceRow=static function(string $tenant,string $number,string $collection,string $payment,?string $paid,?string $balance): array {
+    return ['tenant'=>$tenant,'expense_part'=>2,'invoice'=>[
         'state'=>'posted','number'=>$number,'amount_before_vat'=>'40.00'],
         'collection_status'=>$collection,'payment_status'=>$payment,'paid'=>$paid,'balance'=>$balance,
         'overdue_from'=>'2026-12-14'];
 };
-$unpostedExpense=$expenseInvoiceRow('НЕ ПРОВЕДЁН','waiting','unpaid','0.00','40.00');
+$unpostedExpense=$expenseInvoiceRow('ААА','НЕ ПРОВЕДЁН','waiting','unpaid','0.00','40.00');
 $unpostedExpense['invoice']['state']='draft';
 $ipData['rows']=[
-    $expenseInvoiceRow('ОПЛАЧЕН','paid','paid','40.00','0.00'),
-    $expenseInvoiceRow('СРОК НЕИЗВЕСТЕН','review','unpaid','0.00','40.00'),
-    $expenseInvoiceRow('ЧАСТИЧНЫЙ','waiting','partial','25.00','15.00'),
-    $expenseInvoiceRow('ПРОСРОЧЕН','overdue','partial','29.05','10.95'),
-    $expenseInvoiceRow('НЕТ ДАННЫХ','review','unknown',null,null),
+    $expenseInvoiceRow('Альфа','ОПЛАЧЕН','paid','paid','40.00','0.00'),
+    $expenseInvoiceRow('Жасмин','СРОК НЕИЗВЕСТЕН','review','unpaid','0.00','40.00'),
+    $expenseInvoiceRow('ёлка','ЧАСТИЧНЫЙ','waiting','partial','25.00','15.00'),
+    $expenseInvoiceRow('Лотос','ПРОСРОЧЕН','overdue','partial','29.05','10.95'),
+    $expenseInvoiceRow('Янтарь','НЕТ ДАННЫХ','review','unknown',null,null),
     $unpostedExpense,
 ];
 ob_start();
@@ -395,16 +395,16 @@ if (!str_contains($combinedExpenseSummary,'Переменные расходы �
     throw new RuntimeException('The expense summary must show money, retain source warnings and omit the archive note');
 }
 $invoiceDetails=$tables['Оплата по арендаторам'];
-if (array_column($invoiceDetails['rows'],2)!==['ПРОСРОЧЕН','ЧАСТИЧНЫЙ','СРОК НЕИЗВЕСТЕН','НЕТ ДАННЫХ','ОПЛАЧЕН']
-    || $invoiceDetails['rows'][0]!==['Учебный арендатор',2,'ПРОСРОЧЕН','Оплачено частично · остаток просрочен',
+if (array_column($invoiceDetails['rows'],2)!==['ЧАСТИЧНЫЙ','СРОК НЕИЗВЕСТЕН','ПРОСРОЧЕН','НЕТ ДАННЫХ','ОПЛАЧЕН']
+    || $invoiceDetails['rows'][2]!==['Лотос',2,'ПРОСРОЧЕН','Оплачено частично · остаток просрочен',
         '40 ₽','29,05 ₽','10,95 ₽','14.12.2026']
-    || $invoiceDetails['rows'][1][3]!=='Оплачено частично · ждём остаток'
-    || $invoiceDetails['rows'][1][7]!==null
-    || $invoiceDetails['rows'][2][3]!=='Срок оплаты не определён'
+    || $invoiceDetails['rows'][0][3]!=='Оплачено частично · ждём остаток'
+    || $invoiceDetails['rows'][0][7]!==null
+    || $invoiceDetails['rows'][1][3]!=='Срок оплаты не определён'
     || array_slice($invoiceDetails['rows'][3],3)!==['Нет данных об оплате','40 ₽','—','—',null]
     || $invoiceDetails['rows'][4][3]!=='Оплачено полностью'
-    || $invoiceDetails['alertAmounts']!==[6]) {
-    throw new RuntimeException('The detail must show actual posted invoices, payments and overdue balances in status order');
+    || $invoiceDetails['alertAmounts']!==[2=>6]) {
+    throw new RuntimeException('Expense invoices must show unresolved payments first, then sort by tenant within each group');
 }
 $ipReport=$monthlyExpenses;
 $ipWidthScope='personal';
@@ -487,6 +487,7 @@ $rentSummary=ob_get_clean();
 if ($tables['Отчёт по месяцам услуг']['headings'][4]!=='Остаток к оплате' ||
     $tables['Отчёт по месяцам услуг']['total'][4]!=='—' ||
     count($tables['Отчёт по месяцам услуг']['headings'])!==7 || isset($tables['Счета по статусам']) ||
+    str_contains($rentSummary,'>Выставление<') || str_contains($rentSummary,'>Оплата<') ||
     $tables['Отчёт по месяцам услуг']['rowLinks'][0]['href']!=='/ip-reports?report=monthly-rent-invoices&month=2026-10' ||
     !str_contains($rentSummary,'Счета за аренду по месяцам услуг (без НДС)') || str_contains($rentSummary,'Источник — 1С') ||
     str_contains($rentSummary,'Покрытие исходных дат') || str_contains($rentSummary,'Просрочка и срок без этих данных') ||
@@ -499,6 +500,12 @@ $ipData['rows'][]=array_replace($ipData['rows'][0],['service_month'=>'2026-11'])
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
 $rentPanel=ob_get_clean();
+if ($tables['Выставление']['rows']!==[['Сумма выставленных счетов','200 ₽']]
+    || $tables['Оплата']['rows']!==[['Оплачено по 1С','100 ₽'],['Ждёт оплаты','0 ₽'],['Просроченный остаток','30 ₽'],['Всего осталось оплатить','—']]
+    || $tables['Выставление']['layoutPart']!=='month-issuance' || $tables['Оплата']['layoutPart']!=='month-payments'
+    || $tables['Оплата']['alertAmounts']!==[2=>[0,1]] || !str_contains($rentPanel,'>Оплата по арендаторам<')) {
+    throw new RuntimeException('Rent month issuance and payment blocks must display the selected month amounts');
+}
 if ($tables['Счета']['headings']!==['Счёт 1С','Дата счёта','Арендатор','Выставлено','Оплачено по 1С','Просрочено']
     || $tables['Счета']['rows']!==[['ТЕСТ-1','28.10.2026','Учебный арендатор','200 ₽','—','30 ₽']]
     || $tables['Счета']['layoutPart']!=='month-invoices' || $tables['Счета']['alertAmounts']!==[5]
@@ -509,7 +516,31 @@ if ($tables['Счета']['headings']!==['Счёт 1С','Дата счёта','�
     || !str_contains($rentPanel,'#ip-month-2026-10') || str_contains($rentPanel,'<dialog')) {
     throw new RuntimeException('The selected rent month must show the six summary columns with net amounts');
 }
+$ipData['months'][0]['overdue_amount']='0.00';
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
+ob_end_clean();
+if ($tables['Оплата']['rows'][2]!==['Просроченный остаток','—'] || $tables['Оплата']['alertAmounts']!==[]) {
+    throw new RuntimeException('A zero overdue total has a dash without warning in the rent month payment block');
+}
 array_pop($ipData['rows']);
+$rentRows=$ipData['rows'];
+$ipData['rows']=[
+    array_replace($rentRows[0],['invoice_number'=>'ТЕСТ-3','tenant'=>'Бета','status'=>'settled','overdue_amount'=>'0.00']),
+    $rentRows[0],
+    array_replace($rentRows[0],['invoice_number'=>'ТЕСТ-4','tenant'=>'Альфа','status'=>'settled','overdue_amount'=>'0.00']),
+    array_replace($rentRows[0],['invoice_number'=>'ТЕСТ-2','tenant'=>'Заря','status'=>'waiting','overdue_amount'=>'0.00']),
+    array_replace($rentRows[0],['invoice_number'=>'ТЕСТ-5','tenant'=>123,'status'=>'settled','overdue_amount'=>'0.00']),
+    array_replace($rentRows[0],['invoice_number'=>'ТЕСТ-6','tenant'=>null,'status'=>'settled','overdue_amount'=>'0.00']),
+];
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
+ob_end_clean();
+if (array_column($tables['Счета']['rows'],0)!==['ТЕСТ-2','ТЕСТ-1','ТЕСТ-5','ТЕСТ-4','ТЕСТ-3','ТЕСТ-6']
+    || $tables['Счета']['alertAmounts']!==[1=>5]) {
+    throw new RuntimeException('Rent month invoices must sort unresolved and settled groups by tenant and retain overdue highlighting');
+}
+$ipData['rows']=$rentRows;
 $_GET=[];
 $ipPanelMonth=null;
 $ipRentView='invoices';
@@ -520,7 +551,8 @@ if (count($tables['Счета']['headings'])!==14 || $tables['Счета']['layo
     || $tables['Счета']['headings'][7]!=='Остаток к оплате' ||
     $tables['Счета']['rows'][0][7]!=='—' || $tables['Счета']['rows'][0][12]!=='Нет данных об оплате' ||
     $tables['Счета']['secondaryAmounts'][0][5]!=='210 ₽' || str_contains($fullRent,'Суммы за месяц услуг.') ||
-    str_contains($fullRent,'Покрытие исходных дат') || str_contains($fullRent,'Просрочка и срок без этих данных')) {
+    str_contains($fullRent,'Покрытие исходных дат') || str_contains($fullRent,'Просрочка и срок без этих данных') ||
+    str_contains($fullRent,'>Выставление<') || str_contains($fullRent,'>Оплата<')) {
     throw new RuntimeException('The invoice detail must retain net and gross amounts in the correct columns');
 }
 $ipData['rows'][0]['payment_status']='unpaid';
