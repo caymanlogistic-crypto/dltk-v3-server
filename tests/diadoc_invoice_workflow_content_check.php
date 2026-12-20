@@ -61,6 +61,13 @@ try {
     $updId=str_repeat('2',32);
     $unrelatedId=str_repeat('3',32);
     $partner=str_repeat('4',32);
+    $exactLink=['MessageId'=>$message,'EntityId'=>$updId];
+    $forwardLinks=diadoc_invoice_support_document_links(['LinkedDocumentIds'=>[
+        $exactLink,$exactLink,['EntityId'=>$updId],['BoxId'=>str_repeat('f',32),'EntityId'=>$actId]+$exactLink,
+    ]],$box);
+    if ($forwardLinks!==[$message.'/'.$updId=>[$message,$updId]]) {
+        throw new RuntimeException('An explicit reference must keep its exact pair and exclude loose or foreign links.');
+    }
     $target=static fn(string $id): array=>['EntityId'=>$id,'MessageId'=>$message];
     $entity=static fn(string $id,string $type,array $links=[]): array=>['EntityId'=>$id,'EntityType'=>'Attachment',
         'AttachmentType'=>$type,'DocumentInfo'=>['DocumentDirection'=>'Inbound']+$links];

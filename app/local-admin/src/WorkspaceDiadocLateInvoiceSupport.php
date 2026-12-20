@@ -32,7 +32,8 @@ function diadoc_incoming_invoice_links_ready(): bool {
 }
 
 /** Match complete message/entity identities in the same box and with the same sender. */
-function diadoc_incoming_invoice_related_rows(array $row,array $invoiceInfo=[]): ?array {
+function diadoc_incoming_invoice_related_rows(array $row,array $invoiceInfo,array &$unresolved): ?array {
+    $unresolved=[];
     if (!diadoc_incoming_invoice_links_ready()) return null;
     $box=$row['box_id'];
     $partner=integration_diadoc_id($row['partner']??null);
@@ -42,13 +43,13 @@ function diadoc_incoming_invoice_related_rows(array $row,array $invoiceInfo=[]):
     $select="SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_type,d.payload,$selectParty AS partner,
         m.archive_version,m.pending AS archive_pending,
         (COALESCE(d.payload->>'$.RevocationStatus','')='RevocationAccepted') AS revoked";
-    $source="LEFT JOIN diadoc_messages m USING (box_id,message_id) WHERE d.box_id=? AND $selectParty=?
-        AND d.document_direction='Inbound'
+    $eligible="$selectParty=? AND d.document_direction='Inbound'
         AND d.document_type IN ('UniversalTransferDocument','AcceptanceCertificate','XmlAcceptanceCertificate','Nonformalized')
         AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
         AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')
-        AND COALESCE(d.payload->>'$.RevocationStatus','')<>'RevocationAccepted'
-        AND (d.message_id<>? OR d.entity_id<>?)";
+        AND COALESCE(d.payload->>'$.RevocationStatus','')<>'RevocationAccepted'";
+    $join='LEFT JOIN diadoc_messages m USING (box_id,message_id)';
+    $source="$join WHERE d.box_id=? AND $eligible AND (d.message_id<>? OR d.entity_id<>?)";
     $params=[$box,$partner,$row['message_id'],$row['entity_id']];
     $guid=diadoc_invoice_workflow_remote_guid($row['entity_id']);
     $entityIds=[$guid,strtoupper($guid),$row['entity_id'],strtoupper($row['entity_id'])];
@@ -75,11 +76,17 @@ function diadoc_incoming_invoice_related_rows(array $row,array $invoiceInfo=[]):
     unset($forward[$sourceKey]);
     if (count($forward)>DIADOC_INCOMING_INVOICE_RELATION_LIMIT) return null;
     if ($forward) {
+        // Read exact keys even for unrelated types, so a resolved link can clear the hold.
         $slots=implode(',',array_fill(0,count($forward),'(?,?)'));
-        $declared=wquery("$select FROM diadoc_documents d FORCE INDEX (diadoc_document_source) $source
-            AND (d.message_id,d.entity_id) IN ($slots) LIMIT 13",
-            [...$params,...array_merge(...array_values($forward))])->fetchAll();
-        $rows+=array_column($declared,null,'id');
+        $declared=wquery("$select,($eligible) AS eligible
+            FROM diadoc_documents d FORCE INDEX (diadoc_document_source) $join
+            WHERE d.box_id=? AND (d.message_id,d.entity_id) IN ($slots)",
+            [$partner,$box,...array_merge(...array_values($forward))])->fetchAll();
+        foreach ($declared as $child) {
+            unset($forward[$child['message_id'].'/'.$child['entity_id']]);
+            if ($child['eligible']) $rows[$child['id']]=$child;
+        }
+        $unresolved=array_keys($forward);
     }
     if (count($rows)>DIADOC_INCOMING_INVOICE_RELATION_LIMIT) return null;
     ksort($rows,SORT_NUMERIC);
@@ -89,11 +96,13 @@ function diadoc_incoming_invoice_related_rows(array $row,array $invoiceInfo=[]):
 function diadoc_invoice_late_support_candidates(
     array $row,array $invoiceInfo,?array $holder,array &$expected,int $deadline,array $previous=[]
 ): array {
-    $rows=diadoc_incoming_invoice_related_rows($row,$invoiceInfo);
+    $unresolved=[];
+    $rows=diadoc_incoming_invoice_related_rows($row,$invoiceInfo,$unresolved);
     if ($rows===null) {
         $expected['unverifiedLinks']='unknown';
         return [];
     }
+    foreach ($unresolved as $key) $expected[$row['box_id'].'/'.$key]??='unknown';
     $files=[];
     foreach ($rows as $child) {
         $info=json_decode($child['payload'],true,64,JSON_THROW_ON_ERROR);

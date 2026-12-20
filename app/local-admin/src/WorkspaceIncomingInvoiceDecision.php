@@ -19,17 +19,17 @@ function diadoc_incoming_invoice_closings(array $row,?array &$expected=null,arra
     $files=[];
     $holder=null;
     $invoiceInfo=[];
+    $links=[];
     $deadline=hrtime(true)+DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS;
     if ($zip!==null) try {
         $invoiceInfo=diadoc_invoice_support_entities($row,$zip)[$row['entity_id']]['DocumentInfo']??[];
-        $files=diadoc_invoice_support_candidates($row,$zip,$expected,holder:$holder,previous:$previous);
+        $files=diadoc_invoice_support_candidates($row,$zip,$links,holder:$holder,previous:$previous);
     } finally { $zip->close(); }
     $closings=array_column($files,'closing');
-    $links=$expected??[];
     $late=diadoc_invoice_late_support_candidates($row,$invoiceInfo,$holder,$links,$deadline,$previous);
     array_push($closings,...array_column($late,'closing'));
     if ($expected!==null) {
-        $expected=$links;
+        $expected=array_replace($expected,$links);
         return $closings;
     }
     return array_values(array_column($closings,null,'identity'));
