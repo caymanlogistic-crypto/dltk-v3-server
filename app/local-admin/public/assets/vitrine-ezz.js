@@ -1,9 +1,92 @@
 (() => {
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
   const controls = new WeakMap();
+  const fieldHelp = new WeakMap();
+
+  function createFieldHelp(dialog) {
+    let open;
+    function clearButton(button) {
+      button.setAttribute('aria-expanded', 'false');
+      button.removeAttribute('aria-controls');
+    }
+    function close(restoreFocus = false) {
+      if (!open) return;
+      const {button, balloon} = open;
+      open = null;
+      clearButton(button);
+      balloon.close();
+      if (restoreFocus && button.getClientRects().length) button.focus({preventScroll:true});
+    }
+    function field(label, help, id) {
+      if (!help) return null;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'vitrine-field-icon';
+      button.textContent = '?';
+      button.dataset.ezzFieldHelpControl = '';
+      button.setAttribute('aria-label', 'Как заполняется поле «' + label + '»');
+      button.setAttribute('aria-expanded', 'false');
+      button.addEventListener('click', () => {
+        const wasOpen = open?.button === button;
+        close();
+        if (wasOpen) return;
+
+        const content = document.createElement('div');
+        content.id = id + '-help';
+        const lines = [help.source && 'Источник — ' + help.source, help.text].filter(Boolean);
+        for (const text of lines) {
+          const line = document.createElement('div');
+          line.textContent = text;
+          content.append(line);
+        }
+        const balloon = window.PlanexNotifications?.show({
+          tone:'info', title:label, message:lines.join(' '), content,
+          persistent:true,
+          onDismiss() {
+            if (open?.button !== button) return;
+            open = null;
+            clearButton(button);
+          },
+        });
+        if (!balloon) return;
+        open = {button, balloon};
+        button.setAttribute('aria-expanded', 'true');
+        button.setAttribute('aria-controls', content.id);
+      });
+      return button;
+    }
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.defaultPrevented && open) {
+        event.preventDefault();
+        close(true);
+      }
+    });
+    dialog.addEventListener('beforetoggle', event => {
+      if (event.target === dialog && event.newState === 'closed') close();
+    });
+    return {field, close};
+  }
+
+  function helpForField(dialog, label, key, id) {
+    const {helper, tips} = fieldHelp.get(dialog);
+    return helper.field(label, tips[key.replace(/^points\.[1-9]\d*\./,'points.unload.')], id);
+  }
+
+  function closeDialog(dialog) {
+    fieldHelp.get(dialog)?.helper.close();
+    dialog.close();
+  }
+
+  function fieldControl(element, helpButton) {
+    if (!helpButton) return element;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'vitrine-ezz-field-control';
+    wrapper.append(element, helpButton);
+    return wrapper;
+  }
   const canChangeForm = model => model.editable || model.preview;
-  const request = async (url, body) => {
-    const options = {headers: {'Accept': 'application/json'}, cache: 'no-store'};
+  const request = async (url, body, signal) => {
+    const options = {headers: {'Accept': 'application/json'}, cache: 'no-store', signal};
     if (body) {
       options.method = 'POST';
       options.headers['Content-Type'] = 'application/json';
@@ -107,8 +190,9 @@
     const control = controls.get(dialog);
     const label = model.state || model.pendingRemote ? model.label : '';
     if (opening || !controls.get(dialog).sourceChanges || !model.editable) {
-      const message = model.preview ? ['Предпросмотр · Ручной ввод действует до закрытия',duplicateLabels[model.duplicate]].filter(Boolean).join(' · ')
-        : [label, model.reason, model.sourceMessage, duplicateLabels[model.duplicate]].filter(Boolean).join(' · ');
+      const duplicate = duplicateLabels[model.duplicate] ?? '';
+      const message = model.preview ? duplicate
+        : [label, model.reason, model.sourceMessage, duplicate].filter(Boolean).join(' · ');
       setStatus(dialog, message);
     }
     const link = dialog.querySelector('[data-ezz-provider]');
@@ -214,10 +298,31 @@
     return index === undefined ? data[name] : data[name]?.[index]?.[fieldName];
   }
 
-  function appendSourcePicker(dialog, anchor, title, choices, eligible, selectable = () => true) {
+  function appendSourcePicker(dialog, anchor, title, helpKey, choices, eligible, selectable = () => true) {
     if (!choices?.length) return;
     const control = controls.get(dialog);
     const {fields} = control;
+    const contractOptions = new Map();
+    if (anchor === 'contractNumber') {
+      const formatDate = date => date.split('-').reverse().join('.');
+      const labelCount = new Map();
+      const labels = choices.map(({id,label,expires,fields:{contractName,contractNumber,contractDate}}) => {
+        if (!contractNumber || !contractDate) return {id,label};
+        const short = contractNumber + ' от ' + formatDate(contractDate);
+        const name = contractName && contractName !== short && contractName !== contractNumber ? contractName : '';
+        const full = [short,name,expires && 'до ' + formatDate(expires)].filter(Boolean).join(' · ');
+        labelCount.set(short,(labelCount.get(short) ?? 0) + 1);
+        return {id,label:contractName ? full : label,short};
+      });
+      const usedDisplays = new Set();
+      for (const {id,label,short} of labels) {
+        const base = labelCount.get(short) === 1 ? short : label;
+        let display = base, version = 1;
+        while (usedDisplays.has(display)) display = base + ' (' + (++version) + ')';
+        usedDisplays.add(display);
+        contractOptions.set(id,{value:id,label:version === 1 ? label : label + ' (' + version + ')',display});
+      }
+    }
     const valueOf = key => String(fields.get(key)?.read() ?? '').trim();
     const write = values => {
       const changed = Object.entries(values).map(([key,value]) => {
@@ -238,7 +343,7 @@
     const getOptions = () => {
       const current = control.selectedSources[anchor];
       return [{value:'',label:current ? 'Сбросить выбор' : 'Выберите'},
-        ...choices.filter(selectable).map(choice => ({value:choice.id,label:choice.label}))];
+        ...choices.filter(selectable).map(({id,label}) => contractOptions.get(id) ?? {value:id,label})];
     };
     let options = getOptions();
     const selected = () => {
@@ -263,12 +368,17 @@
     }});
     const wrapper = document.createElement('div');
     wrapper.className = 'vitrine-invoice-field vitrine-ezz-source-picker';
+    wrapper.toggleAttribute('data-ezz-contract-picker', anchor === 'contractNumber');
     const label = document.createElement('label');
     label.className = 'field-label';
     label.textContent = title;
     picker.field.id = 'ezz-source-' + anchor;
     label.htmlFor = picker.field.id;
-    wrapper.append(label,picker.element);
+    const helpButton = helpForField(dialog, title, helpKey, picker.field.id);
+    const entry = document.createElement('div');
+    entry.className = 'vitrine-ezz-field-entry';
+    entry.append(fieldControl(picker.element, helpButton));
+    wrapper.append(label,entry);
     fields.get(anchor).field.closest('.vitrine-invoice-party-fields').append(wrapper);
     control.sourcePickers.push(() => {
       const current = control.selectedSources[anchor];
@@ -289,8 +399,10 @@
       }
       wrapper.hidden = !visible;
       if (anchor === 'contractNumber') {
+        picker.field.title = value ? options.find(option => option.value === value)?.label ?? '' : '';
         const displaySelection = visible && Boolean(value) && carrierContract.every(key =>
           valueOf(key) && !fields.get(key).field.hasAttribute('aria-invalid'));
+        wrapper.toggleAttribute('data-ezz-contract-selected', displaySelection);
         for (const key of carrierContract) fields.get(key).container.hidden = displaySelection;
       }
     });
@@ -303,9 +415,11 @@
     const editableFields = canChangeForm(model);
     control.sourcePickers = [];
     const opening = sections.size === 0;
+    for (const {calendar} of fields.values()) calendar?.close();
     const expanded = [...sections].find(([, item]) => item.section.open)?.[0];
     fields.clear();
     sections.clear();
+    fieldHelp.get(dialog).helper.close();
     host.replaceChildren();
     for (const definition of model.fields) {
       const {key, group, label, type, max, required, options} = definition;
@@ -342,11 +456,13 @@
       const id = 'ezz-' + key;
       caption.htmlFor = id;
       caption.textContent = label + (editableFields ? (required ? ' *' : ' (необязательно)') : '');
+      const helpKey = model.state === 'archived' && ['number','date'].includes(key) ? 'archive.' + key : key;
+      const helpButton = helpForField(dialog, label, helpKey, id);
       hint.id = id + '-error';
       const sourceValue = fieldValue(model.sourceData ?? {}, key);
       const boxConfirmed = key === 'carrierBox' && model.state && (!model.sourceReview
         || !carrierFieldChanged(model.draftSourceStamp, model.sourceStamp, key));
-      const note = editableFields && sourceValue && model.sourceNotes?.[key] && !boxConfirmed
+      const note = key === 'carrierBox' && editableFields && sourceValue && model.sourceNotes?.carrierBox && !boxConfirmed
         ? document.createElement('small') : null;
       if (note) {
         note.id = id + '-source';
@@ -358,6 +474,7 @@
       entry.className = 'vitrine-ezz-field-entry';
       container.append(caption, entry);
       let field;
+      let element;
       let read;
       const editable = editableFields && !(model.state && key === 'shipperBox');
       if (options && editable) {
@@ -367,7 +484,7 @@
         const select = VitrineSelect.create(choices, value || '', {searchable:false,showLabels:true,floating:true});
         field = select.field;
         read = select.resolveValue;
-        entry.append(select.element);
+        element = select.element;
       } else {
         field = document.createElement('input');
         field.className = 'field-input';
@@ -378,22 +495,27 @@
         if (type === 'integer' || type === 'decimal') field.inputMode = type === 'integer' ? 'numeric' : 'decimal';
         read = () => field.value;
         if (field.value.length > 35) field.title = field.value;
-        entry.append(field);
+        element = field;
       }
+      entry.append(fieldControl(element, helpButton));
       field.id = id;
       field.setAttribute('aria-describedby', note && !note.hidden ? hint.id + ' ' + note.id : hint.id);
       if (required && editable) field.setAttribute('aria-required', 'true');
       if (note) entry.append(note);
       entry.append(hint);
       sections.get(group).block.append(container);
-      fields.set(key, {field, hint, read, group, required, note, sourceValue, container});
+      const calendar = ['date','datetime-local'].includes(field.type)
+        ? window.VitrineCalendar?.attach(dialog, field, {required, canOpen:() => !field.readOnly})
+        : null;
+      if (calendar) calendar.toggle.setAttribute('aria-label', 'Открыть календарь — ' + label);
+      fields.set(key, {field, hint, read, group, required, note, sourceValue, container, calendar});
     }
     if (editableFields) {
       const value = key => String(fields.get(key)?.read() ?? '').trim();
-      appendSourcePicker(dialog,'contractNumber','Договор перевозки из 1С',model.contractChoices,
+      appendSourcePicker(dialog,'contractNumber','Договор перевозки из 1С','contractSelection',model.contractChoices,
         () => ['shipperInn','shipperBox','carrierInn'].every(key => value(key) === model.sourceData?.[key]),
         option => option.fields.contractDate <= value('date') && (!option.expires || option.expires >= value('date')));
-      appendSourcePicker(dialog,'cargoLength','Грузовое место по маркировке контейнера',model.containerPlaceChoices,
+      appendSourcePicker(dialog,'cargoLength','Грузовое место по маркировке контейнера','containerSelection',model.containerPlaceChoices,
         () => ['', '1'].includes(value('cargoPlaces')) && value('cargoPackaging') === 'CN');
     }
     renderErrors(dialog, canChangeForm(model) ? model.errors : {});
@@ -445,12 +567,32 @@
       showSourceReview(dialog, control.sourceChanges, model.draftSourceStamp
         ? 'Рейс изменился после сохранения этой версии.' : 'У этой версии нет сохранённой сверки с рейсом.');
     }
+    if (model.carrierNameLookup && !control.lookupCarrierName) {
+      control.lookupCarrierName = true;
+      void resolveCarrierName(dialog, control, model);
+    }
   }
 
   async function open(dialog, button) {
     if (dialog.open) return;
-    const control = {id: button.dataset.ezzOpen, button, fields: new Map(), sections: new Map(), saving:false};
+    if (!fieldHelp.has(dialog)) {
+      let tips;
+      try {
+        tips = JSON.parse(dialog.dataset.ezzHelp || '{}');
+      } catch {
+        tips = {};
+      }
+      fieldHelp.set(dialog, {helper:createFieldHelp(dialog), tips:tips ?? {}});
+    }
+    const previous = controls.get(dialog);
+    clearTimeout(previous?.validationTimer);
+    previous?.load.abort();
+    for (const {calendar} of previous?.fields.values() ?? []) calendar?.close();
+    fieldHelp.get(dialog).helper.close();
+    const control = {id: button.dataset.ezzOpen, button, load:new AbortController(), fields:new Map(), sections:new Map(), saving:false};
     controls.set(dialog, control);
+    const form = dialog.querySelector('[data-ezz-form]');
+    delete form.dataset.ezzLoaded;
     dialog.querySelector('[data-ezz-fields]').replaceChildren();
     const summary = dialog.querySelector('[data-ezz-summary]');
     summary.textContent = '';
@@ -467,14 +609,16 @@
     dialog.querySelector('[data-ezz-send]').hidden = true;
     dialog.showModal();
     try {
-      const model = await request(detailUrl(dialog, control.id));
+      const model = await request(detailUrl(dialog, control.id), undefined, control.load.signal);
       if (dialog.open && controls.get(dialog) === control) {
+        const motion = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
+        const loadingHeight = motion ? form.offsetHeight : 0;
         render(dialog, model);
-        if (model.preview && model.loadingOwnerLookup && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
-        if (document.activeElement?.matches('[data-ezz-close]')) {
-          const first = dialog.querySelector('[data-ezz-fields] summary');
-          first?.focus({preventScroll:true});
+        if (motion && loadingHeight !== form.offsetHeight) {
+          form.style.setProperty('--ezz-loading-height', loadingHeight+'px');
+          form.dataset.ezzLoaded = '';
         }
+        if (model.preview && model.loadingOwnerLookup && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
         if (model.remoteRefresh) void refresh();
       }
     } catch (error) {
@@ -730,6 +874,7 @@
     if (!control?.model.sendEnabled || button.disabled || control.saving) return;
     const cancel=dialog.querySelector('[data-ezz-action-cancel]');
     if (!control.confirmSend) {
+      fieldHelp.get(dialog).helper.close();
       control.confirmSend=true;
       showState(dialog,control.model);
       setStatus(dialog,control.model.pendingSend
@@ -790,6 +935,7 @@
     const button=dialog.querySelector('[data-ezz-rollback]');
     const cancel=dialog.querySelector('[data-ezz-action-cancel]');
     if (!control.confirmRollback) {
+      fieldHelp.get(dialog).helper.close();
       control.confirmRollback=true;
       showState(dialog,control.model);
       setStatus(dialog,control.model.pendingSend
@@ -863,9 +1009,17 @@
       if (!model.editable && control.model.editable) {
         control.model = {...control.model, editable:false};
         dialog.querySelector('[data-ezz-save]').hidden = true;
-        for (const {field} of control.fields.values()) {
+        for (const {field, calendar} of control.fields.values()) {
           field.readOnly = true;
           field.removeAttribute('aria-required');
+          if (calendar) {
+            const focused = document.activeElement === calendar.toggle
+              || (calendar.toggle.getAttribute('aria-expanded') === 'true'
+                && document.activeElement?.closest('.ui-calendar'));
+            calendar.close();
+            calendar.toggle.disabled = true;
+            if (focused) field.focus({preventScroll:true});
+          }
           if (field.getAttribute('role') !== 'combobox') continue;
           const select = field.closest('.vitrine-select');
           if (select?.contains(document.activeElement)) dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
@@ -876,7 +1030,7 @@
       }
     } catch (error) {
       if (error.code==='ezz_client_excluded' && dialog.open && controls.get(dialog)===control && !control.saving) {
-        dialog.close();
+        closeDialog(dialog);
         notify(error.message);
         scheduleLiveRefresh();
       }
@@ -1019,14 +1173,19 @@
     open(dialog, button);
   }, true);
   document.addEventListener('click', event => {
-    const button = event.target.closest('[data-ezz-open]');
+    let button = event.target.closest('[data-ezz-open]');
+    if (!button && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
+        && !window.VitrineRangePaste?.busy()) {
+      button = event.target.closest('td[data-ezz-record]')?.querySelector(':scope > [data-ezz-open]');
+    }
     if (button) {
       const dialog = document.querySelector('[data-ezz-dialog]');
       if (dialog) open(dialog, button);
       return;
     }
-    const dialog = event.target.closest('[data-ezz-dialog]');
-    if (event.target.closest('[data-ezz-close]') && !controls.get(dialog)?.saving) dialog.close();
+    const dialog = event.target.closest('[data-ezz-dialog][open]');
+    if (!dialog) return;
+    if (event.target.closest('[data-ezz-close]') && !controls.get(dialog)?.saving) closeDialog(dialog);
     if (event.target.closest('[data-ezz-rollback]')) void rollbackDraft(dialog);
     if (event.target.closest('[data-ezz-send]')) void sendDraft(dialog);
     if (event.target.closest('[data-ezz-action-cancel]')) cancelConfirmedAction(dialog);
@@ -1047,6 +1206,7 @@
     const item = control?.fields.get(key);
     if (!control?.model || !canChangeForm(control.model) || !item) return;
     if (control.reviewToken) control.verifiedFields.add(key);
+    if (key==='carrierName') control.carrierNameEdited=true;
     const input = String(item.read() ?? '').trim();
     for (const [name,selection] of Object.entries(control.selectedSources)) {
       if (!Object.hasOwn(selection.values,key) || selection.values[key] === input) continue;
@@ -1067,10 +1227,13 @@
   document.addEventListener('input', updateFieldFeedback);
   document.addEventListener('change', updateFieldFeedback);
   document.addEventListener('close', event => {
-    if (!event.target.matches('[data-ezz-dialog]')) return;
+    if (!event.target.matches('[data-ezz-dialog]') || event.target.open) return;
+    fieldHelp.get(event.target)?.helper.close();
     const control = controls.get(event.target);
     if (!control) return;
+    for (const {calendar} of control.fields.values()) calendar?.close();
     clearTimeout(control.validationTimer);
+    control.load.abort();
     const opener = control.button.isConnected ? control.button : tripButtons(control.id)[0];
     (opener ?? document.querySelector('#workspace'))?.focus({preventScroll:true});
     controls.delete(event.target);
@@ -1080,7 +1243,8 @@
     const form = event.target;
     if (form.matches('[data-ezz-form]')) {
       event.preventDefault();
-      save(form.closest('dialog'));
+      const dialog = form.closest('dialog');
+      if (dialog?.open) save(dialog);
     }
     if (form.matches('[data-ezz-fixture-form]')) {
       event.preventDefault();
@@ -1130,6 +1294,39 @@
   }
   window.addEventListener('vitrine-rows-updated',scheduleContractDefaults);
   scheduleContractDefaults();
+
+  async function resolveCarrierName(dialog, control, model) {
+    try {
+      const latest = await request(detailUrl(dialog, control.id), {action:'resolveCarrierName', recordId:Number(control.id),
+        carrierId:model.sourceCarrier, inn:model.sourceData.carrierInn});
+      if (!dialog.open || controls.get(dialog)!==control || control.model!==model || control.saving
+          || latest.revision!==model.revision || latest.preview!==model.preview || latest.editable!==model.editable
+          || latest.sourceCarrier!==model.sourceCarrier) return;
+      const name = latest.sourceData?.carrierName;
+      if (!name || latest.sourceData.carrierInn!==model.sourceData?.carrierInn
+          || control.fields.get('carrierInn')?.read()!==latest.sourceData.carrierInn) return;
+      const previous = control.sourceStamp, current = latest.sourceStamp;
+      if (previous && (!current || previous.carrier!==current.carrier
+          || Object.keys(previous.contractParties).some(key=>previous.contractParties[key]!==current.contractParties[key])
+          || Object.keys(previous.carrierFields).some(key=>key!=='carrierName' && previous.carrierFields[key]!==current.carrierFields[key]))) return;
+      if (previous) {
+        previous.revision.carrier = current.revision.carrier;
+        previous.carrierFields.carrierName = current.carrierFields.carrierName;
+        previous.nativeCarrierRevision = current.nativeCarrierRevision;
+        previous.archiveCarrierFields = current.archiveCarrierFields;
+      }
+      const item = control.fields.get('carrierName');
+      if (!item || control.carrierNameEdited || item.read()!==model.data.carrierName || item.read()===name) return;
+      item.field.value = name;
+      item.field.title = name.length>35 ? name : '';
+      model.data.carrierName = model.sourceData.carrierName = name;
+      setFieldError(item, '');
+      schedulePreviewValidation(dialog, control, item.group, false);
+      updateProgress(dialog);
+    } catch {
+      // Ошибка фонового поиска оставляет поле доступным для ввода.
+    }
+  }
 
   const attemptedOwners = new Map();
   const resolvedOwners = new Map();

@@ -83,6 +83,7 @@
 
   function attachPicker(panel,wrapper,toggle,field,config) {
     const isSlot = config.kind==='slot';
+    const nativeDate = field?.type === 'date' || field?.type === 'datetime-local';
     const slot = window.VitrineSlot;
     const twoDays = () => isSlot && slot.isDayMode(field);
     const slotHours = () => field.value.replace(/[^0-9]/g,'').slice(0,4);
@@ -93,7 +94,7 @@
     let bounds = config;
     const todayForPicker = () => field ? today : todayKey();
     const pickerValue = () => twoDays() ? slot.readDayRange(field.value)?.[0] ?? ''
-      : field ? read(field,config.fullYear) : config.value?.() || '';
+      : nativeDate ? field.value.slice(0,10) : field ? read(field,config.fullYear) : config.value?.() || '';
     const nextDay = value => {
       const day = parse(value);
       return day ? iso(makeDate(day.getFullYear(),day.getMonth(),day.getDate()+1)) : '';
@@ -101,7 +102,7 @@
 
     function update(value, inputType='insertReplacementText') {
       field.value = value;
-      field.setSelectionRange(value.length,value.length);
+      if (!nativeDate) field.setSelectionRange(value.length,value.length);
       field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType}));
     }
 
@@ -152,6 +153,9 @@
           const suffix = value ? format(value).replaceAll('.','') : '';
           update(slot.format(hours+suffix),value ? 'insertReplacementText' : 'deleteContent');
         }
+      } else if (nativeDate) {
+        const time = field.type === 'datetime-local' ? field.value.slice(10) || 'T00:00' : '';
+        update(value ? value + time : '');
       } else if (field) {
         update(value ? format(value,config.fullYear || fullYear.has(config.kind)) : '');
       }
@@ -183,7 +187,7 @@
       const year = view.getFullYear();
       const month = view.getMonth();
       const selected = twoDays() ? (firstSlotDay ? [firstSlotDay] : slot.readDayRange(field.value) ?? [])
-        : [pendingDay || (field ? read(field) : pickerValue())];
+        : [pendingDay || (field && !nativeDate ? read(field) : pickerValue())];
       const today = todayForPicker();
       const endDay = nextDay(firstSlotDay);
       const first = makeDate(year,month,1);
