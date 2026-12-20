@@ -480,7 +480,7 @@
       entry.append(hint);
       sections.get(group).block.append(container);
       const calendar = ['date','datetime-local'].includes(field.type)
-        ? window.VitrineCalendar?.attach(dialog, field, {required})
+        ? window.VitrineCalendar?.attach(dialog, field, {required, canOpen:() => !field.readOnly})
         : null;
       if (calendar) calendar.toggle.setAttribute('aria-label', 'Открыть календарь — ' + label);
       fields.set(key, {field, hint, read, group, required, note, sourceValue, container, calendar});
