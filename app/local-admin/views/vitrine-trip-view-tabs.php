@@ -8,7 +8,7 @@ if (in_array('superadmin',workspace_current_role_codes(),true)) {
         'client-billing'=>WORKSPACE_TRIP_VIEW_LABELS['client-billing'],'carrier-registers'=>'Счета перевозчиков',
         'terminal-invoices'=>'Счета терминалов']+$views;
 }
-if (diadoc_invoice_inbox_available()) {
+if (diadoc_invoice_inbox_available(includeSuperadmin:true)) {
     $inboxAfter=array_search('terminal-expenses',array_keys($views),true)+1;
     $views=array_slice($views,0,$inboxAfter,true)+['incoming-invoices'=>'Входящие счета']+array_slice($views,$inboxAfter,null,true);
 }

@@ -7,7 +7,8 @@ $recent=!$connectionView && ($_GET['current']??null)==='1';
 $layout=$systemLayout ? ['layoutScope'=>'system'] : [];
 $pagePath=!empty($diadocInvoiceInbox) ? '/incoming-invoices' : ($connectionView ? '/diadoc-invoices' : '/terminal-invoices');
 $pageQuery=$connectionView ? ['tab'=>'terminals'] : [];
-$endpoint=$connectionView ? '/api/diadoc-invoices?tab=terminals' : '/api/terminal-invoices?tab=received';
+$endpoint=$connectionView ? '/api/diadoc-invoices?tab=terminals'.(!empty($diadocInvoiceInbox) ? '&inbox=1' : '')
+    : '/api/terminal-invoices?tab=received';
 $tripViewQuery=['table'=>'vyvoz']+$layout;
 $switchQuery=http_build_query(($searchValue==='' ? [] : ['q'=>$searchValue])+$layout+($recent ? [] : ['current'=>'1']));
 $switch='/terminal-invoices'.($switchQuery==='' ? '' : '?'.$switchQuery);
