@@ -221,26 +221,29 @@
     showHistory(dialog, model.history);
   }
 
-  function setFieldError({field, hint}, issue) {
+  function setFieldError({hint}, issue) {
     hint.textContent = issue || '';
     hint.hidden = !issue;
-    if (issue) field.setAttribute('aria-invalid', 'true');
-    else field.removeAttribute('aria-invalid');
   }
 
   function updateProgress(dialog) {
     const control=controls.get(dialog);
     const {fields, sections, model, validationGroups} = control;
     const counts = new Map([...sections.keys()].map(group => [group, {filled:0, total:0, invalidOptional:false}]));
-    for (const {group, required, read, hint} of fields.values()) {
+    for (const {field, group, required, read, hint} of fields.values()) {
       const count = counts.get(group);
+      const filled = Boolean(String(read() ?? '').trim());
+      const missing = field.hasAttribute('aria-required') && !filled;
+      field.toggleAttribute('data-ezz-missing', missing);
+      if (missing || hint.textContent) field.setAttribute('aria-invalid', 'true');
+      else field.removeAttribute('aria-invalid');
       const invalid = hint.textContent && hint.textContent !== reviewHint;
       if (!required) {
         if (invalid) count.invalidOptional = true;
         continue;
       }
       count.total += 1;
-      if (String(read() ?? '').trim() && !invalid) count.filled += 1;
+      if (filled && !invalid) count.filled += 1;
     }
     for (const [group, {indicator}] of sections) {
       const {filled,total,invalidOptional} = counts.get(group);
@@ -349,7 +352,11 @@
     const selected = () => {
       const current = control.selectedSources[anchor];
       if (anchor === 'contractNumber' && current && Object.keys(current.values).length < 2) return '';
-      return options.some(option => option.value === current?.id) ? current.id : '';
+      if (options.some(option => option.value === current?.id)) return current.id;
+      if (anchor !== 'cargoLength' || control.model.context?.containerType !== '40') return '';
+      // Display the applied default without recording a manual selection or changing the number of places.
+      const high = choices.find(option => option.id === '40-2.896');
+      return high && placeDimensions.every(key => valueOf(key) === high.fields[key]) ? high.id : '';
     };
     const picker = VitrineSelect.create(options, selected(), {searchable:false,showLabels:true,floating:true,onSelect(value) {
       if (control.sourceChanges) return;

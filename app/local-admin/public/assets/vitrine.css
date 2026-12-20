@@ -4938,6 +4938,15 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 #ezz-dialog .vitrine-ezz-field-entry { display:grid; align-content:start; gap:3px; min-inline-size:0; }
 #ezz-dialog .vitrine-ezz-field-control { position:relative; min-inline-size:0; }
 #ezz-dialog .vitrine-ezz-field-control :is(.field-input,.vitrine-select-field) { block-size:var(--control-h); }
+#ezz-dialog .vitrine-ezz-field-control:has([data-ezz-missing]) {
+  --vitrine-cell-icon-color:var(--vitrine-preset-red-ink,var(--text-main));
+}
+#ezz-dialog .vitrine-ezz-field-control [data-ezz-missing] {
+  background:var(--vitrine-preset-red); color:var(--vitrine-cell-icon-color);
+}
+#ezz-dialog .vitrine-ezz-field-control:has([data-ezz-missing]) .vitrine-select-chevron {
+  color:var(--vitrine-cell-icon-color);
+}
 #ezz-dialog .vitrine-ezz-field-control > .field-input { padding-inline-end:39px; }
 #ezz-dialog .vitrine-ezz-field-control > .ui-date-field > .field-input { padding-inline-end:64px; }
 #ezz-dialog .ui-date-field > .field-input::-webkit-calendar-picker-indicator { display:none; }
