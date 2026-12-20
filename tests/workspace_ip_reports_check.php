@@ -9,8 +9,6 @@ $expensesTwo='variable-expenses-part-two';
 $expenseSummary='variable-expenses';
 $catalog=['api_version'=>1,'reports'=>[
     ['id'=>$vacancy,'schema_version'=>1,'parameters'=>[]],
-    ['id'=>$expenses,'schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-10','2026-11']]]],
-    ['id'=>$expensesTwo,'schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-10','2026-11']]]],
     ['id'=>$expenseSummary,'schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-10','2026-11']]]],
 ]];
 $source=static function(string $suffix='') use ($catalog,$vacancy,$expenses,$expensesTwo,$expenseSummary): array {
@@ -18,7 +16,7 @@ $source=static function(string $suffix='') use ($catalog,$vacancy,$expenses,$exp
     [$path,$query]=array_pad(explode('?',$suffix,2),2,'');
     parse_str($query,$parameters);
     $report=substr($path,1);
-    if (!in_array($report,[$vacancy,$expenses,$expensesTwo,$expenseSummary],true)) throw new RuntimeException('Unexpected upstream route');
+    if (!in_array($report,[$vacancy,$expenseSummary],true)) throw new RuntimeException('Unexpected upstream route');
     if ($report===$vacancy) {
         if ($parameters!==['source_basis'=>'legacy']) throw new RuntimeException('Vacancy must request data from ERP');
         return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,'parameters'=>$parameters,
@@ -32,17 +30,22 @@ $source=static function(string $suffix='') use ($catalog,$vacancy,$expenses,$exp
             'rows'=>[['previous_monthly_rent'=>null]],'coverage'=>['payments'=>null],'invoices_complete'=>true,
             'parts'=>[$expenses=>$summary,$expensesTwo=>$summary]]+$summary];
 };
+if (workspace_ip_retired_expense_url(['report'=>$expenses,'month'=>'2026-11','view'=>'calculation'])!==
+        '/ip-reports?report=variable-expenses&month=2026-11'
+    || workspace_ip_retired_expense_url(['report'=>$expensesTwo,'month'=>['invalid']])!=='/ip-reports?report=variable-expenses'
+    || workspace_ip_retired_expense_url(['report'=>$expenseSummary])!==null) {
+    throw new RuntimeException('Old part links must lead to the combined report');
+}
 $vacancyPage=workspace_ip_reports_page([],$source);
 if ($vacancyPage['report']!==$vacancy || $vacancyPage['data']['rows'][0]['object']!=='Учебный офис' ||
-    workspace_ip_reports_page(['report'=>$expenses],$source)['month']!=='2026-11' ||
-    workspace_ip_reports_page(['report'=>$expenses,'month'=>'2026-10'],$source)['data']['rows'][0]['previous_monthly_rent']!==null ||
-    workspace_ip_reports_page(['report'=>$expensesTwo],$source)['report']!==$expensesTwo ||
+    workspace_ip_reports_page(['report'=>$expenseSummary],$source)['month']!=='2026-11' ||
+    workspace_ip_reports_page(['report'=>$expenseSummary,'month'=>'2026-10'],$source)['data']['rows'][0]['previous_monthly_rent']!==null ||
     workspace_ip_reports_page(['report'=>$expenseSummary],$source)['data']['invoice_count']!==0) {
     throw new RuntimeException('Default report, published month and unknown data were not preserved');
 }
 foreach (['parameters','data'] as $location) {
     try {
-        workspace_ip_reports_page(['report'=>$expenses],static function(string $suffix='') use ($source,$location): array {
+        workspace_ip_reports_page(['report'=>$expenseSummary],static function(string $suffix='') use ($source,$location): array {
             $response=$source($suffix);
             if ($suffix!=='') unset($response[$location]['source_basis']);
             return $response;
@@ -66,9 +69,11 @@ foreach (['parameters','data'] as $location) {
 }
 foreach ([
     [['report'=>'unknown'],404],
+    [['report'=>$expenses],404],
+    [['report'=>$expensesTwo],404],
     [['report'=>$vacancy,'month'=>'2026-11'],422],
-    [['report'=>$expenses,'month'=>'2026-12'],422],
-    [['report'=>$expenses,'month'=>['2026-11']],422],
+    [['report'=>$expenseSummary,'month'=>'2026-12'],422],
+    [['report'=>$expenseSummary,'month'=>['2026-11']],422],
 ] as [$query,$status]) {
     try {
         workspace_ip_reports_page($query,$source);
@@ -89,15 +94,15 @@ try {
 }
 foreach ([
     [$vacancy,['subtotals'=>['bad']]],
-    [$expenses,['suppliers'=>'bad']],
-    [$expenses,['suppliers'=>['pik'=>'bad']]],
-    [$expenses,['supplier_totals'=>'bad']],
-    [$expenses,['collections'=>['review'=>'bad']]],
-    [$expenses,['incomplete'=>['paid'=>[]]]],
-    [$expenses,['rows'=>[['invoice'=>'bad']]]],
-    [$expenses,['rows'=>[['rooms'=>['bad']]]]],
-    [$expenses,['rows'=>[['rooms'=>[['name'=>'Комната','rented_days'=>'bad']]]]]],
-    [$expenses,['rows'=>[['rooms'=>[['name'=>'Комната','rented_days'=>[1,[]]]]]]]],
+    [$expenseSummary,['suppliers'=>'bad']],
+    [$expenseSummary,['suppliers'=>['pik'=>'bad']]],
+    [$expenseSummary,['supplier_totals'=>'bad']],
+    [$expenseSummary,['collections'=>['review'=>'bad']]],
+    [$expenseSummary,['incomplete'=>['paid'=>[]]]],
+    [$expenseSummary,['rows'=>[['invoice'=>'bad']]]],
+    [$expenseSummary,['rows'=>[['rooms'=>['bad']]]]],
+    [$expenseSummary,['rows'=>[['rooms'=>[['name'=>'Комната','rented_days'=>'bad']]]]]],
+    [$expenseSummary,['rows'=>[['rooms'=>[['name'=>'Комната','rented_days'=>[1,[]]]]]]]],
     [$expenseSummary,['parts'=>[$expenses=>[]]]],
 ] as [$report,$invalid]) {
     try {
@@ -111,7 +116,7 @@ foreach ([
         if ($error->httpStatus!==503 || $error->publicCode!=='ip_report_unavailable') throw $error;
     }
 }
-$partial=workspace_ip_reports_page(['report'=>$expenses],static function(string $suffix='') use ($source): array {
+$partial=workspace_ip_reports_page(['report'=>$expenseSummary],static function(string $suffix='') use ($source): array {
     $response=$source($suffix);
     if ($suffix!=='') $response['data']['rows']=[[
         'invoice'=>['number'=>null,'amount'=>null],
@@ -265,123 +270,14 @@ foreach ([['amount_basis'=>'gross'],['source_basis'=>'erp'],['missing_sources'=>
 }
 
 $ipReport=['month'=>'2026-11','months'=>['2026-11']];
-$ipSelected=$expenses;
-$ipCalculation=false;
-$ipUrl=static fn(string $id,?string $month=null,bool $calculation=false): string=>'/ip-reports?'.http_build_query([
-    'report'=>$id,'month'=>$month,'view'=>$calculation ? 'calculation' : null,
-]);
-$ipData=['as_of'=>'2026-12-10','invoices_complete'=>true,'payment_as_of'=>'2026-12-10','overdue_business_days'=>3,'totals'=>[
-    'allocated_charges'=>'8500.00','current_charges'=>'8200.00','positive_adjustments'=>'300.00',
-    'negative_adjustments'=>'-100.00','reimbursable'=>'6500.00','noncompensated'=>'2000.00',
-    'without_compensation'=>'2000.00','posted_before_vat'=>'6500.00','posted_vat'=>'250.00',
-    'posted'=>'6500.00','paid'=>'1950.00','balance'=>'4550.00',
-    'amounts_with_vat'=>['posted'=>'6750.00','paid'=>'2050.00','balance'=>'4700.00'],
-], 'rows'=>[
-    ['invoice'=>['number'=>'A','state'=>'posted','amount'=>'1050.00','vat'=>'50.00'],
-        'paid'=>'1000.00','balance'=>'0.00','collection_status'=>'paid','overdue_from'=>'2026-12-07',
-        'amounts_with_vat'=>['paid'=>'1050.00','balance'=>'0.00']],
-    ['invoice'=>['number'=>'B','state'=>'posted','amount'=>'3600.00','vat'=>'100.00'],
-        'paid'=>'950.00','balance'=>'2550.00','collection_status'=>'overdue','overdue_from'=>'2026-12-07',
-        'amounts_with_vat'=>['paid'=>'1000.00','balance'=>'2600.00']],
-    ['invoice'=>['number'=>'C','state'=>'posted','amount'=>'2100.00','vat'=>'100.00'],
-        'paid'=>'0.00','balance'=>'2000.00','collection_status'=>'waiting','overdue_from'=>'2026-12-14',
-        'amounts_with_vat'=>['paid'=>'0.00','balance'=>'2100.00']],
-    ['invoice'=>['state'=>'none']],
-], 'collections'=>[
-    'paid'=>['invoice_count'=>1,'amount'=>'1950.00'],
-    'waiting'=>['invoice_count'=>1,'amount'=>'2000.00'],
-    'overdue'=>['invoice_count'=>1,'amount'=>'2550.00'],
-    'review'=>['invoice_count'=>0,'known_balance'=>'0.00','unknown_balance_count'=>0],
-]];
 $escape=static fn(string $value): string=>htmlspecialchars($value,ENT_QUOTES,'UTF-8');
-$ipSelected=$expenses;
+$ipUrl=static fn(string $id,?string $month=null): string=>'/ip-reports?'.http_build_query(['report'=>$id,'month'=>$month]);
 $tables=[];
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
     array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[]) use (&$tables): void {
     $tables[$label]=compact('headings','rows','total','subtotals','labelSpan','alertAmounts','layoutPart','secondaryAmounts');
 };
-ob_start();
-require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
-$summary=ob_get_clean();
-if ($tables['Начисления и счета']['total']!==['Всего выставлено без НДС',3,'6 500 ₽']
-    || $tables['Оплата счетов']['rows'][0]!==['Поступило оплат, включая частичные',null,'1 950 ₽']
-    || $tables['Оплата счетов']['rows'][1]!==['Полностью оплачено',1,'1 000 ₽']
-    || $tables['Оплата счетов']['rows'][2]!==['Ждёт оплаты',1,'2 000 ₽']
-    || $tables['Оплата счетов']['rows'][3]!==['Просрочено',1,'2 550 ₽'] || $tables['Оплата счетов']['alertAmounts']!==[3=>2]
-    || str_contains($summary,'ИП Яковлев') || str_contains($summary,'Оплаты по выписке')
-    || !str_contains($summary,'Сходятся') || isset($tables['Счета 1С'])) {
-    throw new RuntimeException('Workbook summary must distinguish payment totals from fully paid counts');
-}
-if (workspace_ip_fully_paid_total($ipData['rows'],2)!==null
-    || workspace_ip_fully_paid_total([],0)!==0
-    || workspace_ip_fully_paid_total([['collection_status'=>'paid','paid'=>null]],1)!==null) {
-    throw new RuntimeException('Fully paid amount must reflect complete evidence for the paid count');
-}
-
-$ipCalculation=true;
-$tables=[];
-ob_start();
-require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
-ob_end_clean();
-$ipCalculation=false;
-$invoices=$tables['Счета 1С']['rows'];
-if (count($invoices)!==3 || $invoices[0][7]!==null || $invoices[1][7]!=='07.12.2026'
-    || $invoices[2][7]!=='14.12.2026' || $invoices[1][2]!=='3 500 ₽'
-    || $invoices[1][5]!=='950 ₽' || $tables['Счета 1С']['secondaryAmounts'][1][5]!=='1 000 ₽'
-    || $tables['Квитанции и расчёт аренды']['rows'][2]!==['Отрицательные перерасчёты','-100 ₽']
-    || array_column($tables['Контрольные разницы']['rows'],1)!==['0 ₽','0 ₽','0 ₽',0]) {
-    throw new RuntimeException('Workbook calculation must carry invoice details, deadlines and exact reconciliation');
-}
-$partOneData=$ipData;
-$ipSelected=$expensesTwo;
-$ipData['closing_documents']=['confirmed_count'=>1,'realization_only_count'=>1,'not_found_count'=>1,'unknown_count'=>0,
-    'realizations_count'=>2,'issued_invoices_count'=>1];
-$realization=['reference'=>'R1','number'=>'Р-1','date'=>'2026-12-10','amount'=>'1050.00'];
-$vatInvoice=['reference'=>'F1','number'=>'Ф-1','date'=>'2026-12-10','amount'=>'1050.00','vat'=>'50.00'];
-$ipData['rows'][0]['closing_documents']=['status'=>'confirmed','realizations'=>[$realization],'issued_invoices'=>[$vatInvoice]];
-$ipData['rows'][1]['closing_documents']=['status'=>'realization_only','realizations'=>[array_replace($realization,['reference'=>'R2'])],'issued_invoices'=>[]];
-$ipData['rows'][2]['closing_documents']=['status'=>'not_found','realizations'=>[],'issued_invoices'=>[]];
-if (!workspace_ip_closing_documents_valid($ipData)) throw new RuntimeException('Closing documents for part two must be valid');
-ob_start();
-require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
-$partTwoSummary=ob_get_clean();
-if (!str_contains($partTwoSummary,'Переменные расходы · часть 2')
-    || $tables['Начисления и счета']['total']!==['Всего выставлено без НДС',3,'6 500 ₽']
-    || $tables['Закрывающие документы 1С']['rows'][0]!==['Счета с подтверждённым УПД',1]) {
-    throw new RuntimeException('Closing documents must be visible without increasing the amount of invoices');
-}
-$ipCalculation=true;
-ob_start();
-require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
-ob_end_clean();
-if ($tables['Закрывающие документы 1С']['rows'][0]!==['A',null,'Р-1 от 10.12.2026','Ф-1 от 10.12.2026','УПД подтверждён']
-    || $tables['Закрывающие документы 1С']['rows'][1][4]!=='Только реализация') {
-    throw new RuntimeException('Part two must show confirmed closing documents alongside the associated invoice');
-}
-$ipSelected=$expenses;
-$ipCalculation=false;
-$ipData=$partOneData;
-$ipData['incomplete']=['paid'=>1];
-if (workspace_ip_expense_controls($ipData,3)!==[0,0,null,0]) {
-    throw new RuntimeException('Unknown payment coverage is not a successful reconciliation');
-}
-$ipData['totals']['positive_adjustments']='299.56';
-if (workspace_ip_expense_controls($ipData,3)!==[-44,0,null,0]) {
-    throw new RuntimeException('Reconciliation must compare supplier receipts and allocation independently');
-}
-$ipData['supplier_totals']=['expected'=>2,'received'=>0,'missing'=>2];
-$ipData['incomplete']['suppliers']=2;
-$ipData['totals']['allocated_charges']=null;
-$ipData['totals']['current_charges']='0.00';
-$ipData['totals']['positive_adjustments']='0.00';
-$tables=[];
-ob_start();
-require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
-$missingSummary=ob_get_clean();
-if ($tables['Начисления и счета']['rows'][0][2]!=='—' || !str_contains($missingSummary,'Недостаточно данных')) {
-    throw new RuntimeException('Missing supplier amounts must not appear as confirmed zero');
-}
 $ipData=workspace_ip_reports_page(['report'=>$expenseSummary],$source)['data'];
 $ipSelected=$expenseSummary;
 $ipData['parts'][$expenses]['totals']['posted']='80.45';
