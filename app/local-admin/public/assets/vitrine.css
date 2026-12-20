@@ -5360,7 +5360,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-table[data-ezz-grid] [data-column="EZS"] { --vitrine-cell-default:172px; }
 .vitrine .vitrine-table[data-ezz-grid] :is([data-column="H"],[data-column="F"],[data-column="J"]) { --vitrine-cell-default:112px; }
 .vitrine .vitrine-table[data-ezz-grid] :is([data-column="I"],[data-column="G"],[data-column="AJ"]) { --vitrine-cell-default:84px; }
-.vitrine .vitrine-table[data-ezz-grid] :is([data-column="S"],[data-column="C"],[data-column="B"],[data-column="NET"]) { --vitrine-cell-default:144px; }
+.vitrine .vitrine-table[data-ezz-grid] :is([data-column="S"],[data-column="C"],[data-column="B"]) { --vitrine-cell-default:144px; }
+.vitrine .vitrine-table[data-ezz-grid] [data-column="NET"] { --vitrine-cell-default:160px; }
 .vitrine .vitrine-table[data-ezz-grid] :is([data-column="E"],[data-column="AI"],[data-column="A"]) { --vitrine-cell-default:128px; }
 .vitrine .vitrine-table[data-ezz-grid] :is([data-column="K"],[data-column="AK"]) { --vitrine-cell-default:172px; }
 .vitrine .vitrine-editor,
