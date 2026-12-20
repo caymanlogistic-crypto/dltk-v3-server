@@ -33,16 +33,14 @@
 
         const content = document.createElement('div');
         content.id = id + '-help';
-        const source = document.createElement('div');
-        source.textContent = 'Источник — ' + help.source;
-        content.append(source);
-        if (help.text) {
-          const explanation = document.createElement('div');
-          explanation.textContent = help.text;
-          content.append(explanation);
+        const lines = [help.source && 'Источник — ' + help.source, help.text].filter(Boolean);
+        for (const text of lines) {
+          const line = document.createElement('div');
+          line.textContent = text;
+          content.append(line);
         }
         const balloon = window.PlanexNotifications?.show({
-          tone:'info', title:label, message:[source.textContent, help.text].filter(Boolean).join(' '), content,
+          tone:'info', title:label, message:lines.join(' '), content,
           persistent:true,
           onDismiss() {
             if (open?.button !== button) return;
