@@ -7,6 +7,7 @@ require_once __DIR__.'/WorkspaceTripMargin.php';
 const WORKSPACE_IP_RENT_FIRST_MONTH='2026-10';
 const WORKSPACE_IP_REPORT_CACHE_SECONDS=15;
 const WORKSPACE_IP_EXPENSE_INVOICES_PANEL_WIDTH=684;
+const WORKSPACE_IP_RENT_INVOICES_PANEL_WIDTH=608;
 const WORKSPACE_IP_RENT_AMOUNTS=['issued_amount','paid_amount','balance','waiting_amount','overdue_amount','review_amount'];
 const WORKSPACE_IP_REPORTS=[
     'vacant-areas'=>'Свободные площади',
@@ -26,6 +27,7 @@ const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     'monthly-rent-invoices'=>[
         'months'=>[13,10,11,11,13,11,11],
         'divider'=>[100],
+        'month-invoices'=>[15,14,24,16,17,14],
         'invoices'=>[10,11,11,9,14,15,15,13,9,10,12,11,11,8],
         'review'=>[10,12,22,12,44],
     ],

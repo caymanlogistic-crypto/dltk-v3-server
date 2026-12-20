@@ -20,7 +20,10 @@ if ($ipReport!==null && workspace_ip_report_is_month($requestedMonth)) {
         $ipPanelMonth=$ipReport['month'];
     }
 }
-$compactExpensePanel=$ipSelected==='variable-expenses' && $ipPanelMonth!==null;
+$ipPanelMinimum=$ipPanelMonth===null ? null : match ($ipSelected) {
+    'monthly-rent-invoices'=>WORKSPACE_IP_RENT_INVOICES_PANEL_WIDTH,
+    'variable-expenses'=>WORKSPACE_IP_EXPENSE_INVOICES_PANEL_WIDTH,
+};
 $ipUrl=static function(string $report,?string $month=null,?string $view=null) use ($viewUrl,$ipWidthScope): string {
     $query=['report'=>$report];
     if ($month!==null) $query['month']=$month;
@@ -144,8 +147,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-ip-reports>
         <div class="analytics-layout<?= $ipPanelMonth===null ? '' : ' has-panel' ?>"<?=
-            $compactExpensePanel
-                ? ' data-ip-panel-minimum="'.(WORKSPACE_IP_EXPENSE_INVOICES_PANEL_WIDTH+28).'"' : '' ?>>
+            $ipPanelMinimum===null ? '' : ' data-ip-panel-minimum="'.($ipPanelMinimum+28).'"' ?>>
           <?php if ($ipReport===null): ?>
           <section class="analytics-list">
             <header class="analytics-report-heading"><h2><?= $escape($ipSelected==='monthly-rent-invoices'
