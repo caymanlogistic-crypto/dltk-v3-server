@@ -301,14 +301,25 @@
     if (!choices?.length) return;
     const control = controls.get(dialog);
     const {fields} = control;
-    const shortLabels = new Map();
-    const labelCount = new Map();
+    const contractOptions = new Map();
     if (anchor === 'contractNumber') {
-      for (const {id,fields:{contractNumber,contractDate}} of choices) {
-        if (!contractNumber || !contractDate) continue;
-        const label = contractNumber + ' от ' + contractDate.split('-').reverse().join('.');
-        shortLabels.set(id,label);
-        labelCount.set(label,(labelCount.get(label) ?? 0) + 1);
+      const formatDate = date => date.split('-').reverse().join('.');
+      const labelCount = new Map();
+      const labels = choices.map(({id,label,expires,fields:{contractName,contractNumber,contractDate}}) => {
+        if (!contractNumber || !contractDate) return {id,label};
+        const short = contractNumber + ' от ' + formatDate(contractDate);
+        const name = contractName && contractName !== short && contractName !== contractNumber ? contractName : '';
+        const full = [short,name,expires && 'до ' + formatDate(expires)].filter(Boolean).join(' · ');
+        labelCount.set(short,(labelCount.get(short) ?? 0) + 1);
+        return {id,label:contractName ? full : label,short};
+      });
+      const usedDisplays = new Set();
+      for (const {id,label,short} of labels) {
+        const base = labelCount.get(short) === 1 ? short : label;
+        let display = base, version = 1;
+        while (usedDisplays.has(display)) display = base + ' (' + (++version) + ')';
+        usedDisplays.add(display);
+        contractOptions.set(id,{value:id,label:version === 1 ? label : label + ' (' + version + ')',display});
       }
     }
     const valueOf = key => String(fields.get(key)?.read() ?? '').trim();
@@ -331,10 +342,7 @@
     const getOptions = () => {
       const current = control.selectedSources[anchor];
       return [{value:'',label:current ? 'Сбросить выбор' : 'Выберите'},
-        ...choices.filter(selectable).map(({id,label}) => {
-          const shortLabel = shortLabels.get(id);
-          return {value:id,label,display:labelCount.get(shortLabel) === 1 ? shortLabel : undefined};
-        })];
+        ...choices.filter(selectable).map(({id,label}) => contractOptions.get(id) ?? {value:id,label})];
     };
     let options = getOptions();
     const selected = () => {
@@ -390,7 +398,7 @@
       }
       wrapper.hidden = !visible;
       if (anchor === 'contractNumber') {
-        picker.field.title = options.find(option => option.value === value && value)?.label ?? '';
+        picker.field.title = value ? options.find(option => option.value === value)?.label ?? '' : '';
         const displaySelection = visible && Boolean(value) && carrierContract.every(key =>
           valueOf(key) && !fields.get(key).field.hasAttribute('aria-invalid'));
         wrapper.toggleAttribute('data-ezz-contract-selected', displaySelection);
