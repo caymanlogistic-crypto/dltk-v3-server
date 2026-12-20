@@ -82,7 +82,7 @@ function workspace_ezz_prepare_send(array $table,int $id,array $input): never {
             throw new IntegrationServiceError('response','В подготовленном титуле Диадок не подтвердил реквизиты МЧД.');
         }
     } catch (IntegrationServiceError $error) {
-        throw new ApiError('ezz_sign','Черновик сохранён. Диадок не подготовил подпись. '.$error->getMessage(),502);
+        throw new ApiError('ezz_sign','Черновик сохранён. Диадок не подготовил подпись. '.workspace_ezz_diadoc_error_message($error),502);
     }
     $token=bin2hex(random_bytes(24));
     session_start();
@@ -311,7 +311,7 @@ function workspace_ezz_send_draft(array $table,int $id,array $input): void {
                         && !workspace_ezz_diadoc_draft_recycled($message,$current)) {
                         wquery('UPDATE trip_ezz_documents SET send_pending_json=NULL WHERE record_id=?',[$id]);
                         $db->commit();
-                        throw new ApiError('ezz_send_rejected','Черновик сохранён. Диадок отклонил отправку. '.$error->getMessage(),422);
+                        throw new ApiError('ezz_send_rejected','Черновик сохранён. Диадок отклонил отправку. '.workspace_ezz_diadoc_error_message($error),422);
                     }
                     throw $error;
                 }
