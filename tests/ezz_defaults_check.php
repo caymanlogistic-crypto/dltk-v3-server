@@ -40,6 +40,21 @@ foreach ([['40','27 000','20 000'],['20','27 000','20 000 / 21 000'],['45','27 0
         'Do not replace actual net or calculate from unsupported or invalid source weights.');
 }
 
+$carrierInn='1234567890';
+$otherInn='1234567891';
+$carrierName='Общество с ограниченной ответственностью «Учебный перевозчик»';
+$company=['inn'=>$carrierInn,'status'=>'ACTIVE','fullName'=>$carrierName];
+ezz_defaults_assert(workspace_ezz_dadata_exact_name([$company],$carrierInn)===$carrierName
+    && workspace_ezz_dadata_exact_name([$company],$otherInn)===''
+    && workspace_ezz_dadata_exact_name([$company,$company],$carrierInn)===''
+    && workspace_ezz_dadata_exact_name([array_replace($company,['status'=>'LIQUIDATED'])],$carrierInn)==='',
+    'Only an unambiguous active result with the exact INN may fill the carrier directory.');
+$found=['legalName'=>$carrierName,'legalNameDadata'=>['inn'=>$carrierInn,'value'=>$carrierName]];
+ezz_defaults_assert(workspace_carrier_values(['B'=>$carrierInn],fleet:$found)['G']===$carrierName
+    && workspace_carrier_values(['B'=>$otherInn],fleet:$found)['G']===''
+    && workspace_carrier_values(['B'=>$otherInn],fleet:array_replace($found,['legalName'=>'Задано вручную']))['G']==='Задано вручную',
+    'Invalidate the previously looked-up directory name after an INN change and preserve manually recorded names.');
+
 $readyDraft=[
     'creator'=>'Отправитель','shipperName'=>'Отправитель','shipperInn'=>'1234567890',
     'shipperBox'=>'12345678-1234-1234-1234-123456789abc','shipperPhone'=>'+7 900 000 00 01',
@@ -172,10 +187,13 @@ $longNumber=str_repeat('Я',WORKSPACE_EZZ_NUMBER_LENGTH);
 ezz_defaults_assert(workspace_ezz_duplicate_match(str_repeat('я',WORKSPACE_EZZ_NUMBER_LENGTH),$longNumber,null)==='number'
     && workspace_ezz_duplicate_match(mb_substr($longNumber,0,255),$longNumber,null)===null,
     'Match the full title number including Cyrillic, without accepting a mirror prefix.');
-ezz_defaults_assert(in_array('B',WORKSPACE_EZZ_COLUMNS,true)
-    && in_array('K',WORKSPACE_EZZ_COLUMNS,true)
-    && in_array('Q',array_column(workspace_ezz_columns([['letter'=>'Q','label'=>'Дополнительно']]),'letter'),true),
-    'Source columns are shared defaults and other authorized fields are available in settings.');
+$ezzBaseFields=['H','I','S','E','K','C','F','G','J','AI','AJ','AK','B','A','O','Q'];
+$ezzGridLetters=array_column(workspace_ezz_columns(array_map(static fn(string $letter): array=>
+    ['letter'=>$letter,'label'=>$letter],$ezzBaseFields)),'letter');
+ezz_defaults_assert(array_slice($ezzGridLetters,0,count(WORKSPACE_EZZ_DEFAULT_COLUMNS))===WORKSPACE_EZZ_DEFAULT_COLUMNS
+    && WORKSPACE_EZZ_DEFAULT_COLUMNS===['EZR','EZS','H','I','S','E','K','C','F','G','J','AI','AJ','AK','NET','B','A']
+    && array_slice($ezzGridLetters,-2)===['O','Q'],
+    'All EZZ sources follow the trip and EZZ status, and additional authorized fields remain in settings.');
 ezz_defaults_assert(workspace_ezz_slot_start('с 08 до 12 - 12.12.26')==='2026-12-12T08:00'
     && workspace_ezz_slot_start('0812121226')==='2026-12-12T08:00'
     && workspace_ezz_slot_start('Слот?')==='' && workspace_ezz_slot_start('12–13/12/26')==='2026-12-12T00:00'

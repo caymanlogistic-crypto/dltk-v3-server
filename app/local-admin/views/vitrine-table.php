@@ -30,7 +30,7 @@ $hideEmpty = $initialTripWindow!==null ? ($initialTripWindow['length']>0 || ($tr
     <?php endif; ?>
     <section class="table-card vitrine-table-card" aria-label="<?= $escape($directory ? 'Справочник «'.$currentTable['title'].'»' : $currentTable['title']) ?>">
       <div class="table-scroll vitrine-table-scroll"<?= $isAvtovyvoz && empty($ezzView) ? ' data-trip-copy-controls' : '' ?><?= $canReorderCatalogRows || !empty($canReorderTripRows) ? " data-quick-row-order" : "" ?><?= !empty($showTripRowOrder) ? " data-trip-row-order" : "" ?><?= !empty($internationalDates) ? " data-trip-order-saved-only" : "" ?><?= !empty($canReorderTripRows) && workspace_can('field',$orderDateField,'edit',$currentTable['id']) ? " data-trip-row-change-day" : "" ?> tabindex="0" role="region" aria-label="Таблица, прокрутка по горизонтали и вертикали">
-        <table class="table vitrine-table<?= !empty($catalogGrid['unloadPoints']) ? ' vitrine-unload-points' : '' ?>" data-freeze-columns<?= (!empty($terminalInvoiceView) || !empty($carrierInboxView)) ? ' data-column-resize-keyboard' : '' ?>
+        <table class="table vitrine-table<?= !empty($catalogGrid['unloadPoints']) ? ' vitrine-unload-points' : '' ?>" data-freeze-columns<?= !empty($ezzView) ? ' data-ezz-grid' : '' ?><?= (!empty($terminalInvoiceView) || !empty($carrierInboxView)) ? ' data-column-resize-keyboard' : '' ?>
           <?= !empty($tripClientCopy) ? 'data-trip-client-copy' : '' ?>
           data-original-columns="<?= $escape(implode(',',$initialLayout['schema'])) ?>"
           <?php if ($isAvtovyvoz && isset($preferences['tripVatDisplay'])): ?>
