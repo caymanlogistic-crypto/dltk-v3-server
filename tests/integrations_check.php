@@ -391,6 +391,7 @@ try {
         $calls[]=$url;
         if ($url===$ipUrl) return ['api_version'=>1,'reports'=>[
             ['id'=>'vacant-areas','schema_version'=>1],
+            ['id'=>'variable-expenses','schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-11']]]],
             ['id'=>'variable-expenses-part-one','schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-11']]]],
             ['id'=>'variable-expenses-part-two','schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-11']]]],
             ['id'=>'monthly-rent-invoices','schema_version'=>1,'parameters'=>[
@@ -410,21 +411,24 @@ try {
                 ]];
         }
         $report=basename(parse_url($url,PHP_URL_PATH));
-        $expense=in_array($report,WORKSPACE_IP_EXPENSE_REPORTS,true);
-        if (!$expense) return ['api_version'=>1,'schema_version'=>1,'report_id'=>'vacant-areas',
+        if ($report==='vacant-areas') return ['api_version'=>1,'schema_version'=>1,'report_id'=>'vacant-areas',
             'parameters'=>['source_basis'=>'legacy'],
             'data'=>['currency'=>'RUB','as_of'=>'2026-12-13','rows'=>[],'totals'=>['count'=>0]]];
+        $summary=['invoice_count'=>0,'totals'=>[],'collections'=>['paid'=>[],'waiting'=>[],'overdue'=>[]],
+            'closing_documents'=>array_fill_keys(['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'],0)];
         return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,
-            'parameters'=>['month'=>'2026-11','amount_basis'=>'net','source_basis'=>'onec'],
-            'data'=>['currency'=>'RUB','source_basis'=>'onec','missing_sources'=>[],'amount_basis'=>'net',
-                'as_of'=>'2026-12-13','rows'=>[],'totals'=>[],'coverage'=>['payments'=>null],'invoices_complete'=>true,
-                'closing_documents'=>array_fill_keys(['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'],0)]];
+            'parameters'=>['month'=>'2026-11','amount_basis'=>'net','source_basis'=>'erp'],
+            'data'=>['currency'=>'RUB','source_basis'=>'erp','missing_sources'=>[],'amount_basis'=>'net',
+                'as_of'=>'2026-12-13','rows'=>[],'coverage'=>['payments'=>null],'invoices_complete'=>true,
+                'parts'=>array_fill_keys(WORKSPACE_IP_EXPENSE_REPORTS,$summary)]+$summary];
     };
     $ipCheck=integrations_check('ip-reports',1,$transport)['lastCheck'];
-    verify($ipCheck['outcome']==='ok' && count($ipCheck['checks'])===4
-        && array_slice($calls,0,4)===[$ipUrl,$ipUrl.'/vacant-areas?source_basis=legacy',$ipUrl.'/variable-expenses-part-one?month=2026-11&amount_basis=net&source_basis=onec',
-            $ipUrl.'/variable-expenses-part-two?month=2026-11&amount_basis=net&source_basis=onec']
-        && str_starts_with($calls[4],$ipUrl.'/monthly-rent-invoices?from=2026-10&to=')
+    verify($ipCheck['outcome']==='ok' && count($ipCheck['checks'])===5
+        && array_slice($calls,0,5)===[$ipUrl,$ipUrl.'/vacant-areas?source_basis=legacy',
+            $ipUrl.'/variable-expenses?month=2026-11&amount_basis=net&source_basis=erp',
+            $ipUrl.'/variable-expenses-part-one?month=2026-11&amount_basis=net&source_basis=erp',
+            $ipUrl.'/variable-expenses-part-two?month=2026-11&amount_basis=net&source_basis=erp']
+        && str_starts_with($calls[5],$ipUrl.'/monthly-rent-invoices?from=2026-10&to=')
         && str_ends_with($calls[array_key_last($calls)],'&to='.$rentEnd.'&amount_basis=net&source_basis=onec'),
         'IP checks the catalogue once and all report scopes');
     $singleScope=static function(string $service,string $url,?array $payload,array $headers) use ($transport,$ipUrl): array {
@@ -434,7 +438,7 @@ try {
     };
     $partialIpCheck=integrations_check('ip-reports',1,$singleScope)['lastCheck'];
     verify($partialIpCheck['outcome']==='forbidden'
-        && array_column($partialIpCheck['checks'],'outcome')===['forbidden','ok','ok','ok'],
+        && array_column($partialIpCheck['checks'],'outcome')===['forbidden','ok','ok','ok','ok'],
         'IP checks an available report even if the token lacks another report scope');
     $rejected=integrations_check('ip-reports',1,static function() use ($ipToken): never {
         throw new IntegrationServiceError('credentials',$ipToken,403);

@@ -20,27 +20,13 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
 ?>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2><?= $escape(WORKSPACE_IP_REPORTS[$ipSelected]) ?></h2></header>
-  <?php if (count($ipReport['months'])>1): ?>
-  <nav class="vitrine-catalog-actions" aria-label="Расчётный месяц">
-    <?php foreach ($ipReport['months'] as $availableMonth): ?>
-      <a class="vitrine-tariff-back analytics-tab<?= $availableMonth===$month ? ' is-active' : '' ?>"
-         href="<?= $escape($ipUrl($ipSelected,$availableMonth,$calculation)) ?>"<?= $availableMonth===$month ? ' aria-current="page"' : '' ?>>
-         <?= $escape(substr($availableMonth,5).'.'.substr($availableMonth,0,4)) ?>
-      </a>
-    <?php endforeach; ?>
-  </nav>
-  <?php endif; ?>
-  <p class="analytics-note">Источник — 1С. Основные суммы без НДС.</p>
+  <?php require __DIR__.'/vitrine-ip-expense-months.php'; ?>
+  <p class="analytics-note">Начисления и распределение — ERP. Счета и оплаты — 1С. Основные суммы без НДС.</p>
   <?php if (!$calculation):
-    $receiptTotal=workspace_ip_expense_receipt_total($totals);
-    $beforeVat=workspace_trip_amount_minor($totals['posted_before_vat']??null);
-    $allocated=workspace_ip_report_minor_label($receiptTotal??workspace_trip_amount_minor($totals['allocated_charges']??null));
-    $uncompensated=$receiptTotal===null ? $ipMoney($totals['without_compensation']??null)
-        : workspace_ip_report_minor_label($beforeVat===null ? null : $receiptTotal-$beforeVat);
     $summary=[
-        ['Всего начислено к распределению',null,$hasReceiptAmounts ? $allocated : null],
+        ['Всего начислено к распределению',null,$ipMoney($totals['allocated_charges']??null)],
         ['Перевыставлено арендаторам до НДС ИП',null,$ipMoney($totals['posted_before_vat']??null)],
-        ['Осталось без компенсации',null,$hasReceiptAmounts ? $uncompensated : null],
+        ['Осталось без компенсации',null,$ipMoney($totals['without_compensation']??null)],
     ];
     $renderIpTable('Начисления и счета',['Показатель','Счетов','Сумма, ₽'],$summary,[1,2],
         ['Всего выставлено без НДС',$invoiceCount,$ipMoney($totals['posted']??null)],layoutPart:'charges');
@@ -127,7 +113,7 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
     <h3 class="analytics-appendix-title">Закрывающие документы 1С</h3>
     <?php $renderIpTable('Закрывающие документы 1С',['Счёт 1С','Арендатор','Реализация 1С','Счёт-фактура 1С','Статус УПД'],
         $closingRows,layoutPart:'closing-documents',minimumTableWidth:920,minimumColumnWidths:[105,150,180,180,140]); ?>
-    <p class="analytics-note">Суммы начисления и оплаты учитываются по счетам 1С. Здесь показаны закрывающие документы по ним.</p>
+    <p class="analytics-note">В таблице показаны закрывающие документы по выставленным счетам 1С.</p>
   <?php endif; ?>
   <h3 class="analytics-appendix-title">Контрольные разницы</h3>
   <?php $renderIpTable('Контрольные разницы',['Проверка','Разница'],[
@@ -138,7 +124,7 @@ $checkLabel=array_filter($knownChecks) ? 'Проверить' : (count($knownChe
   ],[1],layoutPart:'checks'); ?>
   <?php endif; ?>
   <?php if ($requiresReview): ?>
-    <p class="analytics-note"><strong>Часть данных в 1С отсутствует.</strong> Прочерк означает, что показатель не определён.</p>
+    <p class="analytics-note">Прочерк означает, что показатель не определён.</p>
   <?php endif; ?>
   <?php foreach ($ipData['missing_sources']??[] as $sourceGap): ?>
     <p class="analytics-note"><?= $escape($sourceGap) ?></p>

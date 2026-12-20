@@ -8,6 +8,7 @@ const WORKSPACE_IP_RENT_FIRST_MONTH='2026-10';
 const WORKSPACE_IP_RENT_AMOUNTS=['issued_amount','paid_amount','balance','waiting_amount','overdue_amount','review_amount'];
 const WORKSPACE_IP_REPORTS=[
     'vacant-areas'=>'Свободные площади',
+    'variable-expenses'=>'Переменные расходы',
     'variable-expenses-part-one'=>'Переменные расходы · часть 1',
     'variable-expenses-part-two'=>'Переменные расходы · часть 2',
     'monthly-rent-invoices'=>'Счета за аренду',
@@ -22,6 +23,7 @@ const WORKSPACE_IP_EXPENSE_COLUMN_WEIGHTS=[
 ];
 const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     'vacant-areas'=>['objects'=>[10,12,6,9,24,21,14,9]],
+    'variable-expenses'=>['summary'=>[49,17,17,17]],
     'variable-expenses-part-one'=>WORKSPACE_IP_EXPENSE_COLUMN_WEIGHTS,
     'variable-expenses-part-two'=>WORKSPACE_IP_EXPENSE_COLUMN_WEIGHTS+[
         'closing-summary'=>[75,25],
@@ -58,7 +60,7 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
         throw new ApiError('ip_report_not_found','Отчёт не найден.',404);
     }
     $rent=$report==='monthly-rent-invoices';
-    $expense=in_array($report,WORKSPACE_IP_EXPENSE_REPORTS,true);
+    $expense=$report==='variable-expenses' || in_array($report,WORKSPACE_IP_EXPENSE_REPORTS,true);
     if (!$rent && $month!==null && (!$expense || !workspace_ip_report_is_month($month))) {
         throw new ApiError('ip_report_month','Выберите доступный месяц.',422);
     }
@@ -122,7 +124,11 @@ function workspace_ip_report_definition(array $catalog,string $report): array {
 }
 
 function workspace_ip_report_data(callable $read,string $report,array $parameters): array {
-    $sourceBasis=$report==='vacant-areas' ? 'legacy' : 'onec';
+    $sourceBasis=match ($report) {
+        'vacant-areas'=>'legacy',
+        'monthly-rent-invoices'=>'onec',
+        default=>'erp',
+    };
     $parameters['source_basis']=$sourceBasis;
     $response=$read('/'.$report.'?'.http_build_query($parameters));
     $data=$response['data']??null;
@@ -316,7 +322,14 @@ function workspace_ip_report_details_valid(string $report,array $data): bool {
         if (!is_array($data[$section]??[])) return false;
     }
     if (!is_bool($data['invoices_complete']??null)) return false;
-    if ($report==='variable-expenses-part-two' && !workspace_ip_closing_documents_valid($data)) return false;
+    if ($report!=='variable-expenses-part-one' && !workspace_ip_closing_documents_valid($data)) return false;
+    if ($report==='variable-expenses') {
+        $parts=$data['parts']??null;
+        if (!is_array($parts) || !workspace_ip_expense_summary_valid($data)) return false;
+        foreach (WORKSPACE_IP_EXPENSE_REPORTS as $part) {
+            if (!is_array($parts[$part]??null) || !workspace_ip_expense_summary_valid($parts[$part])) return false;
+        }
+    }
     if (!workspace_ip_report_columns_valid($data,['overdue_business_days','payment_as_of'])
         || !workspace_ip_report_columns_valid($data['bank_coverage']??[],['first_date','last_date','finished_at'])) return false;
     $coverage=$data['coverage']??null;
@@ -357,6 +370,19 @@ function workspace_ip_report_details_valid(string $report,array $data): bool {
         }
     }
     return true;
+}
+
+function workspace_ip_expense_summary_valid(array $data): bool {
+    if (!is_array($data['totals']??null) || !is_array($data['collections']??null)
+        || !is_array($data['closing_documents']??null) || !array_key_exists('invoice_count',$data)) return false;
+    foreach (['paid','waiting','overdue'] as $status) {
+        if (!is_array($data['collections'][$status]??null)
+            || !workspace_ip_report_columns_valid($data['collections'][$status],['amount','invoice_count'])) return false;
+    }
+    return workspace_ip_report_columns_valid($data,['invoice_count'])
+        && workspace_ip_report_columns_valid($data['totals'],['allocated_charges','reimbursable','noncompensated',
+            'posted','paid','balance','without_compensation'])
+        && workspace_ip_report_columns_valid($data['closing_documents'],['confirmed_count']);
 }
 
 function workspace_ip_closing_documents_valid(array $data): bool {
