@@ -71,6 +71,11 @@
     return helper.field(label, tips[key.replace(/^points\.[1-9]\d*\./,'points.unload.')], id);
   }
 
+  function closeDialog(dialog) {
+    fieldHelp.get(dialog)?.helper.close();
+    dialog.close();
+  }
+
   function fieldControl(element, helpButton) {
     if (!helpButton) return element;
     const wrapper = document.createElement('div');
@@ -981,7 +986,7 @@
       }
     } catch (error) {
       if (error.code==='ezz_client_excluded' && dialog.open && controls.get(dialog)===control && !control.saving) {
-        dialog.close();
+        closeDialog(dialog);
         notify(error.message);
         scheduleLiveRefresh();
       }
@@ -1132,7 +1137,7 @@
     }
     const dialog = event.target.closest('[data-ezz-dialog][open]');
     if (!dialog) return;
-    if (event.target.closest('[data-ezz-close]') && !controls.get(dialog)?.saving) dialog.close();
+    if (event.target.closest('[data-ezz-close]') && !controls.get(dialog)?.saving) closeDialog(dialog);
     if (event.target.closest('[data-ezz-rollback]')) void rollbackDraft(dialog);
     if (event.target.closest('[data-ezz-send]')) void sendDraft(dialog);
     if (event.target.closest('[data-ezz-action-cancel]')) cancelConfirmedAction(dialog);
