@@ -78,7 +78,7 @@ function workspace_trip_etrn_from_kontur(array $detail,array $link,array $record
     }
     $uid=$info['mintransStatus']['id']??null;
     if (($info['id']??null)!==$link['transportation_id'] || $link['document_id']!==$link['transportation_id']
-        || !$initial || ($link['etrn_uid']!==null && $link['etrn_uid']!==$uid)) return null;
+        || !$initial || ($link['etrn_uid']!==null && (!is_string($uid) || strcasecmp($link['etrn_uid'],$uid)!==0))) return null;
     $state=match(lcfirst($info['status']??'')) {
         'newTransportation', 'waybillReceptionWaitConsignorConfirmation', 'waybillReceptionWaitConsignorSignature'=>'new',
         'requestingMintransId'=>'wait-mintrans-api',
