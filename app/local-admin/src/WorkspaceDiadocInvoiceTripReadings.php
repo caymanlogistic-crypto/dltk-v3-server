@@ -6,10 +6,10 @@ require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
 require_once __DIR__.'/WorkspaceDiadocReferencedPdfRegister.php';
 require_once __DIR__.'/WorkspaceDiadocHistoricalUpd.php';
 
-const DIADOC_INVOICE_TRIP_READING_VERSION=13;
+const DIADOC_INVOICE_TRIP_READING_VERSION=16;
 const DIADOC_INVOICE_TRIP_SUPPORTED_VERSION=9;
 const DIADOC_INVOICE_XML_TRIP_READING_VERSION=12;
-const DIADOC_SIGNED_CARRIER_TRIP_READING_VERSION=15;
+const DIADOC_SIGNED_CARRIER_TRIP_READING_VERSION=17;
 const DIADOC_INVOICE_TRIP_TOLERANCE_DAYS=7;
 const DIADOC_INVOICE_TRIP_DATES=['дата перевозки','дата рейса','дата доставки','дата доставки ктк','дата выгрузки','дата загрузки','дата подачи'];
 const DIADOC_INVOICE_TRIP_CONTAINERS=['номер контейнера','№ контейнера','контейнер','номер ктк','№ ктк'];
@@ -121,7 +121,10 @@ function diadoc_invoice_trip_lookup(array $containers,bool $terminal,array $dire
         }
     } else {
         $directory=$directories[0];
-        $scope=diadoc_rate_carrier_scope($table);
+        $scope=diadoc_incoming_invoice_updated_rules()
+            && in_array('logist',workspace_current_role_codes(),true)
+            && !array_intersect(['directory_senior_logist','superadmin'],workspace_current_role_codes())
+            ? diadoc_rate_my_carriers($table) : diadoc_rate_carrier_scope($table);
         $actor=$scope===null ? null : (int)workspace_current_user()['id'];
         $index=[];
         foreach (carrier_inbox_trip_candidates((int)$table['id'],$directory,$all) as $trip) {
@@ -418,6 +421,11 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
 
 function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,int $deadline,bool $verifiedCarrierLayout=false): array {
     $register=!in_array($source,['invoice','awaiting_register'],true);
+    if ($register && ($invoice['box_id']??null)===MANUAL_INVOICE_BOX) {
+        require_once __DIR__.'/WorkspaceManualInvoiceImport.php';
+        $knownReading=manual_invoice_register_reading($invoice);
+        if ($knownReading!==null) return $knownReading;
+    }
     $file=null;
     $verifiedTotal=null;
     $verifiedChasovskikhWorkbook=false;
@@ -513,6 +521,13 @@ function diadoc_invoice_trip_log_failure(Throwable $error,?int $documentId=null)
         $documentId ?? 'batch',get_class($error),basename($error->getFile()),$error->getLine(),$sqlState));
 }
 
+function diadoc_invoice_trip_store_reading(int $id,array $row,string $source,int $version,string $encoded): void {
+    wquery('INSERT INTO diadoc_invoice_trip_readings (invoice_id,invoice_archive_version,source_key,parser_version,reading,checked_at)
+        VALUES (?,?,?,?,?,UTC_TIMESTAMP(6)) AS proposed ON DUPLICATE KEY UPDATE invoice_archive_version=proposed.invoice_archive_version,
+        source_key=proposed.source_key,parser_version=proposed.parser_version,reading=proposed.reading,checked_at=proposed.checked_at',
+        [$id,$row['archive_version'],$source,$version,$encoded]);
+}
+
 function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array {
     $all=wquery(diadoc_invoice_catalog_query())->fetchAll();
     usort($all,static fn(array $left,array $right): int=>(int)$right['id']<=>(int)$left['id']);
@@ -590,12 +605,7 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
             $outcome['errors']++;
             continue;
         }
-        $store=static function() use ($id,$row,$source,$version,$encoded): void {
-            wquery('INSERT INTO diadoc_invoice_trip_readings (invoice_id,invoice_archive_version,source_key,parser_version,reading,checked_at)
-                VALUES (?,?,?,?,?,UTC_TIMESTAMP(6)) AS proposed ON DUPLICATE KEY UPDATE invoice_archive_version=proposed.invoice_archive_version,
-                    source_key=proposed.source_key,parser_version=proposed.parser_version,reading=proposed.reading,checked_at=proposed.checked_at',
-                [$id,$row['archive_version'],$source,$version,$encoded]);
-        };
+        $store=static fn()=>diadoc_invoice_trip_store_reading($id,$row,$source,$version,$encoded);
         if ($historical || $signedCarrierLayout) {
             $stored=workspace_transaction(static function() use ($id,$row,$store): bool {
                 // The mirror locks documents before marking their message pending.

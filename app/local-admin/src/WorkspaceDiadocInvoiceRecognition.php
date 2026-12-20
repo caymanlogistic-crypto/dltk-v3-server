@@ -6,6 +6,7 @@ require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRegisters.php';
 
 const DIADOC_ORIGINAL_INVOICE_RECOGNITION_VERSION=10;
+const MANUAL_INVOICE_BOX='00000000000040008000000000000001';
 const DIADOC_ORIGINAL_INVOICE_SUPPORTED_VERSION=5;
 const DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT=24_000_000;
 const DIADOC_ORIGINAL_INVOICE_HEADING='~^\h*(сч[её]т[ .:\t]*(?:на\h+оплату\b|(?:№|N(?:o\.?)?)\h*'
@@ -39,7 +40,8 @@ function diadoc_invoice_exclusion_source_sql(string $inn): string {
 
 function diadoc_original_invoice_candidate_condition(): string {
     $types="'".implode("','",DIADOC_INVOICE_CONNECTION_DOCUMENT_TYPES)."'";
-    return "d.document_direction='Inbound' AND d.document_date>='".DIADOC_INVOICE_CONNECTION_FROM."'
+    return "d.document_direction='Inbound' AND (d.document_date>='".DIADOC_INVOICE_CONNECTION_FROM."'
+        OR d.box_id='".MANUAL_INVOICE_BOX."')
         AND d.document_type IN ($types)
         AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
         AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')

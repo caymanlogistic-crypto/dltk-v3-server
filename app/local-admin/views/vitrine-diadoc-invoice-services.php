@@ -12,5 +12,6 @@
     </table>
   </div>
   <p data-diadoc-rate-message role="status" hidden></p>
+  <ul class="vitrine-status-list" aria-label="Оплата по рейсам" data-diadoc-trip-payments hidden></ul>
   <p data-diadoc-rate-error role="alert" hidden></p>
 </section>

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceWorkflowTransport.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceWorkflowSync.php';
 require_once __DIR__.'/../tools/diadoc-invoice-workflow-preflight.php';
+require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 
 function check_workflow_transport(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -107,6 +108,18 @@ check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$userConfi
 $history[0]['Payload']['Signed']['Signature']=$primary;
 check_workflow_transport(diadoc_invoice_workflow_remote_prepare($row,'sign',null,'operation-2',$userConfig,$request)['outcome']==='already_signed',
     'The matching signer and CMS ID in document history prove the configured person signed');
+$namedTarget=['TargetUserId'=>$user];
+$signedProof=diadoc_invoice_workflow_sync_accounting_proof(diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request));
+check_workflow_transport(diadoc_incoming_invoice_primary_signature_proved($signedProof,$namedTarget)
+    && !diadoc_incoming_invoice_primary_signature_proved($signedProof,['TargetUserId'=>$supplier]),
+    'Only the verified named primary signer can prove the accounting handoff');
+$response=['Status'=>'TitleParticipantResponseStatusWaiting','IsFinished'=>false];
+$remote['Docflow']['Resolution']=['ResolutionStatus'=>'PrimarySignatureRequested','IsFinished'=>false,'CurrentResolutionEntityId'=>$requestId,
+    'ResolutionEntities'=>['Requests'=>[['Entity'=>['EntityId'=>$requestId],'RequestType'=>'SignatureRequest','Target'=>['UserId'=>$user]]]]];
+$requestProof=diadoc_invoice_workflow_sync_accounting_proof(diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request));
+check_workflow_transport(diadoc_incoming_invoice_primary_signature_proved($requestProof,$namedTarget)
+    && !diadoc_incoming_invoice_primary_signature_proved($requestProof,['TargetUserId'=>$supplier]),
+    'A primary request is confirmed only for the recipient read from the matching resolution');
 unset($response);
 
 $remote['Docflow']=$flow;
@@ -170,6 +183,9 @@ $current=diadoc_invoice_workflow_remote_inspect($row,$config,$request);
 check_workflow_transport($current['receiptSigned'] && $current['accountingSigned'] && !$current['signed']
     && $current['completionKind']==='receipt_signature' && $current['state']==='receipt_signed',
     'A verified receipt signed by the accounting department qualifies independently of the invoice signature');
+check_workflow_transport(!diadoc_incoming_invoice_primary_signature_proved(
+    diadoc_invoice_workflow_sync_accounting_proof($current),$namedTarget),
+    'Receipt evidence alone cannot prove primary signature for a named user');
 $receipt=&$remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Receipt'];
 $receipt['ReceiptAttachment']['Signature']['SignerDepartmentId']=$supplier;
 check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$config,$request)['receiptSigned'],
@@ -191,8 +207,12 @@ $history[0]['Payload']['ReceiptSent']['Receipt']['Signature']['Cms']['EntityId']
 check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request)['receiptSigned'],
     'A different receipt sent by the accountant does not prove the signature of this receipt');
 $history[0]['Payload']['ReceiptSent']['Receipt']['Signature']=$primary;
-check_workflow_transport(diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request)['accountingSigned'],
+$namedReceipt=diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request);
+check_workflow_transport($namedReceipt['accountingSigned'],
     'A matching ReceiptSent event links the exact CMS ID to the designated accountant');
+check_workflow_transport(!diadoc_incoming_invoice_primary_signature_proved(
+    diadoc_invoice_workflow_sync_accounting_proof($namedReceipt),$namedTarget),
+    'Even the designated accountant’s valid receipt is separate from the primary document signature');
 $remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Response']=['Status'=>'TitleParticipantResponseStatusWaiting','IsFinished'=>false];
 $bilateral=diadoc_invoice_workflow_remote_inspect($row,$config,$request);
 check_workflow_transport($bilateral['receiptSigned'] && !$bilateral['receiptOnly'] && !$bilateral['accountingSigned'],
@@ -363,5 +383,214 @@ foreach (['partial','no-label','duplicate-id','wrong-target'] as $packetResponse
 }
 check_workflow_transport(count($packetCalls)===4 && $packetCalls[0]===$packetCalls[3],
     'Unconfirmed responses never trigger a second patch and replay uses the same operation ID and payload');
+
+$actMessage='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+$actEntity='cccccccc-cccc-cccc-cccc-cccccccccccc';
+$kitRows=[
+    array_replace($row,['document_type'=>'Nonformalized']),
+    array_replace($row,['entity_id'=>$registerEntity,'document_type'=>'Nonformalized']),
+    array_replace($row,['message_id'=>$actMessage,'entity_id'=>$actEntity,'document_type'=>'Nonformalized']),
+];
+$kitPatches=$kitVisible=[];
+$kitUnavailable=null;
+$kitFailedMessage=null;
+$kitPartialMessage=null;
+$kitRequest=static function(string $path,array $parameters,?array $body) use (
+    &$kitPatches,&$kitVisible,&$kitUnavailable,&$kitFailedMessage,&$kitPartialMessage,$flow,$department
+): array {
+    if ($path==='/GetDocumentActions') {
+        return ['Actions'=>$parameters['entityId']===$kitUnavailable ? [] : [['Type'=>'RequestPrimarySignature']]];
+    }
+    if ($path==='/V5/GetDocflows') {
+        $identity=$body['Requests'][0]['DocumentId'];
+        $doc=['DocumentId'=>$identity,'DocumentInfo'=>['DocumentDirection'=>'Inbound','MessageType'=>'Letter','IsDeleted'=>false,
+            'FullVersion'=>['TypeNamedId'=>'Nonformalized']],'Docflow'=>$flow];
+        $visible=$kitVisible[$identity['EntityId']]??null;
+        if ($visible!==null) $doc['Docflow']['Resolution']=['ResolutionStatus'=>'PrimarySignatureRequested','IsFinished'=>false,
+            'CurrentResolutionEntityId'=>$visible,'ResolutionEntities'=>['Requests'=>[['Entity'=>['EntityId'=>$visible],
+                'RequestType'=>'SignatureRequest','Target'=>['DepartmentId'=>$department]]]]];
+        return ['Documents'=>[$doc]];
+    }
+    check_workflow_transport($path==='/V4/PostMessagePatch','Only PostMessagePatch can mutate a fixture kit');
+    $kitPatches[]=[$parameters,$body];
+    if ($body['MessageId']===$kitFailedMessage) throw new IntegrationServiceError('network','Synthetic loss before remote commit');
+    $entities=[];
+    foreach ($body['ResolutionRequests'] as $entry) {
+        $initial=$entry['InitialDocumentId'];
+        $requestId=diadoc_invoice_workflow_remote_guid(substr(hash('sha256','request/'.$initial),0,32));
+        $kitVisible[$initial]=$requestId;
+        $entities[]=['EntityId'=>$requestId,'ParentEntityId'=>$initial,
+            'ResolutionRequestInfo'=>['RequestType'=>$entry['Type'],'Target'=>['DepartmentId'=>$department]]];
+        if ($body['MessageId']===$kitPartialMessage) break;
+    }
+    return ['MessageId'=>$body['MessageId'],'Entities'=>$entities];
+};
+$kitOperation=['idempotency_key'=>'incoming-kit-operation','result'=>'[]'];
+$kitPayload=['incomingInvoiceV2'=>true,'documents'=>$kitRows];
+$runKit=static function() use (&$kitOperation,&$kitPayload,$config,$kitRequest): array {
+    $inspections=array_map(static fn(array $row): array=>diadoc_invoice_workflow_remote_inspect($row,$config,$kitRequest),
+        $kitPayload['documents']);
+    return diadoc_incoming_invoice_send_signatures($kitOperation,$kitPayload,$inspections,$config,$kitRequest,
+        static function(array $progress,array $next) use (&$kitOperation,&$kitPayload): void {
+            $kitOperation['result']=wjson(array_filter($progress));
+            $kitPayload=json_decode(wjson($next),true,64,JSON_THROW_ON_ERROR);
+        });
+};
+$kitUnavailable=$actEntity;
+check_workflow_transport(array_column($runKit(),'outcome')===['manual_required'] && !$kitPatches,
+    'An unavailable document in the second message prevents writes to the whole kit');
+$kitUnavailable=null;
+$kitFailedMessage=$actMessage;
+try {
+    $runKit();
+    throw new RuntimeException('An unavailable second message must leave the kit pending');
+} catch (IntegrationServiceError $error) { check_workflow_transport($error->kind==='network','Unexpected fixture error'); }
+$saved=json_decode($kitOperation['result'],true,64,JSON_THROW_ON_ERROR);
+check_workflow_transport(count($kitPatches)===2 && count($kitPatches[0][1]['ResolutionRequests'])===2
+    && $kitPatches[0][1]['MessageId']===$message && $kitPatches[1][1]['MessageId']===$actMessage
+    && array_column($saved,'outcome')===['requested','requested'] && count($kitPayload['signaturePackets'])===2,
+    'The first message is grouped and confirmed, and there is no confirmation for the failed second message');
+$kitFailedMessage=null;
+$final=$runKit();
+check_workflow_transport(count($kitPatches)===3 && $kitPatches[1]===$kitPatches[2]
+    && array_column($final,'outcome')===['requested','requested','requested'],
+    'The restart sees the confirmed first message and retries only the second with the exact same operation ID and body');
+check_workflow_transport(array_column($runKit(),'outcome')===['requested','requested','requested'] && count($kitPatches)===3,
+    'A fully confirmed kit performs only reads');
+unset($kitVisible[$entity]);
+check_workflow_transport(array_column($runKit(),'outcome')===['request_inactive'] && count($kitPatches)===3,
+    'A previously confirmed request that disappears requires review and is never recreated');
+
+$kitOperation['result']='[]';
+$kitPayload=['incomingInvoiceV2'=>true,'documents'=>$kitRows];
+$kitPatches=$kitVisible=[];
+$kitPartialMessage=$message;
+try {
+    $runKit();
+    throw new RuntimeException('A partial response must not be accepted');
+} catch (IntegrationServiceError $error) { check_workflow_transport($error->kind==='response','Unexpected fixture error'); }
+$kitPartialMessage=null;
+$partial=$runKit();
+check_workflow_transport(count($kitPatches)===2 && $kitPatches[1][1]['MessageId']===$actMessage
+    && in_array('request_unconfirmed',array_column($partial,'outcome'),true),
+    'An incomplete same-message response is polled without generating a different patch while the other message can proceed');
+$kitVisible[$registerEntity]=$registerRequestId;
+check_workflow_transport(array_column($runKit(),'outcome')===['requested','requested','requested'] && count($kitPatches)===2,
+    'A delayed exact readback closes the remaining gap without another POST');
+
+$kitPatches=[];
+$kitVisible=[$entity=>$requestId];
+$oldTargetResults=diadoc_invoice_workflow_sync_result(['operation'=>'prepare','workflow_state'=>'prepare_pending'],
+    ['incomingInvoiceV2'=>true,'documents'=>[$kitRows[0],$kitRows[2]]],$config,$kitRequest,observePreparation:true);
+check_workflow_transport(array_column($oldTargetResults,'outcome')===['requested','manual_required'] && !$kitPatches,
+    'A partly dispatched V2 kit can still observe its previous recipient without writing tasks after a signer change');
+
+$revokeTaskCalls=[];
+$loseTaskResponse=true;
+$revokeActions=['RequestRevocation','RequestApprovement'];
+$revokeTransport=static function(string $path,array $parameters,?array $body) use (
+    &$revokeTaskCalls,&$loseTaskResponse,&$revokeActions,$requestId,$user
+): array {
+    if ($path==='/GetDocumentActions') return ['Actions'=>array_map(static fn(string $type): array=>['Type'=>$type],$revokeActions)];
+    check_workflow_transport($path==='/V4/PostMessagePatch','Only an internal task can be written by the fixture');
+    $revokeTaskCalls[]=[$parameters,$body];
+    if ($loseTaskResponse) throw new IntegrationServiceError('network','Synthetic loss before task confirmation');
+    $entry=$body['ResolutionRequests'][0];
+    return ['MessageId'=>$body['MessageId'],'Entities'=>[['EntityId'=>$requestId,'ParentEntityId'=>$entry['InitialDocumentId'],
+        'Labels'=>$entry['Labels'],'ResolutionRequestInfo'=>['RequestType'=>$entry['Type'],'Target'=>['UserId'=>$user]]]]];
+};
+$revokePayload=['documents'=>[$kitRows[0]],'incomingInvoiceV2'=>true,'reason'=>str_repeat('Договор закрыт. ',90)];
+$revokeFlows=[[]];
+$waiting=['outcome'=>'manual_required'];
+$sent=['outcome'=>'revocation_requested'];
+$revokeResults=[$waiting];
+$targetUser=['TargetUserId'=>$user];
+$runRevoke=static function() use (&$revokePayload,&$revokeFlows,&$revokeResults,&$targetUser,$revokeTransport): array {
+    return diadoc_incoming_invoice_revocation_tasks(['idempotency_key'=>'fixture-revoke'],
+        $revokePayload,$revokeFlows,$revokeResults,$targetUser,$revokeTransport,
+        static function(array $progress,array $next) use (&$revokePayload): void {
+            $revokePayload=json_decode(wjson($next),true,64,JSON_THROW_ON_ERROR);
+        });
+};
+$revokeFlows[0]['Resolution']=['ResolutionStatus'=>'PrimarySignatureRequested','IsFinished'=>false];
+$blockedBySignature=$runRevoke();
+check_workflow_transport($blockedBySignature[0]['outcome']==='manual_required'
+    && str_contains($blockedBySignature[0]['message'],'активное поручение') && !$revokeTaskCalls,
+    'An active request for signature is not overwritten and keeps a safe Diadoc handoff');
+$revokeFlows=[[]];
+try {
+    $runRevoke();
+    throw new RuntimeException('An uncertain task must remain retryable');
+} catch (IntegrationServiceError $error) { check_workflow_transport($error->kind==='network','Unexpected fixture error'); }
+$loseTaskResponse=false;
+$revokePayload['reason']='Synthetic replacement after the attempted dispatch';
+$task=$runRevoke();
+check_workflow_transport(str_contains($revokeTaskCalls[0][1]['ResolutionRequests'][0]['Comment'],'Причина: Договор закрыт.')
+    && mb_strlen($revokeTaskCalls[0][1]['ResolutionRequests'][0]['Comment'])===500,
+    'The original reason is included up to the API field limit and remains pinned for retries');
+check_workflow_transport(count($revokeTaskCalls)===2 && $revokeTaskCalls[0]===$revokeTaskCalls[1]
+    && $revokeTaskCalls[0][1]['ResolutionRequests'][0]['TargetUserId']===$user
+    && $revokeTaskCalls[0][1]['ResolutionRequests'][0]['Labels']===[DIADOC_INVOICE_REVOCATION_TASK_LABEL]
+    && $task[0]['outcome']==='manual_required' && isset($task[0]['evidence']['revocationTaskId']),
+    'Task retry is idempotent and only creates an internal named task while cancellation remains pending');
+$observed=['ResolutionStatus'=>'ApprovementRequested','IsFinished'=>false,'CurrentResolutionEntityId'=>$requestId,
+    'ResolutionEntities'=>['Requests'=>[['Entity'=>['EntityId'=>$requestId,'ParentEntityId'=>$entity,
+        'Labels'=>[DIADOC_INVOICE_REVOCATION_TASK_LABEL]],'RequestType'=>'ApprovementRequest','Target'=>['UserId'=>$user]]]]];
+$revokeFlows[0]['Resolution']=$observed;
+check_workflow_transport(isset($runRevoke()[0]['evidence']['revocationTaskId']) && count($revokeTaskCalls)===2,
+    'An observed task with the intended document, direction and recipient performs no further writes');
+unset($revokeFlows[0]['Resolution']['ResolutionEntities']['Requests'][0]['Entity']['ParentEntityId']);
+check_workflow_transport(isset($runRevoke()[0]['evidence']['revocationTaskId']) && count($revokeTaskCalls)===2,
+    'A task without an explicit parent in V5 inherits the verified document scope of its docflow');
+$revokeFlows[0]['Resolution']['ResolutionEntities']['Requests'][0]['Entity']['ParentEntityId']=$registerEntity;
+check_workflow_transport(!isset($runRevoke()[0]['evidence']['revocationTaskId']) && count($revokeTaskCalls)===2,
+    'A task for a different parent cannot confirm the handoff');
+
+$revokePayload['documents'][]=$kitRows[2];
+$revokeResults=[$sent,$waiting];
+$revokeFlows=[[],[]];
+$targetUser=['TargetUserId'=>$supplier];
+check_workflow_transport(count($runRevoke())===2 && count($revokeTaskCalls)===2,
+    'A changed configuration must not send a revocation task to a different person');
+$targetUser=['TargetUserId'=>$user];
+$revokeActions=['RequestRevocation'];
+check_workflow_transport(count($runRevoke())===2 && count($revokeTaskCalls)===2,
+    'A document with no approvement action retains the ordinary Diadoc route');
+$revokeActions=['RequestRevocation','RequestApprovement'];
+$late=$runRevoke();
+check_workflow_transport(count($revokeTaskCalls)===3 && $revokeTaskCalls[2][1]['MessageId']===$actMessage
+    && $revokeTaskCalls[2][0]!==$revokeTaskCalls[0][0] && array_column($late,'outcome')===['revocation_requested','manual_required'],
+    'A late closing receives its own task; the sent invoice revocation is preserved');
+$expectedRevocationPackage=['closings'=>[['transport'=>$kitRows[2]]]];
+check_workflow_transport(!diadoc_incoming_invoice_revocation_has_closings(['documents'=>[$kitRows[0]]],$expectedRevocationPackage)
+    && diadoc_incoming_invoice_revocation_has_closings($revokePayload,$expectedRevocationPackage),
+    'Known closing documents missing from the transport package cannot be treated as sent');
+
+$configForElla=['DIADOC_INCOMING_INVOICE_SIGNER_USER_ID'=>$user,'DIADOC_INVOICE_WORKFLOW_TARGET_USER_ID'=>$supplier,
+    'DIADOC_INVOICE_WORKFLOW_TARGET_DEPARTMENT_ID'=>$department];
+check_workflow_transport(diadoc_incoming_invoice_signer_target($configForElla)===['TargetUserId'=>$user]
+    && diadoc_incoming_invoice_signer_target(['DIADOC_INVOICE_WORKFLOW_TARGET_USER_ID'=>$supplier])===[],
+    'V2 uses the designated signer and never inherits an unrelated legacy employee or department');
+$confirmedInvoice=['outcome'=>'revocation_requested','evidence'=>['revocationStatus'=>'RevocationIsRequestedByMe',
+    'document'=>array_reverse(diadoc_invoice_workflow_remote_document($kitRows[0]),true)]];
+$archiveOperation=['operation'=>'revoke','workflow_state'=>'revoked','idempotency_key'=>'fixture-external-revoke',
+    'result'=>wjson([$confirmedInvoice])];
+$revokePayload=['documents'=>[$kitRows[0],$kitRows[2]],'incomingInvoiceV2'=>true];
+$freshReads=[];
+$revokeResults=diadoc_invoice_workflow_sync_result($archiveOperation,$revokePayload,[],
+    static function(string $path,array $parameters,?array $body) use (&$freshReads,$actEntity): array {
+        $identity=$body['Requests'][0]['DocumentId'];
+        $freshReads[]=$identity['EntityId'];
+        check_workflow_transport($path==='/V5/GetDocflows' && $identity['EntityId']===$actEntity,
+            'Only the late act needs a fresh read');
+        return ['Documents'=>[['DocumentId'=>$identity,'DocumentInfo'=>['DocumentDirection'=>'Inbound','MessageType'=>'Letter',
+            'IsDeleted'=>false,'FullVersion'=>['TypeNamedId'=>'Nonformalized']],'Docflow'=>['Titles'=>[]]]]];
+    });
+$revokeFlows=[[],[]];
+$revokeTaskCalls=[];
+$newTasks=$runRevoke();
+check_workflow_transport($freshReads===[$actEntity] && $newTasks[0]===$confirmedInvoice && count($revokeTaskCalls)===1
+    && $revokeTaskCalls[0][1]['MessageId']===$actMessage,
+    'A late act never reposts a task for the invoice when its earlier manual dispatch is evidenced in storage');
 
 echo "Diadoc invoice workflow transport tests passed.\n";

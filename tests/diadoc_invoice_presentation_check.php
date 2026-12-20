@@ -11,6 +11,7 @@ function check_invoice_presentation(bool $condition,string $message): void {
 
 $message=str_repeat('a',32);
 $billId=str_repeat('b',32);
+$box=str_repeat('f',32);
 $actId=str_repeat('c',32);
 $registerId=str_repeat('d',32);
 $ref=static fn(string $id): array=>['EntityId'=>$id,'MessageId'=>$message];
@@ -18,15 +19,15 @@ $entity=static fn(array $links=[]): array=>['EntityType'=>'Attachment','Attachme
     'DocumentInfo'=>['DocumentDirection'=>'Inbound']+$links];
 $entities=[$billId=>$entity(['SubordinateDocumentIds'=>[$ref($actId)]]),
     $actId=>$entity(['InitialDocumentIds'=>[$ref($billId)]]),$registerId=>$entity()];
-check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message)==='direct',
+check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message,$box)==='direct',
     'An act linked as a separate document is visible from its invoice');
 $entities[$registerId]=$entity(['SubordinateDocumentIds'=>[$ref($billId),$ref($actId)]]);
 $entities[$billId]=$entity(['InitialDocumentIds'=>[$ref($registerId)]]);
 $entities[$actId]=$entity(['InitialDocumentIds'=>[$ref($registerId)]]);
-check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message)==='shared',
+check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message,$box)==='shared',
     'Reciprocal links identify an invoice and act under the same register');
 $entities[$actId]['DocumentInfo']['InitialDocumentIds'][0]['MessageId']=str_repeat('e',32);
-check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message)===null,
+check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message,$box)===null,
     'An explicit foreign message cannot use the unlinked fallback');
 $entities[$actId]=$entity(['RevocationStatus'=>'RevocationAccepted']);
 check_invoice_presentation(!diadoc_invoice_support_entity($entities[$actId]),'A revoked act cannot be exposed');
@@ -47,6 +48,14 @@ check_invoice_presentation(diadoc_invoice_support_upd_facts($upd)['total']===113
     'The linked formal UPD retains its fields and escapes XML values in the invoice preview');
 $badUpd=diadoc_invoice_support_upd(str_replace('СтТовУчНал="113500.00"','СтТовУчНал="113499.99"',$updXml));
 check_invoice_presentation(diadoc_invoice_support_upd_facts($badUpd)===null,'The issued UPD must balance to the kopeck');
+
+$actText="Акт №75 от 17.12.2026\r\nИсполнитель: Учебный перевозчик ИНН 1234567890\r\n"
+    ."Заказчик: Учебная компания ИНН 0987654321\r\nИтого: 113500.00\r\n";
+check_invoice_presentation(diadoc_invoice_support_act_text_facts($actText)['total']===11350000,
+    'Act facts accept an exact printed total on CRLF text without an explicit currency');
+check_invoice_presentation(diadoc_invoice_support_act_text_facts($actText."Валюта документа: RUB\r\n")['total']===11350000
+    && diadoc_invoice_support_act_text_facts($actText."Валюта документа: USD\r\n")===null,
+    'An explicit foreign currency cannot link to the invoice by matching numeric amounts');
 
 $config=tempnam(sys_get_temp_dir(),'diadoc-test-config-');
 $outer=tempnam(sys_get_temp_dir(),'diadoc-test-outer-');

@@ -209,6 +209,10 @@ try {
         render_vitrine(invoiceTemplatesView:true);
         return;
     }
+    if ($path==='/api/incoming-invoice-files') {
+        require_once __DIR__.'/src/WorkspaceManualInvoiceImport.php';
+        manual_invoice_upload_endpoint();
+    }
     if (in_array($path,['/diadoc-invoices','/incoming-invoices','/api/diadoc-invoices'],true)) {
         require_once __DIR__.'/src/WorkspaceCrone.php';
         require_once __DIR__.'/src/WorkspaceDiadocInvoices.php';
