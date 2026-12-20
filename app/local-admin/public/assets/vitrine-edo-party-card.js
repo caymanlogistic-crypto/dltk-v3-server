@@ -9,6 +9,7 @@
   const diadoc = card.querySelector('[data-edo-diadoc]');
   const picker = card.querySelector('[data-edo-operator]');
   const lookupNote = document.getElementById('edo-party-lookup-note');
+  const idNote = document.getElementById('edo-party-id-note');
   const candidateBox = card.querySelector('[data-edo-dadata-choice]');
   const save = form.querySelector('button[type="submit"]');
   const close = card.querySelector('[data-edo-close]');
@@ -18,7 +19,7 @@
   const discard = card.querySelector('[data-edo-discard]');
   const stay = card.querySelector('[data-edo-stay]');
   const labels = document.getElementById('edo-party-title');
-  let row, revision, original, returnFocus, lastFieldFocus, operator, candidates, choices;
+  let row, revision, original, returnFocus, lastFieldFocus, operator, candidates, candidateInput, choices, boundId;
   let canEdit = false;
   let busy = false;
   let phoneBound = false;
@@ -51,12 +52,20 @@
     return {...Object.fromEntries(entries), E:operator?.resolveValue() ?? ''};
   }
 
+  function idNeedsUpdate(input) {
+    return !!boundId && input.F === boundId.F &&
+      (input.B !== boundId.B || input.C !== boundId.C || input.E !== boundId.E);
+  }
+
   function updateButtons() {
     const validInn = /^(?:[0-9]{10}|[0-9]{12})$/.test(fields.B.value.trim());
+    const staleId = canEdit && idNeedsUpdate(values());
     lookup.disabled = !canEdit || busy || !validInn;
     diadoc.disabled = !canEdit || busy || !validInn || !operator?.resolveValue();
     lookupNote.hidden = !canEdit || !validInn || fields.B.value.trim().length !== 10 || !!fields.C.value.trim();
-    save.disabled = !canEdit || busy;
+    idNote.hidden = !staleId;
+    fields.F.setAttribute('aria-invalid', String(staleId));
+    save.disabled = !canEdit || busy || staleId;
     close.disabled = closeIcon.disabled = busy;
   }
 
@@ -121,7 +130,9 @@
         operator = null;
         picker.textContent = operators.find(option => option.value === currentOperator)?.label || '—';
       }
-      original = JSON.stringify(values());
+      const current = values();
+      boundId = current.F ? current : null;
+      original = JSON.stringify(current);
       lastFieldFocus = null;
       labels.textContent = row ? 'Контрагент ЭДО' : 'Добавить контрагента ЭДО';
       candidateBox.hidden = true;
@@ -176,6 +187,7 @@
   function applyCandidate(candidate) {
     for (const [name,value] of Object.entries(candidate.values)) fields[name].value = value;
     candidateBox.hidden = true;
+    updateButtons();
     message('Реквизиты подставлены. Сохраните карточку.');
     fields.A.focus();
   }
@@ -194,6 +206,7 @@
         return;
       }
       candidates = result.choices;
+      candidateInput = input;
       const normalize = value => value.toLocaleLowerCase('ru').replace(/[^\p{L}\p{N}]/gu,'');
       const [first] = candidates;
       const sameName = normalize(first.values.A) === normalize(current.A);
@@ -205,7 +218,8 @@
       }
       choices = window.VitrineSelect.create(candidates.map((candidate,index) => ({
         value:String(index),
-        label:[candidate.values.A,candidate.values.C,candidate.main ? 'головная организация' : ''].filter(Boolean).join(' · ')
+        label:[candidate.values.A,candidate.values.C && 'КПП '+candidate.values.C,candidate.values.D && 'ОГРН '+candidate.values.D,
+          candidate.main ? 'головная организация' : ''].filter(Boolean).join(' · ')
       })),candidates.length === 1 ? '0' : '',{showLabels:true});
       choices.field.setAttribute('aria-labelledby','edo-dadata-choice-label');
       candidateBox.querySelector('[data-edo-choices]').replaceChildren(choices.element);
@@ -223,6 +237,13 @@
     }
   });
   candidateBox.querySelector('[data-edo-use-choice]').addEventListener('click', () => {
+    const current = values();
+    if (current.B !== candidateInput.B || current.C !== candidateInput.C) {
+      candidateBox.hidden = true;
+      message('Реквизиты изменились. Запустите поиск повторно.');
+      fields.B.focus();
+      return;
+    }
     const selected = choices.resolveValue();
     if (selected === '' || !candidates[selected]) {
       message('Выберите реквизиты DaData.','danger');
@@ -235,6 +256,7 @@
     candidateBox.hidden = true;
     updateButtons();
   });
+  fields.F.addEventListener('input', updateButtons);
 
   diadoc.addEventListener('click', async () => {
     const input = values();
@@ -249,6 +271,7 @@
         return;
       }
       fields.F.value = result.id;
+      boundId = values();
       message('ID ЭДО подставлен. Сохраните карточку.');
       fields.F.focus();
     } catch (error) {
@@ -262,7 +285,7 @@
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (busy || !canEdit || !leave.hidden) return;
+    if (busy || !canEdit || !leave.hidden || idNeedsUpdate(values())) return;
     busy = true;
     formBody.inert = true;
     updateButtons();

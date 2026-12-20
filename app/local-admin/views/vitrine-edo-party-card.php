@@ -35,7 +35,11 @@
             <div class="registry-ui-modal-grid" data-edo-operator></div>
             <div class="registry-ui-modal-quality"><button class="btn btn-secondary" type="button" data-edo-diadoc aria-describedby="edo-party-lookup-note">Заполнить ID ЭДО по Контуру</button></div>
           </div>
-          <label class="field"><span class="field-label">ID ЭДО</span><input class="field-input" name="F" maxlength="156"></label>
+          <div class="field">
+            <label class="field-label" for="edo-party-id">ID ЭДО</label>
+            <input id="edo-party-id" class="field-input" name="F" maxlength="156" aria-describedby="edo-party-id-note">
+            <p id="edo-party-id-note" class="field-msg is-error" hidden>Реквизиты изменились. Обновите ID ЭДО или очистите поле.</p>
+          </div>
         </div>
         <p id="edo-party-lookup-note" class="registry-ui-modal-text" hidden>Укажите КПП организации для поиска ID ЭДО.</p>
       </fieldset>
