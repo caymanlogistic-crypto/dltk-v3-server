@@ -2767,6 +2767,33 @@ td.is-dash {
 .registry-ui-modal .modal-body{padding:12px 16px;background:var(--p-surface)}
 .registry-ui-modal .modal-foot{min-height:48px;padding:7px 16px;background:var(--tone-f0ede6);border-top:1px solid var(--tone-dedad0)}
 .registry-ui-modal .modal-foot-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto}
+
+/* EDO counterparty card. The modal, input, button and select styles are shared. */
+#edo-party-card {width:min(672px,calc(100vw - 24px));min-width:0;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);}
+#edo-party-card::backdrop {background:rgb(0 0 0 / .48);}
+#edo-party-card :is([inputmode="numeric"],[type="tel"]) {font-variant-numeric:tabular-nums;}
+#edo-party-card .modal-head,#edo-party-card .modal-body,#edo-party-card .modal-foot {padding-inline:20px;}
+#edo-party-card .modal-body {padding-block:16px;}
+#edo-party-card .edo-party-section {display:grid;gap:10px;}
+#edo-party-card .edo-party-section + .edo-party-section {border-top:1px solid var(--line-hair);margin-top:14px;padding-top:14px;}
+#edo-party-card .section-title {margin:0;color:var(--text-muted);}
+#edo-party-card .field {margin:0;min-width:0;}
+#edo-party-card .edo-party-contact,#edo-party-card .edo-party-tax,#edo-party-card .edo-party-channel {display:grid;gap:10px 12px;align-items:start;}
+#edo-party-card .edo-party-contact {grid-template-columns:minmax(0,2fr) minmax(0,1fr);}
+#edo-party-card .edo-party-tax {grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr));}
+#edo-party-card .edo-party-channel {grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);}
+#edo-party-card .edo-party-lookup {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;}
+#edo-party-card .edo-party-lookup>.field-input,#edo-party-card .edo-party-lookup>[data-edo-operator] {min-width:0;}
+#edo-party-card .edo-party-lookup>.btn {min-height:32px;white-space:nowrap;}
+#edo-party-card .edo-party-result {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;}
+#edo-party-card [data-edo-status] {margin:12px 0 0;padding:8px 10px;}
+@media (max-width:560px) {
+  #edo-party-card .modal-head,#edo-party-card .modal-body,#edo-party-card .modal-foot {padding-inline:14px;}
+  #edo-party-card .edo-party-tax {grid-template-columns:repeat(2,minmax(0,1fr));}
+  #edo-party-card .edo-party-tax>.field:first-child {grid-column:1/-1;}
+  #edo-party-card .edo-party-contact,#edo-party-card .edo-party-channel,#edo-party-card .edo-party-result {grid-template-columns:minmax(0,1fr);}
+}
+
 .registry-ui-modal .field-label{display:block;margin-bottom:3px}
 .registry-ui-modal.transfer-dialog .transfer-modes .field-label{margin-bottom:6px}
 .registry-ui-modal .field-input{min-height:32px}
