@@ -8,19 +8,16 @@ foreach ($expenseColumns as $column) {
     $totals=$column['totals'];
     $collections=$column['collections'];
     $issuanceColumns[]=[
-        'Начислено к распределению'=>$money($totals['allocated_charges']??null),
-        'Доля арендаторов по расчёту'=>$money($totals['reimbursable']??null),
+        'Всего расходов по расчёту'=>$money($totals['allocated_charges']??null),
+        'К возмещению арендаторами по расчёту'=>$money($totals['reimbursable']??null),
         'Расходы за дни без аренды'=>$money($totals['noncompensated']??null),
-        'Выставлено счетов, шт.'=>$column['invoice_count'],
-        'Выставлено'=>$money($totals['posted']??null),
-        'Подтверждённые УПД, шт.'=>$column['closing_documents']['confirmed_count']??null,
+        'Сумма выставленных счетов'=>$money($totals['posted']??null),
     ];
     $paymentColumns[]=[
-        'Оплачено, включая частичные оплаты'=>$money($totals['paid']??null),
-        'Полностью оплачено, шт.'=>$collections['paid']['invoice_count']??null,
-        'Ждут оплаты, шт.'=>$collections['waiting']['invoice_count']??null,
-        'Просрочено'=>$money($collections['overdue']['amount']??null),
-        'Остаток к оплате'=>$money($totals['balance']??null),
+        'Поступило по счетам'=>$money($totals['paid']??null),
+        'Остаток без просрочки'=>$money($collections['waiting']['amount']??null),
+        'Просроченный остаток'=>$money($collections['overdue']['amount']??null),
+        'Всего осталось оплатить'=>$money($totals['balance']??null),
     ];
 }
 $rows=static function(array $columns): array {
@@ -29,6 +26,32 @@ $rows=static function(array $columns): array {
     return $rows;
 };
 $headings=['Показатель','Часть 1','Часть 2','Итого'];
+$invoiceGroups=['overdue'=>[],'waiting'=>[],'review'=>[],'paid'=>[]];
+foreach ($ipData['rows'] as $entry) {
+    $invoice=$entry['invoice']??[];
+    if (($invoice['state']??null)!=='posted') continue;
+    $collection=$entry['collection_status']??'review';
+    if (!isset($invoiceGroups[$collection])) $collection='review';
+    $payment=$entry['payment_status']??'unknown';
+    $status=match ($collection) {
+        'overdue'=>$payment==='partial' ? 'Оплачено частично · остаток просрочен' : 'Просрочено',
+        'waiting'=>$payment==='partial' ? 'Оплачено частично · ждём остаток' : 'Ждём оплату',
+        'paid'=>'Оплачено полностью',
+        default=>$payment==='unknown' ? 'Нет данных об оплате' : 'Срок оплаты не определён',
+    };
+    $invoiceGroups[$collection][]=[
+        $entry['tenant']??null,
+        $entry['expense_part']??null,
+        $invoice['number']??null,
+        $status,
+        $money($invoice['amount_before_vat']??null),
+        $money($entry['paid']??null),
+        $money($entry['balance']??null),
+        $collection==='overdue' ? workspace_ip_report_date($entry['overdue_from']??null) : null,
+    ];
+}
+$invoiceRows=array_merge(...array_values($invoiceGroups));
+$overdueAmounts=array_fill(0,count($invoiceGroups['overdue']),6);
 ?>
 <section class="analytics-list">
   <header class="analytics-report-heading"><h2>Переменные расходы</h2></header>
@@ -41,6 +64,14 @@ $headings=['Показатель','Часть 1','Часть 2','Итого'];
   <h3 class="analytics-appendix-title">Оплата</h3>
   <?php $renderIpTable('Оплата',$headings,$rows($paymentColumns),[1,2,3],layoutPart:'payments'); ?>
   <?php foreach ($ipData['missing_sources'] as $sourceGap): ?>
+    <?php if (str_starts_with($sourceGap,'Покрытие исходных дат счетов 1С начинается ')) continue; ?>
     <p class="analytics-note"><?= $escape($sourceGap) ?></p>
   <?php endforeach; ?>
+</section>
+<section class="analytics-list">
+  <h3 class="analytics-appendix-title">Оплата по арендаторам</h3>
+  <?php $renderIpTable('Оплата по арендаторам',
+      ['Арендатор','Часть','Счёт 1С','Статус','Выставлено','Поступило','Осталось оплатить','Просрочка с'],
+      $invoiceRows,[4,5,6],alertAmounts:$overdueAmounts,layoutPart:'invoices',
+      minimumTableWidth:1050,minimumColumnWidths:[180,60,120,160,119,119,135,105]); ?>
 </section>
