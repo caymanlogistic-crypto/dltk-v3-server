@@ -1,6 +1,5 @@
 <?php
 $month=$ipReport['month'];
-$calculation=false;
 $expenseColumns=[$ipData['parts']['variable-expenses-part-one'],$ipData['parts']['variable-expenses-part-two'],$ipData];
 $money=static fn(mixed $value): string=>workspace_ip_report_decimal($value,'₽');
 $summaries=[];
