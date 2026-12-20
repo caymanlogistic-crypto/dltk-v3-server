@@ -837,14 +837,19 @@
   async function refresh(checkClient = false) {
     const dialog = document.querySelector('[data-ezz-dialog]');
     const control = controls.get(dialog);
-    if (!dialog?.open || !control?.model || (!checkClient && !control.model.state && !control.model.remoteRefresh)
-      || control.saving || control.refreshing || control.confirmRollback || control.confirmSend) return;
+    if (!dialog?.open || !control?.model) return;
+    if (checkClient) control.checkClient = true;
+    const verifyClient = control.checkClient;
+    if (control.saving || control.refreshing || (!verifyClient &&
+      ((!control.model.state && !control.model.remoteRefresh) || control.confirmRollback || control.confirmSend))) return;
+    control.checkClient = false;
     control.refreshing = true;
     try {
-      const model = control.model.remoteRefresh && !checkClient
+      const model = control.model.remoteRefresh && !verifyClient
         ? await request(dialog.dataset.endpoint, {action:'refresh',recordId:Number(control.id)})
         : await request(detailUrl(dialog, control.id));
-      if (!dialog.open || controls.get(dialog) !== control || control.saving) return;
+      if (!dialog.open || controls.get(dialog) !== control || control.saving
+        || control.confirmRollback || control.confirmSend) return;
       if (Boolean(model.pendingRemote)!==Boolean(control.model.pendingRemote)
         || Boolean(model.pendingSend)!==Boolean(control.model.pendingSend)
         || Boolean(model.remoteReview)!==Boolean(control.model.remoteReview)
@@ -877,6 +882,7 @@
       }
     } finally {
       control.refreshing = false;
+      if (control.checkClient) scheduleLiveRefresh();
     }
   }
   let gridRefreshing = false;
