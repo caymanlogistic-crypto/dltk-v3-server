@@ -6,6 +6,9 @@
   <div class="modal-body">
     <?php $renderIpTable('Сводка за месяц',['Показатель','Значение'],$monthDialogRows,[1],
         alertAmounts:$monthDialogWarnings,layoutPart:'month-detail',minimumColumnWidths:[180,115]); ?>
+    <?php foreach ($monthDialogNotes as $note): ?>
+      <p class="analytics-note"><?= $escape($note) ?></p>
+    <?php endforeach; ?>
   </div>
   <footer class="modal-foot">
     <a class="btn btn-ghost" href="<?= $escape($monthDialogDetails) ?>"><?= $escape($monthDialogDetailsLabel) ?></a>

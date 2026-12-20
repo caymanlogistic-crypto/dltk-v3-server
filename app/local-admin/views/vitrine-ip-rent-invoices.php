@@ -45,6 +45,7 @@ if ($ipRentView==='summary'):
         ['Просрочено счетов',$selectedData['overdue_count']],
     ];
     $monthDialogWarnings=workspace_trip_amount_minor($selectedData['overdue_amount'])>0 ? [4=>[1]] : [];
+    $monthDialogNotes=$ipData['missing_sources']??[];
     $monthDialogClose=$ipUrl('monthly-rent-invoices').'#ip-month-'.$selected;
     $monthDialogDetails=$ipUrl('monthly-rent-invoices',$selected,'invoices');
     $monthDialogDetailsLabel='Все счета за месяц';

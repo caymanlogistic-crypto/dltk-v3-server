@@ -55,8 +55,7 @@ $overdueAmounts=array_fill(0,count($invoiceGroups['overdue']),6);
 <section class="analytics-list">
   <h3 class="analytics-appendix-title">Оплата</h3>
   <?php $renderIpTable('Оплата',$headings,$rows($paymentColumns),[1,2,3],alertAmounts:[2=>$warningCells],layoutPart:'payments'); ?>
-  <?php foreach ($ipData['missing_sources'] as $sourceGap): ?>
-    <?php if (str_starts_with($sourceGap,'Покрытие исходных дат счетов 1С начинается ')) continue; ?>
+  <?php foreach (workspace_ip_expense_source_notes($ipData['missing_sources']) as $sourceGap): ?>
     <p class="analytics-note"><?= $escape($sourceGap) ?></p>
   <?php endforeach; ?>
 </section>

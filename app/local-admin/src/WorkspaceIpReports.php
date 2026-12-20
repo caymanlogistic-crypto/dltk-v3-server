@@ -91,7 +91,8 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
                 }
                 if ($verifyCatalog || ($query['view']??null)==='month' || isset($monthSummaries[$availableMonth])) continue;
                 $monthData=$availableMonth===$month ? $data : workspace_ip_expense_result($read,$availableMonth)[0];
-                $monthSummaries[$availableMonth]=['totals'=>$monthData['totals'],'collections'=>$monthData['collections']];
+                $monthSummaries[$availableMonth]=['totals'=>$monthData['totals'],'collections'=>$monthData['collections'],
+                    'notes'=>workspace_ip_expense_source_notes($monthData['missing_sources'])];
             }
             ksort($monthSummaries);
         } else {
@@ -469,6 +470,11 @@ function workspace_ip_expense_amount_rows(array $column): array {
             'Всего осталось оплатить'=>$money($totals['balance']??null),
         ],
     ];
+}
+
+function workspace_ip_expense_source_notes(array $notes): array {
+    return array_values(array_filter($notes,static fn(string $note): bool=>
+        !str_starts_with($note,'Покрытие исходных дат счетов 1С начинается ')));
 }
 
 function workspace_ip_report_decimal(mixed $value,string $unit): string {

@@ -149,6 +149,8 @@ $twoMonths=static function(string $suffix) use ($oneRequest): array {
     $reply=$oneRequest($suffix);
     $reply['data']['available_months']=['2026-11','2026-10'];
     $reply['data']['totals']['posted']=$reply['parameters']['month']==='2026-10'?'100.00':'300.00';
+    $reply['data']['collections']['overdue']['amount']='0.00';
+    $reply['data']['missing_sources']=['В 1С не известен остаток оплаты.','Покрытие исходных дат счетов 1С начинается 2026-09-15.'];
     return $reply;
 };
 $monthlyExpenses=workspace_ip_reports_page(['report'=>$expenseSummary],$twoMonths);
@@ -398,7 +400,10 @@ $expenseOverview=ob_get_clean();
 $expenseOverviewTable=$tables['Переменные расходы по месяцам'];
 if ($expenseOverviewTable['rows'][0][0]!=='10.2026'
     || $expenseOverviewTable['total'][1]!=='400 ₽'
+    || $expenseOverviewTable['rows'][0][4]!=='—' || $expenseOverviewTable['total'][4]!=='—'
     || $expenseOverviewTable['rowLinks'][1]['href']!=='/ip-reports?report=variable-expenses&month=2026-11'
+    || !str_contains($expenseOverview,'В 1С не известен остаток оплаты.')
+    || str_contains($expenseOverview,'Покрытие исходных дат счетов')
     || str_contains($expenseOverview,'data-ip-month-dialog')) {
     throw new RuntimeException('Variable expenses must start with the per-month table and closed details');
 }
@@ -408,6 +413,7 @@ require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-month-overview.php
 $expenseDialog=ob_get_clean();
 if ($tables['Сводка за месяц']['rows'][6]!==['Просроченный остаток','10,95 ₽']
     || !str_contains($expenseDialog,'data-ip-month-dialog')
+    || !str_contains($expenseDialog,'Регистр оплаты счетов 1С ещё не загружен.')
     || !str_contains($expenseDialog,'view=month')) {
     throw new RuntimeException('The selected month must open a summary with a link to the full expense detail');
 }
