@@ -10,7 +10,13 @@ $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
 $categoryTab=in_array($diadocInvoiceTab,['carriers','terminals'],true);
 $summaryHidden=$categoryTab && ($_GET['hidden']??null)==='1';
 $invoicePage=$workingInbox ? '/incoming-invoices' : '/diadoc-invoices';
+$workingInvoiceList=$workingInbox && $categoryTab && !$connectionDetail;
 $filterEnabled=$workingInbox && (runtime_config()['DIADOC_INCOMING_INVOICE_WORKFLOW_V2']??'')==='1';
+$uploadEnabled=false;
+if ($workingInvoiceList) {
+    require_once __DIR__.'/../src/WorkspaceManualInvoiceImport.php';
+    $uploadEnabled=manual_invoice_upload_allowed() && manual_invoice_storage_ready();
+}
 $inboxMode=$_GET['filter']??'all';
 $inboxMode=$filterEnabled && in_array($inboxMode,['all','mine','different'],true) ? $inboxMode : 'all';
 $inboxModeQuery=$inboxMode==='all' ? [] : ['filter'=>$inboxMode];
@@ -23,6 +29,17 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
 <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" aria-label="Виды и настройки Автовывоза">
   <h1>Таблица: <strong>Автовывоз</strong></h1>
   <?php require __DIR__.'/vitrine-trip-view-tabs.php'; ?>
+  <?php if ($workingInvoiceList && ($filterEnabled || $uploadEnabled)): ?>
+  <div class="vitrine-catalog-search" data-incoming-invoice-tools>
+    <?php if ($filterEnabled): ?>
+    <div data-incoming-invoice-filter="<?= $escape($inboxMode) ?>"
+         data-incoming-invoice-mine-label="<?= $diadocInvoiceTab==='terminals' ? 'Только мои терминалы' : 'Только мои перевозчики' ?>"></div>
+    <?php endif; ?>
+    <?php if ($uploadEnabled): ?>
+    <button class="btn btn-primary" type="button" aria-haspopup="dialog" data-incoming-invoice-upload-open>Загрузить счёт</button>
+    <?php endif; ?>
+  </div>
+  <?php endif; ?>
 </section>
 <?php endif; ?>
 <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar vitrine-diadoc-toolbar" aria-label="<?= $workingInbox ? 'Входящие счета' : 'Контур.Диадок — Счета' ?>">
@@ -51,19 +68,13 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
       </span>
     <?php endforeach; ?>
   </nav>
-  <?php if ($workingInbox && $categoryTab && !$connectionDetail): ?>
-    <?php if ($filterEnabled): ?>
-    <div class="vitrine-catalog-actions" data-incoming-invoice-filter="<?= $escape($inboxMode) ?>"
-         data-incoming-invoice-mine-label="<?= $diadocInvoiceTab==='terminals' ? 'Только мои терминалы' : 'Только мои перевозчики' ?>"></div>
-    <?php endif; ?>
-    <?php require __DIR__.'/vitrine-incoming-invoice-upload.php'; ?>
-  <?php endif; ?>
   <?php if ($batchAction!==null): ?>
   <div class="vitrine-grid-tools">
     <button class="btn btn-primary" type="button" data-diadoc-batch-open aria-haspopup="dialog" disabled><?= $escape($batchLabel) ?></button>
   </div>
   <?php endif; ?>
 </section>
+<?php if ($uploadEnabled) require __DIR__.'/vitrine-incoming-invoice-upload.php'; ?>
 <?php if ($batchAction!==null): ?>
 <dialog class="vitrine-status-dialog" data-diadoc-batch="<?= $escape($batchAction) ?>" aria-labelledby="diadoc-batch-title">
   <form>
