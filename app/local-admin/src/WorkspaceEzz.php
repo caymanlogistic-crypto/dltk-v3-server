@@ -10,6 +10,8 @@ require_once __DIR__.'/WorkspaceTripWeights.php';
 
 const WORKSPACE_EZZ_COLUMNS=['EZR','A','B','F','H','I','E','K','S','EZS','C','G','J','AI',WORKSPACE_TRIP_CALCULATED_NET_COLUMN,'AJ','AK','O'];
 const WORKSPACE_EZZ_PREVIEW_LABEL='Предпросмотр ЭЗЗ';
+const WORKSPACE_EZZ_EXCLUDED_CLIENTS=['хар'=>true,'хаир'=>true,'горенье бт'=>true];
+const WORKSPACE_EZZ_NOT_REQUIRED='—';
 const WORKSPACE_EZZ_STATUS=[
     'saving'=>'Сохраняем черновик',
     'draft'=>'Черновик в Диадоке',
@@ -79,17 +81,21 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
     $roles=workspace_current_role_codes();
     $isSuperadmin=in_array('superadmin',$roles,true);
     $readAll=$isSuperadmin || in_array('directory_senior_logist',$roles,true);
-    $catalogId=(int)(vitrine_catalog_links($table)['S']['id']??0);
+    $links=vitrine_catalog_links($table);
+    $catalogId=(int)($links['S']['id']??0);
+    $clientCatalogId=(int)($links['B']['id']??0);
     $carrierLogists=null;
     $visibleSql=$byRecord ? ' AND '.workspace_active_row_visible() : '';
     $visibleArgs=$byRecord ? ['$.'.$table['carrier_column'],$table['carrier_column']] : [];
     foreach (array_chunk(array_values(array_unique(array_filter($keys,static fn(int $id): bool=>$id>0))),500) as $chunk) {
-        $arguments=[$catalogId,$table['id'],...$visibleArgs,...$chunk];
+        $arguments=[$catalogId,$clientCatalogId,$table['id'],...$visibleArgs,...$chunk];
         $records=wquery("SELECT r.id,r.row_num,r.values_json,c.id AS carrier_id,c.name AS carrier_name,
-                    e.name AS status_name
+                    e.name AS status_name,client.name AS client_name
                 FROM records r
                 LEFT JOIN record_references s ON s.record_id=r.id AND s.field_key='S'
                 LEFT JOIN catalog_entries c ON c.id=s.entry_id AND c.active AND c.catalog_id=?
+                LEFT JOIN record_references b ON b.record_id=r.id AND b.field_key='B'
+                LEFT JOIN catalog_entries client ON client.id=b.entry_id AND client.catalog_id=?
                 LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A' AND v.active
                 LEFT JOIN catalog_entries e ON e.id=v.status_id AND e.active
                 WHERE r.table_id=? AND r.archived=0 $visibleSql AND r.{$key} IN (".implode(',',array_fill(0,count($chunk),'?')).')'
@@ -103,6 +109,8 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
             }
             if (!$readAll && $logist!==$actor) continue;
             $record['mayManage']=true;
+            $clientName=vitrine_catalog_key((string)($record['client_name']??$values['B']??''));
+            $record['ezzExcluded']=isset(WORKSPACE_EZZ_EXCLUDED_CLIENTS[$clientName]);
             $record['values']=$values;
             unset($record['values_json']);
             $trips[(int)$record[$key]]=$record;
@@ -114,6 +122,7 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
 function workspace_ezz_require_manageable(?array $trip): array {
     if ($trip===null) throw new ApiError('ezz_trip','Рейс недоступен.',404);
     if (!$trip['mayManage']) throw new ApiError('forbidden','ЭЗЗ этого рейса доступна только для просмотра.',403);
+    workspace_ezz_require_client($trip);
     return $trip;
 }
 
@@ -135,7 +144,14 @@ function workspace_ezz_allowed_rows(array $table,bool $ignoreToolbar=false): arr
     return array_values(array_intersect($ids,array_keys(workspace_ezz_trips($table,$ids))));
 }
 
+function workspace_ezz_require_client(array $trip): void {
+    if (!empty($trip['ezzExcluded'])) {
+        throw new ApiError('ezz_client_excluded','Для этого клиента ЭЗЗ не оформляется.',409);
+    }
+}
+
 function workspace_ezz_restriction(array $trip): string {
+    if (!empty($trip['ezzExcluded'])) return WORKSPACE_EZZ_NOT_REQUIRED;
     if (($trip['values']['tripManualGrey']??null)===true || workspace_trip_cancelled_name($trip['status_name']??'')) {
         return 'Рейс отменён';
     }
@@ -151,6 +167,7 @@ function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {
 
 function workspace_ezz_grid_documents(array $trips,?array &$archives=null): array {
     $archives=[];
+    $trips=array_filter($trips,static fn(array $trip): bool=>empty($trip['ezzExcluded']));
     if (!$trips) return [];
     $recordIds=array_column($trips,'id');
     $documents=array_column(wquery("SELECT record_id,CASE WHEN send_pending_json IS NOT NULL THEN 'sending' WHEN pending_json IS NOT NULL THEN 'saving' ELSE state END AS state FROM trip_ezz_documents WHERE (state IS NOT NULL OR pending_json IS NOT NULL) AND record_id IN ("
@@ -175,8 +192,8 @@ function workspace_ezz_project_grid(array $data,?array $trips=null): array {
         !in_array('EZS',$data['preferences']['settings']['hidden']??[],true);
     $sourcesCache=$showReadiness ? workspace_ezz_grid_sources_cache($table,$trips,$documents) : [];
     $rolledBack=[];
-    if ($showReadiness && $trips) {
-        $ids=array_column($trips,'id');
+    $ids=$showReadiness ? array_column(workspace_ezz_unprepared_trips($trips,$documents),'id') : [];
+    if ($ids) {
         $rolledBack=array_column(wquery('SELECT record_id,payload_json FROM trip_ezz_documents
             WHERE revision>0 AND state IS NULL AND pending_json IS NULL AND record_id IN ('
             .implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll(),'payload_json','record_id');
@@ -295,6 +312,7 @@ function workspace_ezz_endpoint(string $method): never {
     if (!$id) throw new ApiError('ezz_trip','Укажите рейс.');
     $trip=workspace_ezz_trips($table,[$id],true)[$id]??null;
     if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
+    workspace_ezz_require_client($trip);
     $canPrepare=workspace_role_matrix_can('trip.ezz');
     $mayManage=$canPrepare && $trip['mayManage'];
     $archive=workspace_ezz_archived_trips([$id])[$id]??null;
@@ -468,6 +486,11 @@ function workspace_ezz_statuses(array $table,mixed $raw,bool $live=false): never
     $statuses=[];
     $colors=[];
     $liveRows=[];
+    foreach ($trips as $id=>$trip) {
+        if (empty($trip['ezzExcluded'])) continue;
+        $statuses[$id]=WORKSPACE_EZZ_NOT_REQUIRED;
+        $colors[$id]=null;
+    }
     if ($trips) {
         if ($live) {
             $byRow=array_column($trips,null,'row_num');
