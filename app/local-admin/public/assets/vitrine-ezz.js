@@ -378,6 +378,7 @@
       if (anchor === 'contractNumber') {
         const displaySelection = visible && Boolean(value) && carrierContract.every(key =>
           valueOf(key) && !fields.get(key).field.hasAttribute('aria-invalid'));
+        wrapper.toggleAttribute('data-ezz-contract-selected', displaySelection);
         for (const key of carrierContract) fields.get(key).container.hidden = displaySelection;
       }
     });
@@ -437,7 +438,7 @@
       const sourceValue = fieldValue(model.sourceData ?? {}, key);
       const boxConfirmed = key === 'carrierBox' && model.state && (!model.sourceReview
         || !carrierFieldChanged(model.draftSourceStamp, model.sourceStamp, key));
-      const note = editableFields && sourceValue && model.sourceNotes?.[key] && !boxConfirmed
+      const note = key === 'carrierBox' && editableFields && sourceValue && model.sourceNotes?.carrierBox && !boxConfirmed
         ? document.createElement('small') : null;
       if (note) {
         note.id = id + '-source';
@@ -1294,11 +1295,6 @@
       if (!item || control.carrierNameEdited || item.read()!==model.data.carrierName || item.read()===name) return;
       item.field.value = name;
       item.field.title = name.length>35 ? name : '';
-      item.sourceValue = name;
-      if (item.note && !latest.sourceNotes.carrierName) {
-        item.note.hidden = true;
-        item.field.setAttribute('aria-describedby',item.hint.id);
-      }
       model.data.carrierName = model.sourceData.carrierName = name;
       setFieldError(item, '');
       schedulePreviewValidation(dialog, control, item.group, false);
