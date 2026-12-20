@@ -243,25 +243,66 @@ function workspace_analytics_source_date(mixed $value): ?string {
     return workspace_margin_calendar_date($value);
 }
 
-function workspace_analytics_trip_source(array $table,string $from,string $to,?string $diagnosticTripId=null): array {
-    workspace_require('field','F','view',$table['id']);
+function workspace_analytics_trip_candidates(array $table,?array $ids=null): iterable {
     $activeVisible=workspace_active_row_visible();
     $archiveVisible=workspace_archive_row_visible();
     $realTrip=workspace_analytics_real_trip_sql();
     $intentionalBlank="r.values_json->>'$.tripIntentionalBlank'='true'";
-    $candidates=wquery("SELECT r.id,r.row_num,r.archived,JSON_EXTRACT(r.values_json,'$.F') AS trip_date,
-        JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripClipboardDay')) AS placement,
-        IF($intentionalBlank,r.values_json,NULL) AS blank_values,
-        IF($intentionalBlank,EXISTS(SELECT 1 FROM record_references ref WHERE ref.record_id=r.id),FALSE) AS has_reference,
-        JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.A')) AS raw_status, COALESCE(v.active,0) AS status_edited,
-        v.value AS edited_status, status_entry.name AS selected_status,
-        JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripExpenseMarginOverride'))='true' AS margin_override
-        FROM records r LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
-        LEFT JOIN catalog_entries status_entry ON status_entry.id=v.status_id AND status_entry.active=TRUE
-        WHERE r.table_id=? AND r.row_num>1 AND $archiveVisible AND (r.archived OR $activeVisible) AND $realTrip
-        ORDER BY r.row_num",[$table['id'],'$.'.$table['carrier_column'],$table['carrier_column']]);
-    $byArchive=[[],[]];
+    $args=[$table['id'],'$.'.$table['carrier_column'],$table['carrier_column']];
+    foreach ($ids===null ? [null] : array_chunk($ids,250) as $batch) {
+        $selection=$batch===null ? '' : ' AND r.id IN ('.implode(',',array_fill(0,count($batch),'?')).')';
+        yield from wquery("SELECT r.id,r.row_num,r.archived,JSON_EXTRACT(r.values_json,'$.F') AS trip_date,
+            JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripClipboardDay')) AS placement,
+            IF($intentionalBlank,r.values_json,NULL) AS blank_values,
+            IF($intentionalBlank,EXISTS(SELECT 1 FROM record_references ref WHERE ref.record_id=r.id),FALSE) AS has_reference,
+            JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.A')) AS raw_status, COALESCE(v.active,0) AS status_edited,
+            v.value AS edited_status, status_entry.name AS selected_status,
+            JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.tripExpenseMarginOverride'))='true' AS margin_override
+            FROM records r LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
+            LEFT JOIN catalog_entries status_entry ON status_entry.id=v.status_id AND status_entry.active=TRUE
+            WHERE r.table_id=? AND r.row_num>1 AND $archiveVisible AND (r.archived OR $activeVisible) AND $realTrip$selection
+            ORDER BY r.row_num",[...$args,...($batch??[])]);
+    }
+}
+
+function workspace_analytics_indexed_trip_days(array $table,string $from,string $to,?string $diagnosticTripId): ?array {
+    if ($table['carrier_column']!=='S' || !workspace_trip_order_index_visible()) return null;
+    try {
+        $projection=workspace_trip_projected_order_records(
+            'FROM records r FORCE INDEX (idx_vyvoz_order_scan) WHERE r.table_id=? AND r.row_num>1',[$table['id']]);
+    } catch (PDOException $error) {
+        if (($error->errorInfo[1]??null)!==1176) throw $error;
+        return null;
+    }
+    // The covering index supplies dates; status, visibility and blanks are checked on the actual records.
+    $ids=$byDay=$parsed=[];
+    foreach ($projection as $row) {
+        $placement=$row['placement']??'';
+        $raw=$row['trip_date']??'null';
+        $day=$parsed[$placement][$raw]??=workspace_trip_record_group($row);
+        $id=(int)$row['id'];
+        if ((string)$id===$diagnosticTripId || ($day>=$from && $day<=$to)) $ids[$id]=$id;
+        if ($day>=WORKSPACE_ANALYTICS_FIRST_LOADING_DAY && workspace_trip_move_date_valid($day)) $byDay[$day][]=$id;
+    }
+    krsort($byDay,SORT_STRING);
     $latestLoadingDay=null;
+    foreach ($byDay as $day=>$dayIds) {
+        foreach (workspace_analytics_trip_candidates($table,$dayIds) as $record) {
+            if (!workspace_analytics_trip_cancelled($record) && workspace_analytics_loading_group($record)===$day) {
+                $latestLoadingDay=$day;
+                break 2;
+            }
+        }
+    }
+    return ['ids'=>array_values($ids),'latestLoadingDay'=>$latestLoadingDay];
+}
+
+function workspace_analytics_trip_source(array $table,string $from,string $to,?string $diagnosticTripId=null): array {
+    workspace_require('field','F','view',$table['id']);
+    $indexed=workspace_analytics_indexed_trip_days($table,$from,$to,$diagnosticTripId);
+    $candidates=workspace_analytics_trip_candidates($table,$indexed['ids']??null);
+    $byArchive=[[],[]];
+    $latestLoadingDay=$indexed['latestLoadingDay']??null;
     $missingTripReason = 'trip_unavailable';
     foreach ($candidates as $candidate) {
         $tracksTrip = $diagnosticTripId !== null && (string)$candidate['id'] === $diagnosticTripId;
