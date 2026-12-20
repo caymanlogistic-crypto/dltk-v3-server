@@ -16,23 +16,28 @@
       ?? document.querySelector('.vitrine-skip,.ws-brand');
   }
 
-  function inboxTarget(bucket) {
+  function inboxTarget(bucket,documentId=null) {
     if (!['carriers','terminals'].includes(bucket)) return inboxUrl;
     const target=new URL(inboxUrl,location.href);
     target.searchParams.set('tab',bucket);
+    if (Number.isSafeInteger(documentId) && documentId>0) target.searchParams.set(bucket==='terminals' ? 'id' : 'document',documentId);
     return target.href;
   }
 
   function openInbox(destination) {
-    const targetBucket=new URL(destination,location.href).searchParams.get('tab');
-    const currentBucket=new URL(location.href).searchParams.get('tab')
+    const targetParams=new URL(destination,location.href).searchParams;
+    const currentParams=new URL(location.href).searchParams;
+    const targetBucket=targetParams.get('tab');
+    const currentBucket=currentParams.get('tab')
       ?? document.querySelector('[data-diadoc-inbox-count]')?.dataset.bucket;
-    if (location.pathname!==inboxPath || targetBucket && targetBucket!==currentBucket) {
+    const detailKey=targetBucket==='terminals' ? 'id' : 'document';
+    const opensAnotherDocument=targetParams.has(detailKey) && targetParams.get(detailKey)!==currentParams.get(detailKey);
+    if (location.pathname!==inboxPath || targetBucket && targetBucket!==currentBucket || opensAnotherDocument) {
       location.assign(destination);
     }
   }
 
-  function announcements({title,countLabel,actionLabel,dismissField,workItem=false}) {
+  function announcements({title,countLabel,actionLabel,dismissField,workItem=false,tone=workItem ? 'danger' : 'info',openDocument=false}) {
     let popup=null, popupSignature='', visibleKeys=[], closing=false, destination=inboxUrl;
     const dismissed=new Set();
 
@@ -68,7 +73,8 @@
       }
       const signature=JSON.stringify([active,reviewTotal]);
       if (popup && signature===popupSignature) return;
-      destination=workItem ? inboxTarget(active[0].bucket) : inboxUrl;
+      destination=openDocument ? inboxTarget(active[0].bucket,active[0].documentId)
+        : (workItem ? inboxTarget(active[0].bucket) : inboxUrl);
       const content=document.createDocumentFragment();
       const rows=document.createElement('ul');
       rows.className='toast-invoice-list';
@@ -76,7 +82,15 @@
         const row=document.createElement('li');
         const supplier=document.createElement('strong');
         supplier.textContent=`${item.supplier} ·`;
-        row.append(supplier,` ${item.document}`);
+        if (openDocument) {
+          const detail=document.createElement('a');
+          detail.href=inboxTarget(item.bucket,item.documentId);
+          detail.textContent=item.document;
+          row.append(supplier,' ',detail);
+          if (item.tripNumbers?.length) row.append(` · Рейсы ${item.tripNumbers.join(', ')}`);
+        } else {
+          row.append(supplier,` ${item.document}`);
+        }
         rows.append(row);
       }
       const count=document.createElement('div');
@@ -87,7 +101,7 @@
       if (popup) {
         popup.setContent(content,destination);
       } else {
-        popup=window.PlanexNotifications.show({tone:workItem ? 'danger' : 'info',workItem,large:true,persistent:true,
+        popup=window.PlanexNotifications.show({tone,workItem,large:true,persistent:true,
           title,message:count.textContent,content,closeLabel:'Закрыть',
           action:{label:actionLabel,href:destination,dismissThen:()=>openInbox(destination)},onDismiss:dismiss,
           focusFallback:noticeFocusTarget});
@@ -103,6 +117,8 @@
     actionLabel:'Перейти к проверке',dismissField:'dismissed'});
   const senior=announcements({title:'Счета на согласование',countLabel:'Всего счетов на согласовании: ',
     actionLabel:'Перейти к согласованию',dismissField:'dismissedSeniorReview',workItem:true});
+  const completed=announcements({title:'Счета переданы на оплату',countLabel:'Всего счетов передано: ',
+    actionLabel:'Открыть счёт',dismissField:'dismissedCompletion',tone:'success',openDocument:true});
 
   async function fetchNotices(request,options) {
     const response=await request(endpoint,{cache:'no-store',...options,
@@ -111,6 +127,7 @@
       if (response.status===401 || response.status===403) {
         incoming.clear();
         senior.clear();
+        completed.clear();
       }
       throw new Error('Входящие счета недоступны');
     }
@@ -165,6 +182,8 @@
         if (!document.hidden) {
           incoming.show(state.announcements,state.reviewTotal);
           senior.show(state.seniorReview?.announcements??[],state.seniorReview?.total??0);
+          const ready=state.completion?.announcements??[];
+          completed.show(ready,ready.length);
         }
         const version=state.versions?.[bucket];
         if (version && version!==workflowVersion) {

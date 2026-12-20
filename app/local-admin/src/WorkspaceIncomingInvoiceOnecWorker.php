@@ -99,7 +99,8 @@ function incoming_invoice_onec_plan(array $snapshot,array $documents,string $ide
         $attachments[$key]=['ref'=>incoming_invoice_onec_ref($identity,'attachment:'.$key),
             'document'=>$document,'owner'=>$document['kind']==='invoice' ? 'supplierInvoice' : 'receipt'];
     }
-    return ['snapshot'=>$snapshot,'operations'=>$operations,'attachments'=>$attachments,'basisKey'=>$basisKey];
+    return ['snapshot'=>$snapshot,'operations'=>$operations,'attachments'=>$attachments,'basisKey'=>$basisKey,
+        'packageKey'=>incoming_invoice_onec_completion_key($snapshot['package'],$documents)];
 }
 
 /** Run export steps using stable IDs; verify the persisted document and posting after all attempts. */
@@ -148,6 +149,8 @@ function incoming_invoice_onec_export(array $plan,array $refs,callable $transpor
             throw new RuntimeException('external_post_unconfirmed');
         }
     }
+    if ($plan['packageKey']!==null) $refs['completion']=$plan['packageKey'];
+    else unset($refs['completion']);
     return $refs;
 }
 
@@ -201,7 +204,9 @@ function incoming_invoice_onec_refresh_payment(array $row,array $refs,callable $
     }
 }
 
-function incoming_invoice_onec_run(callable $transport,int $limit=15): array {
+function incoming_invoice_onec_run(callable $transport,int $limit=15,?callable $packageReady=null): array {
+    $packageReady??=static fn(string $source,string $id,array $manifest): bool=>
+        function_exists('diadoc_incoming_invoice_onec_package_ready') && diadoc_incoming_invoice_onec_package_ready($source,$id,$manifest);
     $result=['exported'=>0,'payments'=>0,'review'=>0,'retry'=>0];
     if (!incoming_invoice_onec_storage_ready()) return $result;
     $limit=max(1,min(100,$limit));
@@ -213,7 +218,7 @@ function incoming_invoice_onec_run(callable $transport,int $limit=15): array {
         try {
             $row=incoming_invoice_onec_row($key['source'],$key['source_id'],true);
             if ($row===null || !in_array($row['state'],['queued','retry','exported'],true)) continue;
-            incoming_invoice_onec_process_row($row,$transport,$result);
+            incoming_invoice_onec_process_row($row,$transport,$result,$packageReady);
         } finally {
             wquery('SELECT RELEASE_LOCK(?)',[$name]);
         }
@@ -221,7 +226,7 @@ function incoming_invoice_onec_run(callable $transport,int $limit=15): array {
     return $result;
 }
 
-function incoming_invoice_onec_process_row(array $row,callable $transport,array &$result): void {
+function incoming_invoice_onec_process_row(array $row,callable $transport,array &$result,callable $packageReady): void {
     $key=[$row['source'],$row['source_id'],$row['generation']];
     $condition=' WHERE source=? AND source_id=? AND generation=? AND state IN (\'queued\',\'retry\',\'exported\')';
     $refs=json_decode($row['remote_refs'],true,flags:JSON_THROW_ON_ERROR);
@@ -232,13 +237,22 @@ function incoming_invoice_onec_process_row(array $row,callable $transport,array 
             $identity=incoming_invoice_onec_identity($snapshot['invoice']);
             if ($identity===null) throw new IncomingInvoiceOnecReview('invoice_identity');
             $plan=incoming_invoice_onec_plan($snapshot,$documents,$identity,$refs);
-            $refs=incoming_invoice_onec_export($plan,$refs,$transport,static function(array $newRefs,bool $attempted) use ($key,$condition): void {
+            $guard=static function() use ($key,$packageReady,$snapshot): void {
+                if (!$packageReady($key[0],$key[1],$snapshot['package'])) {
+                    throw new IncomingInvoiceOnecIncompletePackage('onec_package_current');
+                }
+            };
+            $guard();
+            $refs=incoming_invoice_onec_export($plan,$refs,$transport,static function(array $newRefs,bool $attempted) use ($key,$condition,$guard): void {
+                if ($attempted) $guard();
                 $current=incoming_invoice_onec_row($key[0],$key[1]);
                 if ($current===null || (int)$current['generation']!==(int)$key[2]) throw new RuntimeException('invoice_generation_changed');
                 wquery('UPDATE incoming_invoice_onec_exports SET remote_refs=?,external_attempted=(external_attempted OR ?)'.$condition,
                     [wjson($newRefs),(int)$attempted,...$key]);
             });
-            wquery("UPDATE incoming_invoice_onec_exports SET state='exported',attempts=0,diagnostic=NULL".$condition,$key);
+            $guard();
+            wquery("UPDATE incoming_invoice_onec_exports SET remote_refs=?,state='exported',attempts=0,diagnostic=NULL".$condition,
+                [wjson($refs),...$key]);
             $result['exported']++;
         }
         incoming_invoice_onec_refresh_payment($row,$refs,$transport);

@@ -75,6 +75,24 @@ function incoming_invoice_onec_documents(array $documents): array {
     return $result;
 }
 
+/** Identifies the accounting-approved revision including every original's verified bytes. */
+function incoming_invoice_onec_completion_key(mixed $manifest,array $documents): ?string {
+    if (!is_array($manifest) || !is_string($manifest['approvalAt']??null) || $manifest['approvalAt']===''
+        || !is_string($manifest['approvalRevision']??null) || !preg_match('/^[a-f0-9]{64}$/D',$manifest['approvalRevision'])
+        || !is_bool($manifest['registerRequired']??null) || !is_array($manifest['requiredAttachments']??null)) return null;
+    $hashes=[];
+    foreach ($manifest['requiredAttachments'] as $entry) {
+        if (!is_array($entry) || !is_string($entry['kind']??null) || !is_string($entry['identity']??null)) return null;
+        $key=incoming_invoice_onec_document_key($entry['kind'],$entry['identity']);
+        $sha=$documents[$key]['sha256']??null;
+        if (isset($hashes[$key]) || !is_string($sha) || !preg_match('/^[a-f0-9]{64}$/D',$sha)) return null;
+        $hashes[$key]=$sha;
+    }
+    if (!$hashes || array_diff_key($documents,$hashes)) return null;
+    ksort($hashes,SORT_STRING);
+    return hash('sha256',wjson([$manifest['approvalAt'],$manifest['approvalRevision'],$manifest['registerRequired'],$hashes]));
+}
+
 function incoming_invoice_onec_row(string $source,string $sourceId,bool $lock=false): ?array {
     return wquery('SELECT * FROM incoming_invoice_onec_exports WHERE source=? AND source_id=?'.($lock ? ' FOR UPDATE' : ''),
         incoming_invoice_onec_key($source,$sourceId))->fetch() ?: null;
@@ -261,6 +279,7 @@ function incoming_invoice_onec_status(string $source,string $sourceId): ?array {
         'onec_register_original_missing'=>'Для передачи в 1С нужен доступный оригинал реестра.',
         'onec_closing_original_missing'=>'Для передачи в 1С нужны оригиналы всех связанных актов и УПД.',
         'onec_package_changed'=>'Состав комплекта для 1С изменился. Проверьте перечень оригиналов.',
+        'onec_package_current'=>'Ожидаем подтверждения актуального комплекта для передачи в 1С.',
         'onec_attachment_unconfirmed'=>'1С не подтвердила содержимое всех вложений. Проведение ждёт проверки.',
         'onec_original_bytes_changed'=>'Не удалось подтвердить содержимое оригинала в комплекте для 1С.',
         default=>null,

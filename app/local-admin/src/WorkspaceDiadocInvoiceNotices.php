@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoiceCatalog.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceCompletionNotices.php';
 
 const DIADOC_INVOICE_NOTICE_SHOWN=1;
 const DIADOC_INVOICE_NOTICE_SEEN=2;
@@ -30,11 +31,11 @@ function diadoc_invoice_notice_supplier(string $name,string $inn): string {
 }
 
 function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $persistent=false,array $dismissed=[],
-    array $dismissedSeniorReview=[]): array {
+    array $dismissedSeniorReview=[],array $dismissedCompletion=[]): array {
     $tabs=diadoc_invoice_notice_tabs();
     $result=['total'=>0,'reviewTotal'=>0,'unread'=>0,'pending'=>false,'announcements'=>[],
         'versions'=>array_fill_keys($tabs,hash('sha256','[]')),'counts'=>array_fill_keys($tabs,0),
-        'seniorReview'=>['total'=>0,'announcements'=>[]]];
+        'seniorReview'=>['total'=>0,'announcements'=>[]],'completion'=>['announcements'=>[]]];
     if (!$tabs) return $result;
     if ($viewed!==null && !in_array($viewed,$tabs,true)) {
         throw new ApiError('forbidden','Эта вкладка счетов недоступна.',403);
@@ -55,6 +56,7 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
     if (!$rows) return $result;
     $workflowReady=diadoc_invoice_workflow_storage_ready();
     $roles=$workflowReady ? workspace_current_role_codes() : [];
+    $completion=$persistent ? diadoc_invoice_completion_notice_candidates(diadoc_invoice_completion_notice_buckets($tabs,$roles),$actor) : [];
     $workflows=$workflowReady ? wquery("SELECT w.document_id,w.id,w.state,w.assigned_role,w.submitted_at,
             w.comparison_revision,w.approved_at,w.accepted_at,w.has_difference,w.updated_at
         FROM diadoc_invoice_workflow w JOIN diadoc_invoice_approvals a ON a.document_id=w.document_id
@@ -91,6 +93,11 @@ function diadoc_invoice_notice_snapshot(?string $viewed,bool $announce,bool $per
         if ($bucket==='carriers' && isset($posted[$id])) $version[]='posted';
         $versions[$bucket][]=$version;
         $result['total']++;
+        if (isset($completion[$id])) {
+            $supplier=diadoc_invoice_notice_supplier($name,$inn);
+            $item=diadoc_invoice_completion_notice_item($row,$completion[$id],$table,$bucket,$supplier,$actor,$dismissedCompletion);
+            if ($item!==null) $result['completion']['announcements'][]=$item;
+        }
         if (isset($posted[$id])) continue;
         if ($bucket==='terminals' && $terminalReadOnly) continue;
         if ($bucket==='carriers' && ($carrierReadOnly
@@ -209,6 +216,8 @@ function diadoc_invoice_notice_api(string $method): never {
     $dismissed=$persistent && array_key_exists('dismissed',$body) ? diadoc_invoice_notice_keys($body['dismissed']) : [];
     $dismissedSeniorReview=$persistent && array_key_exists('dismissedSeniorReview',$body)
         ? diadoc_invoice_notice_keys($body['dismissedSeniorReview']) : [];
+    $dismissedCompletion=$persistent && array_key_exists('dismissedCompletion',$body)
+        ? diadoc_invoice_notice_keys($body['dismissedCompletion']) : [];
     if (array_key_exists('displayed',$body)) {
         $claim=$body['displayed'];
         if (!is_string($claim) || !preg_match('/^[a-f0-9]{32}$/D',$claim)) {
@@ -225,9 +234,9 @@ function diadoc_invoice_notice_api(string $method): never {
     if ($viewed!==null && !in_array($viewed,['carriers','terminals'],true)) {
         throw new ApiError('invalid_inbox_tab','Вкладка входящих счетов не найдена.',400);
     }
-    json_response(workspace_transaction(static function() use ($viewed,$persistent,$dismissed,$dismissedSeniorReview): array {
+    json_response(workspace_transaction(static function() use ($viewed,$persistent,$dismissed,$dismissedSeniorReview,$dismissedCompletion): array {
         workspace_current_role_codes(true);
         workspace_role_matrix_state(true);
-        return diadoc_invoice_notice_snapshot($viewed,true,$persistent,$dismissed,$dismissedSeniorReview);
+        return diadoc_invoice_notice_snapshot($viewed,true,$persistent,$dismissed,$dismissedSeniorReview,$dismissedCompletion);
     },true));
 }

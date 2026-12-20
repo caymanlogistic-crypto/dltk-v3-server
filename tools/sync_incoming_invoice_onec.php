@@ -4,6 +4,7 @@ declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit(1);
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/Workspace.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceCatalog.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceIncomingInvoiceOnecDemo.php';
 
 $mode=$argv[1]??'';
