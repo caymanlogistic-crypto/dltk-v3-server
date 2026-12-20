@@ -80,7 +80,9 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body): void
 function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,bool $archivedRead=false,
     bool $visibility=false,bool $idsOnly=false,bool $manualAssignment=false): string {
     $partner=carrier_inbox_partner_expr();
-    $index=$point ? '' : ' FORCE INDEX (diadoc_document_type_date)';
+    // An inbox page starts from the small set of approved IDs. Forcing the date
+    // index would make the optimizer scan original documents to retrieve each page.
+    $index=$point || ($approval && $idsOnly) ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     // Historical dating is read-only evidence and does not change approvals.
     $approvedParserVersion='IF(trips.parser_version BETWEEN '.DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.' AND '
         .max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,
@@ -119,7 +121,8 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
         $partner AS partner,m.archive_version,m.pending AS archive_pending,r.seller_inn,r.seller_conflict,r.invoice_title,d.document_type,
         (COALESCE(d.payload->>'$.RevocationStatus','')='RevocationAccepted') AS revoked,
         d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata,
-        d.payload->'$.InitialDocumentIds' AS initial_documents,r.register_flags,$currentColumn AS current_recognition$archiveColumn$approvalColumns$manualColumn";
+        d.payload->'$.InitialDocumentIds' AS initial_documents,d.payload->'$.SubordinateDocumentIds' AS subordinate_documents,
+        r.register_flags,$currentColumn AS current_recognition$archiveColumn$approvalColumns$manualColumn";
     $select=$idsOnly ? 'SELECT DISTINCT' : 'SELECT';
     return "$select $columns
         FROM diadoc_documents d$index
@@ -187,6 +190,7 @@ function diadoc_invoice_catalog_item(array $row,?string $inn,string $name): arra
     }
     return ['id'=>(int)$row['id'],'number'=>$row['document_number'],'title'=>$title,
         'date'=>$row['document_date'],'type'=>'Счёт','partyName'=>$name,'sellerInn'=>$inn,
+        'source'=>diadoc_incoming_invoice_source($row),
         'archiveVersion'=>$row['archive_version'],'archive'=>$path!==null && is_file($path),
         'rawArchive'=>diadoc_rate_full_archive_allowed()];
 }
@@ -365,7 +369,7 @@ function diadoc_invoice_carrier_trip_review_reason(array $reading): ?string {
 }
 
 function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,array $directories,bool $allowTransfer,
-    bool $forDiscrepancies=false): array {
+    bool $forDiscrepancies=false,bool $forPersonalFilter=false): array {
     $lookups=[];
     foreach ($selected as [$row,$inn]) {
         if (((int)$row['register_flags'] & DIADOC_REGISTER_PACKAGE_CHECKED)===0) {
@@ -438,7 +442,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$document['sellerInn']]??[]);
         if (!isset($receipts[$id])) {
             $row=$originals[$id];
-            $input=diadoc_rate_input($document,$row,$evidence,$terminal,$forDiscrepancies);
+            $input=diadoc_rate_input($document,$row,$evidence,$terminal,$forDiscrepancies || $allowTransfer);
             // A total-only register needs the same duplicate check as the card before any amounts can be compared.
             if ($bucket==='carriers' && array_filter($input['registryTripTotals'],static fn(array $total): bool=>
                 !empty($total['totalOnly']) && $total['trip']!==null)
@@ -474,10 +478,23 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             $id=$document['id'];
             $saved=$receipts[$id]??null;
             if ($workingInbox) {
-                $document['workflow']=['state'=>$workflows[$id]['state']
-                    ?? ($saved!==null ? 'posted' : ($terminal ? 'senior_review' : 'review'))];
+                $state=diadoc_incoming_invoice_updated_rules() ? diadoc_incoming_invoice_display_state($workflows[$id]??null)
+                    : ($workflows[$id]['state']??null);
+                $document['workflow']=['state'=>$state
+                    ?? ($saved!==null ? 'posted'
+                        : ($terminal && !diadoc_incoming_invoice_updated_rules() ? 'senior_review' : 'review'))];
+                if (diadoc_incoming_invoice_updated_rules()) {
+                    $document['workflow']+=['workflowVersion'=>2,'signatureLabel'=>
+                        diadoc_incoming_invoice_signature_label(diadoc_incoming_invoice_source($originals[$id]),$document['workflow']['state'])];
+                }
             }
-            if ($allowTransfer) {
+            $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$saved);
+            if ($forPersonalFilter) {
+                $document['matchedTrips']=array_values(array_unique(array_filter(array_column($comparison['lines'],'trip'))));
+            }
+            if ($allowTransfer && (!diadoc_incoming_invoice_updated_rules()
+                || (!empty($inputs[$id]['confirmedAmounts'])
+                    && diadoc_invoice_transferable_comparison($comparison)))) {
                 $row=$originals[$id];
                 $inn=$document['sellerInn'];
                 $approved=diadoc_invoice_approval_current($row,$bucket,$inn);
@@ -486,7 +503,6 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                         diadoc_invoice_approval_revision($row,$bucket,$inn),$row['recall_generation']);
                 }
             }
-            $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$saved);
             if ($forDiscrepancies) {
                 $confirmed=$saved!==null;
                 if (!$confirmed && $comparison['hasDifference'] && !empty($inputs[$id]['confirmedAmounts'])) {
@@ -553,7 +569,13 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $byCarrier=$bucket==='carriers';
     $overview=in_array($bucket,DIADOC_INVOICE_OVERVIEW_TABS,true);
     $sent=$bucket==='sent';
-    $scope=$byCarrier ? diadoc_rate_carrier_scope(workspace_table('vyvoz')) : null;
+    $registry=diadoc_rate_full_archive_allowed();
+    $filter=!$registry && diadoc_incoming_invoice_updated_rules()
+        && in_array($query['filter']??null,['all','mine','different'],true) ? $query['filter'] : 'all';
+    $scope=$byCarrier ? ($filter==='mine' ? diadoc_rate_my_carriers(workspace_table('vyvoz'))
+        : diadoc_rate_carrier_scope(workspace_table('vyvoz'))) : null;
+    $filterComparisons=$filter==='different' || ($filter==='mine' && !$byCarrier);
+    $filteredDocuments=[];
     $boxes=[];
     $exclusions=diadoc_invoice_exclusions();
     $showHidden=$bucket==='archive' || ($bucket!=='unclassified' && ($query['hidden']??null)==='1');
@@ -561,7 +583,6 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $selected=[];
     $pending=0;
     $sentCount=0;
-    $registry=diadoc_rate_full_archive_allowed();
     $seniorCarrierInbox=diadoc_rate_senior_carrier_inbox($bucket);
     $nextBefore=null;
     $cursor=PHP_INT_MAX;
@@ -572,8 +593,9 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
         $rows=wquery($sql,$registry ? [$cursor] : [$bucket,$cursor])->fetchAll();
         usort($rows,static fn(array $left,array $right): int=>(int)$right['id']<=>(int)$left['id']);
         $workflowRows=$seniorCarrierInbox ? $rows
-            : ($registry ? [] : array_filter($rows,static fn(array $row): bool=>$row['revoked'] || $row['review_revoked']));
+            : ($registry ? [] : array_filter($rows,static fn(array $row): bool=>$row['revoked'] || $row['review_revoked'] || diadoc_incoming_invoice_updated_rules()));
         $workflows=diadoc_invoice_workflow_records(array_column($workflowRows,'id'));
+        $filterCandidates=[];
         foreach ($rows as $row) {
             $cursor=(int)$row['id'];
             if ($seniorCarrierInbox && !diadoc_invoice_workflow_carrier_escalated($workflows[$cursor]??null)) continue;
@@ -595,12 +617,33 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             if ((!$sent && $showHidden!==$isHidden) || (!$byCarrier && ($cursor>=$before || $nextBefore!==null))) continue;
             $haystack=implode(' ',[$row['title'],$row['provider_title'],$row['document_number'],$name,$inn]);
             if ($search!=='' && !str_contains(diadoc_invoice_catalog_search($haystack),$search)) continue;
+            if ($filterComparisons) {
+                $filterCandidates[$cursor]=[$row,$inn,$name,$state,$party,$isHidden];
+                continue;
+            }
             if (!$byCarrier && count($selected)===50) {
                 $nextBefore=(int)$selected[49][0]['id'];
                 continue;
             }
             $selected[]=[$row,$inn,$name,$state,$party,$isHidden];
         }
+        if ($filterCandidates) {
+            $candidates=diadoc_invoice_catalog_list_documents($filterCandidates,$bucket,$directories,false,false,$filter==='mine');
+            $myTrips=$filter==='mine' ? diadoc_invoice_terminal_my_trips($candidates) : [];
+            foreach ($candidates as $candidate) {
+                $keep=$filter==='different' ? !empty($candidate['rateDifference'])
+                    : (bool)array_intersect($candidate['matchedTrips'],$myTrips);
+                if (!$keep) continue;
+                if (!$byCarrier && count($selected)===50) {
+                    $nextBefore=(int)$selected[49][0]['id'];
+                    break;
+                }
+                $selected[]=$filterCandidates[$candidate['id']];
+                unset($candidate['matchedTrips']);
+                $filteredDocuments[$candidate['id']]=$candidate;
+            }
+        }
+        if ($filterComparisons && !$byCarrier && $nextBefore!==null) break;
     } while (count($rows)===$chunk);
     if ($byCarrier) [$selected,$nextBefore]=diadoc_invoice_catalog_carrier_page($selected,$before);
     if ($overview) {
@@ -619,7 +662,8 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             return $item;
         },$selected);
     } else {
-        $documents=diadoc_invoice_catalog_list_documents($selected,$bucket,$directories,$registry && !$showHidden && $bucket!=='unclassified');
+        $documents=$filterComparisons ? array_map(static fn(array $entry): array=>$filteredDocuments[(int)$entry[0]['id']],$selected)
+            : diadoc_invoice_catalog_list_documents($selected,$bucket,$directories,$registry && !$showHidden && $bucket!=='unclassified');
     }
     $result=['documents'=>$documents,
         'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'sentCount'=>$sentCount,'hasHidden'=>$hasHidden];
@@ -634,6 +678,30 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
                 <=> [diadoc_invoice_catalog_search($right['label']),(int)$right['value']]);
     }
     return $result;
+}
+
+function diadoc_invoice_terminal_my_trips(array $documents): array {
+    if (!$documents || !workspace_client_account_managers_enabled()) return [];
+    $table=workspace_table('vyvoz');
+    if (!terminal_invoice_visible($table,'AL')) return [];
+    $catalog=(int)(vitrine_catalog_links($table)['B']['id']??0);
+    $trips=array_values(array_unique(array_merge(...array_column($documents,'matchedTrips'))));
+    if (!$catalog || !$trips) return [];
+    $actor=(int)workspace_current_user()['id'];
+    $matched=[];
+    foreach (array_chunk($trips,100) as $chunk) {
+        $visible=array_column(vitrine_data($chunk,false,['B'=>true,'AL'=>true],$table,false)['rows'],'rowIndex');
+        if (!$visible) continue;
+        $slots=implode(',',array_fill(0,count($visible),'?'));
+        $numbers=wquery("SELECT DISTINCT r.row_num FROM records r
+            JOIN record_references ref ON ref.record_id=r.id AND ref.field_key='B'
+            JOIN catalog_entries c ON c.id=ref.entry_id AND c.catalog_id=?
+            JOIN client_account_manager_links m ON m.client_id=c.id AND m.account_id=?
+            WHERE r.table_id=? AND r.archived=FALSE AND r.row_num IN ($slots)",[$catalog,$actor,$table['id'],...$visible])
+            ->fetchAll(PDO::FETCH_COLUMN);
+        array_push($matched,...$numbers);
+    }
+    return $matched;
 }
 
 function diadoc_invoice_catalog_search(string $text): string {
@@ -663,7 +731,7 @@ function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,b
     }
     if (!$row['current_recognition']) return [$row,$inn,$name];
     $row['resolved_register']=diadoc_invoice_resolve_register($row,$inn);
-    $workflow=!$registry && ($row['revoked'] || $row['review_revoked'] || $seniorCarrierInbox)
+    $workflow=!$registry && ($row['revoked'] || $row['review_revoked'] || $seniorCarrierInbox || diadoc_incoming_invoice_updated_rules())
         ? diadoc_invoice_workflow_record($row,$lock) : null;
     if (!$registry && !diadoc_invoice_approval_current($row,$bucket,$inn)
         && !diadoc_invoice_workflow_can_view_revocation($row,$bucket,$inn,$workflow)) {
@@ -684,7 +752,12 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
     $key=$bucket==='terminals' ? 'id' : 'document';
     [$related,$ambiguous]=diadoc_invoice_catalog_register($row,$inn);
     $item=diadoc_invoice_catalog_item($row,$inn,$name)+($files ? diadoc_invoice_presentation_files($row) : []);
-    if ($files && $item['archive']) array_push($item['previews'],...diadoc_invoice_support_previews($row,$bucket));
+    if ($files && $item['archive']) {
+        array_push($item['previews'],...diadoc_invoice_support_previews($row,$bucket));
+        if (diadoc_incoming_invoice_updated_rules()) {
+            array_push($item['previews'],...diadoc_invoice_late_support_previews($row,$bucket));
+        }
+    }
     $review=!$related && isset(diadoc_package_register_reviews([$row])[$id]);
     $item['needsRegister']=!$related && ($ambiguous || $review || ((int)$row['register_flags'] & DIADOC_REGISTER_REQUESTED));
     $evidence=[];
@@ -793,11 +866,13 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     $file=$_GET['file']??null;
     $preview=$_GET['preview']??null;
     $support=$_GET['support']??null;
+    $closing=$_GET['closing']??null;
     $archive=($_GET['archive']??null)==='1';
     $register=$_GET['register']??null;
     $bundle=$_GET['bundle']??null;
     $download=($_GET['download']??null)==='1';
-    if (!array_key_exists($key,$_GET) && $file===null && $preview===null && $support===null && !$archive && $register===null && $bundle===null && !$download) {
+    if (!array_key_exists($key,$_GET) && $file===null && $preview===null && $support===null && $closing===null
+        && !$archive && $register===null && $bundle===null && !$download) {
         json_response(diadoc_invoice_catalog_list($bucket,$_GET,$directories));
     }
     $id=filter_var($_GET[$key]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -807,7 +882,9 @@ function diadoc_invoice_catalog_api(string $bucket): never {
             || $archive || $register!==null || $bundle!==null))
         || ($register!==null && ($register!=='1' || $file!==null || $archive || $preview!==null || $bundle!==null))
         || ($bundle!==null && ($bundle!=='1' || $file!==null || $archive || $preview!==null))
-        || ($download && $register===null && $support===null)) {
+        || ($closing!==null && (!is_string($closing) || !preg_match('/^[a-f0-9]{32}$/D',$closing)
+            || $file!==null || $preview!==null || $support!==null || $archive || $register!==null || $bundle!==null))
+        || ($download && $register===null && $support===null && $closing===null)) {
         throw new ApiError('not_found','Входящий счёт не найден.',404);
     }
     [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,archivedRead:true);
@@ -821,7 +898,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     if ($preview!==null) diadoc_invoice_presentation_send($row,$bucket,(int)$preview,
         is_string($_GET['version']??null) ? $_GET['version'] : null);
     if (!$row['current_recognition']) {
-        if ($register!==null || $bundle!==null || $support!==null) {
+        if ($register!==null || $bundle!==null || $support!==null || $closing!==null) {
             throw new ApiError('recognition_pending','Счёт переобрабатывается. Обновите карточку позже.',409);
         }
         $item=diadoc_invoice_catalog_item($row,$inn,$name)+diadoc_invoice_presentation_files($row);
@@ -833,6 +910,11 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         $item['recognitionMessage']=$message;
         $item['rateComparison']=$comparison;
         json_response($bucket==='terminals' ? $item : ['document'=>$item]);
+    }
+    if ($closing!==null) {
+        if (!diadoc_incoming_invoice_updated_rules()) throw new ApiError('not_found','Закрывающий документ не найден.',404);
+        diadoc_invoice_late_support_send($row,$bucket,$closing,is_string($_GET['version']??null) ? $_GET['version'] : '',
+            is_string($_GET['closingVersion']??null) ? $_GET['closingVersion'] : '',$download);
     }
     if ($support!==null) diadoc_invoice_support_send($row,$bucket,(int)$support,
         is_string($_GET['version']??null) ? $_GET['version'] : null,$download);
@@ -867,6 +949,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
                 || (diadoc_rate_senior_carrier_inbox($bucket,true) && !diadoc_invoice_workflow_carrier_escalated($workflow)));
         if ($row['approved_bucket']!==null && diadoc_invoice_workflow_storage_ready()
             && (diadoc_invoice_approval_current($row,$bucket,$inn)
+                || (diadoc_rate_full_archive_allowed() && ($workflow['state']??null)==='recheck_required')
                 || diadoc_invoice_workflow_can_view_revocation($row,$bucket,$inn,$workflow,diadoc_rate_full_archive_allowed()))) {
             $item['workflow']=diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$workflow,
                 diadoc_invoice_workflow_documents($row,$item),$originalVerified);
@@ -891,13 +974,17 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         if (diadoc_rate_full_archive_allowed()) {
             $comparison['canPost']=false;
             $approved=diadoc_invoice_approval_current($row,$bucket,$inn);
-            $canApprove=diadoc_invoice_approval_can_transfer($row,$inn,$item['archive'],$saved,$approved);
+            $canApprove=diadoc_invoice_approval_can_transfer($row,$inn,$item['archive'],$saved,$approved)
+                && (!diadoc_incoming_invoice_updated_rules() || ($originalVerified && diadoc_invoice_transferable_comparison($comparison)));
             $hidden=$canApprove && diadoc_invoice_approval_hidden($row);
             $item['approval']=['approved'=>$approved,'hidden'=>$hidden,
                 'revision'=>$canApprove && !$hidden ? diadoc_invoice_transfer_revision(
                     diadoc_invoice_approval_revision($row,$bucket,$inn),$row['recall_generation']) : null,
                 'recallRevision'=>$approved && !$saved && diadoc_invoice_recall_enabled()
                     && !diadoc_invoice_workflow_locks_transfer($workflow) ? diadoc_invoice_recall_revision($row) : null];
+        }
+        if ($saved!==null && diadoc_incoming_invoice_updated_rules()) {
+            $comparison['tripPayments']=diadoc_incoming_invoice_visible_payments($row,$saved,$table);
         }
         if ($ratesOnly) json_response(['comparison'=>$comparison]+array_intersect_key($item,['workflow'=>true]));
         $comparison['fullyMatched']=diadoc_rate_fully_matched($comparison);

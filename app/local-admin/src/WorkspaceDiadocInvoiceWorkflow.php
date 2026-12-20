@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflowTransport.php';
+require_once __DIR__.'/WorkspaceIncomingInvoiceDecision.php';
 
 function diadoc_invoice_workflow_storage_ready(): bool {
     static $ready=null;
@@ -29,17 +30,20 @@ function diadoc_invoice_workflow_carrier_escalated(?array $record): bool {
 
 function diadoc_invoice_workflow_can_view_revocation(array $row,string $bucket,?string $inn,?array $record,bool $registry=false): bool {
     $state=$record['state']??null;
-    return ($row['revoked'] || $row['review_revoked']) && $inn!==null && $row['approved_bucket']===$bucket
-        && $row['approved_inn']===$inn && ($state==='revoke_pending' || ($registry && $state==='revoked'));
+    $history=diadoc_incoming_invoice_updated_rules() && in_array($state,['revoke_pending','revoked'],true);
+    return ($history || $row['revoked'] || $row['review_revoked']) && $inn!==null && $row['approved_bucket']===$bucket
+        && $row['approved_inn']===$inn && ($history || $state==='revoke_pending' || ($registry && $state==='revoked'));
 }
 
 function diadoc_invoice_workflow_locks_transfer(?array $record): bool {
-    return $record!==null && $record['state']!=='senior_review';
+    return $record!==null && !in_array($record['state'],['senior_review','recheck_required'],true);
 }
 
 function diadoc_invoice_workflow_can_post(?array $record,array $row,array $item,array $comparison,array $rates): bool {
-    return ($record['state']??null)==='accepted'
-        && diadoc_invoice_workflow_comparison_matches($record,$row,$item,$comparison,$rates);
+    $ready=!empty($record['decision_package'])
+        ? $record['ready_at']!==null && in_array($record['state'],['prepare_pending','approved','accepted','operation_failed'],true)
+        : ($record['state']??null)==='accepted';
+    return $ready && diadoc_invoice_workflow_comparison_matches($record,$row,$item,$comparison,$rates);
 }
 
 function diadoc_invoice_workflow_comparison_matches(array $record,array $row,array $item,array $comparison,array $rates): bool {
@@ -76,8 +80,11 @@ function diadoc_invoice_workflow_order_snapshot(array $snapshot,bool $sameTrips)
 function diadoc_invoice_workflow_require_accepted(array $row,array $item,array $comparison,array $rates): void {
     if (!diadoc_invoice_workflow_storage_ready()) return;
     $record=diadoc_invoice_workflow_record($row,true);
-    if (($record['state']??null)!=='accepted') {
+    if (empty($record['decision_package']) && ($record['state']??null)!=='accepted') {
         throw new ApiError('invoice_workflow_acceptance_required','Разнести счёт можно после принятия бухгалтерией.',409);
+    }
+    if (!empty($record['decision_package']) && $record['ready_at']===null) {
+        throw new ApiError('invoice_workflow_acceptance_required','Разнести счёт можно после получения УПД или акта.',409);
     }
     if (!diadoc_invoice_workflow_can_post($record,$row,$item,$comparison,$rates)) {
         throw new ApiError('invoice_workflow_changed','Рейсы изменились после согласования. Нужна повторная сверка.',409);
@@ -185,34 +192,44 @@ function diadoc_invoice_workflow_content_hash(array $document): ?string {
 }
 
 function diadoc_invoice_workflow_package_matches(array $documents): bool {
-    if (!$documents) return false;
+    return diadoc_invoice_workflow_package_status($documents)==='current';
+}
+
+function diadoc_invoice_workflow_package_status(array $documents,bool $verifyOriginals=false): string {
+    if (!$documents) return 'changed';
     foreach ($documents as $document) {
         $expected=$document['content_sha256']??null;
         if (!is_string($expected) || !isset($document['box_id'],$document['message_id'],$document['entity_id'],$document['archive_version'])) {
-            return false;
+            return 'changed';
         }
-        $version=wquery('SELECT archive_version FROM diadoc_messages WHERE box_id=? AND message_id=?',
+        $version=wquery('SELECT archive_version FROM diadoc_messages WHERE box_id=? AND message_id=?'
+            .($verifyOriginals ? ' AND pending=0' : ''),
             [$document['box_id'],$document['message_id']])->fetchColumn();
-        if (!is_string($version) || $version==='') return false;
-        if ($version===$document['archive_version']) {
+        if (!is_string($version) || $version==='') return 'unavailable';
+        if ($version===$document['archive_version'] && !$verifyOriginals) {
             $path=diadoc_invoice_connection_archive_path($document);
-            if ($path===null || !is_file($path)) return false;
+            if ($path===null || !is_file($path)) return 'unavailable';
             continue;
         }
         $document['archive_version']=$version;
         $actual=diadoc_invoice_workflow_content_hash($document);
-        if ($actual===null || !hash_equals($expected,$actual)) return false;
+        if ($actual===null) return 'unavailable';
+        if (!hash_equals($expected,$actual)) return 'changed';
     }
-    return true;
+    return 'current';
 }
 
 function diadoc_invoice_workflow_retains_approval(array $row): bool {
     $record=diadoc_invoice_workflow_record($row);
     if (!diadoc_invoice_workflow_locks_transfer($record)) return false;
-    $payload=wquery("SELECT payload FROM diadoc_invoice_workflow_operations
-        WHERE workflow_id=? AND state<>'cancelled' LIMIT 1",[$record['id']])->fetchColumn();
-    if (!is_string($payload)) return false;
-    $previous=json_decode($payload,true)['documents']??[];
+    if (!empty($record['decision_package'])) {
+        $previous=json_decode($record['decision_package'],true)['invoice']??[];
+    } else {
+        $payload=wquery("SELECT payload FROM diadoc_invoice_workflow_operations
+            WHERE workflow_id=? AND state<>'cancelled' LIMIT 1",[$record['id']])->fetchColumn();
+        if (!is_string($payload)) return false;
+        $previous=json_decode($payload,true)['documents']??[];
+    }
     $current=diadoc_invoice_workflow_documents($row,['archive'=>true,'needsRegister'=>false,'sellerInn'=>$row['approved_inn']]);
     if (!$current || count($previous)!==count($current)) return false;
     $fields=array_fill_keys(['box_id','message_id','entity_id','document_type','content_entities','content_sha256'],true);
@@ -279,6 +296,9 @@ function diadoc_invoice_workflow_actions(
 
 function diadoc_invoice_workflow_view(array $row,array $item,array $comparison,array $rates,?array $record,array $documents,
     bool $originalVerified=false): array {
+    if (diadoc_incoming_invoice_updated_rules()) {
+        return diadoc_incoming_invoice_view($row,$item,$comparison,$record,$documents,$originalVerified);
+    }
     $bucket=$row['approved_bucket'];
     $posted=$comparison['state']==='posted';
     $state=$record['state']??($posted ? 'posted' : ($bucket==='terminals' ? 'senior_review' : 'review'));
@@ -459,8 +479,12 @@ function diadoc_invoice_workflow_request(string $bucket,array $body): array {
         $table=workspace_table('vyvoz');
         $directories=diadoc_invoice_catalog_directories($table);
         [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true,seniorApproval:$seniorApproval);
+        if (!diadoc_incoming_invoice_updated_rules() && diadoc_incoming_invoice_source($row)==='manual') {
+            throw new ApiError('invoice_workflow_unavailable','Обработка загруженных вручную счетов сейчас отключена.',503);
+        }
         [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
-        [$comparison,$rates,$originalVerified]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table);
+        $posted=diadoc_incoming_invoice_updated_rules() && $action==='revoke' ? (diadoc_rate_receipts([$id])[$id]??null) : null;
+        [$comparison,$rates,$originalVerified]=diadoc_invoice_catalog_rate_comparison($row,$item,$reading,$bucket,$directories,$table,$posted);
         $record=diadoc_invoice_workflow_record($row,true);
         $documents=diadoc_invoice_workflow_documents($row,$item);
         $view=diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$record,$documents,$originalVerified);
@@ -472,6 +496,9 @@ function diadoc_invoice_workflow_request(string $bucket,array $body): array {
         }
         if (!in_array($action,$view['actions'],true)) {
             throw new ApiError('invoice_workflow_forbidden',$view['blockReason']??'Это действие сейчас недоступно.',409);
+        }
+        if (diadoc_incoming_invoice_updated_rules()) {
+            return diadoc_incoming_invoice_decide($row,$item,$comparison,$rates,$documents,$record,$action,$comment,$revision,$actor);
         }
         if ($record!==null && $record['state']==='operation_failed') {
             if (!diadoc_invoice_workflow_comparison_matches($record,$row,$item,$comparison,$rates)) {

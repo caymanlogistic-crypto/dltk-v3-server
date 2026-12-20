@@ -48,6 +48,14 @@ check_invoice_presentation(diadoc_invoice_support_upd_facts($upd)['total']===113
 $badUpd=diadoc_invoice_support_upd(str_replace('СтТовУчНал="113500.00"','СтТовУчНал="113499.99"',$updXml));
 check_invoice_presentation(diadoc_invoice_support_upd_facts($badUpd)===null,'The issued UPD must balance to the kopeck');
 
+$actText="Акт №75 от 17.12.2026\r\nИсполнитель: Учебный перевозчик ИНН 1234567890\r\n"
+    ."Заказчик: Учебная компания ИНН 0987654321\r\nИтого: 113500.00\r\n";
+check_invoice_presentation(diadoc_invoice_support_act_text_facts($actText)['total']===11350000,
+    'Act facts accept an exact printed total on CRLF text without an explicit currency');
+check_invoice_presentation(diadoc_invoice_support_act_text_facts($actText."Валюта документа: RUB\r\n")['total']===11350000
+    && diadoc_invoice_support_act_text_facts($actText."Валюта документа: USD\r\n")===null,
+    'An explicit foreign currency cannot link to the invoice by matching numeric amounts');
+
 $config=tempnam(sys_get_temp_dir(),'diadoc-test-config-');
 $outer=tempnam(sys_get_temp_dir(),'diadoc-test-outer-');
 $book=tempnam(sys_get_temp_dir(),'diadoc-test-book-');

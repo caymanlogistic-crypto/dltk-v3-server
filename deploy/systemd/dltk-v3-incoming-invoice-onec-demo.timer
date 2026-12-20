@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the DLTK demo 1C supplier invoice queue every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+Unit=dltk-v3-incoming-invoice-onec-demo.service
+
+[Install]
+WantedBy=timers.target

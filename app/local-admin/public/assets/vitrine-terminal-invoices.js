@@ -35,6 +35,8 @@
   }
   function endpoint(query={},page=false) {
     const url=new URL(page ? root.dataset.page : root.dataset.endpoint,location.href);
+    const mode=params.get('filter');
+    if (mode && url.pathname.endsWith(page ? '/incoming-invoices' : '/api/diadoc-invoices')) url.searchParams.set('filter',mode);
     for (const [key,value] of Object.entries(query)) if (value!==null && value!=='') url.searchParams.set(key,value);
     return url;
   }
@@ -81,7 +83,7 @@
     const sentCount=root.querySelector('[data-diadoc-invoice-sent-count]');
     const summaryToggle=root.querySelector('[data-diadoc-summary-toggle]');
     const showHidden=connectionView && params.get('hidden')==='1';
-    const packageLink=item=>link('Скачать комплект Диадока',endpoint({id:item.id,archive:'1',version:item.archiveVersion}));
+    const packageLink=item=>link(item.source==='manual' ? 'Скачать комплект' : 'Скачать комплект Диадока',endpoint({id:item.id,archive:'1',version:item.archiveVersion}));
     if (connectionView && params.has('id')) {
       if (!/^[1-9]\d*$/.test(id||'')) {
         pageError('Входящий счёт терминала не найден.');
@@ -96,7 +98,7 @@
           const item=await send({id,comparison:'1'});
           const title=find('title');
           title.textContent=item.number ? 'Счёт №'+item.number : item.title||'Счёт терминала';
-          find('meta').textContent=[item.partyName,date(item.date),item.sellerInn ? 'ИНН '+item.sellerInn : null]
+          find('meta').textContent=[item.partyName,date(item.date),item.source==='manual' ? 'Загружен файлом' : null,item.sellerInn ? 'ИНН '+item.sellerInn : null]
             .filter(Boolean).join(' · ');
           const files=find('files');
           files.replaceChildren(...item.files.map(file=>link(file.original ? 'Скачать счёт · '+file.name : file.name,
@@ -108,7 +110,7 @@
           window.VitrineDiadocRenderServices?.(root.querySelector(':scope > [data-diadoc-preview-services]'),item.serviceReading,matched,item.rateComparison);
           files.hidden=!files.childElementCount;
           status.hidden=Boolean(files.childElementCount);
-          if (!status.hidden) status.textContent='Ожидает загрузки оригинала из Диадока.';
+          if (!status.hidden) status.textContent=item.source==='manual' ? 'Загруженные файлы недоступны.' : 'Ожидает загрузки оригинала из Диадока.';
           if (document.activeElement===document.body) title.focus();
         } catch (error) {
           status.hidden=true;
@@ -147,7 +149,8 @@
         } else {
           source.setAttribute('aria-haspopup','dialog');
         }
-        const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
+        const documentType=(item.hasRegister ? 'Счёт + реестр' : item.type)
+          +(item.source==='manual' ? ' · Загружен файлом' : '');
         const status=node('span',item.needsRegister ? 'Нужен реестр' : (item.archive ? 'Доступен' : 'Ожидает загрузки'));
         if (item.serviceCount || item.serviceState==='review') {
           const services=link(item.serviceCount ? `Услуги (${item.serviceCount})` : 'Проверить услуги',
