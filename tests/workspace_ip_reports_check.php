@@ -477,11 +477,12 @@ ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
 $rentPanel=ob_get_clean();
 if (count($tables['Счета']['headings'])!==14 || count($tables['Счета']['rows'])!==1
-    || $tables['Счета']['rows'][0][0]!=='10.2026' || $tables['Счета']['secondaryAmounts'][0][5]!=='210 ₽'
+    || $tables['Счета']['rows'][0][0]!=='10.2026' || $tables['Счета']['rows'][0][5]!=='200 ₽'
+    || $tables['Счета']['secondaryAmounts']!==[] || !str_contains($rentPanel,'Суммы без НДС.')
     || !$tables['Отчёт по месяцам услуг']['rowLinks'][0]['active']
     || !str_contains($rentPanel,'class="analytics-panel"') || !str_contains($rentPanel,'data-ip-month-divider')
     || !str_contains($rentPanel,'#ip-month-2026-10') || str_contains($rentPanel,'<dialog')) {
-    throw new RuntimeException('The selected rent month must show every invoice column and only that month’s invoices');
+    throw new RuntimeException('The selected rent month must show every invoice column with net amounts only');
 }
 array_pop($ipData['rows']);
 $_GET=[];
