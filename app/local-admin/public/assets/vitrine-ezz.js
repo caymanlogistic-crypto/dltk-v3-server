@@ -21,7 +21,7 @@
       if (!help) return null;
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'vitrine-cell-icon';
+      button.className = 'vitrine-field-icon';
       button.textContent = '?';
       button.dataset.ezzFieldHelpControl = '';
       button.setAttribute('aria-label', 'Как заполняется поле «' + label + '»');
@@ -392,6 +392,7 @@
     const editableFields = canChangeForm(model);
     control.sourcePickers = [];
     const opening = sections.size === 0;
+    for (const {calendar} of fields.values()) calendar?.close();
     const expanded = [...sections].find(([, item]) => item.section.open)?.[0];
     fields.clear();
     sections.clear();
@@ -480,7 +481,11 @@
       if (note) entry.append(note);
       entry.append(hint);
       sections.get(group).block.append(container);
-      fields.set(key, {field, hint, read, group, required, note, sourceValue, container});
+      const calendar = ['date','datetime-local'].includes(field.type)
+        ? window.VitrineCalendar?.attach(dialog, field, {required})
+        : null;
+      if (calendar) calendar.toggle.setAttribute('aria-label', 'Открыть календарь — ' + label);
+      fields.set(key, {field, hint, read, group, required, note, sourceValue, container, calendar});
     }
     if (editableFields) {
       const value = key => String(fields.get(key)?.read() ?? '').trim();
@@ -580,12 +585,15 @@
     try {
       const model = await request(detailUrl(dialog, control.id), undefined, control.load.signal);
       if (dialog.open && controls.get(dialog) === control) {
+        const form = dialog.querySelector('[data-ezz-form]');
+        const motion = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
+        const loadingHeight = motion ? form.offsetHeight : 0;
         render(dialog, model);
-        if (model.preview && model.loadingOwnerLookup && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
-        if (document.activeElement?.matches('[data-ezz-close]')) {
-          const first = dialog.querySelector('[data-ezz-fields] summary');
-          first?.focus({preventScroll:true});
+        if (motion && loadingHeight !== form.offsetHeight) {
+          form.animate([{blockSize:loadingHeight+'px'}, {blockSize:form.offsetHeight+'px'}],
+            {duration:230, easing:'ease-out'});
         }
+        if (model.preview && model.loadingOwnerLookup && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
         if (model.remoteRefresh) void refresh();
       }
     } catch (error) {
@@ -1186,6 +1194,7 @@
     fieldHelp.get(event.target)?.helper.close();
     const control = controls.get(event.target);
     if (!control) return;
+    for (const {calendar} of control.fields.values()) calendar?.close();
     clearTimeout(control.validationTimer);
     control.load.abort();
     const opener = control.button.isConnected ? control.button : tripButtons(control.id)[0];

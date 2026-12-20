@@ -4789,7 +4789,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) { width:min(1260px,calc(100vw - 24px)); }
 .vitrine #ezz-dialog {
-  --ezz-top:clamp(12px,6dvh,40px);
+  --ezz-top:clamp(24px,10dvh,72px);
   flex-direction:column;
   inset-block:var(--ezz-top) auto;
   margin-block:0;
@@ -4802,17 +4802,27 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 @media (prefers-reduced-motion:no-preference) {
   .vitrine #ezz-dialog {
     opacity:0;
-    transition:opacity 140ms ease,display 140ms allow-discrete,overlay 140ms allow-discrete;
+    translate:0 -6px;
+    transition:opacity 200ms ease,translate 200ms ease-out,display 200ms allow-discrete,overlay 200ms allow-discrete;
   }
-  .vitrine #ezz-dialog[open] { opacity:1; }
+  .vitrine #ezz-dialog[open] { opacity:1; translate:0 0; }
   .vitrine #ezz-dialog::backdrop {
     opacity:0;
-    transition:opacity 140ms ease,display 140ms allow-discrete,overlay 140ms allow-discrete;
+    transition:opacity 200ms ease,display 200ms allow-discrete,overlay 200ms allow-discrete;
   }
   .vitrine #ezz-dialog[open]::backdrop { opacity:1; }
   @starting-style {
-    .vitrine #ezz-dialog[open],
+    .vitrine #ezz-dialog[open] { opacity:0; translate:0 -6px; }
     .vitrine #ezz-dialog[open]::backdrop { opacity:0; }
+  }
+  @supports (interpolate-size:allow-keywords) and selector(details::details-content) {
+    #ezz-dialog [data-ezz-fields] > details::details-content {
+      interpolate-size:allow-keywords;
+      overflow:clip;
+      block-size:0;
+      transition:block-size 200ms ease,content-visibility 200ms allow-discrete;
+    }
+    #ezz-dialog [data-ezz-fields] > details[open]::details-content { block-size:auto; }
   }
 }
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) .modal-head,
@@ -4865,13 +4875,16 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 #ezz-dialog .vitrine-ezz-field-entry { display:grid; align-content:start; gap:3px; min-inline-size:0; }
 #ezz-dialog .vitrine-ezz-field-control { position:relative; min-inline-size:0; }
 #ezz-dialog .vitrine-ezz-field-control > .field-input { padding-inline-end:39px; }
+#ezz-dialog .vitrine-ezz-field-control > .ui-date-field > .field-input { padding-inline-end:64px; }
+#ezz-dialog .ui-date-field > .field-input::-webkit-calendar-picker-indicator { display:none; }
+#ezz-dialog .vitrine-ezz-field-control .ui-date-toggle { inset-inline-end:30px; }
 #ezz-dialog .vitrine-ezz-field-control .vitrine-select-field { padding-inline-end:62px; }
 #ezz-dialog .vitrine-ezz-field-control .vitrine-select-chevron { inset-inline-end:40px; }
-#ezz-dialog .vitrine-ezz-field-control > .vitrine-cell-icon {
+#ezz-dialog .vitrine-ezz-field-control > .vitrine-field-icon {
   inset-block:1px; inset-inline-end:1px; z-index:1;
   font:600 15px/1 var(--font);
 }
-#ezz-dialog .vitrine-ezz-field-control > .vitrine-cell-icon:focus-visible { outline-offset:-4px; }
+#ezz-dialog .vitrine-ezz-field-control > .vitrine-field-icon:focus-visible { outline-offset:-4px; }
 #ezz-dialog .vitrine-ezz-source-picker { grid-column:1 / -1; max-inline-size:520px; }
 #trip-etrn-dialog [data-etrn-observers] { margin:0 8px 5px; }
 #trip-etrn-dialog [data-etrn-observers] ol { margin:0 10px 4px; padding-inline-start:20px; }
