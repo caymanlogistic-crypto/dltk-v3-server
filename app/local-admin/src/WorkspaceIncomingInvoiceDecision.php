@@ -43,15 +43,27 @@ function diadoc_incoming_invoice_later_closings(array $row,?array $holder,?array
         $info=json_decode($candidate['payload'],true);
         if (!is_array($info) || !empty($info['IsDeleted']) || !empty($info['IsTest'])) continue;
         $title=$info['Title']??'';
-        $kind=diadoc_invoice_support_kind($candidate['document_type'],$title);
+        $kind=diadoc_invoice_support_kind_from_metadata($candidate['document_type'],$title);
         if ($kind===null && $candidate['document_type']==='Nonformalized'
             && diadoc_invoice_register_attachment_name((string)$title)) $kind='register';
         if ($expected!==null && $kind!==null) $expected[diadoc_incoming_invoice_transport_key($candidate)]=$kind;
-        if ($holder===null || $kind==='register' || $candidate['message_id']===$row['message_id']
+        if ($holder===null || $kind===null || $kind==='register' || $candidate['message_id']===$row['message_id']
             || $candidate['archive_pending'] || !$candidate['archive_version']) continue;
         $zip=diadoc_invoice_connection_open_archive($candidate);
         if ($zip===null) continue;
         try {
+            if ($kind==='upd' && $candidate['document_type']==='Nonformalized') {
+                $entity=diadoc_invoice_support_entities($candidate+['partner'=>$row['partner']],$zip)[$candidate['entity_id']]??null;
+                $file=$entity===null ? null : diadoc_invoice_support_verified_file($holder,$candidate,$entity,$kind,'direct',
+                    $zip,hrtime(true)+DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS);
+                $closing=$file['closing']??null;
+                if ($closing!==null && $closing['date']>=$holder['date']) {
+                    $closing['transport']=array_intersect_key($closing['transport'],
+                        array_fill_keys(['box_id','message_id','entity_id','document_type','archive_version'],true));
+                    $closings[]=$closing;
+                }
+                continue;
+            }
             $root=diadoc_invoice_support_root($candidate,$zip);
             $bytes=$root!==null && $root[1][0]<=DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT ? $zip->getFromIndex($root[0]) : false;
             $name=$root===null ? null : $zip->getNameIndex($root[0]);

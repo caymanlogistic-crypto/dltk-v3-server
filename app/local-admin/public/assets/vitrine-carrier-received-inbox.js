@@ -314,7 +314,7 @@
       const reading=item.tripReading;
       const matched=new URLSearchParams(location.search).get('services')==='matched' ? item.matchedServices : null;
       window.VitrineDiadocRenderServices?.(root.querySelector(':scope > [data-diadoc-preview-services]'),reading,matched,item.rateComparison);
-      if (item.bundleUrl) original.append(link('Скачать счёт и реестр',item.bundleUrl));
+      if (item.bundleUrl) original.append(link(item.bundleLabel || 'Скачать счёт и реестр',item.bundleUrl));
       window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
       original.hidden=!original.childElementCount;
       status(item.archive ? '' : (item.source==='manual' ? 'Загруженные файлы недоступны.' : 'Ожидает загрузки оригинала из Диадока.'));
