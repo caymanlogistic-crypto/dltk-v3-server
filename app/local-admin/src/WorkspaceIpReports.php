@@ -14,7 +14,11 @@ const WORKSPACE_IP_REPORTS=[
 const WORKSPACE_IP_EXPENSE_REPORTS=['variable-expenses-part-one','variable-expenses-part-two'];
 const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     'vacant-areas'=>['objects'=>[10,12,6,9,24,21,14,9]],
-    'variable-expenses'=>['summary'=>[49,17,17,17],'payments'=>[49,17,17,17]],
+    'variable-expenses'=>[
+        'summary'=>[49,17,17,17],
+        'payments'=>[49,17,17,17],
+        'invoices'=>[23,6,12,17,10,10,12,10],
+    ],
     'monthly-rent-invoices'=>[
         'months'=>[13,10,11,11,13,11,11,10,10],
         'statuses'=>[15,13,20,13,13,13,13],

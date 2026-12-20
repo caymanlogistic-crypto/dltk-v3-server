@@ -310,15 +310,55 @@ $ipData['parts'][$expensesTwo]['totals']['posted']='50.50';
 $ipData['totals']['posted']='100.95';
 $ipData['totals']['without_compensation']='912.34';
 $ipData['totals']['balance']='25.95';
+$ipData['collections']['waiting']['amount']='15.00';
+$ipData['collections']['overdue']['amount']='10.95';
+$ipData['missing_sources']=[
+    'Покрытие исходных дат счетов 1С начинается 2026-09-15.',
+    'Регистр оплаты счетов 1С ещё не загружен.',
+];
+$expenseInvoiceRow=static function(string $number,string $collection,string $payment,?string $paid,?string $balance): array {
+    return ['tenant'=>'Учебный арендатор','expense_part'=>2,'invoice'=>[
+        'state'=>'posted','number'=>$number,'amount_before_vat'=>'40.00'],
+        'collection_status'=>$collection,'payment_status'=>$payment,'paid'=>$paid,'balance'=>$balance,
+        'overdue_from'=>'2026-12-14'];
+};
+$unpostedExpense=$expenseInvoiceRow('НЕ ПРОВЕДЁН','waiting','unpaid','0.00','40.00');
+$unpostedExpense['invoice']['state']='draft';
+$ipData['rows']=[
+    $expenseInvoiceRow('ОПЛАЧЕН','paid','paid','40.00','0.00'),
+    $expenseInvoiceRow('СРОК НЕИЗВЕСТЕН','review','unpaid','0.00','40.00'),
+    $expenseInvoiceRow('ЧАСТИЧНЫЙ','waiting','partial','25.00','15.00'),
+    $expenseInvoiceRow('ПРОСРОЧЕН','overdue','partial','29.05','10.95'),
+    $expenseInvoiceRow('НЕТ ДАННЫХ','review','unknown',null,null),
+    $unpostedExpense,
+];
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-summary.php';
 $combinedExpenseSummary=ob_get_clean();
-if (!str_contains($combinedExpenseSummary,'Суммы без НДС') || array_keys($tables)!==['Выставление','Оплата']
-    || !in_array(['Выставлено','80,45 ₽','50,50 ₽','100,95 ₽'],$tables['Выставление']['rows'],true)
-    || !in_array(['Остаток к оплате','—','—','25,95 ₽'],$tables['Оплата']['rows'],true)
-    || in_array('Осталось без компенсации',array_column([...$tables['Выставление']['rows'],...$tables['Оплата']['rows']],0),true)
-    || [$tables['Выставление']['layoutPart'],$tables['Оплата']['layoutPart']]!==['summary','payments']) {
-    throw new RuntimeException('The summary must group issuance and payments with separate column layouts');
+$moneyRows=[...$tables['Выставление']['rows'],...$tables['Оплата']['rows']];
+if (!str_contains($combinedExpenseSummary,'Суммы без НДС')
+    || str_contains($combinedExpenseSummary,'Покрытие исходных дат счетов')
+    || !str_contains($combinedExpenseSummary,'Регистр оплаты счетов 1С ещё не загружен.')
+    || array_keys($tables)!==['Выставление','Оплата','Оплата по арендаторам']
+    || !in_array(['Сумма выставленных счетов','80,45 ₽','50,50 ₽','100,95 ₽'],$moneyRows,true)
+    || !in_array(['Всего осталось оплатить','—','—','25,95 ₽'],$moneyRows,true)
+    || !in_array(['Остаток без просрочки','—','—','15 ₽'],$moneyRows,true)
+    || !in_array(['Просроченный остаток','—','—','10,95 ₽'],$moneyRows,true)
+    || count($moneyRows)!==8
+    || array_column($tables,'layoutPart')!==['summary','payments','invoices']) {
+    throw new RuntimeException('The expense summary must show money, retain source warnings and omit the archive note');
+}
+$invoiceDetails=$tables['Оплата по арендаторам'];
+if (array_column($invoiceDetails['rows'],2)!==['ПРОСРОЧЕН','ЧАСТИЧНЫЙ','СРОК НЕИЗВЕСТЕН','НЕТ ДАННЫХ','ОПЛАЧЕН']
+    || $invoiceDetails['rows'][0]!==['Учебный арендатор',2,'ПРОСРОЧЕН','Оплачено частично · остаток просрочен',
+        '40 ₽','29,05 ₽','10,95 ₽','14.12.2026']
+    || $invoiceDetails['rows'][1][3]!=='Оплачено частично · ждём остаток'
+    || $invoiceDetails['rows'][1][7]!==null
+    || $invoiceDetails['rows'][2][3]!=='Срок оплаты не определён'
+    || array_slice($invoiceDetails['rows'][3],3)!==['Нет данных об оплате','40 ₽','—','—',null]
+    || $invoiceDetails['rows'][4][3]!=='Оплачено полностью'
+    || $invoiceDetails['alertAmounts']!==[6]) {
+    throw new RuntimeException('The detail must show actual posted invoices, payments and overdue balances in status order');
 }
 
 $ipData=['as_of'=>'2026-12-12','rows'=>[
