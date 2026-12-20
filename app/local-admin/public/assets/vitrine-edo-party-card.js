@@ -143,7 +143,7 @@
       close.textContent = canEdit ? 'Отмена' : 'Закрыть';
       message('');
       card.showModal();
-      (canEdit ? fields.A : close).focus();
+      (canEdit ? (row ? fields.A : fields.B) : close).focus();
     } catch (error) {
       window.PlanexNotifications?.show({message:error.message,tone:'danger'});
     } finally {
