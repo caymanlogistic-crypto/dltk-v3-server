@@ -834,17 +834,22 @@
     dialog.querySelector(wasSend ? '[data-ezz-send]' : '[data-ezz-rollback]').focus();
   }
 
-  async function refresh() {
+  async function refresh(checkClient = false) {
     const dialog = document.querySelector('[data-ezz-dialog]');
     const control = controls.get(dialog);
-    if (!dialog?.open || !control?.model || (!control.model.state && !control.model.remoteRefresh)
-      || control.saving || control.refreshing || control.confirmRollback || control.confirmSend) return;
+    if (!dialog?.open || !control?.model) return;
+    if (checkClient) control.checkClient = true;
+    const verifyClient = control.checkClient;
+    if (control.saving || control.refreshing || (!verifyClient &&
+      ((!control.model.state && !control.model.remoteRefresh) || control.confirmRollback || control.confirmSend))) return;
+    control.checkClient = false;
     control.refreshing = true;
     try {
-      const model = control.model.remoteRefresh
+      const model = control.model.remoteRefresh && !verifyClient
         ? await request(dialog.dataset.endpoint, {action:'refresh',recordId:Number(control.id)})
         : await request(detailUrl(dialog, control.id));
-      if (!dialog.open || controls.get(dialog) !== control || control.saving) return;
+      if (!dialog.open || controls.get(dialog) !== control || control.saving
+        || control.confirmRollback || control.confirmSend) return;
       if (Boolean(model.pendingRemote)!==Boolean(control.model.pendingRemote)
         || Boolean(model.pendingSend)!==Boolean(control.model.pendingSend)
         || Boolean(model.remoteReview)!==Boolean(control.model.remoteReview)
@@ -869,16 +874,21 @@
         }
         renderErrors(dialog, {});
       }
-    } catch {
-      // The current form stays open during a temporary failure.
+    } catch (error) {
+      if (error.code==='ezz_client_excluded' && dialog.open && controls.get(dialog)===control && !control.saving) {
+        dialog.close();
+        notify(error.message);
+        scheduleLiveRefresh();
+      }
     } finally {
       control.refreshing = false;
+      if (control.checkClient) scheduleLiveRefresh();
     }
   }
   let gridRefreshing = false;
   let liveRefreshTimer=null, liveRefreshRequested=false, remoteStatusPending=false;
   const lastRemoteStatusCheck=new Map();
-  const liveSourceColumns=new Set(['A','C','E','F','G','H','I','J','K','S','AI','AJ','AK']);
+  const liveSourceColumns=new Set(['A','B','C','E','F','G','H','I','J','K','S','AI','AJ','AK']);
   function scheduleLiveRefresh() {
     if (liveRefreshTimer!==null || document.hidden) return;
     if (gridRefreshing) { liveRefreshRequested=true; return; }
@@ -970,6 +980,11 @@
   window.setInterval(refreshView, 12000);
   window.addEventListener('focus', refreshView);
   window.addEventListener('workspace:event',({detail})=>{
+    if (detail?.data?.tableSlug==='vyvoz' && detail.event==='cell.changed' && detail.data.column==='B') {
+      const dialog=document.querySelector('[data-ezz-dialog][open]');
+      const control=controls.get(dialog);
+      if (control?.model?.rowNumber===Number(detail.data.row)) void refresh(true);
+    }
     if (detail?.data?.tableSlug==='vyvoz' && (['row.changed','trip.row.reordered'].includes(detail.event)
       || (detail.event==='cell.changed' && liveSourceColumns.has(detail.data.column)))) scheduleLiveRefresh();
     else if (['catalog.changed','directory.changed','roles.permissions.changed'].includes(detail?.event)) scheduleLiveRefresh();
