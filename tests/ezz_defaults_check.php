@@ -112,6 +112,37 @@ ezz_defaults_assert($titleXPath->evaluate('string(//TransportContract/@DocumentN
 ezz_defaults_assert($titleXPath->evaluate('string(//AddressPoint[@OperationAtPoint="Loading"]/OwnerOrganization/@Inn)')==='3456789012'
     && $titleXPath->evaluate('count(//AddressPoint[@OperationAtPoint="Unloading"]/OwnerOrganization)')===0.0,
     'The venue owner is emitted only for loading.');
+$carrierReady=workspace_ezz_clean_fields($readyDraft+['recipientParticipant'=>'2BE-TEST-CARRIER'],2);
+$carrierAddress=['ZipCode'=>'123456','Region'=>'77','Street'=>'Учебная','Building'=>'9','Block'=>'2',
+    'Apartment'=>'Помещение 16-Н,офис 316','OtherInformation'=>'Вход со двора'];
+$carrierOrganization=['OrganizationType'=>'Juridical','Inn'=>$carrierReady['carrierInn'],'Kpp'=>'123456789',
+    'Ogrn'=>'1234567890123','FullName'=>'Перевозчик из Диадока','FnsParticipantId'=>$carrierReady['recipientParticipant'],
+    'Address'=>['RussianAddress'=>$carrierAddress,'AddressCode'=>'test-address-code']];
+$carrierTitle=new DOMDocument();
+$carrierTitle->loadXML(workspace_ezz_diadoc_xml($carrierReady,carrierOrganization:$carrierOrganization));
+$carrierXml=new DOMXPath($carrierTitle);
+ezz_defaults_assert($carrierXml->evaluate('string(//Carrier/OrganizationDetails/Address/RussianAddress/@Apartment)')==='пом. 16-Н, оф. 316'
+    && $carrierXml->evaluate('string(//Carrier/OrganizationDetails/Address/RussianAddress/@Street)')===$carrierAddress['Street']
+    && $carrierXml->evaluate('string(//Carrier/OrganizationDetails/Address/RussianAddress/@OtherInfo)')===$carrierAddress['OtherInformation']
+    && $carrierXml->evaluate('string(//Carrier/OrganizationDetails/@Inn)')===$carrierReady['carrierInn']
+    && $carrierXml->evaluate('string(//Carrier/OrganizationDetails/@FnsParticipantId)')===$carrierReady['recipientParticipant']
+    && $carrierXml->evaluate('string(//Shipper/OrganizationReference/@BoxId)')===$carrierReady['shipperBox']
+    && $carrierOrganization['Address']['RussianAddress']['Apartment']==='Помещение 16-Н,офис 316',
+    'Only the carrier apartment text in the title is shortened, without changing its identifiers or source address.');
+$baseline=workspace_ezz_diadoc_xml($carrierReady);
+foreach (['пом. 16-Н, оф. 316','Помещение 123456789-Н,офис 316','Помещение 16-Н,офис 316, этаж 2'] as $apartment) {
+    $other=$carrierOrganization;
+    $other['Address']['RussianAddress']['Apartment']=$apartment;
+    ezz_defaults_assert(workspace_ezz_diadoc_xml($carrierReady,carrierOrganization:$other)===$baseline,
+        'Keep the original box reference when the address fits already or cannot be shortened without losing information.');
+}
+$mismatch=array_replace($carrierOrganization,['FnsParticipantId'=>'2BE-OTHER-CARRIER']);
+ezz_defaults_assert(workspace_ezz_diadoc_xml($carrierReady,carrierOrganization:$mismatch)===$baseline,
+    'Never switch to explicit details when the EDI participant differs.');
+$gar=$carrierOrganization;
+$gar['Address']['GarAddress']='provided-by-diadoc';
+ezz_defaults_assert(workspace_ezz_diadoc_xml($carrierReady,carrierOrganization:$gar)===$baseline,
+    'Leave the authoritative GAR address and ordinary box reference alone.');
 $noOwner=$readyDraft;
 $noOwner['points'][0]=['address'=>'Погрузка'];
 $ownerErrors=workspace_ezz_validate($noOwner);
