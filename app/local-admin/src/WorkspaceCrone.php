@@ -81,12 +81,28 @@ function crone_outcome_label(string $jobKey,string $outcome): string {
     return integration_connection_outcome($outcome,$jobKey!==CRONE_ONEC_JOB);
 }
 
+function crone_diadoc_automatic_posting_enabled(): bool {
+    require_once __DIR__.'/WorkspaceDiadocRateAccess.php';
+    if (!diadoc_incoming_invoice_updated_rules() || !class_exists(ZipArchive::class)) return false;
+
+    require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflow.php';
+    require_once __DIR__.'/WorkspaceDiadocRatePosting.php';
+    require_once __DIR__.'/WorkspaceDiadocLateInvoiceSupport.php';
+    return function_exists('diadoc_incoming_invoice_refresh_packages')
+        && function_exists('diadoc_incoming_invoice_post_snapshot')
+        && diadoc_invoice_workflow_storage_ready() && diadoc_rate_storage_ready() && diadoc_incoming_invoice_links_ready()
+        && (int)wquery("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND (
+            (table_name='diadoc_invoice_workflow' AND (column_name IN ('decision_package','ready_at','next_package_check')
+                OR (column_name='state' AND column_type LIKE '%''waiting_support''%' AND column_type LIKE '%''recheck_required''%')))
+            OR (table_name='diadoc_invoice_rate_postings' AND column_name='reversed_at'))")->fetchColumn()===5;
+}
+
 function crone_status(string $jobKey): array {
     $schedule=crone_schedule($jobKey);
     $entry=$schedule['last_run_id']!==null ? wquery(
         'SELECT outcome, created_at FROM integration_connection_journal WHERE id=?',[(int)$schedule['last_run_id']]
     )->fetch() : false;
-    return [
+    $status=[
         'job'=>$jobKey,'enabled'=>(bool)$schedule['enabled'],'minutes'=>(int)$schedule['interval_minutes'],
         'version'=>(int)$schedule['version'],
         'next'=>$schedule['enabled'] ? crone_moscow_time($schedule['next_run_at']) : '—',
@@ -95,6 +111,10 @@ function crone_status(string $jobKey): array {
         'outcome'=>$entry ? crone_outcome_label($jobKey,$entry['outcome']) : '—',
         'queued'=>$schedule['requested_by']!==null,'running'=>$entry && $entry['outcome']==='running',
     ];
+    if ($jobKey===CRONE_DIADOC_INVOICES_JOB) {
+        $status['automaticPostingEnabled']=crone_diadoc_automatic_posting_enabled();
+    }
+    return $status;
 }
 
 function crone_api(string $method): never {
