@@ -93,7 +93,7 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
   <div class="modal-body vitrine-status-body">
     <div role="status" data-diadoc-preview-status></div>
     <button class="btn btn-secondary" type="button" data-diadoc-preview-retry hidden>Повторить загрузку</button>
-    <div<?= $workingInbox ? ' class="vitrine-diadoc-invoice-summary ui-detail-card"' : '' ?>>
+    <div<?= $workingInbox ? ' class="vitrine-diadoc-invoice-summary ui-detail-card" data-diadoc-invoice-summary' : '' ?>>
       <div role="status" data-diadoc-workflow-status<?= $workingInbox ? '' : ' data-diadoc-revocation-only' ?> hidden>
         <strong data-diadoc-workflow-state></strong>
         <div class="registry-ui-secondary" data-diadoc-workflow-signature hidden></div>
@@ -103,7 +103,10 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
       </div>
       <?php if ($workingInbox): ?>
       <dl class="vitrine-diadoc-invoice-payment" data-diadoc-workflow-payment aria-live="polite" hidden>
-        <div><dt class="registry-ui-secondary">Оплачено</dt><dd data-diadoc-workflow-paid></dd></div>
+        <div>
+          <dt class="registry-ui-secondary">Оплачено</dt>
+          <dd><span data-diadoc-workflow-paid></span><span class="vitrine-sr-only" data-diadoc-workflow-paid-status hidden>Оплачен</span></dd>
+        </div>
         <div><dt class="registry-ui-secondary">Остаток</dt><dd data-diadoc-workflow-balance></dd></div>
       </dl>
       <?php endif; ?>

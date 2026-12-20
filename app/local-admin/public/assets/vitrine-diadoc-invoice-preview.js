@@ -332,9 +332,11 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const title=dialog.querySelector('#diadoc-invoice-selector-title');
   const party=dialog.querySelector('[data-diadoc-preview-party]');
   const close=dialog.querySelector('.modal-close');
+  const compactSummary=Boolean(dialog.querySelector('[data-diadoc-invoice-summary]'));
   const workflowStatus=dialog.querySelector('[data-diadoc-workflow-status]');
   const workflowPayment=dialog.querySelector('[data-diadoc-workflow-payment]');
   const paymentPaid=workflowPayment?.querySelector('[data-diadoc-workflow-paid]');
+  const paymentPaidStatus=workflowPayment?.querySelector('[data-diadoc-workflow-paid-status]');
   const paymentBalance=workflowPayment?.querySelector('[data-diadoc-workflow-balance]');
   const currency=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
   const workflowButtons=[...dialog.querySelectorAll('[data-diadoc-workflow-action]')];
@@ -358,7 +360,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       const revocationOnly=workflowStatus.hasAttribute('data-diadoc-revocation-only');
       const label=!revocationOnly || ['recheck_required','revoked','revoke_pending'].includes(workflow?.state)
         ? window.VitrineDiadocWorkflowLabel(workflow) : '';
-      const waiting=paymentPaid && workflow?.workflowVersion===2 && workflow.state==='waiting_support';
+      const waiting=compactSummary && workflow?.workflowVersion===2 && workflow.state==='waiting_support';
       workflowStatus.hidden=!label;
       workflowStatus.querySelector('[data-diadoc-workflow-state]').textContent=waiting ? 'Согласован' : label;
       const accounting=workflow?.accounting;
@@ -367,11 +369,13 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         workflowPayment.hidden=!label || !hasPayment;
         const paidAmount=hasPayment ? currency.format(accounting.paidMinor/100) : '';
         const balanceAmount=hasPayment ? currency.format(accounting.balanceMinor/100) : '';
-        if (paymentPaid) {
+        const fullyPaid=hasPayment && accounting.balanceMinor===0 && accounting.paidMinor>0;
+        if (compactSummary) {
           paymentPaid.textContent=paidAmount;
           paymentBalance.textContent=balanceAmount;
+          paymentPaidStatus.hidden=!fullyPaid;
         } else {
-          workflowPayment.textContent=!hasPayment ? '' : accounting.balanceMinor===0 && accounting.paidMinor>0
+          workflowPayment.textContent=!hasPayment ? '' : fullyPaid
             ? 'Оплачен' : `Оплачено ${paidAmount} · Остаток ${balanceAmount}`;
         }
       }
@@ -487,15 +491,14 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       party.hidden=!party.textContent;
       for (const file of item.previews??[]) {
         const row=document.createElement('li');
-        const preview=diadocPreviewLink(file,file.previewUrl??url({preview:file.index,version:item.archiveVersion}));
-        row.append(preview);
+        row.append(diadocPreviewLink(file,file.previewUrl??url({preview:file.index,version:item.archiveVersion})));
         if (!item.rawArchive && Number.isInteger(file.index)) {
           const download=document.createElement('a');
           download.className='vitrine-cell-link';
           download.textContent='Скачать';
           download.setAttribute('aria-label','Скачать '+file.name);
           download.href=url({file:file.index,version:item.archiveVersion});
-          if (!paymentPaid) row.append(' · ');
+          if (!compactSummary) row.append(' · ');
           row.append(download);
         }
         files.append(row);
