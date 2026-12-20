@@ -5,7 +5,8 @@ $connectionView=isset($diadocInvoiceTab);
 $inboxLabel=$connectionView ? DIADOC_INVOICE_CONNECTION_TABS[$diadocInvoiceTab] : 'Полученные счета перевозчиков';
 $inboxPath=!empty($diadocInvoiceInbox) ? '/incoming-invoices' : ($connectionView ? '/diadoc-invoices' : '/carrier-invoices');
 $inboxTab=$connectionView ? $diadocInvoiceTab : 'incoming';
-$endpoint=$connectionView ? '/api/diadoc-invoices?tab='.$inboxTab : '/api/carrier-received-inbox';
+$endpoint=$connectionView ? '/api/diadoc-invoices?tab='.$inboxTab.(!empty($diadocInvoiceInbox) ? '&inbox=1' : '')
+    : '/api/carrier-received-inbox';
 $filter=!$connectionView && ($_GET['fromTrip']??null)==='1';
 $document=!in_array($inboxTab,['sent','archive'],true) && array_key_exists('document',$_GET);
 $connectionDetail=$connectionView && $document;

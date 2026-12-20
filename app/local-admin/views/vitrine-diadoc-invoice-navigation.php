@@ -2,18 +2,19 @@
 declare(strict_types=1);
 require_once __DIR__.'/../src/WorkspaceDiadocInvoiceApproval.php';
 
-$invoiceTabs=array_filter(DIADOC_INVOICE_CONNECTION_TABS,'diadoc_rate_tab_allowed',ARRAY_FILTER_USE_KEY);
+$workingInbox=!empty($diadocInvoiceInbox);
+$invoiceTabs=array_filter(DIADOC_INVOICE_CONNECTION_TABS,
+    $workingInbox ? 'diadoc_invoice_inbox_tab_allowed' : 'diadoc_rate_tab_allowed',ARRAY_FILTER_USE_KEY);
 $firstInvoiceTab=array_key_first($invoiceTabs);
 $invoiceLayout=$systemLayout ? ['layoutScope'=>'system'] : [];
 $categoryTab=in_array($diadocInvoiceTab,['carriers','terminals'],true);
 $summaryHidden=$categoryTab && ($_GET['hidden']??null)==='1';
-$workingInbox=!empty($diadocInvoiceInbox);
 $invoicePage=$workingInbox ? '/incoming-invoices' : '/diadoc-invoices';
 $filterEnabled=$workingInbox && (runtime_config()['DIADOC_INCOMING_INVOICE_WORKFLOW_V2']??'')==='1';
 $inboxMode=$_GET['filter']??'all';
 $inboxMode=$filterEnabled && in_array($inboxMode,['all','mine','different'],true) ? $inboxMode : 'all';
 $inboxModeQuery=$inboxMode==='all' ? [] : ['filter'=>$inboxMode];
-$batchTransfer=$categoryTab && !$connectionDetail && !$summaryHidden && diadoc_rate_full_archive_allowed();
+$batchTransfer=$categoryTab && !$connectionDetail && !$summaryHidden && diadoc_invoice_catalog_uses_registry($workingInbox);
 $batchRecall=$diadocInvoiceTab==='sent' && diadoc_rate_full_archive_allowed() && diadoc_invoice_recall_enabled();
 $batchAction=$batchRecall ? 'recall-approval-batch' : ($batchTransfer ? 'approve-batch' : null);
 $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать в работу';

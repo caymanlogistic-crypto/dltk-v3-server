@@ -554,7 +554,7 @@ function diadoc_rate_post(string $bucket,array $body): array {
     if (!diadoc_rate_storage_ready()) throw new ApiError('rate_posting_unavailable','Разнесение пока недоступно.',409);
     $table=workspace_table('vyvoz');
     $directories=diadoc_invoice_catalog_directories($table);
-    [$sourceRow,$sourceInn]=diadoc_invoice_catalog_find($id,$bucket,$directories);
+    [$sourceRow,$sourceInn]=diadoc_invoice_catalog_find($id,$bucket,$directories,workingInbox:true);
     $currency=diadoc_rate_receipts([$id]) ? null : diadoc_rate_currency_original($sourceRow);
     $undo=$_SERVER['DLTK_UNDO_REQUEST']??false;
     $_SERVER['DLTK_UNDO_REQUEST']=true;
@@ -565,7 +565,7 @@ function diadoc_rate_post(string $bucket,array $body): array {
             diadoc_rate_require_tab($bucket);
             $table=workspace_table('vyvoz');
             $directories=diadoc_invoice_catalog_directories($table);
-            [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true);
+            [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true,workingInbox:true);
             $saved=diadoc_rate_receipts([$id])[$id]??null;
             if ($saved!==null) return ['state'=>'posted'];
             if ($sourceRow['archive_version']!==$row['archive_version'] || $sourceInn!==$inn

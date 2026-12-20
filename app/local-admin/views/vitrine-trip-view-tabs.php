@@ -7,7 +7,7 @@ foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label) {
         $views['client-billing']=WORKSPACE_TRIP_VIEW_LABELS['client-billing'];
         $views['carrier-registers']='Счета перевозчиков';
         $views['terminal-invoices']='Счета терминалов';
-        if (diadoc_invoice_inbox_available()) $views['incoming-invoices']='Входящие счета';
+        if (diadoc_invoice_inbox_available(includeSuperadmin:true)) $views['incoming-invoices']='Входящие счета';
     }
 }
 ?>
