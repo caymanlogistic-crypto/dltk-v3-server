@@ -319,7 +319,7 @@ function incoming_invoice_onec_demo_attachment_matches(array $data,array $payloa
     return incoming_invoice_onec_demo_matches($data,$payload);
 }
 
-function incoming_invoice_onec_demo_attachment(array $input,array $map): string {
+function incoming_invoice_onec_demo_attachment(array $input,array $map,bool $readOnly=false): string {
     [$name,$bytes]=incoming_invoice_onec_demo_original($input['document']);
     $payload=incoming_invoice_onec_demo_map($map['fields'],['name'=>$name,'owner'=>$input['ownerRef'],
         'sha256'=>$input['document']['sha256'],'size'=>strlen($bytes),'extension'=>pathinfo($name,PATHINFO_EXTENSION),
@@ -327,7 +327,7 @@ function incoming_invoice_onec_demo_attachment(array $input,array $map): string 
     $url=incoming_invoice_onec_demo_url($map['resource'],$input['ref'],['$select'=>implode(',', ['Ref_Key',...array_keys($payload)])]);
     $responseLimit=23000000;
     $reply=trip_billing_demo_onec_request('GET',$url,null,null,$responseLimit);
-    if ($reply['http']===404) {
+    if ($reply['http']===404 && !$readOnly) {
         trip_billing_demo_onec_request('POST',incoming_invoice_onec_demo_url($map['resource']),['Ref_Key'=>$input['ref']]+$payload,null,$responseLimit);
         $reply=trip_billing_demo_onec_request('GET',$url,null,null,$responseLimit);
     }
@@ -405,10 +405,13 @@ function incoming_invoice_onec_demo_payments(string $invoiceRef): array {
     throw new RuntimeException('external_payments_unconfirmed');
 }
 
-function incoming_invoice_onec_demo_transport(array $mapping,array $metadata): Closure {
+function incoming_invoice_onec_demo_transport(array $mapping,array $metadata,bool $readOnly=false): Closure {
     $published=array_column($metadata,'keys','resource');
     $common=$lineValues=[];
-    return static function(string $action,array $input) use ($mapping,$published,&$common,&$lineValues): mixed {
+    return static function(string $action,array $input) use ($mapping,$published,$readOnly,&$common,&$lineValues): mixed {
+        if ($readOnly && in_array($action,['create','post'],true)) {
+            throw new IncomingInvoiceOnecIncompletePackage('onec_external_post_pending');
+        }
         if ($action==='verifyPlan') {
             foreach (array_keys($input['operations']) as $kind) {
                 $map=$mapping[$kind]??[];
@@ -446,7 +449,8 @@ function incoming_invoice_onec_demo_transport(array $mapping,array $metadata): C
             return incoming_invoice_onec_demo_payments($input['invoiceRef']);
         }
         if ($action==='attach') {
-            return incoming_invoice_onec_demo_attachment($input,incoming_invoice_onec_demo_attachment_map($mapping,$input['owner'],$published));
+            return incoming_invoice_onec_demo_attachment($input,
+                incoming_invoice_onec_demo_attachment_map($mapping,$input['owner'],$published),$readOnly);
         }
         $map=incoming_invoice_onec_demo_operation_map($mapping,$input['kind'],$common,$lineValues,$input['document']);
         $payload=incoming_invoice_onec_demo_document($input,$map,$common,$lineValues);

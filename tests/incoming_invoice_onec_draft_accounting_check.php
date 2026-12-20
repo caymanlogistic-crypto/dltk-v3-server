@@ -99,4 +99,13 @@ try {
 } catch (IncomingInvoiceOnecReview $error) {
     draft_check($error->getMessage()==='onec_receipt_accounting_scope','One selected profile cannot overwrite another service');
 }
+$readOnly=incoming_invoice_onec_demo_transport([],[],readOnly:true);
+foreach (['create','post'] as $action) {
+    try {
+        $readOnly($action,[]);
+        throw new LogicException('A read-only reconciliation cannot call this action');
+    } catch (IncomingInvoiceOnecIncompletePackage $error) {
+        draft_check($error->getMessage()==='onec_external_post_pending','An outstanding external action remains pending');
+    }
+}
 echo "incoming_invoice_onec_draft_accounting_check ok\n";

@@ -9,29 +9,30 @@ require_once __DIR__.'/../app/local-admin/src/WorkspaceIncomingInvoiceOnecDemo.p
 
 $mode=$argv[1]??'';
 $only=null;
-if ($mode==='--run-demo' && in_array($argc,[3,4],true)
+$readOnly=$mode==='--reconcile-demo';
+if (in_array($mode,['--run-demo','--reconcile-demo'],true) && in_array($argc,[3,4],true)
     && preg_match('/^--document-id=([1-9][0-9]{0,18})$/D',$argv[2],$document)
     && ($argc===3 || preg_match('/^--source=(diadoc|manual)$/D',$argv[3],$source))) {
     $only=['source'=>$source[1]??'diadoc','sourceId'=>$document[1]];
 }
-if (($argc!==2 && $only===null) || !in_array($mode,['--probe-demo','--run-demo'],true)) {
-    fwrite(STDERR,"Использование: php tools/sync_incoming_invoice_onec.php --probe-demo|--run-demo [--document-id=ID [--source=diadoc|manual]]\n");
+if (($argc!==2 && $only===null) || ($readOnly && $only===null) || !in_array($mode,['--probe-demo','--run-demo','--reconcile-demo'],true)) {
+    fwrite(STDERR,"Использование: php tools/sync_incoming_invoice_onec.php --probe-demo|--run-demo|--reconcile-demo [--document-id=ID [--source=diadoc|manual]]\n");
     exit(1);
 }
 try {
-    if ($mode==='--run-demo') {
+    if ($mode==='--run-demo' || $readOnly) {
         if (!getenv('DLTK_CONFIG_FILE')) {
             echo "Для выгрузки входящих счетов укажите профиль локальной копии.\n";
-            exit(0);
+            exit($readOnly ? 1 : 0);
         }
         if ((runtime_config()['INCOMING_INVOICE_ONEC_DEMO_ENABLED']??'0')!=='1') {
             echo "Выгрузка входящих счетов в демо-1С выключена.\n";
-            exit(0);
+            exit($readOnly ? 1 : 0);
         }
         $path=private_dir().'/incoming-invoice-onec-demo.json';
         if (!is_file($path)) {
             echo "Для выгрузки входящих счетов отсутствует профиль демо-1С.\n";
-            exit(0);
+            exit($readOnly ? 1 : 0);
         }
         $json=@file_get_contents($path,false,null,0,131073);
         if ($json===false || strlen($json)>131072) throw new IncomingInvoiceOnecReview('onec_mapping');
@@ -49,6 +50,7 @@ try {
         }
     }
     $started=hrtime(true);
+    $jobOperation=$readOnly ? 'supplier-invoice-reconcile' : 'supplier-invoice-sync';
     $metadata=incoming_invoice_onec_demo_metadata();
     if ($mode==='--probe-demo') {
         $interesting=array_values(array_filter($metadata['rows']??[],static fn(array $item): bool=>
@@ -58,14 +60,14 @@ try {
     }
     if ($metadata['outcome']!=='ok') {
         integration_connection_journal_add(0,'Система','Входящие счета · 1С ДЛТК (Демо)',$metadata['outcome'],
-            (int)((hrtime(true)-$started)/1000000),['provider'=>'onec-demo','operation'=>'supplier-invoice-sync'],
+            (int)((hrtime(true)-$started)/1000000),['provider'=>'onec-demo','operation'=>$jobOperation],
             [['step'=>'metadata','http'=>$metadata['http'],'outcome'=>$metadata['outcome']]]);
         exit(1);
     }
-    $result=incoming_invoice_onec_run(incoming_invoice_onec_demo_transport($mapping,$metadata['rows']),only:$only);
-    $outcome=$result['review'] || $result['retry'] ? 'partial' : 'ok';
+    $result=incoming_invoice_onec_run(incoming_invoice_onec_demo_transport($mapping,$metadata['rows'],readOnly:$readOnly),only:$only);
+    $outcome=$result['review'] || $result['retry'] || ($readOnly && !$result['exported'] && !$result['payments']) ? 'partial' : 'ok';
     integration_connection_journal_add(0,'Система','Входящие счета · 1С ДЛТК (Демо)',$outcome,
-        (int)((hrtime(true)-$started)/1000000),['provider'=>'onec-demo','operation'=>'supplier-invoice-sync'],
+        (int)((hrtime(true)-$started)/1000000),['provider'=>'onec-demo','operation'=>$jobOperation],
         [['step'=>'export-and-payments','outcome'=>$outcome]+$result]);
     echo wjson($result).PHP_EOL;
     exit($outcome==='ok' ? 0 : 1);
