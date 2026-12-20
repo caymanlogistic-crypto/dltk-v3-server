@@ -128,7 +128,10 @@ function workspace_directory_excel_header(array $labels,array $sheet,string $kin
     $required=array_diff($labels,['Пароль','Доп. телефон']);
     if ($kind==='clients') $required=array_diff_key($required,WORKSPACE_CLIENT_REQUISITE_LABELS);
     if ($kind==='terminals-main') $required=array_diff_key($required,WORKSPACE_TERMINAL_REQUISITE_LABELS);
-    if ($kind==='carriers') $required=array_diff_key($required,['D'=>true]+WORKSPACE_CARRIER_REQUISITE_LABELS);
+    if ($kind==='carriers') {
+        $allowed[]='Исходные реквизиты'; // Accept older exports without using the historical column.
+        $required=array_diff_key($required,['D'=>true]+WORKSPACE_CARRIER_REQUISITE_LABELS);
+    }
     if ($kind==='edo-counterparties') unset($required['E'],$required[WORKSPACE_EDO_PARTY_PHONE_COLUMN]);
     if ($kind==='unload-points') unset($required['D']);
     if ($legacyMargin) $required=array_intersect_key($required,array_flip(['A','B','C']));
@@ -185,8 +188,12 @@ function workspace_directory_excel_payload(array $schema,array $values,?array $o
         }
         if ($kind==='carriers') {
             $payload['carrierDetails']=workspace_carrier_details(['B'=>$values['B'],'edoId'=>$values['C']]);
-            [$payload['logist']]=workspace_carrier_logist_input((int)$schema['id'],(int)($old['id']??0),
-                workspace_client_validate_manager($values['E']));
+            if ($values['E']!==($old['values']['E']??'')) {
+                $people=workspace_carrier_logist_people();
+                $current=workspace_carrier_logist_groups($id)[(int)($old['id']??0)]??[];
+                $ids=workspace_carrier_logist_match(workspace_client_validate_manager($values['E'],true),$current,$people);
+                $payload['logistIds']=workspace_carrier_validate_logist_ids($ids,$current,$people);
+            }
         }
         if ($kind==='dropoff-points') $payload['dropoffProfile']=workspace_dropoff_profile($values);
         if ($kind==='status' || $kind==='order-statuses' || (workspace_catalog_has_palette($kind) && $values['B']!=='')) {
