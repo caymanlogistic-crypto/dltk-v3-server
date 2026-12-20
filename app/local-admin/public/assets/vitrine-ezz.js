@@ -1148,7 +1148,11 @@
     open(dialog, button);
   }, true);
   document.addEventListener('click', event => {
-    const button = event.target.closest('[data-ezz-open]');
+    let button = event.target.closest('[data-ezz-open]');
+    if (!button && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
+        && !window.VitrineRangePaste?.busy()) {
+      button = event.target.closest('td[data-ezz-record]')?.querySelector(':scope > [data-ezz-open]');
+    }
     if (button) {
       const dialog = document.querySelector('[data-ezz-dialog]');
       if (dialog) open(dialog, button);
