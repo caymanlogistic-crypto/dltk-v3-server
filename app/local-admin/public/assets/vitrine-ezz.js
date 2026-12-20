@@ -562,6 +562,7 @@
     const previous = controls.get(dialog);
     clearTimeout(previous?.validationTimer);
     previous?.load.abort();
+    for (const {calendar} of previous?.fields.values() ?? []) calendar?.close();
     fieldHelp.get(dialog).helper.close();
     const control = {id: button.dataset.ezzOpen, button, load:new AbortController(), fields:new Map(), sections:new Map(), saving:false};
     controls.set(dialog, control);
