@@ -460,7 +460,7 @@ function workspace_ip_expense_amount_rows(array $column): array {
         [
             'Всего расходов по расчёту'=>$money($totals['allocated_charges']??null),
             'К возмещению арендаторами по расчёту'=>$money($totals['reimbursable']??null),
-            'Расходы за дни без аренды'=>$moneyWithoutZero($totals['noncompensated']??null),
+            'Не компенсируемые'=>$moneyWithoutZero($totals['noncompensated']??null),
             'Сумма выставленных счетов'=>$money($totals['posted']??null),
         ],
         [
