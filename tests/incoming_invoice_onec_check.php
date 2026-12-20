@@ -109,6 +109,14 @@ try {
     check_incoming_onec($error->getMessage()==='onec_service_mapping','Complete source needs a different mapping problem');
 }
 $paymentRef='8e5100fb-cfec-43bd-853c-4c080952f50a';
+$paymentFilter="СчетНаОплату_Key eq guid'$existingRef'";
+$paymentUrl=incoming_invoice_onec_demo_url('Document_СписаниеСРасчетногоСчета_РасшифровкаПлатежа',null,
+    ['$filter'=>$paymentFilter,'$orderby'=>'Ref_Key,LineNumber','$top'=>100,'$skip'=>0]);
+$paymentQuery=parse_url($paymentUrl,PHP_URL_QUERY);
+parse_str($paymentQuery,$paymentOptions);
+check_incoming_onec(str_contains($paymentQuery,'%20eq%20') && !str_contains($paymentQuery,'+')
+    && $paymentOptions['$filter']===$paymentFilter && $paymentOptions['$orderby']==='Ref_Key,LineNumber',
+    '1C payment filters require RFC 3986 encoding and stable pagination order');
 $paymentLines=[['Ref_Key'=>$paymentRef,'LineNumber'=>'1','СчетНаОплату_Key'=>$existingRef,'СуммаПлатежа'=>'0.25'],
     ['Ref_Key'=>$paymentRef,'LineNumber'=>'2','СчетНаОплату_Key'=>$existingRef,'СуммаПлатежа'=>'0.25']];
 $paymentParent=['Ref_Key'=>$paymentRef,'Posted'=>true,'DeletionMark'=>false,'НеПодтвержденоВыпискойБанка'=>false,
