@@ -1360,7 +1360,14 @@ function workspace_analytics_report(array $query): array {
         if ($diadocInvoice===false) throw new ApiError('analytics_invoice','Выберите счёт из отчёта.',422);
     }
     $panelRequest=($query['panel']??null)==='1';
-    $diadocReviews=$showDiadocReviews && (!$panelRequest || $selected==='diadoc-discrepancies')
+    if (($query['diadocCount']??null)==='1') {
+        if (!$showDiadocReviews) throw new ApiError('analytics_report','Отчёт не найден.',404);
+        return workspace_analytics_diadoc_reviews(
+            workspace_analytics_diadoc_workflow_rows($from,$to,$table),$today,$table,includeDetail:false);
+    }
+    $deferredDiadoc=$showDiadocReviews && !$panelRequest && $selected!=='diadoc-discrepancies'
+        && ($query['deferDiadoc']??null)==='1';
+    $diadocReviews=$showDiadocReviews && !$deferredDiadoc && (!$panelRequest || $selected==='diadoc-discrepancies')
         ? workspace_analytics_diadoc_reviews(
             workspace_analytics_diadoc_workflow_rows($from,$to,$table,$diadocInvoice),
             $today,$table,$diadocInvoice,includeDetail:$selected==='diadoc-discrepancies') : null;
@@ -1523,6 +1530,7 @@ function workspace_analytics_report(array $query): array {
         'labels'=>$choices,'selected'=>$selected,'cards'=>$cards,'todayCounts'=>$todayCounts,'detail'=>$detail,
         'accessibleReports'=>$access,
         'sharing'=>workspace_analytics_sharing_controls($direction,$selected)]
+        +($deferredDiadoc ? ['deferredDiadocCount'=>true] : [])
         +($scoped ? [] : ['latestDate'=>$latest,'latestLoadingDay'=>$latestLoadingDay,
             'activityScope'=>$activityScope,'activityDay'=>$activityDay,'tripCount'=>count($trips),'activitySeconds'=>$activity['total']??null]);
 }

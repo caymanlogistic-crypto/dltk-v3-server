@@ -82,6 +82,8 @@
       const openMarginRules = params.get('editMarginRules')==='1';
       params.delete('editMarginRules');
       let sequence = 0;
+      const diadocCountRequests = new Map();
+      let recentDiadocCount = null;
 
       function openMarginCatalog(trigger,focus) {
         window.VitrineQuickCatalog.open(marginCatalogUrl,() => {
@@ -152,9 +154,11 @@
         }
         const tab = Object.hasOwn(tabs,report) ? report : 'summary';
         const hasPanel = tab!==report || ['primary','loadingDay','activityDate','trip'].some(key => next.has(key));
+        const query = mainQuery(next,tab);
+        if (tab!=='diadoc-discrepancies') query.set('deferDiadoc','1');
         try {
           const [data,extra] = await Promise.all([
-            api('analytics?'+mainQuery(next,tab)),
+            api('analytics?'+query),
             hasPanel ? api('analytics?'+panelQuery(next,report)) : null
           ]);
           if (request!==sequence) return;
@@ -165,6 +169,12 @@
           if (push && url!==location.pathname+location.search) history.pushState(null,'',url);
           else if (!push && url!==location.pathname+location.search) history.replaceState(null,'',url);
           render(data,tab,report,extra?.detail,focus);
+          if (data.deferredDiadocCount) renderDeferredDiadocCount(data,tab,request);
+          else if (data.cards['diadoc-discrepancies']) {
+            rememberDiadocCount(data.from,{
+              count:data.cards['diadoc-discrepancies'][0],todayCount:data.todayCounts['diadoc-discrepancies']
+            });
+          }
         } catch (failure) {
           if (request===sequence) throw failure;
         }
@@ -692,21 +702,54 @@
         return part;
       }
 
+      function renderNavigationLabel(label,text,total,today) {
+        label.textContent = text;
+        if (total===undefined) return;
+        label.append(' '+total);
+        if (today) {
+          const addition = el('span','analytics-today-count','+'+today);
+          addition.title = 'Сегодня, МСК · '+today;
+          label.append(' (',addition,' сегодня)');
+        }
+      }
+
+      function rememberDiadocCount(week,counts) {
+        recentDiadocCount = {week,counts,expires:Date.now()+15000};
+      }
+
+      function renderDeferredDiadocCount(data,tab,request) {
+        const label = directionNav.querySelector('[data-analytics-diadoc-count]');
+        if (!label) return;
+        const update = ({count,todayCount}) => {
+          if (sequence===request && label.isConnected) renderNavigationLabel(label,tabs['diadoc-discrepancies'],count,todayCount);
+        };
+        const week = data.from;
+        if (recentDiadocCount?.week===week && recentDiadocCount.expires>Date.now()) {
+          update(recentDiadocCount.counts);
+          return;
+        }
+        if (!diadocCountRequests.has(week)) {
+          const query = new URLSearchParams({report:tab,date:data.date,diadocCount:'1'});
+          const pending = api('analytics?'+query).then(counts => {
+            rememberDiadocCount(week,counts);
+            return counts;
+          }).finally(() => diadocCountRequests.delete(week));
+          diadocCountRequests.set(week,pending);
+        }
+        diadocCountRequests.get(week).then(update).catch(() => {
+          if (sequence===request && label.isConnected) label.title = 'Количество счетов временно недоступно';
+        });
+      }
+
       function renderNavigation(target,links) {
         const items = [];
-        for (const {text,next,active,total,today} of links) {
+        for (const {text,next,active,total,today,deferredDiadoc} of links) {
           const control = el('a','vitrine-tariff-back analytics-tab');
           if (widthScope==='system') next.set('layoutScope','system');
           control.href = location.pathname+'?'+next;
-          const label = el(active ? 'strong' : 'span','',text);
-          if (total!==undefined) {
-            label.append(' '+total);
-            if (today) {
-              const addition = el('span','analytics-today-count','+'+today);
-              addition.title = 'Сегодня, МСК · '+today;
-              label.append(' (',addition,' сегодня)');
-            }
-          }
+          const label = el(active ? 'strong' : 'span');
+          if (deferredDiadoc) label.dataset.analyticsDiadocCount = '';
+          renderNavigationLabel(label,text,total,today);
           if (active) control.setAttribute('aria-current','page');
           control.append(label);
           control.onclick = event => {
@@ -733,6 +776,7 @@
         const reportLinks = headerReports.filter(key => ['activity','receivables','diadoc-discrepancies'].includes(key)
           ? Object.hasOwn(data.labels,key) : Object.hasOwn(data.cards,key)).map(key => ({
           text:tabs[key],total:data.cards[key] && key!=='activity' ? data.cards[key][0] : undefined,today:data.todayCounts?.[key]??0,
+          deferredDiadoc:key==='diadoc-discrepancies' && data.deferredDiadocCount,
           next:new URLSearchParams({date,report:key}),active:tab===key
         }));
         const directions = Object.entries({freight:'Автовывоз',terminal:'Терминальная обработка'}).flatMap(([direction,text]) => {
