@@ -119,9 +119,13 @@ function diadoc_invoice_workflow_remote_inspect(
         $result['signed']=>'document_signature',
         default=>'receipt_signature',
     };
+    if ($result['signed'] && $target!==[]) $result['evidence']['documentSignerTarget']=$target;
     $requestId=diadoc_invoice_workflow_remote_target_request_id($resolution,$target,$result['receiptOnly']);
     $result['requestedForTarget']=$requestId!==null;
-    if ($requestId!==null) $result['evidence']['requestId']=$requestId;
+    if ($requestId!==null) {
+        $result['evidence']['requestId']=$requestId;
+        $result['evidence']['requestTarget']=$target;
+    }
     $resolutionPending=($resolution['IsFinished']??null)===false;
     $result['canRequestAccounting']=$target!==[] && !$result['requestedForTarget'] && !$result['accountingSigned']
         && !$result['revoked'] && !$result['rejected'] && !$result['revocationRequested']

@@ -325,7 +325,8 @@ function diadoc_invoice_workflow_sync_accounting_proof(array $inspection): ?arra
         return ['outcome'=>'signed','evidence'=>$inspection['evidence'],'completionKind'=>$inspection['completionKind']];
     }
     if ($inspection['requestedForTarget'] && (!$inspection['receiptOnly'] || !$inspection['receiptConfirmed'])) {
-        return ['outcome'=>'requested','evidence'=>$inspection['evidence']];
+        return ['outcome'=>'requested','evidence'=>$inspection['evidence'],
+            'completionKind'=>$inspection['receiptOnly'] ? 'receipt_signature' : 'document_signature'];
     }
     return null;
 }

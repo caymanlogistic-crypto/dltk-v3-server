@@ -19,8 +19,8 @@ function diadoc_incoming_invoice_closings(array $row,?array &$expected=null): ar
     $files=[];
     $holder=null;
     if ($zip!==null) try {
-        $files=diadoc_invoice_support_candidates($row,$zip,$expected);
-        $holder=diadoc_invoice_support_holder($row,$zip,hrtime(true)+3_000_000_000);
+        $files=diadoc_invoice_support_candidates($row,$zip,$expected,holder:$holder);
+        $holder??=diadoc_invoice_support_holder($row,$zip,hrtime(true)+3_000_000_000);
     } finally { $zip->close(); }
     $closings=array_column($files,'closing');
     if ($holder!==null || $expected!==null) array_push($closings,...diadoc_incoming_invoice_later_closings($row,$holder,$expected));
@@ -30,7 +30,7 @@ function diadoc_incoming_invoice_closings(array $row,?array &$expected=null): ar
 
 function diadoc_incoming_invoice_later_closings(array $row,?array $holder,?array &$expected=null): array {
     $linked=[];
-    foreach (['initial_documents','subordinate_documents'] as $field) {
+    foreach ($expected===null ? [] : ['initial_documents','subordinate_documents'] as $field) {
         foreach (json_decode($row[$field]??'null',true)??[] as $ref) {
             $message=integration_diadoc_id($ref['MessageId']??null);
             $entity=integration_diadoc_id($ref['EntityId']??null);

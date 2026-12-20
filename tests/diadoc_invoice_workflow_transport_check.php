@@ -108,6 +108,18 @@ check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$userConfi
 $history[0]['Payload']['Signed']['Signature']=$primary;
 check_workflow_transport(diadoc_invoice_workflow_remote_prepare($row,'sign',null,'operation-2',$userConfig,$request)['outcome']==='already_signed',
     'The matching signer and CMS ID in document history prove the configured person signed');
+$namedTarget=['TargetUserId'=>$user];
+$signedProof=diadoc_invoice_workflow_sync_accounting_proof(diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request));
+check_workflow_transport(diadoc_incoming_invoice_primary_signature_proved($signedProof,$namedTarget)
+    && !diadoc_incoming_invoice_primary_signature_proved($signedProof,['TargetUserId'=>$supplier]),
+    'Only the verified named primary signer can prove the accounting handoff');
+$response=['Status'=>'TitleParticipantResponseStatusWaiting','IsFinished'=>false];
+$remote['Docflow']['Resolution']=['ResolutionStatus'=>'PrimarySignatureRequested','IsFinished'=>false,'CurrentResolutionEntityId'=>$requestId,
+    'ResolutionEntities'=>['Requests'=>[['Entity'=>['EntityId'=>$requestId],'RequestType'=>'SignatureRequest','Target'=>['UserId'=>$user]]]]];
+$requestProof=diadoc_invoice_workflow_sync_accounting_proof(diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request));
+check_workflow_transport(diadoc_incoming_invoice_primary_signature_proved($requestProof,$namedTarget)
+    && !diadoc_incoming_invoice_primary_signature_proved($requestProof,['TargetUserId'=>$supplier]),
+    'A primary request is confirmed only for the recipient read from the matching resolution');
 unset($response);
 
 $remote['Docflow']=$flow;
@@ -171,6 +183,9 @@ $current=diadoc_invoice_workflow_remote_inspect($row,$config,$request);
 check_workflow_transport($current['receiptSigned'] && $current['accountingSigned'] && !$current['signed']
     && $current['completionKind']==='receipt_signature' && $current['state']==='receipt_signed',
     'A verified receipt signed by the accounting department qualifies independently of the invoice signature');
+check_workflow_transport(!diadoc_incoming_invoice_primary_signature_proved(
+    diadoc_invoice_workflow_sync_accounting_proof($current),$namedTarget),
+    'Receipt evidence alone cannot prove primary signature for a named user');
 $receipt=&$remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Receipt'];
 $receipt['ReceiptAttachment']['Signature']['SignerDepartmentId']=$supplier;
 check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$config,$request)['receiptSigned'],
@@ -192,8 +207,12 @@ $history[0]['Payload']['ReceiptSent']['Receipt']['Signature']['Cms']['EntityId']
 check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request)['receiptSigned'],
     'A different receipt sent by the accountant does not prove the signature of this receipt');
 $history[0]['Payload']['ReceiptSent']['Receipt']['Signature']=$primary;
-check_workflow_transport(diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request)['accountingSigned'],
+$namedReceipt=diadoc_invoice_workflow_remote_inspect($row,$userConfig,$request);
+check_workflow_transport($namedReceipt['accountingSigned'],
     'A matching ReceiptSent event links the exact CMS ID to the designated accountant');
+check_workflow_transport(!diadoc_incoming_invoice_primary_signature_proved(
+    diadoc_invoice_workflow_sync_accounting_proof($namedReceipt),$namedTarget),
+    'Even the designated accountant’s valid receipt is separate from the primary document signature');
 $remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Response']=['Status'=>'TitleParticipantResponseStatusWaiting','IsFinished'=>false];
 $bilateral=diadoc_invoice_workflow_remote_inspect($row,$config,$request);
 check_workflow_transport($bilateral['receiptSigned'] && !$bilateral['receiptOnly'] && !$bilateral['accountingSigned'],

@@ -147,7 +147,8 @@ function diadoc_incoming_invoice_onec_package_ready(string $source,string $sourc
     $row=wquery(diadoc_invoice_catalog_query(point:true,approval:true).' AND d.id=?',[(int)$sourceId])->fetch();
     if (!$row || $source!==diadoc_incoming_invoice_source($row) || $row['revoked'] || $row['review_revoked']) return false;
     $record=diadoc_invoice_workflow_record($row);
-    if (($record['last_action']??null)!=='approve' || !in_array($record['state'],['prepare_pending','approved','accepted'],true)) return false;
+    if (($record['last_action']??null)!=='approve' || $record['ready_at']===null
+        || !in_array($record['state'],['prepare_pending','approved','accepted','operation_failed'],true)) return false;
     $package=json_decode($record['decision_package']??'null',true);
     if (!is_array($package)) return false;
     if ($source==='manual') {
@@ -170,7 +171,7 @@ function diadoc_incoming_invoice_accounting_package_ready(array $row,array $work
     if (!is_array($package) || !empty($package['waitReason']) || ($workflow['last_action']??null)!=='approve'
         || !in_array($workflow['state']??null,['approved','accepted'],true)
         || !diadoc_incoming_invoice_manifest_matches($package['accountingManifest']??null,$manifest)) return false;
-    if (diadoc_incoming_invoice_source($row)==='manual') return true;
+    if (diadoc_incoming_invoice_source($row)==='manual') return false;
     if (($operation['state']??null)!=='confirmed') return false;
     $known=[];
     diadoc_incoming_invoice_later_closings($row,null,$known);
@@ -182,12 +183,14 @@ function diadoc_incoming_invoice_accounting_package_ready(array $row,array $work
 
     $payload=json_decode($operation['payload']??'null',true);
     $results=json_decode($operation['result']??'null',true);
-    if (!is_array($results) || !diadoc_invoice_workflow_package_matches($payload['documents']??[])
+    $target=diadoc_incoming_invoice_signer_target(runtime_config());
+    if (!$target || ($payload['accountingTarget']??null)!==$target
+        || !is_array($results) || !diadoc_invoice_workflow_package_matches($payload['documents']??[])
         || !diadoc_invoice_workflow_package_matches($package['invoice']??[])) return false;
     $confirmed=[];
     foreach ($results as $result) {
         $doc=$result['evidence']['matchedDocument']??[];
-        if (!in_array($result['outcome']??null,['requested','signed'],true)) continue;
+        if (!diadoc_incoming_invoice_primary_signature_proved($result,$target)) continue;
         $key=diadoc_incoming_invoice_transport_key(['box_id'=>$doc['boxId']??null,
             'message_id'=>$doc['messageId']??null,'entity_id'=>$doc['entityId']??null]);
         if ($key!==null) $confirmed[$key]=true;
@@ -196,4 +199,14 @@ function diadoc_incoming_invoice_accounting_package_ready(array $row,array $work
         if (!isset($confirmed[diadoc_incoming_invoice_transport_key($closing['transport']??[])])) return false;
     }
     return !empty($package['closings']);
+}
+
+function diadoc_incoming_invoice_primary_signature_proved(array $result,array $target): bool {
+    if (!isset($target['TargetUserId']) || ($result['completionKind']??null)!=='document_signature') return false;
+    $evidence=$result['evidence']??[];
+    return match ($result['outcome']??null) {
+        'requested'=>($evidence['requestTarget']??null)===$target && integration_diadoc_id($evidence['requestId']??null)!==null,
+        'signed'=>($evidence['documentSignerTarget']??null)===$target && integration_diadoc_id($evidence['signatureId']??null)!==null,
+        default=>false,
+    };
 }

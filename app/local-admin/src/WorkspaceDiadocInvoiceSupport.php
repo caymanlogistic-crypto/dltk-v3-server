@@ -168,7 +168,9 @@ function diadoc_invoice_support_kind(mixed $type,mixed $title): ?string {
     return null;
 }
 
-function diadoc_invoice_support_candidates(array $row,ZipArchive $zip,?array &$expected=null,bool $onlyExpected=false): array {
+function diadoc_invoice_support_candidates(
+    array $row,ZipArchive $zip,?array &$expected=null,bool $onlyExpected=false,?array &$holder=null
+): array {
     $json=$zip->getFromName('diadoc-message.json',2_000_000);
     $manifest=is_string($json) ? json_decode($json,true) : null;
     $message=$row['message_id']; $invoice=$row['entity_id'];
