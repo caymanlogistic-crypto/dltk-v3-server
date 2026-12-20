@@ -48,7 +48,7 @@ $sectionTitle=match ($workspaceSection) {
 <?php endif; ?>
 <?php require_once __DIR__.'/../src/WorkspaceDiadocRateAccess.php'; ?>
 <?php foreach (['workspace-paths.js', 'vitrine-notifications.js?v=invoice-overlay-8',
-    ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=14'] : []), 'vitrine-select.js',
+    ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=15'] : []), 'vitrine-select.js',
     'workspace-catalogs.js', 'workspace.js?v=employee-activity-hours&feedback-tickets=1&activity-day-chart=1&analytics-route=1&connections=2', 'workspace-live.js?v=read-only-polling&connections=1', 'workspace-activity.js?v=legacy-tables',
     'vitrine-clipboard-menu.js?v=trip-row-actions'] as $name): ?>
 <script <?= $scriptSource ?>="<?= $asset($name) ?>"></script>

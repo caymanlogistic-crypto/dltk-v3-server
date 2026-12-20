@@ -87,6 +87,11 @@
           detail.href=inboxTarget(item.bucket,item.documentId);
           detail.textContent=item.document;
           row.append(supplier,' ',detail);
+          const hasUpd=item.closingKinds?.includes('upd');
+          const hasAct=item.closingKinds?.includes('act');
+          if (hasUpd && hasAct) row.append(' · Получены УПД и акт');
+          else if (hasUpd) row.append(' · Получен УПД');
+          else if (hasAct) row.append(' · Получен акт');
           if (item.tripNumbers?.length) row.append(` · Рейсы ${item.tripNumbers.join(', ')}`);
         } else {
           row.append(supplier,` ${item.document}`);
@@ -117,7 +122,7 @@
     actionLabel:'Перейти к проверке',dismissField:'dismissed'});
   const senior=announcements({title:'Счета на согласование',countLabel:'Всего счетов на согласовании: ',
     actionLabel:'Перейти к согласованию',dismissField:'dismissedSeniorReview',workItem:true});
-  const completed=announcements({title:'Счета переданы на оплату',countLabel:'Всего счетов передано: ',
+  const completed=announcements({title:'Счета переданы в бухгалтерию на оплату',countLabel:'Всего счетов передано: ',
     actionLabel:'Открыть счёт',dismissField:'dismissedCompletion',tone:'success',openDocument:true});
 
   async function fetchNotices(request,options) {

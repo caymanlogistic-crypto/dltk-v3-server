@@ -53,7 +53,8 @@ function diadoc_invoice_completion_notice_onec(array $row,array $candidate): ?ar
         if ((($document['kind']??null)==='vat' || (($document['kind']??null)==='upd' && ($document['function']??null)==='СЧФДОП'))
             && onec_data_guid($refs['vatInvoice']??null)===null) return null;
     }
-    return ['key'=>$key,'manifest'=>$manifest];
+    $closingKinds=array_values(array_intersect(['upd','act'],array_column($manifest['requiredAttachments'],'kind')));
+    return $closingKinds ? ['key'=>$key,'manifest'=>$manifest,'closingKinds'=>$closingKinds] : null;
 }
 
 function diadoc_invoice_completion_notice_evidence(
@@ -87,5 +88,5 @@ function diadoc_invoice_completion_notice_item(
     $numbers=array_values(array_unique(array_filter($trips,static fn(mixed $trip): bool=>is_int($trip) && $trip>0)));
     sort($numbers,SORT_NUMERIC);
     return ['key'=>$proof['key'],'supplier'=>$supplier,'document'=>diadoc_invoice_notice_document($row),
-        'documentId'=>$id,'bucket'=>$bucket,'tripNumbers'=>$numbers];
+        'documentId'=>$id,'bucket'=>$bucket,'closingKinds'=>$proof['closingKinds'],'tripNumbers'=>$numbers];
 }

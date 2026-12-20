@@ -50,6 +50,7 @@ $candidate=['export_state'=>'exported','workflow_state'=>'approved','operation_s
     'decision_package'=>'{}','payload'=>'{}','result'=>'[]','snapshot'=>wjson($snapshot),'documents'=>wjson($docs),'remote_refs'=>wjson($refs)];
 $evidence=diadoc_invoice_completion_notice_evidence($row,$candidate,$confirmedDiadoc);
 check_invoice_completion($evidence!==null && $evidence['key']===$refs['completion'],'Both independent proofs are required and enough');
+check_invoice_completion($evidence['closingKinds']===['upd'],'An UPD-only package reports the UPD');
 check_invoice_completion(diadoc_invoice_completion_notice_evidence($row,$candidate,$pendingDiadoc)===null,'1C-first must wait');
 check_invoice_completion(diadoc_invoice_completion_notice_evidence($row,array_replace($candidate,['export_state'=>'retry']),
     $confirmedDiadoc)===null,'Diadoc-first must wait');
@@ -78,4 +79,20 @@ $lateDocs=$docs+incoming_invoice_onec_documents([$additional]);
 check_invoice_completion(incoming_invoice_onec_completion_key($lateManifest,$lateDocs)!==$refs['completion'],
     'A late document requires a new durable notification revision');
 
-echo "Invoice completion notice: both systems, roles, revocation, package revision and legacy guard OK\n";
+$register=['kind'=>'register','number'=>'QA-REG-1001','date'=>$invoice['date'],'identity'=>'register-complete'];
+foreach ([[['act'],[$source[0],$additional,$register]],
+    [['upd','act'],[...$source,$source[1],$additional,$register]]] as [$expected,$files]) {
+    $currentDocs=incoming_invoice_onec_documents(array_map($describe,$files));
+    $currentManifest=array_replace($manifest,['registerRequired'=>true,'requiredAttachments'=>array_values(array_map(
+        static fn(array $doc): array=>array_intersect_key($doc,['kind'=>true,'identity'=>true]),$currentDocs))]);
+    $currentSnapshot=array_replace($snapshot,['package'=>$currentManifest]);
+    $remote=[];
+    $currentPlan=incoming_invoice_onec_plan($currentSnapshot,$currentDocs,$identity,[]);
+    $currentRefs=incoming_invoice_onec_export($currentPlan,[],$transport,static fn()=>null);
+    $currentCandidate=array_replace($candidate,['snapshot'=>wjson($currentSnapshot),'documents'=>wjson($currentDocs),'remote_refs'=>wjson($currentRefs)]);
+    $currentEvidence=diadoc_invoice_completion_notice_evidence($row,$currentCandidate,$confirmedDiadoc);
+    check_invoice_completion($currentEvidence!==null && $currentEvidence['closingKinds']===$expected,
+        'Show only each distinct verified closing kind');
+}
+
+echo "Invoice completion notice: both systems, roles, revocation, package revision, closing kinds and legacy guard OK\n";
