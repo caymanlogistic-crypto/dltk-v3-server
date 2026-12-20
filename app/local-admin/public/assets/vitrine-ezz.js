@@ -14,14 +14,14 @@
       button.removeAttribute('aria-describedby');
       if (restoreFocus) button.focus({preventScroll:true});
     }
-    function field(caption,help,id) {
-      if (!help) return {caption,note:null};
+    function field(label,help,id) {
+      if (!help) return {};
       const button=document.createElement('button');
       button.type='button';
-      button.className='btn btn-icon';
-      button.textContent='?';
+      button.className='vitrine-cell-icon';
+      button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8a4 4 0 1 1 6.4 3.2C13 12.2 12 13 12 15m0 4h.01"/></svg>';
       button.dataset.ezzFieldHelpControl='';
-      button.setAttribute('aria-label','Как заполняется поле «'+caption.textContent+'»');
+      button.setAttribute('aria-label','Как заполняется поле «'+label+'»');
       button.setAttribute('aria-expanded','false');
       const note=document.createElement('div');
       note.id=id+'-help';
@@ -43,29 +43,29 @@
         button.setAttribute('aria-describedby',note.id);
         open={button,note};
       });
-      return {button,caption,note};
-    }
-    function heading(caption,text,id) {
-      const help=field(caption,text,id);
-      if (!help.button) return {heading:caption,note:null};
-      const row=document.createElement('div');
-      row.className='field-label-row';
-      row.append(caption,help.button);
-      return {heading:row,note:help.note};
+      return {button,note};
     }
     dialog.addEventListener('keydown',event=>{
-      if (event.key==='Escape' && !event.defaultPrevented && open?.button.getClientRects().length) {
+      if (event.key==='Escape' && !event.defaultPrevented && open?.button.getClientRects().length
+        && !open.button.closest('[hidden],[inert],details:not([open])')) {
         event.preventDefault();
         close(true);
       }
     });
-    dialog.addEventListener('close',()=>{if (!dialog.open) close();});
-    return {field,heading,close};
+    return {field,close};
   }
 
-  function helpHeading(dialog, caption, key, id) {
+  function helpForField(dialog, label, key, id) {
     const {helper, tips} = fieldHelp.get(dialog);
-    return helper.heading(caption, tips[key.replace(/^points\.[1-9]\d*\./,'points.unload.')], id);
+    return helper.field(label, tips[key.replace(/^points\.[1-9]\d*\./,'points.unload.')], id);
+  }
+
+  function fieldControl(element, helpButton) {
+    if (!helpButton) return element;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'vitrine-ezz-field-control';
+    wrapper.append(element, helpButton);
+    return wrapper;
   }
   const canChangeForm = model => model.editable || model.preview;
   const request = async (url, body, signal) => {
@@ -334,9 +334,12 @@
     label.textContent = title;
     picker.field.id = 'ezz-source-' + anchor;
     label.htmlFor = picker.field.id;
-    const {heading, note} = helpHeading(dialog, label, helpKey, picker.field.id);
-    wrapper.append(heading,picker.element);
-    if (note) wrapper.append(note);
+    const {button, note} = helpForField(dialog, title, helpKey, picker.field.id);
+    const entry = document.createElement('div');
+    entry.className = 'vitrine-ezz-field-entry';
+    entry.append(fieldControl(picker.element,button));
+    if (note) entry.append(note);
+    wrapper.append(label,entry);
     fields.get(anchor).field.closest('.vitrine-invoice-party-fields').append(wrapper);
     control.sourcePickers.push(() => {
       const current = control.selectedSources[anchor];
@@ -410,10 +413,9 @@
       hint.className = 'vitrine-invoice-difference';
       const id = 'ezz-' + key;
       caption.htmlFor = id;
-      caption.textContent = label;
+      caption.textContent = label + (editableFields ? (required ? ' *' : ' (необязательно)') : '');
       const helpKey = model.state === 'archived' && ['number','date'].includes(key) ? 'archive.' + key : key;
-      const {heading, note: helpNote} = helpHeading(dialog, caption, helpKey, id);
-      if (editableFields) caption.append(required ? ' *' : ' (необязательно)');
+      const {button, note: helpNote} = helpForField(dialog, label, helpKey, id);
       hint.id = id + '-error';
       const sourceValue = fieldValue(model.sourceData ?? {}, key);
       const boxConfirmed = key === 'carrierBox' && model.state && (!model.sourceReview
@@ -428,8 +430,9 @@
       }
       const entry = document.createElement('div');
       entry.className = 'vitrine-ezz-field-entry';
-      container.append(heading, entry);
+      container.append(caption, entry);
       let field;
+      let element;
       let read;
       const editable = editableFields && !(model.state && key === 'shipperBox');
       if (options && editable) {
@@ -439,7 +442,7 @@
         const select = VitrineSelect.create(choices, value || '', {searchable:false,showLabels:true,floating:true});
         field = select.field;
         read = select.resolveValue;
-        entry.append(select.element);
+        element = select.element;
       } else {
         field = document.createElement('input');
         field.className = 'field-input';
@@ -450,8 +453,9 @@
         if (type === 'integer' || type === 'decimal') field.inputMode = type === 'integer' ? 'numeric' : 'decimal';
         read = () => field.value;
         if (field.value.length > 35) field.title = field.value;
-        entry.append(field);
+        element = field;
       }
+      entry.append(fieldControl(element,button));
       field.id = id;
       field.setAttribute('aria-describedby', note && !note.hidden ? hint.id + ' ' + note.id : hint.id);
       if (required && editable) field.setAttribute('aria-required', 'true');
@@ -816,6 +820,7 @@
     if (!control?.model.sendEnabled || button.disabled || control.saving) return;
     const cancel=dialog.querySelector('[data-ezz-action-cancel]');
     if (!control.confirmSend) {
+      fieldHelp.get(dialog).helper.close();
       control.confirmSend=true;
       showState(dialog,control.model);
       setStatus(dialog,control.model.pendingSend
@@ -876,6 +881,7 @@
     const button=dialog.querySelector('[data-ezz-rollback]');
     const cancel=dialog.querySelector('[data-ezz-action-cancel]');
     if (!control.confirmRollback) {
+      fieldHelp.get(dialog).helper.close();
       control.confirmRollback=true;
       showState(dialog,control.model);
       setStatus(dialog,control.model.pendingSend
