@@ -338,7 +338,8 @@ $tables=[];
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
     array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[],array $rowLinks=[]) use (&$tables): void {
-    $tables[$label]=compact('headings','rows','total','subtotals','labelSpan','alertAmounts','layoutPart','secondaryAmounts','rowLinks');
+    $tables[$label]=compact('headings','rows','total','subtotals','labelSpan','alertAmounts','layoutPart','secondaryAmounts',
+        'rowLinks','minimumTableWidth','minimumColumnWidths');
 };
 $ipData=workspace_ip_reports_page(['report'=>$expenseSummary],$source)['data'];
 $ipSelected=$expenseSummary;
@@ -378,7 +379,7 @@ ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-summary.php';
 $combinedExpenseSummary=ob_get_clean();
 $moneyRows=[...$tables['Выставление']['rows'],...$tables['Оплата']['rows']];
-if (!str_contains($combinedExpenseSummary,'Суммы без НДС')
+if (!str_contains($combinedExpenseSummary,'Переменные расходы за 11.2026 (без НДС)')
     || str_contains($combinedExpenseSummary,'Покрытие исходных дат счетов')
     || !str_contains($combinedExpenseSummary,'Регистр оплаты счетов 1С ещё не загружен.')
     || array_keys($tables)!==['Выставление','Оплата','Оплата по арендаторам']
@@ -431,6 +432,8 @@ $expensePanel=ob_get_clean();
 if (array_keys($tables)!==['Переменные расходы по месяцам','Выставление','Оплата','Оплата по арендаторам']
     || $tables['Оплата']['rows'][2]!==['Просроченный остаток','10,95 ₽','—','10,95 ₽']
     || count($tables['Оплата по арендаторам']['rows'])!==5
+    || $tables['Оплата по арендаторам']['minimumTableWidth']!==684
+    || array_sum($tables['Оплата по арендаторам']['minimumColumnWidths'])!==684
     || !$tables['Переменные расходы по месяцам']['rowLinks'][1]['active']
     || !str_contains($expensePanel,'class="analytics-panel"') || !str_contains($expensePanel,'data-ip-month-divider')
     || !str_contains($expensePanel,'#ip-month-2026-11') || str_contains($expensePanel,'<dialog')
@@ -471,6 +474,11 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
     $tables[$label]=compact('headings','rows','total','secondaryAmounts','rowLinks');
 };
 $ipData=$unknownRent['data'];
+$ipData['missing_sources']=[
+    'Покрытие исходных дат счетов 1С начинается 2026-09-15.',
+    'В документах счета 1С нет подтверждённой индивидуальной даты оплаты. Просрочка и срок без этих данных не определяются.',
+    'Регистр оплаты счетов 1С ещё не загружен.',
+];
 $ipSelected='monthly-rent-invoices';
 $ipRentView='summary';
 ob_start();
@@ -480,7 +488,9 @@ if ($tables['Отчёт по месяцам услуг']['headings'][4]!=='Ос�
     $tables['Отчёт по месяцам услуг']['total'][4]!=='—' ||
     count($tables['Отчёт по месяцам услуг']['headings'])!==7 || isset($tables['Счета по статусам']) ||
     $tables['Отчёт по месяцам услуг']['rowLinks'][0]['href']!=='/ip-reports?report=monthly-rent-invoices&month=2026-10' ||
-    !str_contains($rentSummary,'Источник — 1С') || str_contains($rentSummary,'ERP')) {
+    !str_contains($rentSummary,'Счета за аренду по месяцам услуг (без НДС)') || str_contains($rentSummary,'Источник — 1С') ||
+    str_contains($rentSummary,'Покрытие исходных дат') || str_contains($rentSummary,'Просрочка и срок без этих данных') ||
+    !str_contains($rentSummary,'Регистр оплаты счетов 1С ещё не загружен.')) {
     throw new RuntimeException('Monthly rent must display one linked summary without control and unknown payment columns');
 }
 $_GET=['month'=>'2026-10'];
@@ -491,7 +501,8 @@ require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
 $rentPanel=ob_get_clean();
 if (count($tables['Счета']['headings'])!==14 || count($tables['Счета']['rows'])!==1
     || $tables['Счета']['rows'][0][0]!=='10.2026' || $tables['Счета']['rows'][0][5]!=='200 ₽'
-    || $tables['Счета']['secondaryAmounts']!==[] || !str_contains($rentPanel,'Суммы без НДС.')
+    || $tables['Счета']['secondaryAmounts']!==[] || !str_contains($rentPanel,'Счета за аренду за 10.2026 (без НДС)')
+    || str_contains($rentPanel,'Суммы за месяц услуг.') || substr_count($rentPanel,'Регистр оплаты счетов 1С ещё не загружен.')!==1
     || !$tables['Отчёт по месяцам услуг']['rowLinks'][0]['active']
     || !str_contains($rentPanel,'class="analytics-panel"') || !str_contains($rentPanel,'data-ip-month-divider')
     || !str_contains($rentPanel,'#ip-month-2026-10') || str_contains($rentPanel,'<dialog')) {
@@ -503,10 +514,11 @@ $ipPanelMonth=null;
 $ipRentView='invoices';
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
-ob_end_clean();
+$fullRent=ob_get_clean();
 if ($tables['Счета']['headings'][7]!=='Остаток к оплате' ||
     $tables['Счета']['rows'][0][7]!=='—' || $tables['Счета']['rows'][0][12]!=='Нет данных об оплате' ||
-    $tables['Счета']['secondaryAmounts'][0][5]!=='210 ₽') {
+    $tables['Счета']['secondaryAmounts'][0][5]!=='210 ₽' || str_contains($fullRent,'Суммы за месяц услуг.') ||
+    str_contains($fullRent,'Покрытие исходных дат') || str_contains($fullRent,'Просрочка и срок без этих данных')) {
     throw new RuntimeException('The invoice detail must retain net and gross amounts in the correct columns');
 }
 $ipData['rows'][0]['payment_status']='unpaid';

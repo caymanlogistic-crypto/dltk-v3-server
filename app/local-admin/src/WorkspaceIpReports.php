@@ -6,6 +6,7 @@ require_once __DIR__.'/WorkspaceTripMargin.php';
 
 const WORKSPACE_IP_RENT_FIRST_MONTH='2026-10';
 const WORKSPACE_IP_REPORT_CACHE_SECONDS=15;
+const WORKSPACE_IP_EXPENSE_INVOICES_PANEL_WIDTH=684;
 const WORKSPACE_IP_RENT_AMOUNTS=['issued_amount','paid_amount','balance','waiting_amount','overdue_amount','review_amount'];
 const WORKSPACE_IP_REPORTS=[
     'vacant-areas'=>'Свободные площади',
@@ -96,7 +97,7 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
                 if ($verifyCatalog || ($query['view']??null)==='month' || isset($monthSummaries[$availableMonth])) continue;
                 $monthData=$availableMonth===$month ? $data : workspace_ip_expense_result($read,$availableMonth)[0];
                 $monthSummaries[$availableMonth]=['totals'=>$monthData['totals'],'collections'=>$monthData['collections'],
-                    'notes'=>workspace_ip_expense_source_notes($monthData['missing_sources'])];
+                    'notes'=>workspace_ip_report_source_notes($monthData['missing_sources'])];
             }
             ksort($monthSummaries);
         } else {
@@ -530,9 +531,10 @@ function workspace_ip_expense_amount_rows(array $column): array {
     ];
 }
 
-function workspace_ip_expense_source_notes(array $notes): array {
+function workspace_ip_report_source_notes(array $notes): array {
     return array_values(array_filter($notes,static fn(string $note): bool=>
-        !str_starts_with($note,'Покрытие исходных дат счетов 1С начинается ')));
+        !str_starts_with($note,'Покрытие исходных дат счетов 1С начинается ')
+        && !str_starts_with($note,'В документах счета 1С нет подтверждённой индивидуальной даты оплаты.')));
 }
 
 function workspace_ip_report_decimal(mixed $value,string $unit): string {

@@ -43,7 +43,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
     <?php }; ?>
     <div class="ws-scroll" role="region" aria-label="<?= $escape($label) ?>" tabindex="0"
          data-ip-column-layout="<?= $escape(http_build_query($layout)) ?>"<?= $minimumTableWidth===null ? '' : ' data-ip-table-width="'.$minimumTableWidth.'"' ?>>
-      <table class="ws-table" aria-label="<?= $escape($label) ?>">
+      <table class="ws-table" aria-label="<?= $escape($label) ?>"<?= $minimumTableWidth===null ? '' : ' style="min-inline-size:'.$minimumTableWidth.'px"' ?>>
         <colgroup>
           <?php foreach ($weights as $index=>$weight): ?>
             <col data-ip-column-weight="<?= $weight ?>"<?= isset($minimumColumnWidths[$index]) ? ' data-ip-column-minimum="'.$minimumColumnWidths[$index].'"' : '' ?>>
@@ -142,7 +142,9 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
     </section>
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-ip-reports>
-        <div class="analytics-layout<?= $ipPanelMonth===null ? '' : ' has-panel' ?>">
+        <div class="analytics-layout<?= $ipPanelMonth===null ? '' : ' has-panel' ?>"<?=
+            $ipPanelMonth!==null && $ipSelected==='variable-expenses'
+                ? ' style="--analytics-panel-min:'.(WORKSPACE_IP_EXPENSE_INVOICES_PANEL_WIDTH+28).'px"' : '' ?>>
           <?php if ($ipReport===null): ?>
           <section class="analytics-list">
             <header class="analytics-report-heading"><h2><?= $escape($ipSelected==='monthly-rent-invoices'
