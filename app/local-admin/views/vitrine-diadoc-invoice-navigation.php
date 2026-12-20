@@ -135,7 +135,9 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
   </div>
   <footer class="modal-foot vitrine-diadoc-preview-footer" data-diadoc-preview-footer hidden>
     <a class="vitrine-cell-link" data-diadoc-preview-archive>Скачать комплект Диадока</a>
+    <?php if (!$workingInbox): ?>
     <a class="vitrine-cell-link" data-diadoc-preview-bundle hidden>Скачать счёт и реестр</a>
+    <?php endif; ?>
     <?php if ($diadocInvoiceTab!=='unclassified'): ?>
     <button class="btn btn-secondary" type="button" data-diadoc-summary-cancel hidden>Отмена</button>
     <button class="btn btn-secondary" type="button" data-diadoc-summary-action hidden>Скрыть из сводки</button>

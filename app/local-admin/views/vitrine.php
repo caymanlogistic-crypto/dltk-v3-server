@@ -397,13 +397,13 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
   <?php if (isset($diadocInvoiceTab)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=58&idle-comparison=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=59&idle-comparison=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalInvoiceView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=33&incoming-filter=1&manual-origin=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=34&incoming-filter=1&manual-origin=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($carrierRegisterView && workspace_carrier_register_tab()==='incoming'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=44&incoming-filter=1&manual-origin=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=45&incoming-filter=1&manual-origin=1')) ?>"></script>
   <?php elseif ($carrierRegisterView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=carrier-invoices-18&shared-amounts=1')) ?>"></script>
   <?php endif; ?>

@@ -400,7 +400,7 @@ function diadoc_invoice_workflow_write(
         default=>'prepare_pending',
     };
     $assigned=$record['assigned_role']??($bucket==='terminals' ? 'directory_senior_manager' : null);
-    if ($action==='escalate') $assigned='directory_senior_logist';
+    if ($action==='escalate') $assigned=$bucket==='terminals' ? 'directory_senior_manager' : 'directory_senior_logist';
     $submittedBy=$record['submitted_by']??($action==='escalate' ? $actor : null);
     $submittedAt=$record['submitted_at']??($bucket==='terminals' ? $row['approved_at'] : null);
     wquery("INSERT INTO diadoc_invoice_workflow
@@ -502,7 +502,7 @@ function diadoc_invoice_workflow_request(string $bucket,array $body): array {
         if (!in_array($action,$view['actions'],true)) {
             throw new ApiError('invoice_workflow_forbidden',$view['blockReason']??'Это действие сейчас недоступно.',409);
         }
-        if (diadoc_incoming_invoice_updated_rules()) {
+        if (diadoc_incoming_invoice_updated_rules() && $action!=='escalate') {
             return diadoc_incoming_invoice_decide($row,$item,$comparison,$rates,$documents,$record,$action,$comment,$revision,$actor);
         }
         if ($record!==null && $record['state']==='operation_failed') {

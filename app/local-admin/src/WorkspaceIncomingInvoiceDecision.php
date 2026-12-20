@@ -43,23 +43,40 @@ function diadoc_incoming_invoice_known_originals(array $row,ZipArchive $zip): ar
     return $expected;
 }
 
+function diadoc_incoming_invoice_agreed_before_signature_failure(?array $record): bool {
+    if (($record['state']??null)!=='operation_failed' || ($record['last_action']??null)!=='approve'
+        || empty($record['decided_by']) || empty($record['decided_at'])) return false;
+    if (!empty($record['approved_at'])) return true;
+    $package=json_decode($record['decision_package']??'null',true);
+    return is_bool($package['waitingForClosingAtDecision']??null);
+}
+
+function diadoc_incoming_invoice_review_actions(array $comparison,string $state,bool $originalVerified,bool $worker,bool $senior): array {
+    if (!in_array($state,['review','senior_review'],true) || (!$worker && !$senior)) return [[],null];
+    if (diadoc_invoice_transferable_comparison($comparison)) {
+        $reason=$originalVerified ? null : ($comparison['messages'][0]??'Не подтверждены все строки исходного счёта или реестра.');
+    } else {
+        $issues=array_filter(array_column($comparison['lines']??[],'issue'));
+        $reason=$comparison['messages'][0]??($issues ? reset($issues) : 'Не подтверждены рейсы и ставки по всем строкам счёта.');
+    }
+    $canApprove=$reason===null && ($senior || ($state==='review' && !$comparison['hasDifference']));
+    $actions=$canApprove ? ['approve'] : [];
+    if ($worker && !$senior && $state==='review') $actions[]='escalate';
+    if (!$canApprove && $reason===null && $comparison['hasDifference']) {
+        $reason=$state==='senior_review' ? null : 'Счёт с расхождениями согласовывает старший сотрудник.';
+    }
+    return [$actions,$reason];
+}
+
 function diadoc_incoming_invoice_view(
     array $row,array $item,array $comparison,?array $record,array $documents,bool $originalVerified
 ): array {
     $bucket=$row['approved_bucket'];
     $state=diadoc_incoming_invoice_display_state($record)??($comparison['state']==='posted' ? 'posted' : 'review');
     $decisionPackage=json_decode($record['decision_package']??'null',true);
-    $actions=[];
-    $reason=null;
     $worker=diadoc_invoice_workflow_worker_allowed($bucket);
     $senior=diadoc_invoice_workflow_all_approval_allowed() || diadoc_rate_override_allowed($bucket);
-    if (in_array($state,['review','senior_review'],true) && ($worker || $senior)) {
-        if (!$originalVerified || !diadoc_invoice_transferable_comparison($comparison)) {
-            $reason='Счёт требует повторной проверки администратором. Проверьте услуги, рейсы и ставки.';
-        } elseif ($comparison['hasDifference'] && !$senior) {
-            $reason='Счёт с расхождениями согласовывает старший сотрудник.';
-        } else $actions[]='approve';
-    }
+    [$actions,$reason]=diadoc_incoming_invoice_review_actions($comparison,$state,$originalVerified,$worker,$senior);
     if ($worker && ($documents || diadoc_incoming_invoice_source($row)==='manual')
         && !in_array($state,['revoke_pending','revoked','rejected','recheck_required','reject_pending'],true)) {
         $actions[]='revoke';
@@ -70,7 +87,7 @@ function diadoc_incoming_invoice_view(
     }
     $messages=[
         'waiting_support'=>$decisionPackage['waitReason']??'Решение сохранено. Ожидается УПД или акт.',
-        'recheck_required'=>'Данные изменились. Счёт возвращён администратору на сверку.',
+        'recheck_required'=>'Данные счёта изменились. Ожидается повторная сверка в Хабе.',
         'revoke_pending'=>'В Диадоке требуется подписать предложения об аннулировании. ЛК проверяет отправку.',
     ];
     $reason=$messages[$state]??$reason;
@@ -90,7 +107,8 @@ function diadoc_incoming_invoice_view(
     $signature=diadoc_incoming_invoice_signature_label($source,$state);
     $view=['state'=>$state,'workflowVersion'=>2,'source'=>$source,'signatureLabel'=>$signature,'revision'=>hash('sha256',wjson([$row['approved_at'],$row['approved_revision'],
         $comparison['revision']??null,$state,$record['updated_at']??null])),'actions'=>$actions,
-        'hasDifference'=>$comparison['hasDifference'],'assignedRole'=>null,'comment'=>$record['comment']??null,
+        'hasDifference'=>$comparison['hasDifference'],'assignedRole'=>$record['assigned_role']??null,'comment'=>$record['comment']??null,
+        'agreedBeforeSignatureFailure'=>diadoc_incoming_invoice_agreed_before_signature_failure($record),
         'blockReason'=>$reason,'revocationDocuments'=>$urls,'needsRecheck'=>$state==='recheck_required',
         'waitingForClosing'=>$state==='waiting_support' && ($decisionPackage['waitingForClosing']??true),
         'approvedAt'=>$record['approved_at']??null,'acceptedAt'=>$record['accepted_at']??null];
