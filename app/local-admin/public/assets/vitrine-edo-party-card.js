@@ -53,7 +53,7 @@
   }
 
   function idNeedsUpdate(input) {
-    return !!boundId && input.F === boundId.F &&
+    return !!boundId && input.F.toUpperCase() === boundId.F.toUpperCase() &&
       (input.B !== boundId.B || input.C !== boundId.C || input.E !== boundId.E);
   }
 

@@ -60,12 +60,13 @@ function workspace_edo_party_card_endpoint(): never {
         $values['operatorCode']=$operator;
     }
     $profile=workspace_edo_party_profile($values);
-    if ($entry && $profile['F']!=='' && $profile['F']===($previous['F']??'')
+    $sameId=strcasecmp($profile['F'],$previous['F']??'')===0;
+    if ($entry && $profile['F']!=='' && $sameId
         && ($profile['B']!==($previous['B']??'') || $profile['C']!==($previous['C']??''))) {
         throw new ApiError('invalid_edo_id','После изменения ИНН или КПП обновите или очистите ID ЭДО.');
     }
     if ($operator!=='' && $profile['F']!=='' && strtolower(substr($profile['F'],0,3))!==$operator
-        && ($profile['F']!==($previous['F']??'') || $operator!==($previous['operatorCode']??''))) {
+        && (!$sameId || $operator!==($previous['operatorCode']??''))) {
         throw new ApiError('invalid_edo_id','ID ЭДО относится к другому оператору.');
     }
     $payload=['catalogId'=>$catalogId,'name'=>$name,'edoParty'=>$profile];
