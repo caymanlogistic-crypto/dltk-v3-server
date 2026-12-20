@@ -35,11 +35,14 @@
         content.id = id + '-help';
         const source = document.createElement('div');
         source.textContent = 'Источник — ' + help.source;
-        const explanation = document.createElement('div');
-        explanation.textContent = help.text;
-        content.append(source, explanation);
+        content.append(source);
+        if (help.text) {
+          const explanation = document.createElement('div');
+          explanation.textContent = help.text;
+          content.append(explanation);
+        }
         const balloon = window.PlanexNotifications?.show({
-          tone:'info', title:label, message:source.textContent + ' ' + help.text, content,
+          tone:'info', title:label, message:[source.textContent, help.text].filter(Boolean).join(' '), content,
           persistent:true,
           onDismiss() {
             if (open?.button !== button) return;
