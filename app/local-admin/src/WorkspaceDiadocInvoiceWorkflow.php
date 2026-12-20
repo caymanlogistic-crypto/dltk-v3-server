@@ -192,25 +192,31 @@ function diadoc_invoice_workflow_content_hash(array $document): ?string {
 }
 
 function diadoc_invoice_workflow_package_matches(array $documents): bool {
-    if (!$documents) return false;
+    return diadoc_invoice_workflow_package_status($documents)==='current';
+}
+
+function diadoc_invoice_workflow_package_status(array $documents,bool $verifyOriginals=false): string {
+    if (!$documents) return 'changed';
     foreach ($documents as $document) {
         $expected=$document['content_sha256']??null;
         if (!is_string($expected) || !isset($document['box_id'],$document['message_id'],$document['entity_id'],$document['archive_version'])) {
-            return false;
+            return 'changed';
         }
-        $version=wquery('SELECT archive_version FROM diadoc_messages WHERE box_id=? AND message_id=?',
+        $version=wquery('SELECT archive_version FROM diadoc_messages WHERE box_id=? AND message_id=?'
+            .($verifyOriginals ? ' AND pending=0' : ''),
             [$document['box_id'],$document['message_id']])->fetchColumn();
-        if (!is_string($version) || $version==='') return false;
-        if ($version===$document['archive_version']) {
+        if (!is_string($version) || $version==='') return 'unavailable';
+        if ($version===$document['archive_version'] && !$verifyOriginals) {
             $path=diadoc_invoice_connection_archive_path($document);
-            if ($path===null || !is_file($path)) return false;
+            if ($path===null || !is_file($path)) return 'unavailable';
             continue;
         }
         $document['archive_version']=$version;
         $actual=diadoc_invoice_workflow_content_hash($document);
-        if ($actual===null || !hash_equals($expected,$actual)) return false;
+        if ($actual===null) return 'unavailable';
+        if (!hash_equals($expected,$actual)) return 'changed';
     }
-    return true;
+    return 'current';
 }
 
 function diadoc_invoice_workflow_retains_approval(array $row): bool {

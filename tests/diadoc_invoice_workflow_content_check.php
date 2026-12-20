@@ -51,6 +51,47 @@ try {
     if ($original===diadoc_invoice_workflow_content_hash($replaced)) {
         throw new RuntimeException('A changed register must invalidate the source package');
     }
+    $actId=str_repeat('1',32);
+    $updId=str_repeat('2',32);
+    $unrelatedId=str_repeat('3',32);
+    $partner=str_repeat('4',32);
+    $target=static fn(string $id): array=>['EntityId'=>$id,'MessageId'=>$message];
+    $entity=static fn(string $id,string $type,array $links=[]): array=>['EntityId'=>$id,'EntityType'=>'Attachment',
+        'AttachmentType'=>$type,'DocumentInfo'=>['DocumentDirection'=>'Inbound']+$links];
+    $manifestPath=$folder.'/manifest-only.zip';
+    $paths[]=$manifestPath;
+    $zip=new ZipArchive();
+    if ($zip->open($manifestPath,ZipArchive::CREATE)!==true) throw new RuntimeException('Cannot create source manifest');
+    $zip->addFromString('diadoc-message.json',wjson(['MessageId'=>$message,'ToBoxId'=>$box,'FromBoxId'=>$partner,'Entities'=>[
+        $entity($invoiceId,'ProformaInvoice',['SubordinateDocumentIds'=>[$target($actId),$target($updId)]]),
+        $entity($actId,'XmlAcceptanceCertificate',['InitialDocumentIds'=>[$target($invoiceId)]]),
+        $entity($updId,'UniversalTransferDocument',['InitialDocumentIds'=>[$target($invoiceId)]]),
+        $entity($unrelatedId,'UniversalTransferDocument'),
+    ]]));
+    $zip->close();
+    $zip->open($manifestPath);
+    $expected=[];
+    $readable=diadoc_invoice_support_candidates($unsigned+['partner'=>$partner],$zip,$expected);
+    $zip->close();
+    $act=['entity_id'=>$actId]+$unsigned;
+    $upd=['entity_id'=>$updId]+$unsigned;
+    if ($readable || $expected!==[diadoc_incoming_invoice_transport_key($act)=>'act',diadoc_incoming_invoice_transport_key($upd)=>'upd']) {
+        throw new RuntimeException('Known closing originals survive metadata extraction without readable archive members; unlinked ones do not');
+    }
+    $closings=[['kind'=>'act'],['kind'=>'upd']];
+    foreach (['act'=>$upd,'upd'=>$act] as $missing=>$present) {
+        $reason=diadoc_incoming_invoice_signature_package_reason($expected,$closings,[$present],'current',false,null);
+        if (!is_string($reason) || !str_contains($reason,$missing==='act' ? 'акт' : 'УПД')) {
+            throw new RuntimeException('Either known missing original must block signature dispatch');
+        }
+    }
+    if (diadoc_incoming_invoice_signature_package_reason($expected,$closings,[$act,$upd],'current',false,null)!==null
+        || diadoc_incoming_invoice_signature_package_reason($expected,$closings,[$act,$upd],'current',true,null)===null
+        || diadoc_incoming_invoice_signature_package_reason($expected,$closings,[$act,$upd],'unavailable',false,null)===null
+        || diadoc_incoming_invoice_prepare_transport_covers([$act,$upd],[$act])
+        || !diadoc_incoming_invoice_prepare_transport_covers([$act,$upd],[$act,$upd])) {
+        throw new RuntimeException('Recovery requires all expected originals and refresh must fill the old partial queue');
+    }
     $review=['state'=>'review','lines'=>[['key'=>'idle','supplement'=>'idle','issue'=>'Нет суммы простоя в рейсе','old'=>false]]];
     if (diadoc_invoice_workflow_block_reason($review,[$unsigned])===null
         || diadoc_invoice_workflow_block_reason($review,[$unsigned],true)!==null

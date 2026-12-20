@@ -161,7 +161,14 @@ function diadoc_invoice_support_single_bill(array $entities,string $invoice,arra
     return true;
 }
 
-function diadoc_invoice_support_candidates(array $row,ZipArchive $zip): array {
+function diadoc_invoice_support_kind(mixed $type,mixed $title): ?string {
+    if ($type==='UniversalTransferDocument') return 'upd';
+    if (in_array($type,['AcceptanceCertificate','XmlAcceptanceCertificate'],true) || ($type==='Nonformalized'
+        && preg_match('~^\h*акт\h+(?:№|об\h+оказании\h+услуг\b|выполненных\h+работ\b)~iu',(string)$title))) return 'act';
+    return null;
+}
+
+function diadoc_invoice_support_candidates(array $row,ZipArchive $zip,?array &$expected=null): array {
     $json=$zip->getFromName('diadoc-message.json',2_000_000);
     $manifest=is_string($json) ? json_decode($json,true) : null;
     $message=$row['message_id']; $invoice=$row['entity_id'];
@@ -177,13 +184,26 @@ function diadoc_invoice_support_candidates(array $row,ZipArchive $zip): array {
         if ($id===null || isset($entities[$id])) return [];
         $entities[$id]=$entity;
         if ($invoice===$id || !diadoc_invoice_support_entity($entity)) continue;
-        $type=$entity['AttachmentType']??null;
         $title=$entity['DocumentInfo']['Title']??$entity['FileName']??'';
-        if ($type==='UniversalTransferDocument') $support[$id]='УПД';
-        elseif (in_array($type,['AcceptanceCertificate','XmlAcceptanceCertificate'],true) || ($type==='Nonformalized'
-            && preg_match('~^\h*акт\h+(?:№|об\h+оказании\h+услуг\b|выполненных\h+работ\b)~iu',(string)$title))) $support[$id]='Акт';
+        if (($kind=diadoc_invoice_support_kind($entity['AttachmentType']??null,$title))!==null) $support[$id]=$kind;
     }
-    if (!$support || count($support)>12 || !isset($entities[$invoice]) || !diadoc_invoice_support_entity($entities[$invoice])) return [];
+    if (!isset($entities[$invoice]) || !diadoc_invoice_support_entity($entities[$invoice])) return [];
+    if ($expected!==null) foreach ($entities as $id=>$entity) {
+        if ($id===$invoice) continue;
+        $type=$entity['AttachmentType']??null;
+        $register=$type==='Nonformalized' && (diadoc_invoice_register_attachment_name((string)($entity['FileName']??''))
+            || diadoc_invoice_register_attachment_name((string)($entity['DocumentInfo']['Title']??'')));
+        if ($register && integration_diadoc_id($entity['ParentEntityId']??null)===$invoice) {
+            $expected[$row['box_id'].'/'.$message.'/'.$id]='register';
+            continue;
+        }
+        if ((!$register && !isset($support[$id])) || !diadoc_invoice_support_entity($entity)) continue;
+        $relation=diadoc_invoice_support_relation($entities,$invoice,$id,$message);
+        if ($relation==='direct' || ($relation==='shared' && diadoc_invoice_support_single_bill($entities,$invoice,$support+[$id=>true]))) {
+            $expected[$row['box_id'].'/'.$message.'/'.$id]=$register ? 'register' : $support[$id];
+        }
+    }
+    if (!$support || count($support)>12) return [];
     $deadline=hrtime(true)+3_000_000_000;
     $holder=diadoc_invoice_support_holder($row,$zip,$deadline);
     if ($holder===null) return [];
@@ -201,7 +221,7 @@ function diadoc_invoice_support_candidates(array $row,ZipArchive $zip): array {
             || !diadoc_invoice_support_single_bill($entities,$invoice,$support)))) continue;
         $bytes=$zip->getFromIndex($index);
         if (!is_string($bytes)) continue;
-        if ($kind==='УПД') {
+        if ($kind==='upd') {
             if ($member[0]>DIADOC_PRESENTATION_XML_BYTES) continue;
             $upd=diadoc_invoice_support_upd($bytes);
             $facts=$upd===null ? null : diadoc_invoice_support_upd_facts($upd);
@@ -223,10 +243,10 @@ function diadoc_invoice_support_candidates(array $row,ZipArchive $zip): array {
             } else continue;
         }
         if ($holder['seller']!==$facts['seller'] || $holder['buyer']!==$facts['buyer'] || $holder['total']!==$facts['total']) continue;
-        $name=$kind.' №'.mb_substr($facts['number'],0,80);
+        $name=($kind==='upd' ? 'УПД' : 'Акт').' №'.mb_substr($facts['number'],0,80);
         $files[$index]=['name'=>$name,'row'=>$child,'member'=>$member,'preview'=>['title'=>$name]+$preview,
-            'closing'=>['kind'=>$kind==='УПД' ? 'upd' : 'act',
-                'function'=>$kind==='УПД' ? $upd->getAttribute('Функция') : null,
+            'closing'=>['kind'=>$kind,
+                'function'=>$kind==='upd' ? $upd->getAttribute('Функция') : null,
                 'identity'=>hash('sha256',$bytes),
                 'locator'=>['member'=>$zip->getNameIndex($index),'name'=>$member[1]]
                     +array_intersect_key($child,array_fill_keys(['box_id','message_id','archive_version'],true)),

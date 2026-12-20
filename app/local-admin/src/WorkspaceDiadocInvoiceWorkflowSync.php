@@ -119,6 +119,9 @@ function diadoc_invoice_workflow_sync_result(
         if (!empty($payload['incomingInvoiceV2']) && $operation['workflow_state']!=='approved') {
             return diadoc_incoming_invoice_send_signatures($operation,$payload,$inspections,$config,$request,
                 static function(array $progress,array $next,?array $beforeSend=null) use ($operation): void {
+                    if ($beforeSend!==null && ($wait=diadoc_incoming_invoice_prepare_wait_reason($operation,$beforeSend))!==null) {
+                        throw new IntegrationServiceError('invoice_support_pending',$wait);
+                    }
                     if ($beforeSend!==null && !diadoc_invoice_workflow_sync_current($operation,$beforeSend,true)) {
                         throw new IntegrationServiceError('invoice_revision','Счёт или сверка изменились перед отправкой документа.');
                     }
@@ -444,6 +447,11 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
         $processed++;
         $payload=json_decode($operation['payload'],true);
         $previous=json_decode($operation['result']??'[]',true)??[];
+        if ($operation['operation']==='prepare' && !empty($payload['incomingInvoiceV2']) && !empty($payload['documents'])
+            && ($wait=diadoc_incoming_invoice_prepare_wait_reason($operation,$payload))!==null) {
+            diadoc_invoice_workflow_sync_finish($operation,'awaiting_diadoc',null,$previous,300,$wait);
+            continue;
+        }
         if (!is_array($payload) || empty($payload['documents']) || !diadoc_invoice_workflow_sync_current($operation,$payload,true)) {
             if ($operation['operation']==='revoke' && !empty($payload['incomingInvoiceV2']) && !empty($payload['documents'])
                 && !diadoc_invoice_workflow_package_matches($payload['documents'])) {

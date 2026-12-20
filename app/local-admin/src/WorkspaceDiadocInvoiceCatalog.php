@@ -121,7 +121,8 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
         $partner AS partner,m.archive_version,m.pending AS archive_pending,r.seller_inn,r.seller_conflict,r.invoice_title,d.document_type,
         (COALESCE(d.payload->>'$.RevocationStatus','')='RevocationAccepted') AS revoked,
         d.payload->'$.Metadata' AS document_metadata,d.payload->'$.ProformaInvoiceMetadata' AS proforma_metadata,
-        d.payload->'$.InitialDocumentIds' AS initial_documents,r.register_flags,$currentColumn AS current_recognition$archiveColumn$approvalColumns$manualColumn";
+        d.payload->'$.InitialDocumentIds' AS initial_documents,d.payload->'$.SubordinateDocumentIds' AS subordinate_documents,
+        r.register_flags,$currentColumn AS current_recognition$archiveColumn$approvalColumns$manualColumn";
     $select=$idsOnly ? 'SELECT DISTINCT' : 'SELECT';
     return "$select $columns
         FROM diadoc_documents d$index
