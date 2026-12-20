@@ -182,7 +182,8 @@ function diadoc_rate_conflicting_original(array $row,?string $inn,array $directo
         }
     }
     $boxes=[];
-    foreach (wquery(diadoc_invoice_catalog_query().' AND d.id<>? AND (r.seller_inn=? OR r.seller_inn IS NULL)',
+    // Let MySQL join recognized supplier candidates to their documents by primary key.
+    foreach (wquery(diadoc_invoice_catalog_query(point:true).' AND d.id<>? AND (r.seller_inn=? OR r.seller_inn IS NULL)',
         [$row['id'],$inn])->fetchAll() as $candidate) {
         // A conflicting copy must not escape the duplicate check by failing the original proof.
         $claimsSameNumber=$mgsSeries && ($candidate['document_type']??null)==='ProformaInvoice'
