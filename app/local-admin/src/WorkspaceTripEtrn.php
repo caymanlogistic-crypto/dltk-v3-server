@@ -181,9 +181,10 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
             if (lcfirst($title['type']??'')!=='consignorReceptionTitle' || !workspace_trip_etrn_uuid($title['id']??null)) continue;
             $signed=($title['status']??'')==='signed';
             if (($legacy || !$exactDelivery) && !$signed) continue;
+            $uid=$candidate['etrn_uid']??null;
             $doc=['box_id'=>workspace_trip_etrn_identity()['box'],'phase'=>'external','operation_id'=>null,
                 'document_id'=>$candidate['transportation_id'],'title_id'=>$title['id'],'transportation_id'=>$candidate['transportation_id'],
-                'etrn_uid'=>$info['mintransStatus']['id']??null,'provider_snapshot'=>null,'fields'=>'{}','revision'=>0,
+                'etrn_uid'=>workspace_trip_etrn_uuid($uid) ? $uid : null,'provider_snapshot'=>null,'fields'=>'{}','revision'=>0,
                 'updated_at'=>$candidate['source_modified'],
                 'cargo'=>$signed ? workspace_trip_etrn_kontur_cargo($info) : []];
             if ($snapshot=workspace_trip_etrn_from_kontur($detail,$doc,$candidate)) {
@@ -194,10 +195,9 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
     }
     if (count($matches)!==1) return null;
     ['doc'=>$match,'loading'=>$loading]=$matches[0];
-    $uid=workspace_trip_etrn_uuid($match['etrn_uid']) ? $match['etrn_uid'] : null;
     if (wquery('SELECT 1 FROM trip_etrn_drafts WHERE box_id=? AND record_id<>?
-        AND (transportation_id=? OR etrn_uid=?) LIMIT 1',
-        [$match['box_id'],$record['id'],$match['transportation_id'],$uid])->fetchColumn()) return null;
+        AND (transportation_id=? OR LOWER(etrn_uid)=?) LIMIT 1',
+        [$match['box_id'],$record['id'],$match['transportation_id'],$match['etrn_uid']])->fetchColumn()) return null;
     // The same container can come back on another рейс. Do not select one of several records for that day.
     foreach (wquery("SELECT id,values_json FROM records WHERE table_id=? AND archived=0
         AND REGEXP_REPLACE(UPPER(values_json->>'$.H'),'[[:space:]]+','')=?",
