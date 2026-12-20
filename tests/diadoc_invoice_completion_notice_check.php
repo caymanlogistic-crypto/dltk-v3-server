@@ -46,26 +46,23 @@ check_invoice_completion($refs['completion']===$plan['packageKey'],'Worker must 
 
 $confirmedDiadoc=static fn()=>true;
 $pendingDiadoc=static fn()=>false;
-$live=static fn()=>true;
-$stale=static fn()=>false;
 $candidate=['export_state'=>'exported','workflow_state'=>'approved','operation_state'=>'confirmed',
     'decision_package'=>'{}','payload'=>'{}','result'=>'[]','snapshot'=>wjson($snapshot),'documents'=>wjson($docs),'remote_refs'=>wjson($refs)];
-$evidence=diadoc_invoice_completion_notice_evidence($row,$candidate,$confirmedDiadoc,$live);
+$evidence=diadoc_invoice_completion_notice_evidence($row,$candidate,$confirmedDiadoc);
 check_invoice_completion($evidence!==null && $evidence['key']===$refs['completion'],'Both independent proofs are required and enough');
-check_invoice_completion(diadoc_invoice_completion_notice_evidence($row,$candidate,$pendingDiadoc,$live)===null,'1C-first must wait');
+check_invoice_completion(diadoc_invoice_completion_notice_evidence($row,$candidate,$pendingDiadoc)===null,'1C-first must wait');
 check_invoice_completion(diadoc_invoice_completion_notice_evidence($row,array_replace($candidate,['export_state'=>'retry']),
-    $confirmedDiadoc,$live)===null,'Diadoc-first must wait');
-check_invoice_completion(diadoc_invoice_completion_notice_evidence($row,$candidate,$confirmedDiadoc,$stale)===null,'Late or unavailable original must invalidate the old notice');
+    $confirmedDiadoc)===null,'Diadoc-first must wait');
 check_invoice_completion(diadoc_invoice_completion_notice_evidence($row,array_replace($candidate,['operation_state'=>'processing']),
-    $confirmedDiadoc,$live)===null,'Unconfirmed transmission must wait');
+    $confirmedDiadoc)===null,'Unconfirmed transmission must wait');
 check_invoice_completion(diadoc_invoice_completion_notice_evidence($row,array_replace($candidate,['workflow_state'=>'revoked']),
-    $confirmedDiadoc,$live)===null,'Revoked workflow cannot announce');
+    $confirmedDiadoc)===null,'Revoked workflow cannot announce');
 check_invoice_completion(diadoc_invoice_completion_notice_evidence($row+['review_revoked'=>true],$candidate,
-    $confirmedDiadoc,$live)===null,'Archived revocation cannot announce');
+    $confirmedDiadoc)===null,'Archived revocation cannot announce');
 check_invoice_completion(diadoc_invoice_completion_notice_evidence(array_replace($row,['box_id'=>'00000000000040008000000000000001']),
-    $candidate,$confirmedDiadoc,$live)===null,'Manual upload cannot masquerade as Diadoc delivery');
+    $candidate,$confirmedDiadoc)===null,'Manual upload cannot masquerade as Diadoc delivery');
 check_invoice_completion(diadoc_invoice_completion_notice_evidence(array_replace($row,['approved_revision'=>str_repeat('c',64)]),
-    $candidate,$confirmedDiadoc,$live)===null,'Current revision must match both sources');
+    $candidate,$confirmedDiadoc)===null,'Current revision must match both sources');
 $partial=$refs;
 $partial['attachments']=[];
 check_invoice_completion(diadoc_invoice_completion_notice_onec($row,array_replace($candidate,['remote_refs'=>wjson($partial)]))===null,

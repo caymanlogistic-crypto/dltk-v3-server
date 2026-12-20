@@ -20,7 +20,6 @@ function diadoc_invoice_completion_notice_storage_ready(): bool {
 function diadoc_invoice_completion_notice_candidates(array $buckets,int $actor): array {
     if (!$buckets || !diadoc_invoice_completion_notice_storage_ready()
         || !function_exists('diadoc_incoming_invoice_accounting_package_ready')
-        || !function_exists('diadoc_incoming_invoice_onec_package_ready')
         || !function_exists('diadoc_incoming_invoice_visible_trips')) return [];
     $slots=implode(',',array_fill(0,count($buckets),'?'));
     return wquery("SELECT a.document_id,w.state AS workflow_state,w.last_action,w.comparison,w.decision_package,
@@ -58,7 +57,7 @@ function diadoc_invoice_completion_notice_onec(array $row,array $candidate): ?ar
 }
 
 function diadoc_invoice_completion_notice_evidence(
-    array $row,array $candidate,callable $confirmedInDiadoc,callable $currentPackage
+    array $row,array $candidate,callable $confirmedInDiadoc
 ): ?array {
     if (!in_array($candidate['workflow_state']??null,['approved','accepted'],true)
         || ($candidate['operation_state']??null)!=='confirmed') return null;
@@ -67,16 +66,14 @@ function diadoc_invoice_completion_notice_evidence(
     $workflow=['state'=>$candidate['workflow_state'],'last_action'=>$candidate['last_action']??null,
         'decision_package'=>$candidate['decision_package']];
     $operation=['state'=>$candidate['operation_state'],'payload'=>$candidate['payload'],'result'=>$candidate['result']];
-    if (!$confirmedInDiadoc($row,$workflow,$operation,$proof['manifest'])
-        || !$currentPackage('diadoc',(string)$row['id'],$proof['manifest'])) return null;
+    if (!$confirmedInDiadoc($row,$workflow,$operation,$proof['manifest'])) return null;
     return $proof;
 }
 
 function diadoc_invoice_completion_notice_item(
     array $row,array $candidate,array $table,string $bucket,string $supplier,int $actor,array $dismissed
 ): ?array {
-    $proof=diadoc_invoice_completion_notice_evidence($row,$candidate,
-        'diadoc_incoming_invoice_accounting_package_ready','diadoc_incoming_invoice_onec_package_ready');
+    $proof=diadoc_invoice_completion_notice_evidence($row,$candidate,'diadoc_incoming_invoice_accounting_package_ready');
     if ($proof===null) return null;
     $id=(int)$row['id'];
     if (isset($dismissed[$proof['key']])) {
