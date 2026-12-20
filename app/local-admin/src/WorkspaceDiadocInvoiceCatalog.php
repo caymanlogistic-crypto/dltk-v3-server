@@ -80,9 +80,9 @@ function diadoc_invoice_summary_set_visibility(string $bucket,array $body,bool $
 function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,bool $archivedRead=false,
     bool $visibility=false,bool $idsOnly=false,bool $manualAssignment=false): string {
     $partner=carrier_inbox_partner_expr();
-    // An inbox page starts from the small set of approved IDs. Forcing the date
-    // index would make the optimizer scan original documents to retrieve each page.
-    $index=$point || ($approval && $idsOnly) ? '' : ' FORCE INDEX (diadoc_document_type_date)';
+    // Active pages can start from recognition or approvals. The archive can also
+    // include marked rows without current recognition and benefits from the date index.
+    $index=$point || ($idsOnly && ($approval || !$archivedRead)) ? '' : ' FORCE INDEX (diadoc_document_type_date)';
     // Historical dating is read-only evidence and does not change approvals.
     $approvedParserVersion='IF(trips.parser_version BETWEEN '.DIADOC_INVOICE_TRIP_SUPPORTED_VERSION.' AND '
         .max(DIADOC_INVOICE_TRIP_READING_VERSION,DIADOC_INVOICE_XML_TRIP_READING_VERSION,
