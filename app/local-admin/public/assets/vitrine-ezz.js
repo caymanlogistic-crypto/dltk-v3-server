@@ -60,6 +60,9 @@
         close(true);
       }
     });
+    dialog.addEventListener('beforetoggle', event => {
+      if (event.target === dialog && event.newState === 'closed') close();
+    });
     return {field, close};
   }
 
