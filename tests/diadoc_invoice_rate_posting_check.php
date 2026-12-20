@@ -161,6 +161,29 @@ $plainRegister=[
 assert_rate_posting(diadoc_invoice_trip_complete_register_positions($plainRegister)
     && diadoc_rate_registry_trip_totals($plainRegister)===[],
     'A complete dated register without a printed trip total still qualifies for verifying the whole invoice');
+$registerTransportRows=[
+    ['container'=>'CICU2738350','date'=>'2026-12-10','label'=>'Ставка за рейс','source'=>'register',
+        'fields'=>['Y','CW','CX'],'amountMinor'=>1200,'registerTripTotalMinor'=>1200,'tripResult'=>['state'=>'found','row'=>8]],
+    ['container'=>'TSRU4010158','date'=>'2026-12-11','label'=>'Ставка за рейс','source'=>'register',
+        'fields'=>['Y','CW','CX'],'amountMinor'=>1800,'registerTripTotalMinor'=>1800,'tripResult'=>['state'=>'found','row'=>9]],
+];
+$positionProof=['source'=>'register','state'=>'partial','pairs'=>[],'missing'=>0,
+    'undated'=>array_column($registerTransportRows,'container'),'registerTotalChecked'=>true,
+    'serviceInvoiceTotal'=>3000,'services'=>$registerTransportRows];
+assert_rate_posting(!diadoc_invoice_trip_complete_register_positions($positionProof)
+    && diadoc_rate_registry_transport_rows_verified($positionProof),
+    'Dated, matched registry rows with exact totals cover all lines even when the generic parser found no dated pairs');
+foreach ([
+    ['registerTotalChecked'=>false],['serviceInvoiceTotal'=>2999],['missing'=>1],
+    ['undated'=>['CICU2738350','ABCU4010158']],
+    ['services'=>[$registerTransportRows[0],array_replace($registerTransportRows[1],['registerTripTotalMinor'=>1700])]],
+    ['services'=>[$registerTransportRows[0],array_replace($registerTransportRows[1],['dateConflict'=>true])]],
+    ['services'=>[$registerTransportRows[0],array_replace($registerTransportRows[1],['tripResult'=>['state'=>'found','row'=>8]])]],
+    ['services'=>[$registerTransportRows[0],array_replace($registerTransportRows[1],['tripResult'=>['state'=>'ambiguous']])]],
+] as $changed) {
+    assert_rate_posting(!diadoc_rate_registry_transport_rows_verified(array_replace($positionProof,$changed)),
+        'Partial, inconsistent, repeated or ambiguous positions cannot verify a register');
+}
 foreach ([
     array_replace($plainRegister,['missing'=>1]),
     array_replace($plainRegister,['undated'=>['CICU2738350']]),

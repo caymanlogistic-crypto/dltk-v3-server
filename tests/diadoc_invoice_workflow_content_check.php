@@ -126,6 +126,27 @@ try {
         throw new RuntimeException('A late required original blocks the old accounting snapshot and exposes waiting even after old signature confirmation');
     }
     $review=['state'=>'review','lines'=>[['key'=>'idle','supplement'=>'idle','issue'=>'Нет суммы простоя в рейсе','old'=>false]]];
+    $readyLine=['trip'=>8,'baseMinor'=>2040,'issue'=>null];
+    $matched=['state'=>'matched','hasDifference'=>false,'lines'=>[$readyLine]];
+    $different=['state'=>'different','hasDifference'=>true,'lines'=>[$readyLine]];
+    $unmatched=array_replace($different,['lines'=>[array_replace($readyLine,['issue'=>'Нет ставки для сверки'])]]);
+    if (diadoc_incoming_invoice_review_actions($matched,'review',true,true,false)!==[['approve','escalate'],null]
+        || diadoc_incoming_invoice_review_actions($different,'review',true,true,false)[0]!==['escalate']
+        || diadoc_incoming_invoice_review_actions($different,'senior_review',true,false,true)!==[['approve'],null]
+        || diadoc_incoming_invoice_review_actions($unmatched,'senior_review',true,true,true)!==[[],'Нет ставки для сверки']
+        || diadoc_incoming_invoice_review_actions($different,'review',false,true,true)[0]!==[]) {
+        throw new RuntimeException('Incoming invoice review routes complete differences to senior staff and blocks incomplete evidence');
+    }
+    $failedApproval=['state'=>'operation_failed','last_action'=>'approve','decided_by'=>8,'decided_at'=>'2026-12-19','approved_at'=>'2026-12-19'];
+    if (!diadoc_incoming_invoice_agreed_before_signature_failure($failedApproval)
+        || !diadoc_incoming_invoice_agreed_before_signature_failure(array_replace($failedApproval,
+            ['approved_at'=>null,'decision_package'=>wjson(['waitingForClosingAtDecision'=>false])]))
+        || diadoc_incoming_invoice_agreed_before_signature_failure(array_replace($failedApproval,['last_action'=>'revoke']))
+        || diadoc_incoming_invoice_agreed_before_signature_failure(array_replace($failedApproval,['approved_at'=>null]))
+        || diadoc_incoming_invoice_agreed_before_signature_failure(array_replace($failedApproval,['approved_at'=>null,'decision_package'=>'null']))
+        || diadoc_incoming_invoice_agreed_before_signature_failure(array_replace($failedApproval,['approved_at'=>null,'decision_package'=>'{}']))) {
+        throw new RuntimeException('Only a confirmed employee decision is retained as agreed after a signature failure');
+    }
     if (diadoc_invoice_workflow_block_reason($review,[$unsigned])===null
         || diadoc_invoice_workflow_block_reason($review,[$unsigned],true)!==null
         || diadoc_invoice_workflow_block_reason($review,[],true)===null

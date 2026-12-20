@@ -14,7 +14,7 @@ const diadocWorkflowStates={
   review:'На проверке',
   senior_review:'На согласовании',
   waiting_support:'Ожидает УПД или акт',
-  recheck_required:'Возвращён администратору',
+  recheck_required:'Ожидает повторной сверки',
   prepare_pending:'Передача на подпись ожидает подтверждения',
   reject_pending:'Отклонение ожидает подтверждения',
   revoke_pending:'Аннулирование ожидает подтверждения',
@@ -28,13 +28,16 @@ const diadocWorkflowStates={
 
 window.VitrineDiadocWorkflowLabel=workflow=>{
   if (workflow?.workflowVersion===2 && workflow.state==='waiting_support') return 'Согласован · ожидает УПД или акт';
+  if (workflow?.workflowVersion===2 && workflow.state==='operation_failed' && workflow.agreedBeforeSignatureFailure) {
+    return 'Согласован · '+diadocWorkflowStates.operation_failed;
+  }
   if (workflow?.workflowVersion===2 && ['prepare_pending','approved','accepted'].includes(workflow.state)) return 'Согласован';
   return Object.hasOwn(diadocWorkflowStates,workflow?.state) ? diadocWorkflowStates[workflow.state] : '';
 };
 
 window.VitrineDiadocWorkflowDocument=(link,workflow,posted=false)=>{
   const decision=workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
-  const label=workflow?.workflowVersion===2 && workflow.state==='waiting_support' ? decision
+  const label=workflow?.workflowVersion===2 && (workflow.state==='waiting_support' || workflow.agreedBeforeSignatureFailure) ? decision
     : workflow?.workflowVersion===2 && workflow.signatureLabel
     ? [decision,workflow.signatureLabel].join(' · ')
     : posted ? diadocPostingLabel : decision;
@@ -126,7 +129,7 @@ window.VitrineDiadocAppendRelatedPreviews=(container,previews)=>{
   }
 };
 
-window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=null)=>{
+window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=null,workflow=null)=>{
   if (!services) return;
   services.hidden=true;
   if (!reading) return;
@@ -291,7 +294,9 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   let result='';
   if (comparison?.state==='posted') result='Разнесено · '+comparison.actor;
   else if (comparison?.readOnly) result='Счёт доступен для просмотра.';
-  else if (comparison?.state==='different' && !comparison.canPost) result='Расхождение может принять только старший.';
+  else if (workflow?.workflowVersion!==2 && comparison?.state==='different' && !comparison.canPost) {
+    result='Расхождение может принять только старший.';
+  }
   const messages=(comparison?.messages??[]).map(text=>text==='Нужен реестр.' && registryTotals.size
     ? 'Нужен оригинал реестра.' : text);
   if ([...registryTotals.values()].some(total=>total.totalOnly)) {
@@ -408,7 +413,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (operation==='revoke') {
         button.textContent=workflow?.source==='manual' ? 'Аннулировать' : 'Аннулировать в Диадоке';
       }
-      if (operation==='approve') button.textContent=workflow?.workflowVersion===2 ? 'Передать в бухгалтерию' : 'Согласовать';
+      if (operation==='escalate' && workflow?.workflowVersion===2) button.textContent='Передать старшему на согласование';
     }
     const urls=workflow?.revocationDocuments??[];
     while (revocationLinks.length>2) revocationLinks.pop().remove();
@@ -468,8 +473,10 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     footer.hidden=true;
     archive.hidden=true;
     archive.removeAttribute('href');
-    bundle.hidden=true;
-    bundle.removeAttribute('href');
+    if (bundle) {
+      bundle.hidden=true;
+      bundle.removeAttribute('href');
+    }
     files.replaceChildren();
     files.hidden=true;
     if (trips) trips.hidden=true;
@@ -514,7 +521,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (matchedView && comparison) window.VitrineDiadocMarkRateCheck(opener,comparison.fullyMatched,
         comparison.state!=='posted' && comparison.hasDifference);
       window.VitrineDiadocRenderTrips(trips,item.tripReading);
-      window.VitrineDiadocRenderServices(services,item.serviceReading??item.tripReading,matched,comparison);
+      window.VitrineDiadocRenderServices(services,item.serviceReading??item.tripReading,matched,comparison,item.workflow);
       if (summaryButton && item.summaryAction && (matchedView || item.summaryAction!=='hide')) {
         summary={archiveVersion:item.archiveVersion,hidden:item.summaryAction!=='restore',revoked:item.summaryAction==='hide-revoked'};
         summaryButton.textContent=summary.hidden ? 'Скрыть из сводки' : 'Вернуть в сводку';
@@ -535,7 +542,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         : ''));
       if (approval?.approved) status.textContent=[status.textContent,'Счёт передан в работу.'].filter(Boolean).join(' ');
       if (approval?.hidden) status.textContent=[status.textContent,'Верните счёт в сводку перед передачей.'].filter(Boolean).join(' ');
-      if (item.bundleUrl) {
+      if (bundle && item.bundleUrl) {
         bundle.href=item.bundleUrl;
         bundle.textContent=item.bundleLabel || 'Скачать счёт и реестр';
         bundle.hidden=false;

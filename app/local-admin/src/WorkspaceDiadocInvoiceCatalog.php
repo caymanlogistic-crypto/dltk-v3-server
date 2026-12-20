@@ -484,7 +484,9 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                     ?? ($saved!==null ? 'posted'
                         : ($terminal && !diadoc_incoming_invoice_updated_rules() ? 'senior_review' : 'review'))];
                 if (diadoc_incoming_invoice_updated_rules()) {
-                    $document['workflow']+=['workflowVersion'=>2,'signatureLabel'=>
+                    $document['workflow']+=['workflowVersion'=>2,
+                        'agreedBeforeSignatureFailure'=>diadoc_incoming_invoice_agreed_before_signature_failure($workflows[$id]??null),
+                        'signatureLabel'=>
                         diadoc_incoming_invoice_signature_label(diadoc_incoming_invoice_source($originals[$id]),$document['workflow']['state'])];
                 }
             }
@@ -814,7 +816,8 @@ function diadoc_invoice_catalog_rate_comparison(
     $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal,true,$registerDifference) : [];
     $registerVerified=!empty($reading['registerTotalChecked'])
         && is_int($reading['serviceInvoiceTotal']??null)
-        && diadoc_invoice_trip_complete_register_positions($reading);
+        && (diadoc_invoice_trip_complete_register_positions($reading)
+            || (!$terminal && diadoc_rate_registry_transport_rows_verified($reading)));
     $complete=$terminal ? ($reading['state']??null)==='recognized'
         : (!empty($reading['originalComplete']) || $registerVerified);
     $originalVerified=!empty($input['confirmedAmounts'])
