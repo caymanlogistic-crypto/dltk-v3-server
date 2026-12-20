@@ -984,9 +984,17 @@
       if (!model.editable && control.model.editable) {
         control.model = {...control.model, editable:false};
         dialog.querySelector('[data-ezz-save]').hidden = true;
-        for (const {field} of control.fields.values()) {
+        for (const {field, calendar} of control.fields.values()) {
           field.readOnly = true;
           field.removeAttribute('aria-required');
+          if (calendar) {
+            const focused = document.activeElement === calendar.toggle
+              || (calendar.toggle.getAttribute('aria-expanded') === 'true'
+                && document.activeElement?.closest('.ui-calendar'));
+            calendar.close();
+            calendar.toggle.disabled = true;
+            if (focused) field.focus({preventScroll:true});
+          }
           if (field.getAttribute('role') !== 'combobox') continue;
           const select = field.closest('.vitrine-select');
           if (select?.contains(document.activeElement)) dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
