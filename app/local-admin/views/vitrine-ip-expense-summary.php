@@ -47,11 +47,10 @@ $standalone=!($ipInMonthPanel??false);
 <?php if ($standalone): ?>
 <section class="analytics-list">
   <header class="analytics-report-heading">
-    <h2>Переменные расходы</h2>
+    <h2>Переменные расходы за <?= $escape(substr($month,5).'.'.substr($month,0,4)) ?> (без НДС)</h2>
     <a class="vitrine-tariff-back" href="<?= $escape($ipUrl('variable-expenses',$month)) ?>">К сводке за месяц</a>
   </header>
 <?php endif; ?>
-  <p class="analytics-note">Расчётный месяц <?= $escape(substr($month,5).'.'.substr($month,0,4)) ?>. Суммы без НДС.</p>
   <h3 class="analytics-appendix-title">Выставление</h3>
   <?php $renderIpTable('Выставление',$headings,$rows($issuanceColumns),[1,2,3],alertAmounts:[2=>$warningCells],layoutPart:'summary'); ?>
 <?php if ($standalone): ?>
@@ -60,7 +59,7 @@ $standalone=!($ipInMonthPanel??false);
 <?php endif; ?>
   <h3 class="analytics-appendix-title">Оплата</h3>
   <?php $renderIpTable('Оплата',$headings,$rows($paymentColumns),[1,2,3],alertAmounts:[2=>$warningCells],layoutPart:'payments'); ?>
-  <?php foreach (workspace_ip_expense_source_notes($ipData['missing_sources']) as $sourceGap): ?>
+  <?php foreach (workspace_ip_report_source_notes($ipData['missing_sources']) as $sourceGap): ?>
     <p class="analytics-note"><?= $escape($sourceGap) ?></p>
   <?php endforeach; ?>
 <?php if ($standalone): ?>
@@ -71,7 +70,8 @@ $standalone=!($ipInMonthPanel??false);
   <?php $renderIpTable('Оплата по арендаторам',
       ['Арендатор','Часть','Счёт 1С','Статус','Выставлено','Поступило','Осталось оплатить','Просрочка с'],
       $invoiceRows,[4,5,6],alertAmounts:$overdueAmounts,layoutPart:'invoices',
-      minimumTableWidth:1050,minimumColumnWidths:[180,60,120,160,119,119,135,105]); ?>
+      minimumTableWidth:$standalone ? 1050 : WORKSPACE_IP_EXPENSE_INVOICES_PANEL_WIDTH,
+      minimumColumnWidths:$standalone ? [180,60,120,160,119,119,135,105] : [106,46,88,103,87,84,92,78]); ?>
 <?php if ($standalone): ?>
 </section>
 <?php endif; ?>

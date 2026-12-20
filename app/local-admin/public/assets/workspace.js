@@ -73,6 +73,8 @@
  if (root.hasAttribute('data-vitrine-ip-reports')) {
    const {attachColumns,attachDivider}=window.WorkspaceAnalyticsColumns.create(api,error);
    const editable=root.closest('.analytics-page').dataset.analyticsWidthScope!=='readonly';
+   const monthLayout=root.querySelector('[data-ip-panel-minimum]');
+   if (monthLayout) monthLayout.style.setProperty('--analytics-panel-min',`${monthLayout.dataset.ipPanelMinimum}px`);
    for (const wrap of root.querySelectorAll('[data-ip-column-layout]')) {
      const table=wrap.querySelector('table');
      const columns=Array.from(table.querySelectorAll('col'));
@@ -81,6 +83,9 @@
      const weights=columns.map(column=>Number(column.dataset.ipColumnWeight));
      table.dataset.ipColumnsReady='';
      const minimumTableWidth=Number(wrap.dataset.ipTableWidth)||0;
+     if (minimumTableWidth && monthLayout && wrap.closest('.analytics-panel')) {
+       table.style.setProperty('--ip-table-minimum',`${minimumTableWidth}px`);
+     }
      const minimumColumnWidths=columns.map(column=>Number(column.dataset.ipColumnMinimum)||0);
      attachColumns({scope:wrap.dataset.ipColumnLayout,wrap,columns,headers,weights,editable,minimumTableWidth,minimumColumnWidths});
    }
