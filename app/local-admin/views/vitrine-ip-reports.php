@@ -10,15 +10,26 @@ if ($ipSelected==='monthly-rent-invoices') {
     $requestedView=$_GET['view']??null;
     if (is_string($requestedView) && isset($ipRentViews[$requestedView])) $ipRentView=$requestedView;
 }
-$ipUrl=static function(string $report,?string $month=null) use ($viewUrl,$ipWidthScope): string {
+$ipPanelMonth=null;
+$requestedMonth=$_GET['month']??null;
+if ($ipReport!==null && workspace_ip_report_is_month($requestedMonth)) {
+    if ($ipSelected==='monthly-rent-invoices' && $ipRentView==='summary'
+        && in_array($requestedMonth,array_column($ipReport['data']['months'],'service_month'),true)) {
+        $ipPanelMonth=$requestedMonth;
+    } elseif ($ipSelected==='variable-expenses' && ($_GET['view']??null)!=='month') {
+        $ipPanelMonth=$ipReport['month'];
+    }
+}
+$ipUrl=static function(string $report,?string $month=null,?string $view=null) use ($viewUrl,$ipWidthScope): string {
     $query=['report'=>$report];
     if ($month!==null) $query['month']=$month;
+    if ($view!==null) $query['view']=$view;
     if ($ipWidthScope==='system') $query['layoutScope']='system';
     return $viewUrl('/ip-reports?'.http_build_query($query));
 };
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
-    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[]) use ($escape,$ipSelected,$ipWidthScope): void {
+    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[],array $rowLinks=[]) use ($escape,$ipSelected,$ipWidthScope): void {
     $weights=WORKSPACE_IP_REPORT_COLUMN_WEIGHTS[$ipSelected][$layoutPart]??[];
     $layout=['direction'=>'ip','report'=>$ipSelected,'part'=>$layoutPart];
     if ($ipWidthScope==='system') $layout['layoutScope']='system';
@@ -45,10 +56,13 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
         </tr></thead>
         <tbody>
           <?php foreach ($rows as $rowIndex=>$row): ?>
-          <tr>
+          <tr<?= !empty($rowLinks[$rowIndex]['active']) ? ' class="is-selected"' : '' ?>>
             <?php foreach ($row as $index=>$value): ?>
             <td class="<?= in_array($index,$amounts,true) ? 'analytics-amount' : 'analytics-wrap-text' ?>">
-              <?php if (($alertAmounts[$rowIndex]??null)===$index && $value!==null && $value!=='—'): ?>
+              <?php if ($index===0 && isset($rowLinks[$rowIndex])): $link=$rowLinks[$rowIndex]; ?>
+                <a class="vitrine-tariff-back analytics-text-button" id="<?= $escape($link['id']) ?>"
+                   href="<?= $escape($link['href']) ?>"<?= !empty($link['active']) ? ' aria-current="true"' : '' ?>><?= $escape((string)$value) ?></a>
+              <?php elseif (in_array($index,(array)($alertAmounts[$rowIndex]??[]),true) && $value!==null && $value!=='—'): ?>
                 <strong class="analytics-amount-warning"><?= $escape((string)$value) ?></strong>
               <?php else: ?><?= $escape((string)($value??'—')) ?><?php endif; ?>
               <?php if (isset($secondaryAmounts[$rowIndex][$index])): ?>
@@ -86,7 +100,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=invoice-overlay-8',
       ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=15'] : []),'vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=10',
-      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=6',
+      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=9',
       'workspace-activity.js?v=legacy-tables'] as $name): ?>
     <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
@@ -128,7 +142,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
     </section>
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-ip-reports>
-        <div class="analytics-layout">
+        <div class="analytics-layout<?= $ipPanelMonth===null ? '' : ' has-panel' ?>">
           <?php if ($ipReport===null): ?>
           <section class="analytics-list">
             <header class="analytics-report-heading"><h2><?= $escape($ipSelected==='monthly-rent-invoices'
@@ -140,7 +154,8 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
             require __DIR__.match ($ipSelected) {
               'vacant-areas'=>'/vitrine-ip-vacancy.php',
               'monthly-rent-invoices'=>'/vitrine-ip-rent-invoices.php',
-              'variable-expenses'=>'/vitrine-ip-expense-summary.php',
+              'variable-expenses'=>($_GET['view']??null)==='month'
+                  ? '/vitrine-ip-expense-summary.php' : '/vitrine-ip-expense-month-overview.php',
             };
           endif; ?>
         </div>

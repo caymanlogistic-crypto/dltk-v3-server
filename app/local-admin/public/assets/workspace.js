@@ -46,7 +46,7 @@
    return;
  }
  if (root.hasAttribute('data-vitrine-ip-reports')) {
-   const {attachColumns}=window.WorkspaceAnalyticsColumns.create(api,error);
+   const {attachColumns,attachDivider}=window.WorkspaceAnalyticsColumns.create(api,error);
    const editable=root.closest('.analytics-page').dataset.analyticsWidthScope!=='readonly';
    for (const wrap of root.querySelectorAll('[data-ip-column-layout]')) {
      const table=wrap.querySelector('table');
@@ -58,6 +58,28 @@
      const minimumTableWidth=Number(wrap.dataset.ipTableWidth)||0;
      const minimumColumnWidths=columns.map(column=>Number(column.dataset.ipColumnMinimum)||0);
      attachColumns({scope:wrap.dataset.ipColumnLayout,wrap,columns,headers,weights,editable,minimumTableWidth,minimumColumnWidths});
+   }
+   const gutter=root.querySelector('[data-ip-month-divider]');
+   if (gutter) {
+     const container=gutter.parentElement;
+     attachDivider({scope:gutter.dataset.ipMonthDivider,container,gutter,list:gutter.previousElementSibling,editable});
+     const panel=gutter.nextElementSibling;
+     const close=panel.querySelector('[data-ip-month-close]');
+     const closePanel=()=>location.replace(close.href);
+     close.addEventListener('click',event=>{
+       if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+       event.preventDefault();
+       closePanel();
+     });
+     root.addEventListener('keydown',event=>{
+       if (event.key!=='Escape' || event.defaultPrevented) return;
+       event.preventDefault();
+       closePanel();
+     });
+     panel.querySelector('h2').focus();
+   } else if (location.hash.startsWith('#ip-month-')) {
+     const monthLink=document.getElementById(location.hash.slice(1));
+     if (root.contains(monthLink)) monthLink.focus({preventScroll:true});
    }
    return;
  }
