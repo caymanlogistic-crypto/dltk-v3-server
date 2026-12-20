@@ -61,6 +61,7 @@
    }
    const monthDialog=root.querySelector('[data-ip-month-dialog]');
    if (monthDialog) {
+     document.body.append(monthDialog);
      const close=monthDialog.querySelector('[data-ip-month-close]');
      close.addEventListener('click',event=>{
        event.preventDefault();

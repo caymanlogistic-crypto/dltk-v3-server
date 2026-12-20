@@ -1,4 +1,4 @@
-<dialog class="vitrine-catalog-dialog vitrine-ticket-drawer" data-ip-month-dialog aria-labelledby="ip-month-title">
+<dialog class="vitrine-catalog-dialog vitrine-ticket-drawer analytics-page" data-ip-month-dialog aria-labelledby="ip-month-title">
   <header class="modal-head">
     <h2 class="modal-title" id="ip-month-title" tabindex="-1"><?= $escape($monthDialogTitle) ?></h2>
     <a class="btn btn-ghost ws-ticket-compact" data-ip-month-close href="<?= $escape($monthDialogClose) ?>">Закрыть</a>
