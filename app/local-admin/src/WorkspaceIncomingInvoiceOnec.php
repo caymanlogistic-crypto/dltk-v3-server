@@ -4,6 +4,19 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceOnecSync.php';
 
 final class IncomingInvoiceOnecReview extends RuntimeException {}
+final class IncomingInvoiceOnecIncompletePackage extends RuntimeException {}
+
+function incoming_invoice_onec_missing_original(string $kind): string {
+    return match ($kind) {
+        'invoice'=>'onec_invoice_original_missing',
+        'register'=>'onec_register_original_missing',
+        default=>'onec_closing_original_missing',
+    };
+}
+
+function incoming_invoice_onec_document_key(string $kind,string $identity): string {
+    return hash('sha256',wjson([$kind,$identity]));
+}
 
 function incoming_invoice_onec_storage_ready(): bool {
     static $ready=null;
@@ -49,7 +62,12 @@ function incoming_invoice_onec_documents(array $documents): array {
         if (!is_string($identity) || $identity==='') {
             $identity=wjson([$kind,$clean['number']??null,$clean['date']??null]);
         }
-        $key=hash('sha256',wjson([$kind,$identity]));
+        $key=incoming_invoice_onec_document_key($kind,$identity);
+        if (isset($result[$key]) && (($result[$key]['sha256']??null)!==($clean['sha256']??null))) {
+            $clean['conflictingOriginal']=true;
+        } elseif (!empty($result[$key]['conflictingOriginal'])) {
+            $clean['conflictingOriginal']=true;
+        }
         ksort($clean);
         $result[$key]=$clean;
     }
@@ -67,10 +85,12 @@ function incoming_invoice_onec_enqueue(string $source,string $sourceId,array $ap
     if (!incoming_invoice_onec_storage_ready()) return;
     $invoice=$approved['invoice']??[];
     $identity=incoming_invoice_onec_identity($invoice);
-    $snapshot=wjson(['invoice'=>$invoice,'lines'=>array_values($approved['lines']??[])]);
+    $approvedSnapshot=['invoice'=>$invoice,'lines'=>array_values($approved['lines']??[])];
+    $package=$approved['package']??null;
+    $snapshot=wjson($approvedSnapshot+['package'=>$package]);
     $documents=incoming_invoice_onec_documents($documents);
     $hasClosing=(bool)array_filter($documents,static fn(array $document): bool=>in_array($document['kind'],['act','upd'],true));
-    if (!$hasClosing) return;
+    if (!$hasClosing && $package===null) return;
     $db=workspace_db();
     $ownTransaction=!$db->inTransaction();
     if ($ownTransaction) $db->beginTransaction();
@@ -92,14 +112,22 @@ function incoming_invoice_onec_enqueue(string $source,string $sourceId,array $ap
         } elseif ($existing['state']!=='cancelled') {
             $previous=json_decode($existing['snapshot'],true,flags:JSON_THROW_ON_ERROR);
             $priorDocs=json_decode($existing['documents'],true,flags:JSON_THROW_ON_ERROR);
-            $snapshotChanged=$previous!=json_decode($snapshot,true,flags:JSON_THROW_ON_ERROR);
-            if ($snapshotChanged && $existing['external_attempted']) {
-                wquery("UPDATE incoming_invoice_onec_exports SET generation=generation+1,state='review',diagnostic='invoice_changed'
-                    WHERE source=? AND source_id=?",[$source,$sourceId]);
+            $snapshotChanged=array_intersect_key($previous,$approvedSnapshot)!=$approvedSnapshot;
+            $packageChanged=($previous['package']??null)!=$package;
+            $previouslyAttempted=(bool)$existing['external_attempted'] || incoming_invoice_onec_has_remote($existing);
+            $originalChanged=false;
+            foreach (array_intersect_key($documents,$priorDocs) as $key=>$document) {
+                $oldHash=$priorDocs[$key]['sha256']??null;
+                $newHash=$document['sha256']??null;
+                if ($oldHash!==null && $newHash!==null && $oldHash!==$newHash) $originalChanged=true;
+            }
+            if ($previouslyAttempted && ($snapshotChanged || $originalChanged)) {
+                wquery("UPDATE incoming_invoice_onec_exports SET generation=generation+1,state='review',diagnostic=?
+                    WHERE source=? AND source_id=?",[$snapshotChanged ? 'invoice_changed' : 'onec_package_changed',$source,$sourceId]);
             } else {
-                $allDocs=$snapshotChanged ? $documents : $documents+$priorDocs;
+                $allDocs=$previouslyAttempted ? $documents+$priorDocs : $documents;
                 ksort($allDocs);
-                if ($snapshotChanged || $priorDocs!=$allDocs) {
+                if ($snapshotChanged || $packageChanged || $priorDocs!=$allDocs) {
                     wquery('UPDATE incoming_invoice_onec_exports SET generation=generation+1,invoice_key=UNHEX(?),snapshot=?,documents=?,
                         state=?,diagnostic=?,attempts=0,next_attempt=NOW(6) WHERE source=? AND source_id=?',
                         [$identity,$snapshot,wjson($allDocs),$diagnostic===null ? 'queued' : 'review',$diagnostic,$source,$sourceId]);
@@ -228,6 +256,13 @@ function incoming_invoice_onec_status(string $source,string $sourceId): ?array {
         'upd_function'=>'Для передачи в 1С подтвердите функцию УПД по оригиналу.',
         'onec_payment_source'=>'Не удалось получить полный перечень оплат из 1С. Сохранены предыдущие подтверждённые суммы.',
         'onec_attachment_mapping'=>'Для передачи файлов в 1С требуется подтвердить тип хранилища и доступ к содержимому.',
+        'onec_package_manifest_missing'=>'ЛК ещё не подтвердил состав комплекта для передачи в 1С.',
+        'onec_invoice_original_missing'=>'Для передачи в 1С нужен доступный оригинал счёта.',
+        'onec_register_original_missing'=>'Для передачи в 1С нужен доступный оригинал реестра.',
+        'onec_closing_original_missing'=>'Для передачи в 1С нужны оригиналы всех связанных актов и УПД.',
+        'onec_package_changed'=>'Состав комплекта для 1С изменился. Проверьте перечень оригиналов.',
+        'onec_attachment_unconfirmed'=>'1С не подтвердила содержимое всех вложений. Проведение ждёт проверки.',
+        'onec_original_bytes_changed'=>'Не удалось подтвердить содержимое оригинала в комплекте для 1С.',
         default=>null,
     };
     return ['state'=>$row['state'],'hasOnec'=>incoming_invoice_onec_has_remote($row),'diagnostic'=>$row['diagnostic'],

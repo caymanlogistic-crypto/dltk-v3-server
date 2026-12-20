@@ -152,25 +152,30 @@ function incoming_invoice_onec_demo_find(array $input,array $map,array $payload)
 }
 
 function incoming_invoice_onec_demo_original(array $document): array {
+    $missing=incoming_invoice_onec_missing_original($document['kind']);
     $locator=$document['locator']??[];
     $relative=$locator['path']??null;
     $member=$locator['member']??null;
     $hash=$document['sha256']??null;
     if (!is_string($hash) || !preg_match('/^[a-f0-9]{64}$/D',$hash)) {
-        throw new IncomingInvoiceOnecReview('onec_attachment_source');
+        throw new IncomingInvoiceOnecIncompletePackage($missing);
     }
     if (isset($locator['box_id'],$locator['message_id'],$locator['archive_version'],$locator['member'])) {
-        $path=diadoc_archive_path($locator['box_id'],$locator['message_id'],$locator['archive_version']);
+        try {
+            $path=diadoc_archive_path($locator['box_id'],$locator['message_id'],$locator['archive_version']);
+        } catch (RuntimeException) {
+            throw new IncomingInvoiceOnecIncompletePackage($missing);
+        }
     } else {
         $root=realpath(private_dir());
         $path=is_string($relative) ? realpath(private_dir().DIRECTORY_SEPARATOR.$relative) : false;
         if ($root===false || $path===false || !str_starts_with($path,$root.DIRECTORY_SEPARATOR) || !is_file($path)) {
-            throw new IncomingInvoiceOnecReview('onec_attachment_source');
+            throw new IncomingInvoiceOnecIncompletePackage($missing);
         }
     }
     if (is_string($member) && $member!=='') {
         $zip=new ZipArchive();
-        if ($zip->open($path,ZipArchive::RDONLY)!==true) throw new IncomingInvoiceOnecReview('onec_attachment_source');
+        if (@$zip->open($path,ZipArchive::RDONLY)!==true) throw new IncomingInvoiceOnecIncompletePackage($missing);
         try {
             $bytes=$zip->getFromName($member,15728641,ZipArchive::FL_UNCHANGED);
         } finally {
@@ -179,8 +184,9 @@ function incoming_invoice_onec_demo_original(array $document): array {
     } else {
         $bytes=@file_get_contents($path,false,null,0,15728641);
     }
-    if ($bytes===false || strlen($bytes)>15728640 || !hash_equals($hash,hash('sha256',$bytes))) {
-        throw new IncomingInvoiceOnecReview('onec_attachment_source');
+    if ($bytes===false || $bytes==='') throw new IncomingInvoiceOnecIncompletePackage($missing);
+    if (strlen($bytes)>15728640 || !hash_equals($hash,hash('sha256',$bytes))) {
+        throw new IncomingInvoiceOnecIncompletePackage('onec_original_bytes_changed');
     }
     return [basename((string)($locator['name']??$member??$path)),$bytes];
 }
@@ -255,7 +261,7 @@ function incoming_invoice_onec_demo_attachment(array $input,array $map): string 
     }
     if ($reply['http']!==200 || ($reply['data']['Ref_Key']??null)!==$input['ref']
         || !incoming_invoice_onec_demo_attachment_matches($reply['data'],$payload,$map['fields']['content'],$input['document']['sha256'])) {
-        throw new RuntimeException('external_attachment_unconfirmed');
+        throw new IncomingInvoiceOnecIncompletePackage('onec_attachment_unconfirmed');
     }
     return $input['ref'];
 }

@@ -8,12 +8,52 @@ function incoming_invoice_onec_ref(string $identity,string $kind): string {
     return substr($hash,0,8).'-'.substr($hash,8,4).'-5'.substr($hash,13,3).'-8'.substr($hash,17,3).'-'.substr($hash,20,12);
 }
 
+function incoming_invoice_onec_require_complete_package(mixed $package,array $documents): void {
+    if (!is_array($package) || !is_bool($package['registerRequired']??null)
+        || !is_array($package['requiredAttachments']??null) || !array_is_list($package['requiredAttachments'])) {
+        throw new IncomingInvoiceOnecReview('onec_package_manifest_missing');
+    }
+    $expected=[];
+    foreach ($package['requiredAttachments'] as $attachment) {
+        $kind=$attachment['kind']??null;
+        $identity=$attachment['identity']??null;
+        if (!in_array($kind,['invoice','act','upd','register','vat'],true)
+            || !is_string($identity) || trim($identity)==='') {
+            throw new IncomingInvoiceOnecReview('onec_package_manifest_missing');
+        }
+        $key=incoming_invoice_onec_document_key($kind,$identity);
+        if (isset($expected[$key])) throw new IncomingInvoiceOnecReview('onec_package_manifest_missing');
+        $expected[$key]=$kind;
+    }
+    $counts=array_count_values($expected);
+    if (($counts['invoice']??0)===0) throw new IncomingInvoiceOnecIncompletePackage('onec_invoice_original_missing');
+    if (($counts['invoice']??0)!==1 || ($counts['register']??0)>1) throw new IncomingInvoiceOnecReview('onec_package_changed');
+    if (!isset($counts['act']) && !isset($counts['upd'])) throw new IncomingInvoiceOnecIncompletePackage('onec_closing_original_missing');
+    if ($package['registerRequired'] && !isset($counts['register'])) {
+        throw new IncomingInvoiceOnecIncompletePackage('onec_register_original_missing');
+    }
+    foreach ($expected as $key=>$kind) {
+        $document=$documents[$key]??null;
+        if (!is_array($document) || ($document['kind']??null)!==$kind || !is_array($document['locator']??null)
+            || !is_string($document['sha256']??null) || !preg_match('/^[a-f0-9]{64}$/D',$document['sha256'])) {
+            throw new IncomingInvoiceOnecIncompletePackage(incoming_invoice_onec_missing_original($kind));
+        }
+        if (!empty($document['conflictingOriginal'])) throw new IncomingInvoiceOnecReview('onec_package_changed');
+    }
+    if (array_diff_key($documents,$expected)) throw new IncomingInvoiceOnecReview('onec_package_changed');
+}
+
 /** Validate an entire export before the first mutating request. */
 function incoming_invoice_onec_plan(array $snapshot,array $documents,string $identity,array $known): array {
+    incoming_invoice_onec_require_complete_package($snapshot['package']??null,$documents);
     $invoice=$snapshot['invoice'];
     $basis=null;
     $byKind=[];
     foreach ($documents as $key=>$document) $byKind[$document['kind']][$key]=$document;
+    $original=array_values($byKind['invoice'])[0];
+    if (($original['number']??null)!==($invoice['number']??null) || ($original['date']??null)!==($invoice['date']??null)) {
+        throw new IncomingInvoiceOnecReview('onec_package_changed');
+    }
     foreach (['act','upd','vat'] as $kind) {
         if (count($byKind[$kind]??[])>1) throw new IncomingInvoiceOnecReview('ambiguous_closing_document');
     }
@@ -65,6 +105,8 @@ function incoming_invoice_onec_plan(array $snapshot,array $documents,string $ide
 /** Run export steps using stable IDs; verify the persisted document and posting after all attempts. */
 function incoming_invoice_onec_export(array $plan,array $refs,callable $transport,callable $checkpoint): array {
     $transport('verifyPlan',$plan);
+
+    $pending=[];
     foreach ($plan['operations'] as $kind=>$operation) {
         $input=$operation+['kind'=>$kind,'snapshot'=>$plan['snapshot'],
             'parentRef'=>$refs[$operation['parent']??'']??null,'knownRef'=>$refs[$kind]??null];
@@ -75,30 +117,36 @@ function incoming_invoice_onec_export(array $plan,array $refs,callable $transpor
             $document=$transport('find',$input);
         }
         $actualRef=onec_data_guid($document['ref']??null);
-        if ($actualRef===null || ($input['knownRef']!==null && $actualRef!==$input['knownRef'])) {
+        if ($actualRef===null || ($input['knownRef']!==null && $actualRef!==$input['knownRef'])
+            || !is_bool($document['posted']??null)) {
             throw new RuntimeException('external_create_unconfirmed');
         }
         $refs[$kind]=$actualRef;
         if ($kind==='receipt') $refs['basisKey']=$plan['basisKey'];
         $checkpoint($refs,false);
-        if (($document['posted']??false)!==true) {
-            $checkpoint($refs,true);
+        if (!$document['posted']) {
             $input['knownRef']=$actualRef;
-            $transport('post',$input);
-            $document=$transport('find',$input);
-            if (($document['posted']??false)!==true || ($document['ref']??null)!==$actualRef) {
-                throw new RuntimeException('external_post_unconfirmed');
-            }
+            $pending[]=$input;
         }
     }
+
+    // Recheck stored attachments on retry as well: a remote file may have been changed or removed.
     foreach ($plan['attachments'] as $key=>$attachment) {
-        if (($refs['attachments'][$key]??null)===$attachment['ref']) continue;
         $checkpoint($refs,true);
         if ($transport('attach',$attachment+['ownerRef'=>$refs[$attachment['owner']]])!==$attachment['ref']) {
-            throw new RuntimeException('external_attachment_unconfirmed');
+            throw new IncomingInvoiceOnecIncompletePackage('onec_attachment_unconfirmed');
         }
         $refs['attachments'][$key]=$attachment['ref'];
         $checkpoint($refs,false);
+    }
+
+    foreach ($pending as $input) {
+        $checkpoint($refs,true);
+        $transport('post',$input);
+        $document=$transport('find',$input);
+        if (($document['posted']??false)!==true || ($document['ref']??null)!==$input['knownRef']) {
+            throw new RuntimeException('external_post_unconfirmed');
+        }
     }
     return $refs;
 }
@@ -197,6 +245,10 @@ function incoming_invoice_onec_process_row(array $row,callable $transport,array 
         wquery('UPDATE incoming_invoice_onec_exports SET next_attempt=DATE_ADD(NOW(6),INTERVAL 5 MINUTE),diagnostic=NULL,attempts=0'
             .$condition,$key);
         $result['payments']++;
+    } catch (IncomingInvoiceOnecIncompletePackage $error) {
+        wquery("UPDATE incoming_invoice_onec_exports SET state='retry',diagnostic=?,attempts=attempts+1,
+            next_attempt=DATE_ADD(NOW(6),INTERVAL 5 MINUTE)".$condition,[$error->getMessage(),...$key]);
+        $result['retry']++;
     } catch (IncomingInvoiceOnecReview $error) {
         wquery("UPDATE incoming_invoice_onec_exports SET diagnostic=?,next_attempt=DATE_ADD(NOW(6),INTERVAL 5 MINUTE),
             state=IF(state='exported','exported','review')".$condition,[$error->getMessage(),...$key]);
