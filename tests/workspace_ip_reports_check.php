@@ -487,6 +487,7 @@ $rentSummary=ob_get_clean();
 if ($tables['Отчёт по месяцам услуг']['headings'][4]!=='Остаток к оплате' ||
     $tables['Отчёт по месяцам услуг']['total'][4]!=='—' ||
     count($tables['Отчёт по месяцам услуг']['headings'])!==7 || isset($tables['Счета по статусам']) ||
+    str_contains($rentSummary,'>Выставление<') || str_contains($rentSummary,'>Оплата<') ||
     $tables['Отчёт по месяцам услуг']['rowLinks'][0]['href']!=='/ip-reports?report=monthly-rent-invoices&month=2026-10' ||
     !str_contains($rentSummary,'Счета за аренду по месяцам услуг (без НДС)') || str_contains($rentSummary,'Источник — 1С') ||
     str_contains($rentSummary,'Покрытие исходных дат') || str_contains($rentSummary,'Просрочка и срок без этих данных') ||
@@ -499,6 +500,12 @@ $ipData['rows'][]=array_replace($ipData['rows'][0],['service_month'=>'2026-11'])
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
 $rentPanel=ob_get_clean();
+if ($tables['Выставление']['rows']!==[['Сумма выставленных счетов','200 ₽']]
+    || $tables['Оплата']['rows']!==[['Оплачено по 1С','100 ₽'],['Ждёт оплаты','0 ₽'],['Просроченный остаток','30 ₽'],['Всего осталось оплатить','—']]
+    || $tables['Выставление']['layoutPart']!=='month-issuance' || $tables['Оплата']['layoutPart']!=='month-payments'
+    || $tables['Оплата']['alertAmounts']!==[2=>[0,1]] || !str_contains($rentPanel,'>Оплата по арендаторам<')) {
+    throw new RuntimeException('Rent month issuance and payment blocks must display the selected month amounts');
+}
 if ($tables['Счета']['headings']!==['Счёт 1С','Дата счёта','Арендатор','Выставлено','Оплачено по 1С','Просрочено']
     || $tables['Счета']['rows']!==[['ТЕСТ-1','28.10.2026','Учебный арендатор','200 ₽','—','30 ₽']]
     || $tables['Счета']['layoutPart']!=='month-invoices' || $tables['Счета']['alertAmounts']!==[5]
@@ -508,6 +515,13 @@ if ($tables['Счета']['headings']!==['Счёт 1С','Дата счёта','�
     || !str_contains($rentPanel,'class="analytics-panel"') || !str_contains($rentPanel,'data-ip-month-divider')
     || !str_contains($rentPanel,'#ip-month-2026-10') || str_contains($rentPanel,'<dialog')) {
     throw new RuntimeException('The selected rent month must show the six summary columns with net amounts');
+}
+$ipData['months'][0]['overdue_amount']='0.00';
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
+ob_end_clean();
+if ($tables['Оплата']['rows'][2]!==['Просроченный остаток','—'] || $tables['Оплата']['alertAmounts']!==[]) {
+    throw new RuntimeException('A zero overdue total has a dash without warning in the rent month payment block');
 }
 array_pop($ipData['rows']);
 $_GET=[];
@@ -520,7 +534,8 @@ if (count($tables['Счета']['headings'])!==14 || $tables['Счета']['layo
     || $tables['Счета']['headings'][7]!=='Остаток к оплате' ||
     $tables['Счета']['rows'][0][7]!=='—' || $tables['Счета']['rows'][0][12]!=='Нет данных об оплате' ||
     $tables['Счета']['secondaryAmounts'][0][5]!=='210 ₽' || str_contains($fullRent,'Суммы за месяц услуг.') ||
-    str_contains($fullRent,'Покрытие исходных дат') || str_contains($fullRent,'Просрочка и срок без этих данных')) {
+    str_contains($fullRent,'Покрытие исходных дат') || str_contains($fullRent,'Просрочка и срок без этих данных') ||
+    str_contains($fullRent,'>Выставление<') || str_contains($fullRent,'>Оплата<')) {
     throw new RuntimeException('The invoice detail must retain net and gross amounts in the correct columns');
 }
 $ipData['rows'][0]['payment_status']='unpaid';
