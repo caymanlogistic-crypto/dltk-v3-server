@@ -1,10 +1,3 @@
-<?php
-require_once __DIR__.'/../src/WorkspaceManualInvoiceImport.php';
-if (!manual_invoice_upload_allowed() || !manual_invoice_storage_ready()) return;
-?>
-<div class="vitrine-grid-tools">
-  <button class="btn btn-primary" type="button" aria-haspopup="dialog" data-incoming-invoice-upload-open>Загрузить счёт</button>
-</div>
 <dialog class="vitrine-status-dialog" id="incoming-invoice-upload" aria-labelledby="incoming-invoice-upload-title"
         data-incoming-invoice-upload="<?= $escape($viewUrl('/api/incoming-invoice-files')) ?>">
   <form>
