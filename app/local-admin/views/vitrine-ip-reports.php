@@ -48,7 +48,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
           <tr>
             <?php foreach ($row as $index=>$value): ?>
             <td class="<?= in_array($index,$amounts,true) ? 'analytics-amount' : 'analytics-wrap-text' ?>">
-              <?php if (($alertAmounts[$rowIndex]??null)===$index && $value!==null && $value!=='—'): ?>
+              <?php if (in_array($index,(array)($alertAmounts[$rowIndex]??[]),true) && $value!==null && $value!=='—'): ?>
                 <strong class="analytics-amount-warning"><?= $escape((string)$value) ?></strong>
               <?php else: ?><?= $escape((string)($value??'—')) ?><?php endif; ?>
               <?php if (isset($secondaryAmounts[$rowIndex][$index])): ?>

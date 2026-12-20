@@ -2,6 +2,10 @@
 $month=$ipReport['month'];
 $expenseColumns=[$ipData['parts']['variable-expenses-part-one'],$ipData['parts']['variable-expenses-part-two'],$ipData];
 $money=static fn(mixed $value): string=>workspace_ip_report_decimal($value,'₽');
+$moneyWithoutZero=static function(mixed $value) use ($money): string {
+    $formatted=$money($value);
+    return $formatted==='0 ₽' ? '—' : $formatted;
+};
 $issuanceColumns=[];
 $paymentColumns=[];
 foreach ($expenseColumns as $column) {
@@ -10,13 +14,13 @@ foreach ($expenseColumns as $column) {
     $issuanceColumns[]=[
         'Всего расходов по расчёту'=>$money($totals['allocated_charges']??null),
         'К возмещению арендаторами по расчёту'=>$money($totals['reimbursable']??null),
-        'Расходы за дни без аренды'=>$money($totals['noncompensated']??null),
+        'Расходы за дни без аренды'=>$moneyWithoutZero($totals['noncompensated']??null),
         'Сумма выставленных счетов'=>$money($totals['posted']??null),
     ];
     $paymentColumns[]=[
         'Поступило по счетам'=>$money($totals['paid']??null),
         'Остаток без просрочки'=>$money($collections['waiting']['amount']??null),
-        'Просроченный остаток'=>$money($collections['overdue']['amount']??null),
+        'Просроченный остаток'=>$moneyWithoutZero($collections['overdue']['amount']??null),
         'Всего осталось оплатить'=>$money($totals['balance']??null),
     ];
 }
@@ -26,6 +30,7 @@ $rows=static function(array $columns): array {
     return $rows;
 };
 $headings=['Показатель','Часть 1','Часть 2','Итого'];
+$warningCells=[0,1,2,3];
 $invoiceGroups=['overdue'=>[],'waiting'=>[],'review'=>[],'paid'=>[]];
 foreach ($ipData['rows'] as $entry) {
     $invoice=$entry['invoice']??[];
@@ -58,11 +63,11 @@ $overdueAmounts=array_fill(0,count($invoiceGroups['overdue']),6);
   <?php require __DIR__.'/vitrine-ip-expense-months.php'; ?>
   <p class="analytics-note">Расчётный месяц <?= $escape(substr($month,5).'.'.substr($month,0,4)) ?>. Суммы без НДС.</p>
   <h3 class="analytics-appendix-title">Выставление</h3>
-  <?php $renderIpTable('Выставление',$headings,$rows($issuanceColumns),[1,2,3],layoutPart:'summary'); ?>
+  <?php $renderIpTable('Выставление',$headings,$rows($issuanceColumns),[1,2,3],alertAmounts:[2=>$warningCells],layoutPart:'summary'); ?>
 </section>
 <section class="analytics-list">
   <h3 class="analytics-appendix-title">Оплата</h3>
-  <?php $renderIpTable('Оплата',$headings,$rows($paymentColumns),[1,2,3],layoutPart:'payments'); ?>
+  <?php $renderIpTable('Оплата',$headings,$rows($paymentColumns),[1,2,3],alertAmounts:[2=>$warningCells],layoutPart:'payments'); ?>
   <?php foreach ($ipData['missing_sources'] as $sourceGap): ?>
     <?php if (str_starts_with($sourceGap,'Покрытие исходных дат счетов 1С начинается ')) continue; ?>
     <p class="analytics-note"><?= $escape($sourceGap) ?></p>

@@ -307,11 +307,16 @@ $ipData=workspace_ip_reports_page(['report'=>$expenseSummary],$source)['data'];
 $ipSelected=$expenseSummary;
 $ipData['parts'][$expenses]['totals']['posted']='80.45';
 $ipData['parts'][$expensesTwo]['totals']['posted']='50.50';
+$ipData['parts'][$expenses]['totals']['noncompensated']='21.50';
+$ipData['parts'][$expensesTwo]['totals']['noncompensated']='0.00';
+$ipData['totals']['noncompensated']='21.50';
 $ipData['totals']['posted']='100.95';
 $ipData['totals']['without_compensation']='912.34';
 $ipData['totals']['balance']='25.95';
 $ipData['collections']['waiting']['amount']='15.00';
 $ipData['collections']['overdue']['amount']='10.95';
+$ipData['parts'][$expenses]['collections']['overdue']['amount']='10.95';
+$ipData['parts'][$expensesTwo]['collections']['overdue']['amount']='0.00';
 $ipData['missing_sources']=[
     'Покрытие исходных дат счетов 1С начинается 2026-09-15.',
     'Регистр оплаты счетов 1С ещё не загружен.',
@@ -343,7 +348,10 @@ if (!str_contains($combinedExpenseSummary,'Суммы без НДС')
     || !in_array(['Сумма выставленных счетов','80,45 ₽','50,50 ₽','100,95 ₽'],$moneyRows,true)
     || !in_array(['Всего осталось оплатить','—','—','25,95 ₽'],$moneyRows,true)
     || !in_array(['Остаток без просрочки','—','—','15 ₽'],$moneyRows,true)
-    || !in_array(['Просроченный остаток','—','—','10,95 ₽'],$moneyRows,true)
+    || $tables['Выставление']['rows'][2]!==['Расходы за дни без аренды','21,50 ₽','—','21,50 ₽']
+    || $tables['Оплата']['rows'][2]!==['Просроченный остаток','10,95 ₽','—','10,95 ₽']
+    || $tables['Выставление']['alertAmounts']!==[2=>[0,1,2,3]]
+    || $tables['Оплата']['alertAmounts']!==[2=>[0,1,2,3]]
     || count($moneyRows)!==8
     || array_column($tables,'layoutPart')!==['summary','payments','invoices']) {
     throw new RuntimeException('The expense summary must show money, retain source warnings and omit the archive note');
