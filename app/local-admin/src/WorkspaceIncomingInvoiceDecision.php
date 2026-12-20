@@ -59,7 +59,7 @@ function diadoc_incoming_invoice_review_actions(array $comparison,string $state,
         $issues=array_filter(array_column($comparison['lines']??[],'issue'));
         $reason=$comparison['messages'][0]??($issues ? reset($issues) : 'Не подтверждены рейсы и ставки по всем строкам счёта.');
     }
-    $canApprove=$reason===null && (!$comparison['hasDifference'] || $senior);
+    $canApprove=$reason===null && ($senior || ($state==='review' && !$comparison['hasDifference']));
     $actions=$canApprove ? ['approve'] : [];
     if ($worker && !$senior && $state==='review') $actions[]='escalate';
     if (!$canApprove && $reason===null && $comparison['hasDifference']) {

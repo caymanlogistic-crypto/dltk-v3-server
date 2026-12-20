@@ -131,6 +131,8 @@ try {
     $different=['state'=>'different','hasDifference'=>true,'lines'=>[$readyLine]];
     $unmatched=array_replace($different,['lines'=>[array_replace($readyLine,['issue'=>'Нет ставки для сверки'])]]);
     if (diadoc_incoming_invoice_review_actions($matched,'review',true,true,false)!==[['approve','escalate'],null]
+        || diadoc_incoming_invoice_review_actions($matched,'senior_review',true,true,false)!==[[],null]
+        || diadoc_incoming_invoice_review_actions($matched,'senior_review',true,false,true)!==[['approve'],null]
         || diadoc_incoming_invoice_review_actions($different,'review',true,true,false)[0]!==['escalate']
         || diadoc_incoming_invoice_review_actions($different,'senior_review',true,false,true)!==[['approve'],null]
         || diadoc_incoming_invoice_review_actions($unmatched,'senior_review',true,true,true)!==[[],'Нет ставки для сверки']
