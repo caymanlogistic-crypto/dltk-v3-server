@@ -214,6 +214,9 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,
         $amount=$position['amountMinor']??null;
         $issue=diadoc_rate_trip_status($trip,!empty($position['dateConflict'])) ?? match (true) {
             !is_int($amount) || $amount<0=>'Проверьте сумму услуги.',
+            !$terminal && $key===null && ($position['source']??null)==='register'
+                && in_array($position['label']??null,['Доплата без денежной разбивки','Доплаты без денежной разбивки'],true)
+                =>'Нужна денежная разбивка доплат в реестре',
             $key===null=>'Не определено поле ЛК для услуги',
             default=>null,
         };

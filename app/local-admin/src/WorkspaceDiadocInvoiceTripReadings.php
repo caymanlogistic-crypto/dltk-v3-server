@@ -6,10 +6,10 @@ require_once __DIR__.'/WorkspaceDiadocCarrierWorkbookServices.php';
 require_once __DIR__.'/WorkspaceDiadocReferencedPdfRegister.php';
 require_once __DIR__.'/WorkspaceDiadocHistoricalUpd.php';
 
-const DIADOC_INVOICE_TRIP_READING_VERSION=13;
+const DIADOC_INVOICE_TRIP_READING_VERSION=16;
 const DIADOC_INVOICE_TRIP_SUPPORTED_VERSION=9;
 const DIADOC_INVOICE_XML_TRIP_READING_VERSION=12;
-const DIADOC_SIGNED_CARRIER_TRIP_READING_VERSION=15;
+const DIADOC_SIGNED_CARRIER_TRIP_READING_VERSION=17;
 const DIADOC_INVOICE_TRIP_TOLERANCE_DAYS=7;
 const DIADOC_INVOICE_TRIP_DATES=['дата перевозки','дата рейса','дата доставки','дата доставки ктк','дата выгрузки','дата загрузки','дата подачи'];
 const DIADOC_INVOICE_TRIP_CONTAINERS=['номер контейнера','№ контейнера','контейнер','номер ктк','№ ктк'];
