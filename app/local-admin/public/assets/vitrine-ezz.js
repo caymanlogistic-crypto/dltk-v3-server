@@ -1,9 +1,75 @@
 (() => {
   const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content;
   const controls = new WeakMap();
+  const fieldHelp = new WeakMap();
+
+  function createFieldHelp(dialog) {
+    let open;
+    function close(restoreFocus=false) {
+      if (!open) return;
+      const {button,note}=open;
+      open=null;
+      note.hidden=true;
+      button.setAttribute('aria-expanded','false');
+      button.removeAttribute('aria-describedby');
+      if (restoreFocus) button.focus({preventScroll:true});
+    }
+    function field(caption,help,id) {
+      if (!help) return {caption,note:null};
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='btn btn-icon';
+      button.textContent='?';
+      button.dataset.ezzFieldHelpControl='';
+      button.setAttribute('aria-label','Как заполняется поле «'+caption.textContent+'»');
+      button.setAttribute('aria-expanded','false');
+      const note=document.createElement('div');
+      note.id=id+'-help';
+      note.className='vitrine-invoice-difference';
+      note.dataset.ezzFieldHelpControl='';
+      note.hidden=true;
+      const source=document.createElement('div');
+      source.textContent='Источник — '+help.source;
+      const explanation=document.createElement('div');
+      explanation.textContent=help.text;
+      note.append(source,explanation);
+      button.setAttribute('aria-controls',note.id);
+      button.addEventListener('click',()=>{
+        const wasOpen=!note.hidden;
+        close();
+        if (wasOpen) return;
+        note.hidden=false;
+        button.setAttribute('aria-expanded','true');
+        button.setAttribute('aria-describedby',note.id);
+        open={button,note};
+      });
+      return {button,caption,note};
+    }
+    function heading(caption,text,id) {
+      const help=field(caption,text,id);
+      if (!help.button) return {heading:caption,note:null};
+      const row=document.createElement('div');
+      row.className='field-label-row';
+      row.append(caption,help.button);
+      return {heading:row,note:help.note};
+    }
+    dialog.addEventListener('keydown',event=>{
+      if (event.key==='Escape' && !event.defaultPrevented && open?.button.getClientRects().length) {
+        event.preventDefault();
+        close(true);
+      }
+    });
+    dialog.addEventListener('close',()=>{if (!dialog.open) close();});
+    return {field,heading,close};
+  }
+
+  function helpHeading(dialog, caption, key, id) {
+    const {helper, tips} = fieldHelp.get(dialog);
+    return helper.heading(caption, tips[key.replace(/^points\.[1-9]\d*\./,'points.unload.')], id);
+  }
   const canChangeForm = model => model.editable || model.preview;
-  const request = async (url, body) => {
-    const options = {headers: {'Accept': 'application/json'}, cache: 'no-store'};
+  const request = async (url, body, signal) => {
+    const options = {headers: {'Accept': 'application/json'}, cache: 'no-store', signal};
     if (body) {
       options.method = 'POST';
       options.headers['Content-Type'] = 'application/json';
@@ -214,7 +280,7 @@
     return index === undefined ? data[name] : data[name]?.[index]?.[fieldName];
   }
 
-  function appendSourcePicker(dialog, anchor, title, choices, eligible, selectable = () => true) {
+  function appendSourcePicker(dialog, anchor, title, helpKey, choices, eligible, selectable = () => true) {
     if (!choices?.length) return;
     const control = controls.get(dialog);
     const {fields} = control;
@@ -268,7 +334,9 @@
     label.textContent = title;
     picker.field.id = 'ezz-source-' + anchor;
     label.htmlFor = picker.field.id;
-    wrapper.append(label,picker.element);
+    const {heading, note} = helpHeading(dialog, label, helpKey, picker.field.id);
+    wrapper.append(heading,picker.element);
+    if (note) wrapper.append(note);
     fields.get(anchor).field.closest('.vitrine-invoice-party-fields').append(wrapper);
     control.sourcePickers.push(() => {
       const current = control.selectedSources[anchor];
@@ -306,6 +374,7 @@
     const expanded = [...sections].find(([, item]) => item.section.open)?.[0];
     fields.clear();
     sections.clear();
+    fieldHelp.get(dialog).helper.close();
     host.replaceChildren();
     for (const definition of model.fields) {
       const {key, group, label, type, max, required, options} = definition;
@@ -341,7 +410,10 @@
       hint.className = 'vitrine-invoice-difference';
       const id = 'ezz-' + key;
       caption.htmlFor = id;
-      caption.textContent = label + (editableFields ? (required ? ' *' : ' (необязательно)') : '');
+      caption.textContent = label;
+      const helpKey = model.state === 'archived' && ['number','date'].includes(key) ? 'archive.' + key : key;
+      const {heading, note: helpNote} = helpHeading(dialog, caption, helpKey, id);
+      if (editableFields) caption.append(required ? ' *' : ' (необязательно)');
       hint.id = id + '-error';
       const sourceValue = fieldValue(model.sourceData ?? {}, key);
       const boxConfirmed = key === 'carrierBox' && model.state && (!model.sourceReview
@@ -356,7 +428,7 @@
       }
       const entry = document.createElement('div');
       entry.className = 'vitrine-ezz-field-entry';
-      container.append(caption, entry);
+      container.append(heading, entry);
       let field;
       let read;
       const editable = editableFields && !(model.state && key === 'shipperBox');
@@ -385,15 +457,16 @@
       if (required && editable) field.setAttribute('aria-required', 'true');
       if (note) entry.append(note);
       entry.append(hint);
+      if (helpNote) entry.append(helpNote);
       sections.get(group).block.append(container);
       fields.set(key, {field, hint, read, group, required, note, sourceValue, container});
     }
     if (editableFields) {
       const value = key => String(fields.get(key)?.read() ?? '').trim();
-      appendSourcePicker(dialog,'contractNumber','Договор перевозки из 1С',model.contractChoices,
+      appendSourcePicker(dialog,'contractNumber','Договор перевозки из 1С','contractSelection',model.contractChoices,
         () => ['shipperInn','shipperBox','carrierInn'].every(key => value(key) === model.sourceData?.[key]),
         option => option.fields.contractDate <= value('date') && (!option.expires || option.expires >= value('date')));
-      appendSourcePicker(dialog,'cargoLength','Грузовое место по маркировке контейнера',model.containerPlaceChoices,
+      appendSourcePicker(dialog,'cargoLength','Грузовое место по маркировке контейнера','containerSelection',model.containerPlaceChoices,
         () => ['', '1'].includes(value('cargoPlaces')) && value('cargoPackaging') === 'CN');
     }
     renderErrors(dialog, canChangeForm(model) ? model.errors : {});
@@ -449,7 +522,20 @@
 
   async function open(dialog, button) {
     if (dialog.open) return;
-    const control = {id: button.dataset.ezzOpen, button, fields: new Map(), sections: new Map(), saving:false};
+    if (!fieldHelp.has(dialog)) {
+      let tips;
+      try {
+        tips = JSON.parse(dialog.dataset.ezzHelp || '{}');
+      } catch {
+        tips = {};
+      }
+      fieldHelp.set(dialog, {helper:createFieldHelp(dialog), tips:tips ?? {}});
+    }
+    const previous = controls.get(dialog);
+    clearTimeout(previous?.validationTimer);
+    previous?.load.abort();
+    fieldHelp.get(dialog).helper.close();
+    const control = {id: button.dataset.ezzOpen, button, load:new AbortController(), fields:new Map(), sections:new Map(), saving:false};
     controls.set(dialog, control);
     dialog.querySelector('[data-ezz-fields]').replaceChildren();
     const summary = dialog.querySelector('[data-ezz-summary]');
@@ -467,7 +553,7 @@
     dialog.querySelector('[data-ezz-send]').hidden = true;
     dialog.showModal();
     try {
-      const model = await request(detailUrl(dialog, control.id));
+      const model = await request(detailUrl(dialog, control.id), undefined, control.load.signal);
       if (dialog.open && controls.get(dialog) === control) {
         render(dialog, model);
         if (model.preview && model.loadingOwnerLookup && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
@@ -1025,7 +1111,8 @@
       if (dialog) open(dialog, button);
       return;
     }
-    const dialog = event.target.closest('[data-ezz-dialog]');
+    const dialog = event.target.closest('[data-ezz-dialog][open]');
+    if (!dialog) return;
     if (event.target.closest('[data-ezz-close]') && !controls.get(dialog)?.saving) dialog.close();
     if (event.target.closest('[data-ezz-rollback]')) void rollbackDraft(dialog);
     if (event.target.closest('[data-ezz-send]')) void sendDraft(dialog);
@@ -1067,10 +1154,11 @@
   document.addEventListener('input', updateFieldFeedback);
   document.addEventListener('change', updateFieldFeedback);
   document.addEventListener('close', event => {
-    if (!event.target.matches('[data-ezz-dialog]')) return;
+    if (!event.target.matches('[data-ezz-dialog]') || event.target.open) return;
     const control = controls.get(event.target);
     if (!control) return;
     clearTimeout(control.validationTimer);
+    control.load.abort();
     const opener = control.button.isConnected ? control.button : tripButtons(control.id)[0];
     (opener ?? document.querySelector('#workspace'))?.focus({preventScroll:true});
     controls.delete(event.target);
@@ -1080,7 +1168,8 @@
     const form = event.target;
     if (form.matches('[data-ezz-form]')) {
       event.preventDefault();
-      save(form.closest('dialog'));
+      const dialog = form.closest('dialog');
+      if (dialog?.open) save(dialog);
     }
     if (form.matches('[data-ezz-fixture-form]')) {
       event.preventDefault();

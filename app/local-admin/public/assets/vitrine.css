@@ -4788,6 +4788,33 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   box-shadow:none; outline:2px solid var(--accent); outline-offset:-2px;
 }
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) { width:min(1260px,calc(100vw - 24px)); }
+.vitrine #ezz-dialog {
+  --ezz-top:clamp(12px,6dvh,40px);
+  flex-direction:column;
+  inset-block:var(--ezz-top) auto;
+  margin-block:0;
+  max-block-size:calc(100dvh - var(--ezz-top) - 12px);
+}
+.vitrine #ezz-dialog:not([open]),
+.vitrine #ezz-dialog:not([open])::backdrop { pointer-events:none; }
+.vitrine #ezz-dialog [data-ezz-form] { max-block-size:calc(100dvh - var(--ezz-top) - 14px); }
+.vitrine #ezz-dialog .modal-body { scrollbar-gutter:stable; }
+@media (prefers-reduced-motion:no-preference) {
+  .vitrine #ezz-dialog {
+    opacity:0;
+    transition:opacity 140ms ease,display 140ms allow-discrete,overlay 140ms allow-discrete;
+  }
+  .vitrine #ezz-dialog[open] { opacity:1; }
+  .vitrine #ezz-dialog::backdrop {
+    opacity:0;
+    transition:opacity 140ms ease,display 140ms allow-discrete,overlay 140ms allow-discrete;
+  }
+  .vitrine #ezz-dialog[open]::backdrop { opacity:1; }
+  @starting-style {
+    .vitrine #ezz-dialog[open],
+    .vitrine #ezz-dialog[open]::backdrop { opacity:0; }
+  }
+}
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) .modal-head,
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) .modal-foot { padding-block:8px; }
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) .modal-body { gap:6px; padding-block:6px; }
@@ -4836,6 +4863,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 #ezz-dialog .vitrine-invoice-party-fields .field-label { line-height:1.25; overflow-wrap:anywhere; }
 #ezz-dialog .vitrine-ezz-field-entry { display:grid; align-content:start; gap:3px; min-inline-size:0; }
+#ezz-dialog .field-label-row { gap:4px; }
+#ezz-dialog .field-label-row .btn-icon {
+  flex:none; inline-size:18px; block-size:18px; color:var(--text-muted);
+}
 #ezz-dialog .vitrine-ezz-source-picker { grid-column:1 / -1; max-inline-size:520px; }
 #trip-etrn-dialog [data-etrn-observers] { margin:0 8px 5px; }
 #trip-etrn-dialog [data-etrn-observers] ol { margin:0 10px 4px; padding-inline-start:20px; }
