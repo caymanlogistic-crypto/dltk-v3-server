@@ -6,7 +6,9 @@ require_once __DIR__.'/IntegrationOnec.php';
 require_once __DIR__.'/IntegrationDiadoc.php';
 require_once __DIR__.'/WorkspaceTripBillingPrint.php';
 
-function trip_billing_demo_onec_request(string $method,string $url,?array $payload=null,?string $version=null): array {
+function trip_billing_demo_onec_request(
+    string $method,string $url,?array $payload=null,?string $version=null,int $responseLimit=2000000
+): array {
     $keys=integrations_enabled_keys('onec-demo');
     $mode=integration_onec_parameters();
     $proxy=$mode['proxyPort']??null;
@@ -27,8 +29,8 @@ function trip_billing_demo_onec_request(string $method,string $url,?array $paylo
         CURLOPT_HTTPPROXYTUNNEL=>!$direct, CURLOPT_CONNECTTIMEOUT=>8, CURLOPT_TIMEOUT=>22,
         CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
         CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
-        CURLOPT_WRITEFUNCTION=>static function($handle,string $chunk) use (&$body): int {
-            if (strlen($body)+strlen($chunk)>2000000) return 0;
+        CURLOPT_WRITEFUNCTION=>static function($handle,string $chunk) use (&$body,$responseLimit): int {
+            if (strlen($body)+strlen($chunk)>$responseLimit) return 0;
             $body.=$chunk;
             return strlen($chunk);
         },

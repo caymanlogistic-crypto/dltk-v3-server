@@ -416,7 +416,7 @@ function diadoc_invoice_related_register(array $invoice,?string $inn): ?array {
     return diadoc_invoice_resolve_register($invoice,$inn)[0];
 }
 
-function diadoc_invoice_pair_temp(array $row,?int $index): array {
+function diadoc_invoice_pair_temp(array $row,?int $index,?string $filename=null): array {
     $source=diadoc_invoice_connection_open_archive($row);
     if (!$source) throw new ApiError('not_found','Архив оригинала недоступен.',404);
     try {
@@ -441,19 +441,23 @@ function diadoc_invoice_pair_temp(array $row,?int $index): array {
             if (is_string($temp)) @unlink($temp);
             throw $failure;
         } finally { fclose($stream); }
-        $name=basename(str_replace('\\','/',$member[1]));
+        $name=$filename===null ? basename(str_replace('\\','/',$member[1])) : str_replace(['\\','/'],'_',$filename);
         $name=preg_replace('~[[:cntrl:]:?<>|*"]~u','_',$name)??'';
         return [$temp,trim($name,'. ')==='' ? 'document' : $name];
     } finally { $source->close(); }
 }
 
-function diadoc_invoice_pair_download(array $invoice,array $register): never {
+function diadoc_invoice_bundle_download(array $invoice,?array $register,array $supportFiles): never {
     $path=tempnam(private_dir(),'diadoc-pair-');
     if ($path===false) throw new RuntimeException('Cannot create the invoice package');
     $files=[];
     try {
         $files[]=diadoc_invoice_pair_temp($invoice,null);
-        $files[]=diadoc_invoice_pair_temp($register,(int)$register['archive_member']);
+        if ($register!==null) $files[]=diadoc_invoice_pair_temp($register,(int)$register['archive_member']);
+        foreach ($supportFiles as $support) {
+            $extension=strtolower($support['preview']['format']);
+            $files[]=diadoc_invoice_pair_temp($support['row'],$support['index'],$support['name'].'.'.$extension);
+        }
         $zip=new ZipArchive();
         if ($zip->open($path,ZipArchive::CREATE|ZipArchive::OVERWRITE)!==true) throw new RuntimeException('Cannot open the invoice package');
         try {
@@ -473,7 +477,8 @@ function diadoc_invoice_pair_download(array $invoice,array $register): never {
             fclose($stream);
             throw new RuntimeException('Cannot read the invoice package size');
         }
-        diadoc_invoice_connection_attachment($stream,'Счёт-и-реестр-'.(int)$invoice['id'].'.zip',(int)$size['size'],'application/zip');
+        $name=$supportFiles ? 'Комплект-счёта-' : 'Счёт-и-реестр-';
+        diadoc_invoice_connection_attachment($stream,$name.(int)$invoice['id'].'.zip',(int)$size['size'],'application/zip');
     } finally {
         foreach ($files as [$file]) @unlink($file);
         @unlink($path);

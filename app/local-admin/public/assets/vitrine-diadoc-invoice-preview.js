@@ -13,6 +13,8 @@ const diadocPostingLabel='Разнесено';
 const diadocWorkflowStates={
   review:'На проверке',
   senior_review:'На согласовании',
+  waiting_support:'Ожидает УПД или акт',
+  recheck_required:'Возвращён администратору',
   prepare_pending:'Передача на подпись ожидает подтверждения',
   reject_pending:'Отклонение ожидает подтверждения',
   revoke_pending:'Аннулирование ожидает подтверждения',
@@ -24,11 +26,18 @@ const diadocWorkflowStates={
   operation_failed:'Действие в Диадоке не подтверждено'
 };
 
-window.VitrineDiadocWorkflowLabel=workflow=>Object.hasOwn(diadocWorkflowStates,workflow?.state)
-  ? diadocWorkflowStates[workflow.state] : '';
+window.VitrineDiadocWorkflowLabel=workflow=>{
+  if (workflow?.workflowVersion===2 && workflow.state==='waiting_support') return 'Согласован · ожидает УПД или акт';
+  if (workflow?.workflowVersion===2 && ['prepare_pending','approved','accepted'].includes(workflow.state)) return 'Согласован';
+  return Object.hasOwn(diadocWorkflowStates,workflow?.state) ? diadocWorkflowStates[workflow.state] : '';
+};
 
 window.VitrineDiadocWorkflowDocument=(link,workflow,posted=false)=>{
-  const label=posted ? diadocPostingLabel : workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
+  const decision=workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
+  const label=workflow?.workflowVersion===2 && workflow.state==='waiting_support' ? decision
+    : workflow?.workflowVersion===2 && workflow.signatureLabel
+    ? [decision,workflow.signatureLabel].join(' · ')
+    : posted ? diadocPostingLabel : decision;
   if (!label) return link;
   const status=document.createElement('span');
   status.className='registry-ui-secondary';
@@ -290,6 +299,16 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   }
   message.textContent=[...messages,result].filter(Boolean).join(' ');
   message.hidden=!message.textContent;
+  const paymentList=services.querySelector('[data-diadoc-trip-payments]');
+  if (paymentList) {
+    const payments=(comparison?.tripPayments??[]).map(payment=>{
+      const item=document.createElement('li');
+      item.textContent=`Рейс №${payment.tripNumber} · оплачено ${money(payment.paidMinor)} · остаток ${money(payment.balanceMinor)}`;
+      return item;
+    });
+    paymentList.replaceChildren(...payments);
+    paymentList.hidden=!payments.length;
+  }
   services.hidden=false;
 };
 
@@ -313,7 +332,13 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const title=dialog.querySelector('#diadoc-invoice-selector-title');
   const party=dialog.querySelector('[data-diadoc-preview-party]');
   const close=dialog.querySelector('.modal-close');
+  const compactSummary=Boolean(dialog.querySelector('[data-diadoc-invoice-summary]'));
   const workflowStatus=dialog.querySelector('[data-diadoc-workflow-status]');
+  const workflowPayment=dialog.querySelector('[data-diadoc-workflow-payment]');
+  const paymentPaid=workflowPayment?.querySelector('[data-diadoc-workflow-paid]');
+  const paymentPaidStatus=workflowPayment?.querySelector('[data-diadoc-workflow-paid-status]');
+  const paymentBalance=workflowPayment?.querySelector('[data-diadoc-workflow-balance]');
+  const currency=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
   const workflowButtons=[...dialog.querySelectorAll('[data-diadoc-workflow-action]')];
   const revocationLinks=[...dialog.querySelectorAll('[data-diadoc-revocation-document]')];
   const workflowDialog=root.querySelector('[data-diadoc-workflow-dialog]');
@@ -333,18 +358,42 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     invoiceWorkflow=workflow;
     if (workflowStatus) {
       const revocationOnly=workflowStatus.hasAttribute('data-diadoc-revocation-only');
-      const label=!revocationOnly || ['revoked','revoke_pending'].includes(workflow?.state)
+      const label=!revocationOnly || ['recheck_required','revoked','revoke_pending'].includes(workflow?.state)
         ? window.VitrineDiadocWorkflowLabel(workflow) : '';
+      const waiting=compactSummary && workflow?.workflowVersion===2 && workflow.state==='waiting_support';
       workflowStatus.hidden=!label;
-      workflowStatus.querySelector('[data-diadoc-workflow-state]').textContent=label;
+      workflowStatus.querySelector('[data-diadoc-workflow-state]').textContent=waiting ? 'Согласован' : label;
+      const accounting=workflow?.accounting;
+      const hasPayment=Number.isInteger(accounting?.paidMinor) && Number.isInteger(accounting?.balanceMinor);
+      if (workflowPayment) {
+        workflowPayment.hidden=!label || !hasPayment;
+        const paidAmount=hasPayment ? currency.format(accounting.paidMinor/100) : '';
+        const balanceAmount=hasPayment ? currency.format(accounting.balanceMinor/100) : '';
+        const fullyPaid=hasPayment && accounting.balanceMinor===0 && accounting.paidMinor>0;
+        if (compactSummary) {
+          paymentPaid.textContent=paidAmount;
+          paymentBalance.textContent=balanceAmount;
+          paymentPaidStatus.hidden=!fullyPaid;
+        } else {
+          workflowPayment.textContent=!hasPayment ? '' : fullyPaid
+            ? 'Оплачен' : `Оплачено ${paidAmount} · Остаток ${balanceAmount}`;
+        }
+      }
+      const waitingForClosing=waiting && workflow.waitingForClosing!==false;
+      const defaultClosingReason=waitingForClosing && workflow.blockReason==='Решение сохранено. Ожидается УПД или акт.';
+      const signatureLabel=waiting ? (waitingForClosing ? 'Ожидает УПД или акт' : '') : workflow?.signatureLabel;
       const details=[
-        ['block',workflow?.blockReason],
-        ['comment',workflow?.comment ? `Комментарий · ${workflow.comment}` : '']
+        ['block',[defaultClosingReason ? '' : workflow?.blockReason,
+          accounting?.state==='review' ? accounting.diagnosticMessage : ''].filter(Boolean).join(' ')],
+        ['comment',workflow?.comment ? `Комментарий · ${workflow.comment}` : ''],
+        ['signature',signatureLabel],
       ];
       for (const [field,text] of details) {
         const element=workflowStatus.querySelector(`[data-diadoc-workflow-${field}]`);
-        element.textContent=text || '';
-        element.hidden=!text;
+        if (element) {
+          element.textContent=text || '';
+          element.hidden=!text;
+        }
       }
       if (label && workflow?.needsRecheck) {
         retry.textContent='Обновить сверку';
@@ -356,20 +405,32 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     for (const button of workflowButtons) {
       const operation=button.dataset.diadocWorkflowAction;
       button.hidden=!workflow?.actions?.includes(operation);
+      if (operation==='revoke') {
+        button.textContent=workflow?.source==='manual' ? 'Аннулировать' : 'Аннулировать в Диадоке';
+      }
+      if (operation==='approve') button.textContent=workflow?.workflowVersion===2 ? 'Передать в бухгалтерию' : 'Согласовать';
     }
-    let hasRevocationLinks=false;
-    for (const [index,link] of revocationLinks.entries()) {
-      const url=workflow?.revocationDocuments?.[index];
-      link.hidden=!url;
-      if (url) {
-        link.href=url;
-        hasRevocationLinks=true;
-      } else {
-        link.removeAttribute('href');
+    const urls=workflow?.revocationDocuments??[];
+    while (revocationLinks.length>2) revocationLinks.pop().remove();
+    if (workflow?.workflowVersion===2 && revocationLinks.length) {
+      for (let index=revocationLinks.length;index<urls.length;index++) {
+        const previous=revocationLinks.at(-1);
+        const link=previous.cloneNode();
+        previous.after(link);
+        revocationLinks.push(link);
       }
     }
+    for (const [index,link] of revocationLinks.entries()) {
+      const url=urls[index];
+      link.hidden=!url;
+      if (workflow?.workflowVersion===2) link.textContent=index===0
+        ? 'Открыть счёт в Диадоке' : `Открыть закрывающий документ ${index} в Диадоке`;
+      if (url) link.href=url;
+      else link.removeAttribute('href');
+    }
+    const hasRevocationLinks=urls.length>0;
     if (ratePost) {
-      ratePost.hidden=!(comparison?.canPost && (!workflow || workflow.state==='accepted'));
+      ratePost.hidden=!(comparison?.canPost && (!workflow || workflow.workflowVersion===2 || workflow.state==='accepted'));
       ratePost.className=comparison?.state==='different' ? 'btn btn-danger' : 'btn btn-primary btn-success';
     }
     if (hasRevocationLinks || workflowButtons.some(button=>!button.hidden) || ratePost && !ratePost.hidden) footer.hidden=false;
@@ -429,8 +490,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       }
       const item=data.document??data;
       approval=item.approval??null;
-      hasWorkflowRegister=Boolean(item.hasRegister || item.bundleUrl);
-      party.textContent=item.partyName??'';
+      hasWorkflowRegister=Boolean(item.hasRegister);
+      party.textContent=[item.partyName,item.source==='manual' ? 'Загружен файлом' : ''].filter(Boolean).join(' · ');
       party.hidden=!party.textContent;
       for (const file of item.previews??[]) {
         const row=document.createElement('li');
@@ -441,7 +502,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
           download.textContent='Скачать';
           download.setAttribute('aria-label','Скачать '+file.name);
           download.href=url({file:file.index,version:item.archiveVersion});
-          row.append(' · ',download);
+          if (!compactSummary) row.append(' · ');
+          row.append(download);
         }
         files.append(row);
       }
@@ -475,12 +537,14 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (approval?.hidden) status.textContent=[status.textContent,'Верните счёт в сводку перед передачей.'].filter(Boolean).join(' ');
       if (item.bundleUrl) {
         bundle.href=item.bundleUrl;
+        bundle.textContent=item.bundleLabel || 'Скачать счёт и реестр';
         bundle.hidden=false;
         footer.hidden=false;
       }
       if (item.rawArchive && item.archive && item.archiveVersion) {
         archive.hidden=false;
-        archive.textContent=item.bundleUrl ? 'Архив сообщения Диадока' : 'Скачать комплект Диадока';
+        archive.textContent=item.source==='manual' ? 'Скачать комплект'
+          : item.bundleUrl ? 'Архив сообщения Диадока' : 'Скачать комплект Диадока';
         archive.href=url({archive:'1',version:item.archiveVersion});
         footer.hidden=false;
       }
@@ -540,7 +604,18 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       workflowField('title').textContent=button.textContent+'?';
       workflowField('document').textContent=[title.textContent,party.textContent,
         hasWorkflowRegister ? 'Счёт и реестр целиком' : ''].filter(Boolean).join(' · ');
-      workflowField('revocation-hint').hidden=operation!=='revoke';
+      const revocationHint=workflowField('revocation-hint');
+      const warnings=[];
+      if (operation==='revoke') {
+        if (invoiceWorkflow.source!=='manual') {
+          warnings.push('ЛК покажет ссылки на документы. Предложения нужно подписать в Диадоке.');
+        }
+        if (invoiceWorkflow.accounting?.hasOnec) {
+          warnings.push('Этот счёт находится в 1С. Сообщите бухгалтерии об аннулировании.');
+        }
+      }
+      revocationHint.textContent=warnings.join(' ');
+      revocationHint.hidden=!warnings.length;
       workflowField('reason').hidden=!withComment;
       workflowField('reason-label').textContent=reasonLabel;
       workflowComment.disabled=!withComment;
@@ -588,7 +663,14 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         }
         workflowDraft=null;
         renderWorkflow(data.workflow);
+        if (operation==='approve' && data.workflow.workflowVersion===2 && data.workflow.state==='waiting_support') {
+          window.PlanexNotifications.show({tone:'info',message:data.workflow.waitingForClosing
+            ? 'Счёт согласован. Передадим в бухгалтерию, когда поступит УПД или акт.'
+            : 'Счёт согласован. Передадим в бухгалтерию, когда будет доступен полный комплект.'});
+        }
+        if (data.workflow.warning) window.PlanexNotifications.show({tone:'warning',message:data.workflow.warning});
         refreshTransferList=true;
+        workflowNeedsReload=true;
         workflowDialog.close();
       } catch (error) {
         if (!workflowDialog.open) return;

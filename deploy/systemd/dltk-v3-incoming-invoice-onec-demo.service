@@ -1,0 +1,14 @@
+[Unit]
+Description=Synchronize approved DLTK supplier invoices and payments with demo 1C
+After=network-online.target mysql.service
+Wants=network-online.target
+ConditionPathExists=/etc/dltk-v3/incoming-invoice-onec-demo.env
+
+[Service]
+Type=oneshot
+User=dltk-v3-test
+Group=dltk-v3-test
+EnvironmentFile=/etc/dltk-v3/incoming-invoice-onec-demo.env
+ExecStart=/usr/bin/php8.4 ${DLTK_INCOMING_ONEC_RUNNER} --run-demo
+UMask=0077
+NoNewPrivileges=true

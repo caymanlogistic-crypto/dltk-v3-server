@@ -11,7 +11,7 @@ function diadoc_carrier_service_mapping(string $label): array {
         return ['type'=>'overweight','fields'=>['DL','DM']];
     }
     if ($name==='каждый километр по плановому маршруту') return ['type'=>'transport','fields'=>['Y','CW','CX']];
-    if (preg_match('/^(?:автоперевозка|автодоставка|перевозка (?:контейнера|груж[её]ного ктк)|организация перевозки контейнера|доставка в пределах мкад|организация автотранспортных услуг|(?:авто)?транспортные услуги|услуги по перевозке|ставка(?:,\s*руб)? за рейс|ставка,\s*руб)\b/u',$name)
+    if (preg_match('/^(?:автоперевозка|автодоставка|перевозка (?:контейнера|груж[её]ного ктк)|организация перевозки контейнера|доставка в пределах мкад|организация (?:автотранспортных услуг|услуг по перевозке груза по маршруту)|(?:авто)?транспортные услуги|услуги по перевозке|ставка(?:,\s*руб)? за рейс|ставка,\s*руб)\b/u',$name)
         && !preg_match('/\b(?:реестр\p{L}*|просто[йя]|перевес\p{L}*|перепробег\p{L}*|тоннаж\p{L}*|доплат\p{L}*|'
             .'дополнительн\p{L}*\s+услуг\p{L}*|платн\p{L}*\s+дорог\p{L}*|переадресаци\p{L}*|'
             .'хранени\p{L}*|погрузк\p{L}*|разгрузк\p{L}*|экспедировани\p{L}*|комисси\p{L}*)\b/u',$name)
@@ -165,7 +165,9 @@ function diadoc_carrier_invoice_services(string $text,bool $verifiedCarrierLayou
     $text=preg_replace('/\R/u',"\n",$text)??$text;
     $headerPattern='/^\h*№(?:\h*1)?\s+(?:артикул\s+)?(?:товары\h*\(работы,\h*услуги\)|наименование(?:\h+услуги)?|(?<code>товар\h*\(услуга\)\s+код))\s+'
         .'(?:кол[-‐‑–]во|количество)\s+(?:ед\.?(?:\h+изм\.?)?\s+)?цена\s+(?:(?<vat>ставка\s+ндс\s+сумма\s+ндс)\s+)?сумма\h*$/imu';
-    if (preg_match_all($headerPattern,$text,$headers,PREG_OFFSET_CAPTURE)!==1) return diadoc_carrier_raw_vat_services($text);
+    if (preg_match_all($headerPattern,$text,$headers,PREG_OFFSET_CAPTURE)!==1) {
+        return diadoc_carrier_single_transport_vat_service($text) ?: diadoc_carrier_raw_vat_services($text);
+    }
     [$header,$offset]=$headers[0][0];
     $tail=substr($text,$offset+strlen($header));
     $money='(?:\d{1,9}|\d{1,3}(?:\h\d{3}){1,2})[,.]\d{2}';
@@ -177,7 +179,9 @@ function diadoc_carrier_invoice_services(string $text,bool $verifiedCarrierLayou
     foreach ($totals as $footer) {
         $kind=preg_replace('/\h+/u',' ',mb_strtolower($footer['kind'][0]));
         $amount=diadoc_invoice_register_minor($footer['amount'][0]);
-        if ($amount===null || $amount===0 || isset($kinds[$kind]) || ($total!==null && $total!==$amount)) return [];
+        if ($amount===null || $amount===0 || isset($kinds[$kind]) || ($total!==null && $total!==$amount)) {
+            return diadoc_carrier_single_transport_vat_service($text);
+        }
         $kinds[$kind]=true;
         $total=$amount;
     }
@@ -258,6 +262,38 @@ function diadoc_carrier_verified_invoice_positions(array $services): array {
     }
     unset($line);
     return $services;
+}
+
+function diadoc_carrier_single_transport_vat_service(string $text): array {
+    $header='/^\h*№\h+Товары\h*\(работы,\h*услуги\)\h+Кол[-‐‑–]во\h+Ед\.\h*(?:изм\.)?\h+Цена\h+Сумма\h*\n'
+        .'(?:\h*изм\.\h*\n)?/imu';
+    $money='(?:\d{1,9}|\d{1,3}(?:\h\d{3}){1,2})[,.]\d{2}';
+    $footer='/^\h*Итого\h*:\h*(?<net>'.$money.')\h*\n\h*Сумма\h+НДС\h*:\h*(?<tax>'.$money.')'
+        .'\h*\n\h*Всего\h+к\h+оплате\h*:\h*(?<gross>'.$money.')'
+        .'\h*\n\h*Всего\h+наименований\h+1\h*,?\h+на\h+сумму\h+(?<declared>'.$money.')\h+руб\.?\h*$/imu';
+    if (preg_match_all($header,$text,$headers,PREG_OFFSET_CAPTURE)!==1
+        || preg_match_all($footer,$text,$footers,PREG_SET_ORDER|PREG_OFFSET_CAPTURE)!==1) return [];
+    [$heading,$start]=$headers[0][0];
+    $start+=strlen($heading);
+    if (preg_match_all('/^\h*(?:Итого(?:\h+к\h+оплате)?|Сумма\h+НДС|Всего\h+к\h+оплате)\h*:/imu',
+        substr($text,$start))!==3) return [];
+    $footer=$footers[0];
+    if ($footer[0][1]<=$start) return [];
+    $body=substr($text,$start,$footer[0][1]-$start);
+    $row='/^\h*1\h+(?<label>Организация\h+услуг\h+по\h+перевозке\h+груза\h+по\h+маршруту\h+\S[^\n]*?)'
+        .'\h{2,}1(?:[.,]0{1,3})?\h{2,}(?<price>'.$money.')\h{2,}(?<amount>'.$money.')\h*\n'
+        .'(?<route>(?:\h{2,}[^\d\s][^\n]*\n){0,4}?)\h*(?<container>[A-Z]{4}\d{7})\s*$/iuD';
+    if (preg_match($row,$body,$line)!==1) return [];
+    $net=diadoc_invoice_register_minor($footer['net'][0]);
+    $tax=diadoc_invoice_register_minor($footer['tax'][0]);
+    $gross=diadoc_invoice_register_minor($footer['gross'][0]);
+    if ($net===null || $tax===null || $tax<=0 || $tax>$net || $gross!==$net+$tax
+        || diadoc_invoice_register_minor($line['price'])!==$net || diadoc_invoice_register_minor($line['amount'])!==$net
+        || diadoc_invoice_register_minor($footer['declared'][0])!==$gross) return [];
+    $label=trim(preg_replace('/\s+/u',' ',$line['label'].' '.$line['route'])??'');
+    if (preg_match('/(?<!\p{L})'.$money.'(?!\d)/u',$label)) return [];
+    $service=diadoc_carrier_invoice_described_service($label.' '.strtoupper($line['container']),$gross);
+    return ($service['type']??null)==='transport' && $service['container']===strtoupper($line['container']) ? [$service] : [];
 }
 
 function diadoc_carrier_raw_vat_services(string $text): array {

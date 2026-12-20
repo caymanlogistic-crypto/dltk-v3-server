@@ -4,7 +4,7 @@
   if (!root) return;
   const find=name=>root.querySelector('[data-carrier-inbox-'+name+']');
   const page=new URL(location.href);
-  const filters=Object.fromEntries(['q','before','document','fromTrip','layoutScope','hidden'].map(key=>[key,page.searchParams.get(key)]));
+  const filters=Object.fromEntries(['q','before','document','fromTrip','layoutScope','hidden','filter'].map(key=>[key,page.searchParams.get(key)]));
   const inboxTab=root.dataset.inboxTab||'incoming';
   const overview=['sent','archive'].includes(inboxTab);
   const connectionView=inboxTab!=='incoming';
@@ -39,7 +39,7 @@
   function link(label,href) { const result=node('a',label,'vitrine-cell-link'); result.href=href; return result; }
   function status(text) { message.textContent=text;message.hidden=!text; }
   function local(params) { return url(root.dataset.page,{tab:inboxTab,q:filters.q,fromTrip:filters.fromTrip,
-    layoutScope:filters.layoutScope,hidden:filters.hidden,...params}); }
+    layoutScope:filters.layoutScope,hidden:filters.hidden,filter:filters.filter,...params}); }
   function row(index,values,detail=false) {
     const tr=node('tr');
     tr.dataset.vitrineRow='';
@@ -236,7 +236,7 @@
           documentLink.setAttribute('aria-haspopup','dialog');
         }
         let archive=item.rawArchive && item.archive && item.archiveVersion
-          ? link('Скачать комплект Диадока',url(root.dataset.endpoint,{
+          ? link(item.source==='manual' ? 'Скачать комплект' : 'Скачать комплект Диадока',url(root.dataset.endpoint,{
             tab:item.bucket,[documentKey]:item.id,archive:'1',version:item.archiveVersion}))
           : item.archive ? 'Доступен' : 'Ожидает загрузки';
         if (item.archive && !item.rawArchive) {
@@ -248,7 +248,8 @@
         const original=node('span');
         original.append(archive);
         if (item.needsRegister) original.append(' · Нужен реестр');
-        const documentType=item.hasRegister ? 'Счёт + реестр' : item.type;
+        const documentType=(item.hasRegister ? 'Счёт + реестр' : item.type)
+          +(item.source==='manual' ? ' · Загружен файлом' : '');
         const posted=inboxTab==='carriers' && item.rateState==='posted' && item.workflow?.state==='accepted'
           && item.tripReviewReason!=='revoked';
         const cells=[window.VitrineDiadocWorkflowDocument(documentLink,item.workflow,posted),date(item.date),
@@ -300,23 +301,23 @@
   function renderDetail(item) {
     const numberTitle=item.number ? 'Документ №'+item.number : '';
     find('title').textContent=(connectionView ? item.title||numberTitle : numberTitle||item.title)||'Входящий документ';
-    find('meta').textContent=[connectionView ? item.partyName : item.carrier,item.type,date(item.date),
+    find('meta').textContent=[connectionView ? item.partyName : item.carrier,item.type,date(item.date),item.source==='manual' ? 'Загружен файлом' : null,
       item.sellerInn ? 'ИНН '+item.sellerInn : null].filter(Boolean).join(' · ');
     const original=find('files');
     original.replaceChildren(...item.files.map(file=>link(connectionView && file.original ? 'Скачать счёт · '+file.name : file.name,
       url(root.dataset.endpoint,{document:item.id,file:file.index,version:item.archiveVersion}))));
     if (connectionView) window.VitrineDiadocAppendRelatedPreviews?.(original,item.previews);
     if (connectionView && item.rawArchive && item.archive && item.archiveVersion) {
-      original.append(link('Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion})));
+      original.append(link(item.source==='manual' ? 'Скачать комплект' : 'Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion})));
     }
     if (connectionView) {
       const reading=item.tripReading;
       const matched=new URLSearchParams(location.search).get('services')==='matched' ? item.matchedServices : null;
       window.VitrineDiadocRenderServices?.(root.querySelector(':scope > [data-diadoc-preview-services]'),reading,matched,item.rateComparison);
-      if (item.bundleUrl) original.append(link('Скачать счёт и реестр',item.bundleUrl));
+      if (item.bundleUrl) original.append(link(item.bundleLabel || 'Скачать счёт и реестр',item.bundleUrl));
       window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
       original.hidden=!original.childElementCount;
-      status(item.archive ? '' : 'Ожидает загрузки оригинала из Диадока.');
+      status(item.archive ? '' : (item.source==='manual' ? 'Загруженные файлы недоступны.' : 'Ожидает загрузки оригинала из Диадока.'));
       return;
     }
     if (item.registerId) original.append(link('Открыть связанную сверку',url(root.dataset.reconciliationPage||root.dataset.page,
