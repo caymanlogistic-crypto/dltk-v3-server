@@ -4863,10 +4863,14 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 #ezz-dialog .vitrine-invoice-party-fields .field-label { line-height:1.25; overflow-wrap:anywhere; }
 #ezz-dialog .vitrine-ezz-field-entry { display:grid; align-content:start; gap:3px; min-inline-size:0; }
-#ezz-dialog .field-label-row { gap:4px; }
-#ezz-dialog .field-label-row .btn-icon {
-  flex:none; inline-size:18px; block-size:18px; color:var(--text-muted);
+#ezz-dialog .vitrine-ezz-field-control { position:relative; min-inline-size:0; }
+#ezz-dialog .vitrine-ezz-field-control > .field-input { padding-inline-end:39px; }
+#ezz-dialog .vitrine-ezz-field-control .vitrine-select-field { padding-inline-end:62px; }
+#ezz-dialog .vitrine-ezz-field-control .vitrine-select-chevron { inset-inline-end:40px; }
+#ezz-dialog .vitrine-ezz-field-control > .vitrine-cell-icon {
+  inset-block:1px; inset-inline-end:1px; z-index:1;
 }
+#ezz-dialog .vitrine-ezz-field-control > .vitrine-cell-icon:focus-visible { outline-offset:-4px; }
 #ezz-dialog .vitrine-ezz-source-picker { grid-column:1 / -1; max-inline-size:520px; }
 #trip-etrn-dialog [data-etrn-observers] { margin:0 8px 5px; }
 #trip-etrn-dialog [data-etrn-observers] ol { margin:0 10px 4px; padding-inline-start:20px; }
