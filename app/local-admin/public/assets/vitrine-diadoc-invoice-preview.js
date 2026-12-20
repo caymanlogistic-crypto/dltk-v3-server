@@ -333,6 +333,10 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const party=dialog.querySelector('[data-diadoc-preview-party]');
   const close=dialog.querySelector('.modal-close');
   const workflowStatus=dialog.querySelector('[data-diadoc-workflow-status]');
+  const workflowPayment=dialog.querySelector('[data-diadoc-workflow-payment]');
+  const paymentPaid=workflowPayment?.querySelector('[data-diadoc-workflow-paid]');
+  const paymentBalance=workflowPayment?.querySelector('[data-diadoc-workflow-balance]');
+  const currency=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
   const workflowButtons=[...dialog.querySelectorAll('[data-diadoc-workflow-action]')];
   const revocationLinks=[...dialog.querySelectorAll('[data-diadoc-revocation-document]')];
   const workflowDialog=root.querySelector('[data-diadoc-workflow-dialog]');
@@ -354,19 +358,27 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       const revocationOnly=workflowStatus.hasAttribute('data-diadoc-revocation-only');
       const label=!revocationOnly || ['recheck_required','revoked','revoke_pending'].includes(workflow?.state)
         ? window.VitrineDiadocWorkflowLabel(workflow) : '';
+      const waiting=paymentPaid && workflow?.workflowVersion===2 && workflow.state==='waiting_support';
       workflowStatus.hidden=!label;
-      workflowStatus.querySelector('[data-diadoc-workflow-state]').textContent=label;
+      workflowStatus.querySelector('[data-diadoc-workflow-state]').textContent=waiting ? 'Согласован' : label;
       const accounting=workflow?.accounting;
-      const currency=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
-      const payment=Number.isInteger(accounting?.paidMinor) && Number.isInteger(accounting?.balanceMinor)
-        ? accounting.balanceMinor===0 && accounting.paidMinor>0 ? 'Оплачен'
-          : `Оплачено ${currency.format(accounting.paidMinor/100)} · Остаток ${currency.format(accounting.balanceMinor/100)}`
-        : '';
+      const hasPayment=Number.isInteger(accounting?.paidMinor) && Number.isInteger(accounting?.balanceMinor);
+      if (workflowPayment) {
+        workflowPayment.hidden=!label || !hasPayment;
+        const paidAmount=hasPayment ? currency.format(accounting.paidMinor/100) : '';
+        const balanceAmount=hasPayment ? currency.format(accounting.balanceMinor/100) : '';
+        if (paymentPaid) {
+          paymentPaid.textContent=paidAmount;
+          paymentBalance.textContent=balanceAmount;
+        } else {
+          workflowPayment.textContent=!hasPayment ? '' : accounting.balanceMinor===0 && accounting.paidMinor>0
+            ? 'Оплачен' : `Оплачено ${paidAmount} · Остаток ${balanceAmount}`;
+        }
+      }
       const details=[
         ['block',[workflow?.blockReason,accounting?.state==='review' ? accounting.diagnosticMessage : ''].filter(Boolean).join(' ')],
         ['comment',workflow?.comment ? `Комментарий · ${workflow.comment}` : ''],
-        ['signature',workflow?.signatureLabel],
-        ['payment',payment],
+        ['signature',waiting ? 'Ожидает УПД или акт' : workflow?.signatureLabel],
       ];
       for (const [field,text] of details) {
         const element=workflowStatus.querySelector(`[data-diadoc-workflow-${field}]`);
@@ -475,14 +487,16 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       party.hidden=!party.textContent;
       for (const file of item.previews??[]) {
         const row=document.createElement('li');
-        row.append(diadocPreviewLink(file,file.previewUrl??url({preview:file.index,version:item.archiveVersion})));
+        const preview=diadocPreviewLink(file,file.previewUrl??url({preview:file.index,version:item.archiveVersion}));
+        row.append(preview);
         if (!item.rawArchive && Number.isInteger(file.index)) {
           const download=document.createElement('a');
           download.className='vitrine-cell-link';
           download.textContent='Скачать';
           download.setAttribute('aria-label','Скачать '+file.name);
           download.href=url({file:file.index,version:item.archiveVersion});
-          row.append(' · ',download);
+          if (!paymentPaid) row.append(' · ');
+          row.append(download);
         }
         files.append(row);
       }

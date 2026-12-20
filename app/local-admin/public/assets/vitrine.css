@@ -4385,6 +4385,54 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-status-dialog[open] { display:flex; flex-direction:column; }
 .vitrine .vitrine-status-body { padding:16px; min-height:0; overflow:auto; }
 .vitrine .vitrine-diadoc-services-dialog { width:1400px; }
+/* Верх карточки входящего счёта */
+.vitrine .vitrine-diadoc-invoice-summary {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:flex-start;
+  gap:8px clamp(16px,3vw,40px);
+}
+.vitrine-diadoc-invoice-summary:not(:has(> :not([hidden]))) { display:none; }
+.vitrine-diadoc-invoice-summary > [data-diadoc-workflow-status] {
+  flex:0 1 clamp(185px,24%,320px);
+  min-inline-size:0;
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+  overflow-wrap:anywhere;
+}
+.vitrine-diadoc-invoice-summary [data-diadoc-workflow-state] { font-weight:700; }
+.vitrine-diadoc-invoice-payment {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px 16px;
+  min-inline-size:0;
+  margin:0;
+  font-variant-numeric:tabular-nums;
+}
+.vitrine-diadoc-invoice-payment dd { margin:2px 0 0; font-weight:600; overflow-wrap:anywhere; }
+.vitrine-diadoc-invoice-files {
+  display:grid;
+  flex:1 1 270px;
+  gap:4px;
+  min-inline-size:0;
+  margin:0;
+  padding:0;
+  list-style:none;
+}
+.vitrine-diadoc-invoice-files li { display:flex; align-items:baseline; gap:4px 12px; }
+.vitrine [data-diadoc-invoice-selector] .vitrine-diadoc-invoice-files .vitrine-cell-link {
+  min-inline-size:0;
+  font-weight:500;
+  overflow-wrap:anywhere;
+}
+.vitrine-diadoc-invoice-files a + a { flex:none; }
+.vitrine-diadoc-invoice-files a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media (max-width:760px) {
+  .vitrine .vitrine-diadoc-invoice-summary { column-gap:12px; }
+  .vitrine-diadoc-invoice-summary > [data-diadoc-workflow-status] { flex:1 1 155px; }
+  .vitrine-diadoc-invoice-files { flex-basis:100%; }
+}
 .vitrine-diadoc-services { margin-block:12px; }
 .vitrine [data-diadoc-invoices] .vitrine-invoice-recognition-complete { color:var(--p-success); }
 .vitrine-diadoc-trips-table.registry-ui-data { min-width:0; table-layout:auto; }
