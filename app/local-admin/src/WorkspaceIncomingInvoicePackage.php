@@ -23,7 +23,14 @@ function diadoc_incoming_invoice_signature_package_reason(
 }
 
 function diadoc_incoming_invoice_prepare_package(array $row,array $package,?string $seller): array {
-    $expected=array_diff_key($package['expectedOriginals']??[],['overflow'=>true]);
+    if (!diadoc_incoming_invoice_links_ready()) {
+        $package['waitReason']='Ожидается обновление поиска связанных документов.';
+        $package['waitingForClosing']=false;
+        $package['accountingManifest']=null;
+        $package['closings']??=[];
+        return [$package,[],null,'unavailable'];
+    }
+    $expected=array_diff_key($package['expectedOriginals']??[],['overflow'=>true,'linkIndex'=>true]);
     $closing=diadoc_incoming_invoice_closings($row,$expected);
     $known=[];
     foreach ([...($package['closings']??[]),...$closing] as $document) {
@@ -173,20 +180,10 @@ function diadoc_incoming_invoice_accounting_package_ready(array $row,array $work
         || !diadoc_incoming_invoice_manifest_matches($package['accountingManifest']??null,$manifest)) return false;
     if (diadoc_incoming_invoice_source($row)==='manual') return false;
     if (($operation['state']??null)!=='confirmed') return false;
-    $known=[];
-    diadoc_incoming_invoice_later_closings($row,null,$known);
-    $zip=diadoc_invoice_connection_open_archive($row);
-    if ($zip===null) return false;
-    try { diadoc_invoice_support_candidates($row,$zip,$known,onlyExpected:true); }
-    finally { $zip->close(); }
-    if (array_diff_assoc($known,$package['expectedOriginals']??[])) return false;
-
     $payload=json_decode($operation['payload']??'null',true);
     $results=json_decode($operation['result']??'null',true);
     $target=diadoc_incoming_invoice_signer_target(runtime_config());
-    if (!$target || ($payload['accountingTarget']??null)!==$target
-        || !is_array($results) || !diadoc_invoice_workflow_package_matches($payload['documents']??[])
-        || !diadoc_invoice_workflow_package_matches($package['invoice']??[])) return false;
+    if (!$target || ($payload['accountingTarget']??null)!==$target || !is_array($results) || empty($package['closings'])) return false;
     $confirmed=[];
     foreach ($results as $result) {
         $doc=$result['evidence']['matchedDocument']??[];
@@ -198,7 +195,15 @@ function diadoc_incoming_invoice_accounting_package_ready(array $row,array $work
     foreach ($package['closings'] as $closing) {
         if (!isset($confirmed[diadoc_incoming_invoice_transport_key($closing['transport']??[])])) return false;
     }
-    return !empty($package['closings']);
+    if (!diadoc_incoming_invoice_links_ready() || !diadoc_invoice_workflow_package_matches($payload['documents']??[])
+        || !diadoc_invoice_workflow_package_matches($package['invoice']??[])) return false;
+    $known=[];
+    diadoc_incoming_invoice_later_closings($row,null,$known);
+    $zip=diadoc_invoice_connection_open_archive($row);
+    if ($zip===null) return false;
+    try { diadoc_invoice_support_candidates($row,$zip,$known,onlyExpected:true); }
+    finally { $zip->close(); }
+    return !array_diff_assoc($known,$package['expectedOriginals']??[]);
 }
 
 function diadoc_incoming_invoice_primary_signature_proved(array $result,array $target): bool {
