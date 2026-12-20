@@ -83,7 +83,8 @@ function workspace_catalog_directory_model(): array {
         'carriers'=>['A'=>'Перевозчик','B'=>'ИНН','C'=>'Идентификатор ЭДО','D'=>'Оператор ЭДО','E'=>'Логист','F'=>'Транспорт перевозчика']+
             WORKSPACE_CARRIER_REQUISITE_LABELS,
         'edo-operators'=>['A'=>'Код','B'=>'Оператор ЭДО'],
-        'edo-counterparties'=>['A'=>'Название','B'=>'ИНН','C'=>'КПП','D'=>'ОГРН','E'=>'Оператор ЭДО','F'=>'ID ЭДО']+workspace_edo_party_roles(),
+        'edo-counterparties'=>['A'=>'Название','B'=>'ИНН','C'=>'КПП','D'=>'ОГРН','E'=>'Оператор ЭДО','F'=>'ID ЭДО']
+            +workspace_edo_party_roles()+[WORKSPACE_EDO_PARTY_PHONE_COLUMN=>'Телефон'],
         'margin-rules'=>WORKSPACE_MARGIN_RULE_LABELS,
         'status'=>['A'=>'Статус','B'=>'Цвет'],
         'assignment-statuses','etrn-statuses','etrn-signing-statuses'=>['A'=>'Статус','B'=>'Цвет'],
@@ -107,6 +108,7 @@ function workspace_catalog_directory_model(): array {
         $column=compact('letter','label');
         $kind=$catalog['kind'];
         if (($kind==='managers' && $letter==='E') ||
+            ($kind==='edo-counterparties' && $letter===WORKSPACE_EDO_PARTY_PHONE_COLUMN) ||
             (in_array($kind,WORKSPACE_FLEET_KINDS,true) && in_array($letter,workspace_fleet_phone_columns($kind),true))) {
             $column['compactInput']='phone';
         }
@@ -300,6 +302,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             $row['requiredChoices'][$column]=true;
             $row['catalogFills'][$column]=workspace_edo_party_role_fill($values[$column]) ?? '';
         }
+        if ($partyRoles) $row['readOnly']=array_fill_keys(array_keys($values),'Откройте карточку контрагента.');
         if ($managers) {
             $row['archived']=!(bool)$entry['active'];
             $row['actionLabel']=implode(' ',array_filter([$values['A'],$values['B'],$values['C']],
@@ -392,6 +395,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
                         +(workspace_margin_rule_client_catalog() ? ['D'=>['type'=>'choice',
                             'choices'=>[...$marginClientChoices,WORKSPACE_MARGIN_GLOBAL_LABEL],
                             'required'=>true,'allowEmpty'=>true]] : []),
+                    $kind==='edo-counterparties'=>[],
                     default=>workspace_directory_draft_fields('entries',catalogKind:$kind),
                 }]];
 }

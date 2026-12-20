@@ -670,6 +670,10 @@ function vitrine_save_cell_request(): never {
     }
     if ($directory !== null && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $directoryBody = wbody();
+        if ($directory==='entries' && ($directoryBody['action']??null)==='pasteRange'
+            && workspace_catalog_directory_model()['catalogKind']==='edo-counterparties') {
+            throw new ApiError('readonly','Заполняйте поля в карточке контрагента.',403);
+        }
         if (in_array($directoryBody['action']??null,['pasteRange','undoRange'],true)) {
             json_response(vitrine_save_range($directory,$directoryBody));
         }
