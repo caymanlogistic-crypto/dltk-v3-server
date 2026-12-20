@@ -301,6 +301,16 @@
     if (!choices?.length) return;
     const control = controls.get(dialog);
     const {fields} = control;
+    const shortLabels = new Map();
+    const labelCount = new Map();
+    if (anchor === 'contractNumber') {
+      for (const {id,fields:{contractNumber,contractDate}} of choices) {
+        if (!contractNumber || !contractDate) continue;
+        const label = contractNumber + ' от ' + contractDate.split('-').reverse().join('.');
+        shortLabels.set(id,label);
+        labelCount.set(label,(labelCount.get(label) ?? 0) + 1);
+      }
+    }
     const valueOf = key => String(fields.get(key)?.read() ?? '').trim();
     const write = values => {
       const changed = Object.entries(values).map(([key,value]) => {
@@ -321,7 +331,10 @@
     const getOptions = () => {
       const current = control.selectedSources[anchor];
       return [{value:'',label:current ? 'Сбросить выбор' : 'Выберите'},
-        ...choices.filter(selectable).map(choice => ({value:choice.id,label:choice.label}))];
+        ...choices.filter(selectable).map(({id,label}) => {
+          const shortLabel = shortLabels.get(id);
+          return {value:id,label,display:labelCount.get(shortLabel) === 1 ? shortLabel : undefined};
+        })];
     };
     let options = getOptions();
     const selected = () => {
@@ -346,6 +359,7 @@
     }});
     const wrapper = document.createElement('div');
     wrapper.className = 'vitrine-invoice-field vitrine-ezz-source-picker';
+    wrapper.toggleAttribute('data-ezz-contract-picker', anchor === 'contractNumber');
     const label = document.createElement('label');
     label.className = 'field-label';
     label.textContent = title;
@@ -376,6 +390,7 @@
       }
       wrapper.hidden = !visible;
       if (anchor === 'contractNumber') {
+        picker.field.title = options.find(option => option.value === value && value)?.label ?? '';
         const displaySelection = visible && Boolean(value) && carrierContract.every(key =>
           valueOf(key) && !fields.get(key).field.hasAttribute('aria-invalid'));
         wrapper.toggleAttribute('data-ezz-contract-selected', displaySelection);

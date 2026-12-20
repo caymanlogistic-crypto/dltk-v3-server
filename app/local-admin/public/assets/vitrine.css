@@ -4897,6 +4897,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 #ezz-dialog .vitrine-ezz-field-control > .vitrine-field-icon:focus-visible { outline-offset:-4px; }
 #ezz-dialog .vitrine-ezz-source-picker { grid-column:1 / -1; max-inline-size:520px; }
+#ezz-dialog [data-ezz-contract-picker] .cs-option { min-block-size:30px; block-size:auto; padding-block:5px; }
+#ezz-dialog [data-ezz-contract-picker] .cs-value { white-space:normal; overflow-wrap:anywhere; }
 #trip-etrn-dialog [data-etrn-observers] { margin:0 8px 5px; }
 #trip-etrn-dialog [data-etrn-observers] ol { margin:0 10px 4px; padding-inline-start:20px; }
 #trip-etrn-dialog [data-etrn-observers] p { padding:2px 8px 5px; }
