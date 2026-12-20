@@ -8,7 +8,9 @@ require_once __DIR__.'/WorkspaceEzzDiadoc.php';
 require_once __DIR__.'/WorkspaceEzzSend.php';
 require_once __DIR__.'/WorkspaceTripWeights.php';
 
-const WORKSPACE_EZZ_COLUMNS=['EZR','A','B','F','H','I','E','K','S','EZS','C','G','J','AI',WORKSPACE_TRIP_CALCULATED_NET_COLUMN,'AJ','AK','O'];
+const WORKSPACE_EZZ_DEFAULT_COLUMNS=['EZR','EZS','H','I','S','E','K','C','F','G','J','AI','AJ','AK',
+    WORKSPACE_TRIP_CALCULATED_NET_COLUMN,'B','A'];
+const WORKSPACE_EZZ_COLUMNS=[...WORKSPACE_EZZ_DEFAULT_COLUMNS,'O'];
 const WORKSPACE_EZZ_PREVIEW_LABEL='Предпросмотр ЭЗЗ';
 const WORKSPACE_EZZ_EXCLUDED_CLIENTS=['хар'=>true,'хаир'=>true,'горенье бт'=>true];
 const WORKSPACE_EZZ_NOT_REQUIRED='—';

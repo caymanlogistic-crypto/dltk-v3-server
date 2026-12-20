@@ -193,10 +193,13 @@ $longNumber=str_repeat('Я',WORKSPACE_EZZ_NUMBER_LENGTH);
 ezz_defaults_assert(workspace_ezz_duplicate_match(str_repeat('я',WORKSPACE_EZZ_NUMBER_LENGTH),$longNumber,null)==='number'
     && workspace_ezz_duplicate_match(mb_substr($longNumber,0,255),$longNumber,null)===null,
     'Match the full title number including Cyrillic, without accepting a mirror prefix.');
-ezz_defaults_assert(in_array('B',WORKSPACE_EZZ_COLUMNS,true)
-    && in_array('K',WORKSPACE_EZZ_COLUMNS,true)
-    && in_array('Q',array_column(workspace_ezz_columns([['letter'=>'Q','label'=>'Дополнительно']]),'letter'),true),
-    'Source columns are shared defaults and other authorized fields are available in settings.');
+$ezzBaseFields=['H','I','S','E','K','C','F','G','J','AI','AJ','AK','B','A','O','Q'];
+$ezzGridLetters=array_column(workspace_ezz_columns(array_map(static fn(string $letter): array=>
+    ['letter'=>$letter,'label'=>$letter],$ezzBaseFields)),'letter');
+ezz_defaults_assert(array_slice($ezzGridLetters,0,count(WORKSPACE_EZZ_DEFAULT_COLUMNS))===WORKSPACE_EZZ_DEFAULT_COLUMNS
+    && WORKSPACE_EZZ_DEFAULT_COLUMNS===['EZR','EZS','H','I','S','E','K','C','F','G','J','AI','AJ','AK','NET','B','A']
+    && array_slice($ezzGridLetters,-2)===['O','Q'],
+    'All EZZ sources follow the trip and EZZ status, and additional authorized fields remain in settings.');
 ezz_defaults_assert(workspace_ezz_slot_start('с 08 до 12 - 12.12.26')==='2026-12-12T08:00'
     && workspace_ezz_slot_start('0812121226')==='2026-12-12T08:00'
     && workspace_ezz_slot_start('Слот?')==='' && workspace_ezz_slot_start('12–13/12/26')==='2026-12-12T00:00'
