@@ -155,6 +155,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
             require __DIR__.match ($ipSelected) {
               'vacant-areas'=>'/vitrine-ip-vacancy.php',
               'monthly-rent-invoices'=>'/vitrine-ip-rent-invoices.php',
+              'variable-expenses'=>'/vitrine-ip-expense-summary.php',
               default=>'/vitrine-ip-expenses.php',
             };
           endif; ?>

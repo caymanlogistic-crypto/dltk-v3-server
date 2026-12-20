@@ -6,33 +6,38 @@ require_once __DIR__.'/../app/local-admin/src/WorkspaceIpReports.php';
 $vacancy='vacant-areas';
 $expenses='variable-expenses-part-one';
 $expensesTwo='variable-expenses-part-two';
+$expenseSummary='variable-expenses';
 $catalog=['api_version'=>1,'reports'=>[
     ['id'=>$vacancy,'schema_version'=>1,'parameters'=>[]],
     ['id'=>$expenses,'schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-10','2026-11']]]],
     ['id'=>$expensesTwo,'schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-10','2026-11']]]],
+    ['id'=>$expenseSummary,'schema_version'=>1,'parameters'=>['month'=>['default'=>'2026-11','values'=>['2026-10','2026-11']]]],
 ]];
-$source=static function(string $suffix='') use ($catalog,$vacancy,$expenses,$expensesTwo): array {
+$source=static function(string $suffix='') use ($catalog,$vacancy,$expenses,$expensesTwo,$expenseSummary): array {
     if ($suffix==='') return $catalog;
     [$path,$query]=array_pad(explode('?',$suffix,2),2,'');
     parse_str($query,$parameters);
     $report=substr($path,1);
-    if (!in_array($report,[$vacancy,$expenses,$expensesTwo],true)) throw new RuntimeException('Unexpected upstream route');
+    if (!in_array($report,[$vacancy,$expenses,$expensesTwo,$expenseSummary],true)) throw new RuntimeException('Unexpected upstream route');
     if ($report===$vacancy) {
         if ($parameters!==['source_basis'=>'legacy']) throw new RuntimeException('Vacancy must request data from ERP');
         return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,'parameters'=>$parameters,
             'data'=>['currency'=>'RUB','as_of'=>'2026-12-12','rows'=>[['object'=>'Учебный офис']],'totals'=>['count'=>1]]];
     }
-    if (($parameters['source_basis']??null)!=='onec') throw new RuntimeException('Expenses must request data from 1C');
+    if (($parameters['source_basis']??null)!=='erp') throw new RuntimeException('Expenses must request calculations from ERP');
+    $summary=['invoice_count'=>0,'totals'=>[],'collections'=>['paid'=>[],'waiting'=>[],'overdue'=>[]],
+        'closing_documents'=>array_fill_keys(['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'],0)];
     return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,'parameters'=>$parameters,
-        'data'=>['currency'=>'RUB','source_basis'=>'onec','missing_sources'=>[],'amount_basis'=>$parameters['amount_basis']??null,'as_of'=>'2026-12-12',
-            'rows'=>[['previous_monthly_rent'=>null]],'totals'=>['count'=>1],'coverage'=>['payments'=>null],'invoices_complete'=>true,
-            'closing_documents'=>array_fill_keys(['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'],0)]];
+        'data'=>['currency'=>'RUB','source_basis'=>'erp','missing_sources'=>[],'amount_basis'=>$parameters['amount_basis']??null,'as_of'=>'2026-12-12',
+            'rows'=>[['previous_monthly_rent'=>null]],'coverage'=>['payments'=>null],'invoices_complete'=>true,
+            'parts'=>[$expenses=>$summary,$expensesTwo=>$summary]]+$summary];
 };
 $vacancyPage=workspace_ip_reports_page([],$source);
 if ($vacancyPage['report']!==$vacancy || $vacancyPage['data']['rows'][0]['object']!=='Учебный офис' ||
     workspace_ip_reports_page(['report'=>$expenses],$source)['month']!=='2026-11' ||
     workspace_ip_reports_page(['report'=>$expenses,'month'=>'2026-10'],$source)['data']['rows'][0]['previous_monthly_rent']!==null ||
-    workspace_ip_reports_page(['report'=>$expensesTwo],$source)['report']!==$expensesTwo) {
+    workspace_ip_reports_page(['report'=>$expensesTwo],$source)['report']!==$expensesTwo ||
+    workspace_ip_reports_page(['report'=>$expenseSummary],$source)['data']['invoice_count']!==0) {
     throw new RuntimeException('Default report, published month and unknown data were not preserved');
 }
 foreach (['parameters','data'] as $location) {
@@ -42,7 +47,7 @@ foreach (['parameters','data'] as $location) {
             if ($suffix!=='') unset($response[$location]['source_basis']);
             return $response;
         });
-        throw new RuntimeException('An unconfirmed 1C source must not be shown');
+        throw new RuntimeException('An unconfirmed ERP source must not be shown');
     } catch (ApiError $error) {
         if ($error->httpStatus!==503) throw $error;
     }
@@ -93,6 +98,7 @@ foreach ([
     [$expenses,['rows'=>[['rooms'=>['bad']]]]],
     [$expenses,['rows'=>[['rooms'=>[['name'=>'Комната','rented_days'=>'bad']]]]]],
     [$expenses,['rows'=>[['rooms'=>[['name'=>'Комната','rented_days'=>[1,[]]]]]]]],
+    [$expenseSummary,['parts'=>[$expenses=>[]]]],
 ] as [$report,$invalid]) {
     try {
         workspace_ip_reports_page(['report'=>$report],static function(string $suffix='') use ($source,$invalid): array {
@@ -366,14 +372,27 @@ if (workspace_ip_expense_controls($ipData,3)!==[-44,0,null,0]) {
 }
 $ipData['supplier_totals']=['expected'=>2,'received'=>0,'missing'=>2];
 $ipData['incomplete']['suppliers']=2;
+$ipData['totals']['allocated_charges']=null;
 $ipData['totals']['current_charges']='0.00';
 $ipData['totals']['positive_adjustments']='0.00';
 $tables=[];
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-expenses.php';
 $missingSummary=ob_get_clean();
-if ($tables['Начисления и счета']['rows'][0][2]!==null || !str_contains($missingSummary,'Недостаточно данных')) {
+if ($tables['Начисления и счета']['rows'][0][2]!=='—' || !str_contains($missingSummary,'Недостаточно данных')) {
     throw new RuntimeException('Missing supplier amounts must not appear as confirmed zero');
+}
+$ipData=workspace_ip_reports_page(['report'=>$expenseSummary],$source)['data'];
+$ipSelected=$expenseSummary;
+$ipData['parts'][$expenses]['totals']['posted']='80.45';
+$ipData['parts'][$expensesTwo]['totals']['posted']='50.50';
+$ipData['totals']['posted']='100.95';
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-summary.php';
+$combinedExpenseSummary=ob_get_clean();
+if (!str_contains($combinedExpenseSummary,'Суммы без НДС')
+    || !in_array(['Выставлено','80,45 ₽','50,50 ₽','100,95 ₽'],$tables['Итоги по двум частям']['rows'],true)) {
+    throw new RuntimeException('The combined report must display both parts and the authoritative total from ERP');
 }
 
 $ipData=['as_of'=>'2026-12-12','rows'=>[
