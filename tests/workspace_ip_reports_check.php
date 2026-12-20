@@ -38,7 +38,20 @@ if (workspace_ip_retired_expense_url(['report'=>$expenses,'month'=>'2026-11','vi
     || workspace_ip_retired_expense_url(['report'=>$expenseSummary])!==null) {
     throw new RuntimeException('Old part links must lead to the combined report');
 }
-$vacancyPage=workspace_ip_reports_page([],$source);
+$vacancyCalls=[];
+$trackVacancy=static function(string $suffix='') use ($source,&$vacancyCalls): array {
+    $vacancyCalls[]=$suffix;
+    return $source($suffix);
+};
+$vacancyPage=workspace_ip_reports_page([],$trackVacancy);
+if ($vacancyCalls!==['/vacant-areas?source_basis=legacy']) {
+    throw new RuntimeException('Opening vacancies must request only the report');
+}
+$vacancyCalls=[];
+workspace_ip_reports_page([],$trackVacancy,verifyCatalog:true);
+if ($vacancyCalls!==['','/vacant-areas?source_basis=legacy']) {
+    throw new RuntimeException('Connection diagnostics must still check the report catalogue');
+}
 if ($vacancyPage['report']!==$vacancy || $vacancyPage['data']['rows'][0]['object']!=='Учебный офис' ||
     workspace_ip_reports_page(['report'=>$expenseSummary],$source)['month']!=='2026-11' ||
     workspace_ip_reports_page(['report'=>$expenseSummary,'month'=>'2026-10'],$source)['data']['rows'][0]['previous_monthly_rent']!==null ||
@@ -506,5 +519,22 @@ ob_end_clean();
 if ($tables['Счета']['rows'][0][7]!=='200 ₽'
     || $tables['Счета']['rows'][0][12]!=='Не оплачен, срок не указан') {
     throw new RuntimeException('A confirmed unpaid invoice without a date must keep its balance and payment status');
+}
+$cachePath=tempnam(sys_get_temp_dir(),'dltk-ip-report-test-');
+try {
+    $entry=['at'=>microtime(true),'source'=>'configured-source','suffix'=>'/report','response'=>['data'=>['paid'=>'123.45']]];
+    file_put_contents($cachePath,json_encode($entry,JSON_THROW_ON_ERROR));
+    if (workspace_ip_report_cached_entry($cachePath,'configured-source','/report')!==$entry
+        || workspace_ip_report_cached_entry($cachePath,'other-source','/report')!==null
+        || workspace_ip_report_cached_entry($cachePath,'configured-source','/other-month')!==null) {
+        throw new RuntimeException('Fast report reads must match the configured connection and exact request');
+    }
+    $entry['at']-=WORKSPACE_IP_REPORT_CACHE_SECONDS;
+    file_put_contents($cachePath,json_encode($entry,JSON_THROW_ON_ERROR));
+    if (workspace_ip_report_cached_entry($cachePath,'configured-source','/report')!==null) {
+        throw new RuntimeException('Expired payment data must be refreshed');
+    }
+} finally {
+    unlink($cachePath);
 }
 echo "IP catalogue, validation, workbook structure and reconciliation passed.\n";

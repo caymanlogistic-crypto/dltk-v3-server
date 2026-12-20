@@ -5,6 +5,7 @@ require_once __DIR__.'/IntegrationIpReports.php';
 require_once __DIR__.'/WorkspaceTripMargin.php';
 
 const WORKSPACE_IP_RENT_FIRST_MONTH='2026-10';
+const WORKSPACE_IP_REPORT_CACHE_SECONDS=15;
 const WORKSPACE_IP_RENT_AMOUNTS=['issued_amount','paid_amount','balance','waiting_amount','overdue_amount','review_amount'];
 const WORKSPACE_IP_REPORTS=[
     'vacant-areas'=>'Свободные площади',
@@ -30,18 +31,23 @@ const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
 ];
 
 function workspace_ip_reports_request(string $suffix=''): array {
+    [$keys,$version]=workspace_ip_reports_connection();
+    return integration_ip_reports_get($keys,$suffix,$version!==0);
+}
+
+function workspace_ip_reports_connection(): array {
     require_once __DIR__.'/Integrations.php';
     $settings=integrations_read()[INTEGRATION_IP_REPORTS_PROVIDER];
     if ($settings['version']!==0) {
         if (!$settings['enabled']) throw new ApiError('ip_reports_disabled','Интеграция ИП Яковлев приостановлена.',503);
-        return integration_ip_reports_get($settings['keys'],$suffix,true);
+        return [$settings['keys'],$settings['version']];
     }
     $config=runtime_config();
     $keys=['apiUrl'=>rtrim($config['IP_REPORTS_API_URL']??'','/'),'token'=>$config['IP_REPORTS_API_TOKEN']??''];
     if ($keys['apiUrl']==='' || $keys['token']==='') {
         throw new ApiError('ip_reports_unconfigured','Подключение к отчётам ИП ещё не настроено.',503);
     }
-    return integration_ip_reports_get($keys,$suffix,false);
+    return [$keys,0];
 }
 
 function workspace_ip_retired_expense_url(array $query): ?string {
@@ -52,7 +58,8 @@ function workspace_ip_retired_expense_url(array $query): ?string {
 }
 
 function workspace_ip_reports_page(array $query,?callable $read=null,bool $verifyCatalog=false): array {
-    $read??='workspace_ip_reports_request';
+    $read??=$verifyCatalog ? static fn(string $suffix=''): array=>workspace_ip_reports_request($suffix)
+        : 'workspace_ip_reports_request';
     $report=$query['report']??array_key_first(WORKSPACE_IP_REPORTS);
     $month=$query['month']??null;
     if (!is_string($report) || !isset(WORKSPACE_IP_REPORTS[$report])) {
@@ -69,7 +76,7 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
 
     $monthSummaries=[];
     try {
-        $definition=$verifyCatalog || (!$rent && !$expense) ? workspace_ip_report_definition($read(),$report) : null;
+        $definition=$verifyCatalog ? workspace_ip_report_definition($read(),$report) : null;
         if ($rent) return ['report'=>$report,'data'=>workspace_ip_rent_all_months($read)];
         $months=[];
         if ($expense) {
@@ -154,7 +161,31 @@ function workspace_ip_report_result(callable $read,string $report,array $paramet
         default=>'erp',
     };
     $parameters['source_basis']=$sourceBasis;
-    $response=$read('/'.$report.'?'.http_build_query($parameters));
+    $suffix='/'.$report.'?'.http_build_query($parameters);
+    $cache=null;
+    $response=null;
+    if ($read==='workspace_ip_reports_request') {
+        [$keys,$version]=workspace_ip_reports_connection();
+        [$url,$token]=integration_ip_reports_credentials($keys,$version!==0);
+        $slot=$parameters['month']??$parameters['from']??'default';
+        $path=private_dir().'/ip-report-'.$report.'-'.$slot.'.json';
+        $sourceKey=hash('sha256',implode("\0",[$url,$token,$version]));
+        $bypass=str_contains(strtolower($_SERVER['HTTP_CACHE_CONTROL']??''),'no-cache');
+        $cached=$bypass ? null : workspace_ip_report_cached_entry($path,$sourceKey,$suffix);
+        if (!$bypass && $report==='variable-expenses' && isset($parameters['month'])) {
+            $defaultPath=private_dir().'/ip-report-variable-expenses-default.json';
+            $defaultSuffix='/'.$report.'?'.http_build_query(array_diff_key($parameters,['month'=>true]));
+            $default=workspace_ip_report_cached_entry($defaultPath,$sourceKey,$defaultSuffix);
+            if (($default['response']['parameters']['month']??null)===$parameters['month']
+                && ($cached===null || $default['at']>$cached['at'])) $cached=$default;
+        }
+        $response=$cached['response']??null;
+        if ($response===null) {
+            $cache=['path'=>$path,'source'=>$sourceKey,'suffix'=>$suffix,'at'=>microtime(true)];
+            $response=integration_ip_reports_get($keys,$suffix,$version!==0);
+        }
+    }
+    $response??=$read($suffix);
     $data=$response['data']??null;
     $applied=$response['parameters']??[];
     $missingSources=$data['missing_sources']??($sourceBasis==='legacy' ? [] : null);
@@ -183,7 +214,28 @@ function workspace_ip_report_result(callable $read,string $report,array $paramet
         || ($data['amount_basis']??null)!==$parameters['amount_basis'])) {
         throw new IntegrationServiceError('response','Источник не предоставил суммы без НДС.');
     }
+    if ($cache!==null) workspace_ip_report_store_response($cache,$response);
     return [$data,$applied];
+}
+
+function workspace_ip_report_cached_entry(string $path,string $source,string $suffix): ?array {
+    $raw=@file_get_contents($path,false,null,0,2097152);
+    $entry=is_string($raw) ? json_decode($raw,true) : null;
+    $at=$entry['at']??null;
+    $now=microtime(true);
+    if ((!is_int($at) && !is_float($at)) || $at>$now || $now-$at>=WORKSPACE_IP_REPORT_CACHE_SECONDS
+        || ($entry['source']??null)!==$source || ($entry['suffix']??null)!==$suffix) return null;
+    return is_array($entry['response']??null) ? $entry : null;
+}
+
+function workspace_ip_report_store_response(array $cache,array $response): void {
+    $path=$cache['path'];
+    unset($cache['path']);
+    try {
+        integrations_write_private($path,json_encode($cache+['response'=>$response],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+    } catch (ApiError|JsonException) {
+        // A failed cache write does not affect a successful upstream response.
+    }
 }
 
 function workspace_ip_rent_all_months(callable $read,?DateTimeImmutable $now=null): array {
