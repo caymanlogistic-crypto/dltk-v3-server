@@ -170,8 +170,12 @@ $registerTransportRows=[
 $positionProof=['source'=>'register','state'=>'partial','pairs'=>[],'missing'=>0,
     'undated'=>array_column($registerTransportRows,'container'),'registerTotalChecked'=>true,
     'serviceInvoiceTotal'=>3000,'services'=>$registerTransportRows];
+$transferInput=['confirmedAmounts'=>true,'groups'=>[['key'=>'transport']]];
 assert_rate_posting(!diadoc_invoice_trip_complete_register_positions($positionProof)
-    && diadoc_rate_registry_transport_rows_verified($positionProof),
+    && diadoc_rate_registry_transport_rows_verified($positionProof)
+    && diadoc_invoice_catalog_original_verified($positionProof,$transferInput,false)
+    && !diadoc_invoice_catalog_original_verified($positionProof,['confirmedAmounts'=>false],false)
+    && !diadoc_invoice_catalog_original_verified($positionProof,$transferInput,true),
     'Dated, matched registry rows with exact totals cover all lines even when the generic parser found no dated pairs');
 foreach ([
     ['registerTotalChecked'=>false],['serviceInvoiceTotal'=>2999],['missing'=>1],
@@ -181,7 +185,9 @@ foreach ([
     ['services'=>[$registerTransportRows[0],array_replace($registerTransportRows[1],['tripResult'=>['state'=>'found','row'=>8]])]],
     ['services'=>[$registerTransportRows[0],array_replace($registerTransportRows[1],['tripResult'=>['state'=>'ambiguous']])]],
 ] as $changed) {
-    assert_rate_posting(!diadoc_rate_registry_transport_rows_verified(array_replace($positionProof,$changed)),
+    $changedReading=array_replace($positionProof,$changed);
+    assert_rate_posting(!diadoc_rate_registry_transport_rows_verified($changedReading)
+        && !diadoc_invoice_catalog_original_verified($changedReading,$transferInput,false),
         'Partial, inconsistent, repeated or ambiguous positions cannot verify a register');
 }
 foreach ([

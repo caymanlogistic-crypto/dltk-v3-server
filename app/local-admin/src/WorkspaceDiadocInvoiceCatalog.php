@@ -433,7 +433,8 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $documents[]=$document;
     }
     $trips=diadoc_invoice_trip_lookup($containers,$terminal,$directories);
-    $inputs=[];
+    $inputs=$verifiedOriginals=[];
+    $verifyTransfer=$allowTransfer && diadoc_incoming_invoice_updated_rules();
     $receipts=$bucket==='unclassified' ? [] : diadoc_rate_receipts(array_keys($readings));
     foreach ($documents as &$document) {
         $id=$document['id'];
@@ -451,6 +452,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                     $evidence,$terminal,$forDiscrepancies);
             }
             $inputs[$id]=$input;
+            if ($verifyTransfer) $verifiedOriginals[$id]=diadoc_invoice_catalog_original_verified($evidence,$input,$terminal);
         }
         $summary=diadoc_invoice_trip_matched_services($evidence);
         $document['newServiceCount']=$summary['serviceCount'];
@@ -494,8 +496,8 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             if ($forPersonalFilter) {
                 $document['matchedTrips']=array_values(array_unique(array_filter(array_column($comparison['lines'],'trip'))));
             }
-            if ($allowTransfer && (!diadoc_incoming_invoice_updated_rules()
-                || (!empty($inputs[$id]['confirmedAmounts'])
+            if ($allowTransfer && (!$verifyTransfer
+                || (!empty($verifiedOriginals[$id])
                     && diadoc_invoice_transferable_comparison($comparison)))) {
                 $row=$originals[$id];
                 $inn=$document['sellerInn'];
@@ -804,6 +806,17 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
     return [$item,$evidence];
 }
 
+function diadoc_invoice_catalog_original_verified(array $reading,array $input,bool $terminal): bool {
+    if (empty($input['confirmedAmounts'])) return false;
+    $complete=$terminal ? ($reading['state']??null)==='recognized'
+        : (!empty($reading['originalComplete']) || (!empty($reading['registerTotalChecked'])
+            && is_int($reading['serviceInvoiceTotal']??null)
+            && (diadoc_invoice_trip_complete_register_positions($reading) || diadoc_rate_registry_transport_rows_verified($reading))));
+    return $complete
+        && ($terminal || diadoc_invoice_workflow_carrier_supplements_identified($input['groups']))
+        && !array_filter($reading['services']??[],static fn(array $line): bool=>$line['amountMinor']<0);
+}
+
 function diadoc_invoice_catalog_rate_comparison(
     array $row,array $item,array $reading,string $bucket,array $directories,array $table,?array $saved=null
 ): array {
@@ -814,16 +827,7 @@ function diadoc_invoice_catalog_rate_comparison(
     }
     $registerDifference=$saved===null ? diadoc_rate_pending_register_difference($item,$row,$reading,$terminal) : null;
     $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal,true,$registerDifference) : [];
-    $registerVerified=!empty($reading['registerTotalChecked'])
-        && is_int($reading['serviceInvoiceTotal']??null)
-        && (diadoc_invoice_trip_complete_register_positions($reading)
-            || (!$terminal && diadoc_rate_registry_transport_rows_verified($reading)));
-    $complete=$terminal ? ($reading['state']??null)==='recognized'
-        : (!empty($reading['originalComplete']) || $registerVerified);
-    $originalVerified=!empty($input['confirmedAmounts'])
-        && $complete
-        && ($terminal || diadoc_invoice_workflow_carrier_supplements_identified($input['groups']))
-        && !array_filter($reading['services']??[],static fn(array $line): bool=>$line['amountMinor']<0);
+    $originalVerified=diadoc_invoice_catalog_original_verified($reading,$input,$terminal);
     unset($input['confirmedAmounts']);
     $rates=diadoc_rate_trip_state($table,$input ? [$input] : [],$terminal);
     return [diadoc_rate_comparison($item,$input,$rates,$table,$bucket,$saved),$rates,$originalVerified,$registerDifference];

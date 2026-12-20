@@ -313,7 +313,8 @@
     if (connectionView) {
       const reading=item.tripReading;
       const matched=new URLSearchParams(location.search).get('services')==='matched' ? item.matchedServices : null;
-      window.VitrineDiadocRenderServices?.(root.querySelector(':scope > [data-diadoc-preview-services]'),reading,matched,item.rateComparison);
+      window.VitrineDiadocRenderServices?.(root.querySelector(':scope > [data-diadoc-preview-services]'),
+        reading,matched,item.rateComparison,item.workflow);
       if (item.bundleUrl) original.append(link(item.bundleLabel || 'Скачать счёт и реестр',item.bundleUrl));
       window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
       original.hidden=!original.childElementCount;

@@ -107,7 +107,8 @@
           if (item.rawArchive && item.archive && item.archiveVersion) files.append(packageLink(item));
           if (item.bundleUrl) files.append(link(item.bundleLabel || 'Скачать счёт и реестр',item.bundleUrl));
           const matched=params.get('services')==='matched' ? item.matchedServices : null;
-          window.VitrineDiadocRenderServices?.(root.querySelector(':scope > [data-diadoc-preview-services]'),item.serviceReading,matched,item.rateComparison);
+          window.VitrineDiadocRenderServices?.(root.querySelector(':scope > [data-diadoc-preview-services]'),
+            item.serviceReading,matched,item.rateComparison,item.workflow);
           files.hidden=!files.childElementCount;
           status.hidden=Boolean(files.childElementCount);
           if (!status.hidden) status.textContent=item.source==='manual' ? 'Загруженные файлы недоступны.' : 'Ожидает загрузки оригинала из Диадока.';
