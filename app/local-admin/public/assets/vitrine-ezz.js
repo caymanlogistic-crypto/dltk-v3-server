@@ -186,6 +186,13 @@
     if (status.textContent !== message) status.textContent = message;
   }
 
+  function showGridState(model) {
+    if (model.statusColor) for (const button of tripButtons(model.recordId)) showDocumentStatus(button,model.label,model.statusColor);
+    if (!model.state && Number.isInteger(model.readiness)) {
+      for (const button of tripButtons(model.recordId)) showReadiness(button,model.readiness);
+    }
+  }
+
   function showState(dialog, model, opening = false) {
     const control = controls.get(dialog);
     const label = model.state || model.pendingRemote ? model.label : '';
@@ -205,10 +212,7 @@
         : model.state === 'draft' ? 'Открыть учебный черновик' : 'Открыть учебный документ';
     }
     else link.removeAttribute('href');
-    if (model.statusColor) for (const button of tripButtons(model.recordId)) showDocumentStatus(button,model.label,model.statusColor);
-    if (!model.state && Number.isInteger(model.readiness)) {
-      for (const button of tripButtons(model.recordId)) showReadiness(button,model.readiness);
-    }
+    showGridState(model);
     const rollback = dialog.querySelector('[data-ezz-rollback]');
     rollback.hidden = !model.canRollback || Boolean(control.confirmSend);
     rollback.textContent = control.confirmRollback ? 'Подтвердить удаление' : (model.pendingSend ? 'Отменить черновик' : 'Откатить черновик');
@@ -796,10 +800,19 @@
         return;
       }
       const recordId=Number(control.id);
-      const body=control.model.pendingRemote ? {action:'refresh',recordId}
+      const checkingSave = control.model.pendingRemote;
+      const previousRevision = control.model.revision;
+      const body=checkingSave ? {action:'refresh',recordId}
         : draftBody(control,data);
       const model = await request(dialog.dataset.endpoint, body);
       if (dialog.open) {
+        if (model.state === 'draft' && !model.pendingRemote && !model.pendingSend && !model.remoteReview
+          && (!checkingSave || model.revision > previousRevision)) {
+          showGridState(model);
+          closeDialog(dialog);
+          window.PlanexNotifications?.show({tone:'warning',title:'Черновик ЭЗЗ',message:'Данные сохранены в черновике.'});
+          return;
+        }
         render(dialog, model);
         const link = dialog.querySelector('[data-ezz-provider]');
         (link.hidden ? dialog.querySelector('[data-ezz-close]') : link).focus();
@@ -825,7 +838,7 @@
       }
     } finally {
       control.saving = false;
-      updateProgress(dialog);
+      if (dialog.open) updateProgress(dialog);
     }
   }
 
