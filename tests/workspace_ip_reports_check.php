@@ -17,12 +17,19 @@ $source=static function(string $suffix='') use ($catalog,$vacancy,$expenses,$exp
     parse_str($query,$parameters);
     $report=substr($path,1);
     if (!in_array($report,[$vacancy,$expenses,$expensesTwo],true)) throw new RuntimeException('Unexpected upstream route');
+    if ($report===$vacancy) {
+        if ($parameters!==['source_basis'=>'legacy']) throw new RuntimeException('Vacancy must request data from ERP');
+        return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,'parameters'=>$parameters,
+            'data'=>['currency'=>'RUB','as_of'=>'2026-12-12','rows'=>[['object'=>'Учебный офис']],'totals'=>['count'=>1]]];
+    }
+    if (($parameters['source_basis']??null)!=='onec') throw new RuntimeException('Expenses must request data from 1C');
     return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,'parameters'=>$parameters,
         'data'=>['currency'=>'RUB','source_basis'=>'onec','missing_sources'=>[],'amount_basis'=>$parameters['amount_basis']??null,'as_of'=>'2026-12-12',
             'rows'=>[['previous_monthly_rent'=>null]],'totals'=>['count'=>1],'coverage'=>['payments'=>null],'invoices_complete'=>true,
             'closing_documents'=>array_fill_keys(['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'],0)]];
 };
-if (workspace_ip_reports_page([],$source)['report']!==$vacancy ||
+$vacancyPage=workspace_ip_reports_page([],$source);
+if ($vacancyPage['report']!==$vacancy || $vacancyPage['data']['rows'][0]['object']!=='Учебный офис' ||
     workspace_ip_reports_page(['report'=>$expenses],$source)['month']!=='2026-11' ||
     workspace_ip_reports_page(['report'=>$expenses,'month'=>'2026-10'],$source)['data']['rows'][0]['previous_monthly_rent']!==null ||
     workspace_ip_reports_page(['report'=>$expensesTwo],$source)['report']!==$expensesTwo) {
@@ -30,12 +37,24 @@ if (workspace_ip_reports_page([],$source)['report']!==$vacancy ||
 }
 foreach (['parameters','data'] as $location) {
     try {
-        workspace_ip_reports_page([],static function(string $suffix='') use ($source,$location): array {
+        workspace_ip_reports_page(['report'=>$expenses],static function(string $suffix='') use ($source,$location): array {
             $response=$source($suffix);
             if ($suffix!=='') unset($response[$location]['source_basis']);
             return $response;
         });
         throw new RuntimeException('An unconfirmed 1C source must not be shown');
+    } catch (ApiError $error) {
+        if ($error->httpStatus!==503) throw $error;
+    }
+}
+foreach (['parameters','data'] as $location) {
+    try {
+        workspace_ip_reports_page([],static function(string $suffix='') use ($source,$location): array {
+            $response=$source($suffix);
+            if ($suffix!=='') $response[$location]['source_basis']='onec';
+            return $response;
+        });
+        throw new RuntimeException('Vacancy must reject data from the unconfigured source');
     } catch (ApiError $error) {
         if ($error->httpStatus!==503) throw $error;
     }
