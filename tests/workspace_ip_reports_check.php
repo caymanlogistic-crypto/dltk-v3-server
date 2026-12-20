@@ -135,13 +135,34 @@ $oneRequest=static function(string $suffix='') use ($source,&$calls): array {
     $calls[]=$suffix;
     if ($suffix==='') throw new RuntimeException('The combined API already returns the available months');
     $reply=$source($suffix);
-    $reply['data']['available_months']=['2026-10','2026-11'];
+    $reply['data']['available_months']=['2026-11'];
     return $reply;
 };
 $fast=workspace_ip_reports_page(['report'=>$expenseSummary],$oneRequest);
-if ($fast['month']!=='2026-11' || $fast['months']!==['2026-10','2026-11']
+if ($fast['month']!=='2026-11' || $fast['months']!==['2026-11']
+    || array_keys($fast['monthSummaries'])!==['2026-11']
     || $calls!==['/variable-expenses?amount_basis=net&source_basis=erp']) {
     throw new RuntimeException('The ERP default and available months must come from the single report request');
+}
+$calls=[];
+$twoMonths=static function(string $suffix) use ($oneRequest): array {
+    $reply=$oneRequest($suffix);
+    $reply['data']['available_months']=['2026-11','2026-10'];
+    $reply['data']['totals']['posted']=$reply['parameters']['month']==='2026-10'?'100.00':'300.00';
+    return $reply;
+};
+$monthlyExpenses=workspace_ip_reports_page(['report'=>$expenseSummary],$twoMonths);
+if (array_keys($monthlyExpenses['monthSummaries'])!==['2026-10','2026-11']
+    || $monthlyExpenses['monthSummaries']['2026-10']['totals']['posted']!=='100.00'
+    || $monthlyExpenses['monthSummaries']['2026-11']['totals']['posted']!=='300.00'
+    || $calls!==['/variable-expenses?amount_basis=net&source_basis=erp','/variable-expenses?month=2026-10&amount_basis=net&source_basis=erp']) {
+    throw new RuntimeException('Each month must retain its totals and the default month must be fetched only once');
+}
+$calls=[];
+$expenseDetail=workspace_ip_reports_page(['report'=>$expenseSummary,'month'=>'2026-10','view'=>'month'],$twoMonths);
+if ($expenseDetail['month']!=='2026-10'|| $expenseDetail['monthSummaries']!==[]
+    || $calls!==['/variable-expenses?month=2026-10&amount_basis=net&source_basis=erp']) {
+    throw new RuntimeException('The full month detail must request only that month');
 }
 try {
     workspace_ip_reports_page(['report'=>$expenseSummary,'month'=>'2026-10'],static function(string $suffix) use ($oneRequest): array {
@@ -296,12 +317,13 @@ foreach ([['amount_basis'=>'gross'],['source_basis'=>'erp'],['missing_sources'=>
 
 $ipReport=['month'=>'2026-11','months'=>['2026-11']];
 $escape=static fn(string $value): string=>htmlspecialchars($value,ENT_QUOTES,'UTF-8');
-$ipUrl=static fn(string $id,?string $month=null): string=>'/ip-reports?'.http_build_query(['report'=>$id,'month'=>$month]);
+$ipUrl=static fn(string $id,?string $month=null,?string $view=null): string=>'/ip-reports?'.http_build_query(
+    array_filter(['report'=>$id,'month'=>$month,'view'=>$view],static fn(?string $value): bool=>$value!==null));
 $tables=[];
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
-    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[]) use (&$tables): void {
-    $tables[$label]=compact('headings','rows','total','subtotals','labelSpan','alertAmounts','layoutPart','secondaryAmounts');
+    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[],array $rowLinks=[]) use (&$tables): void {
+    $tables[$label]=compact('headings','rows','total','subtotals','labelSpan','alertAmounts','layoutPart','secondaryAmounts','rowLinks');
 };
 $ipData=workspace_ip_reports_page(['report'=>$expenseSummary],$source)['data'];
 $ipSelected=$expenseSummary;
@@ -368,6 +390,28 @@ if (array_column($invoiceDetails['rows'],2)!==['ПРОСРОЧЕН','ЧАСТИ�
     || $invoiceDetails['alertAmounts']!==[6]) {
     throw new RuntimeException('The detail must show actual posted invoices, payments and overdue balances in status order');
 }
+$ipReport=$monthlyExpenses;
+$_GET=[];
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-month-overview.php';
+$expenseOverview=ob_get_clean();
+$expenseOverviewTable=$tables['Переменные расходы по месяцам'];
+if ($expenseOverviewTable['rows'][0][0]!=='10.2026'
+    || $expenseOverviewTable['total'][1]!=='400 ₽'
+    || $expenseOverviewTable['rowLinks'][1]['href']!=='/ip-reports?report=variable-expenses&month=2026-11'
+    || str_contains($expenseOverview,'data-ip-month-dialog')) {
+    throw new RuntimeException('Variable expenses must start with the per-month table and closed details');
+}
+$_GET=['month'=>'2026-11'];
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-month-overview.php';
+$expenseDialog=ob_get_clean();
+if ($tables['Сводка за месяц']['rows'][6]!==['Просроченный остаток','10,95 ₽']
+    || !str_contains($expenseDialog,'data-ip-month-dialog')
+    || !str_contains($expenseDialog,'view=month')) {
+    throw new RuntimeException('The selected month must open a summary with a link to the full expense detail');
+}
+$_GET=[];
 
 $ipData=['as_of'=>'2026-12-12','rows'=>[
     ['object'=>'А','type_label'=>'Офис','previous_tenant'=>'Учебный арендатор','previous_start'=>'2025-01-01','previous_end'=>'2025-12-31'],
@@ -396,8 +440,8 @@ if ($tables['Свободные объекты']['total'][0]!=='Всего · �
 }
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
-    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[]) use (&$tables): void {
-    $tables[$label]=compact('headings','rows','total','secondaryAmounts');
+    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[],array $rowLinks=[]) use (&$tables): void {
+    $tables[$label]=compact('headings','rows','total','secondaryAmounts','rowLinks');
 };
 $ipData=$unknownRent['data'];
 $ipRentView='summary';
@@ -406,10 +450,20 @@ require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
 $rentSummary=ob_get_clean();
 if ($tables['Отчёт по месяцам услуг']['headings'][4]!=='Остаток к оплате' ||
     $tables['Отчёт по месяцам услуг']['total'][4]!=='—' ||
-    $tables['Счета по статусам']['headings'][6]!=='Нет данных об оплате' ||
+    count($tables['Отчёт по месяцам услуг']['headings'])!==7 || isset($tables['Счета по статусам']) ||
+    $tables['Отчёт по месяцам услуг']['rowLinks'][0]['href']!=='/ip-reports?report=monthly-rent-invoices&month=2026-10' ||
     !str_contains($rentSummary,'Источник — 1С') || str_contains($rentSummary,'ERP')) {
-    throw new RuntimeException('Monthly rent summary must display actual 1C balances and source gaps');
+    throw new RuntimeException('Monthly rent must display one linked summary without control and unknown payment columns');
 }
+$_GET=['month'=>'2026-10'];
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
+$rentDialog=ob_get_clean();
+if ($tables['Сводка за месяц']['rows'][2]!==['Остаток к оплате','—']
+    || !str_contains($rentDialog,'data-ip-month-dialog') || !str_contains($rentDialog,'view=invoices')) {
+    throw new RuntimeException('The selected rent month must show its 1C balances and link to that month’s invoices');
+}
+$_GET=[];
 $ipRentView='invoices';
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';

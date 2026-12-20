@@ -59,6 +59,17 @@
      const minimumColumnWidths=columns.map(column=>Number(column.dataset.ipColumnMinimum)||0);
      attachColumns({scope:wrap.dataset.ipColumnLayout,wrap,columns,headers,weights,editable,minimumTableWidth,minimumColumnWidths});
    }
+   const monthDialog=root.querySelector('[data-ip-month-dialog]');
+   if (monthDialog) {
+     const close=monthDialog.querySelector('[data-ip-month-close]');
+     close.addEventListener('click',event=>{
+       event.preventDefault();
+       monthDialog.close();
+     });
+     monthDialog.addEventListener('close',()=>location.replace(close.href),{once:true});
+     monthDialog.showModal();
+     monthDialog.querySelector('h2').focus();
+   }
    return;
  }
  function modal(title){const d=el('dialog','ws-dialog'),h=el('header','modal-head'),b=el('div','modal-body'),f=el('footer','modal-foot');h.append(el('h2','',title),button('Закрыть',()=>d.close()));d.append(h,b,f);document.body.append(d);d.addEventListener('close',()=>d.remove());d.showModal();return{d,b,f};}

@@ -2,27 +2,12 @@
 $month=$ipReport['month'];
 $expenseColumns=[$ipData['parts']['variable-expenses-part-one'],$ipData['parts']['variable-expenses-part-two'],$ipData];
 $money=static fn(mixed $value): string=>workspace_ip_report_decimal($value,'₽');
-$moneyWithoutZero=static function(mixed $value) use ($money): string {
-    $formatted=$money($value);
-    return $formatted==='0 ₽' ? '—' : $formatted;
-};
 $issuanceColumns=[];
 $paymentColumns=[];
 foreach ($expenseColumns as $column) {
-    $totals=$column['totals'];
-    $collections=$column['collections'];
-    $issuanceColumns[]=[
-        'Всего расходов по расчёту'=>$money($totals['allocated_charges']??null),
-        'К возмещению арендаторами по расчёту'=>$money($totals['reimbursable']??null),
-        'Расходы за дни без аренды'=>$moneyWithoutZero($totals['noncompensated']??null),
-        'Сумма выставленных счетов'=>$money($totals['posted']??null),
-    ];
-    $paymentColumns[]=[
-        'Поступило по счетам'=>$money($totals['paid']??null),
-        'Остаток без просрочки'=>$money($collections['waiting']['amount']??null),
-        'Просроченный остаток'=>$moneyWithoutZero($collections['overdue']['amount']??null),
-        'Всего осталось оплатить'=>$money($totals['balance']??null),
-    ];
+    [$issuance,$payment]=workspace_ip_expense_amount_rows($column);
+    $issuanceColumns[]=$issuance;
+    $paymentColumns[]=$payment;
 }
 $rows=static function(array $columns): array {
     $rows=[];
@@ -59,8 +44,10 @@ $invoiceRows=array_merge(...array_values($invoiceGroups));
 $overdueAmounts=array_fill(0,count($invoiceGroups['overdue']),6);
 ?>
 <section class="analytics-list">
-  <header class="analytics-report-heading"><h2>Переменные расходы</h2></header>
-  <?php require __DIR__.'/vitrine-ip-expense-months.php'; ?>
+  <header class="analytics-report-heading">
+    <h2>Переменные расходы</h2>
+    <a class="vitrine-tariff-back" href="<?= $escape($ipUrl('variable-expenses',$month)) ?>">К сводке за месяц</a>
+  </header>
   <p class="analytics-note">Расчётный месяц <?= $escape(substr($month,5).'.'.substr($month,0,4)) ?>. Суммы без НДС.</p>
   <h3 class="analytics-appendix-title">Выставление</h3>
   <?php $renderIpTable('Выставление',$headings,$rows($issuanceColumns),[1,2,3],alertAmounts:[2=>$warningCells],layoutPart:'summary'); ?>

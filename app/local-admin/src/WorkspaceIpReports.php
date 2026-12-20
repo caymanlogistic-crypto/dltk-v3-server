@@ -15,13 +15,15 @@ const WORKSPACE_IP_EXPENSE_REPORTS=['variable-expenses-part-one','variable-expen
 const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     'vacant-areas'=>['objects'=>[10,12,6,9,24,21,14,9]],
     'variable-expenses'=>[
+        'months'=>[16,21,21,21,21],
+        'month-detail'=>[63,37],
         'summary'=>[49,17,17,17],
         'payments'=>[49,17,17,17],
         'invoices'=>[23,6,12,17,10,10,12,10],
     ],
     'monthly-rent-invoices'=>[
-        'months'=>[13,10,11,11,13,11,11,10,10],
-        'statuses'=>[15,13,20,13,13,13,13],
+        'months'=>[13,10,11,11,13,11,11],
+        'month-detail'=>[63,37],
         'invoices'=>[10,11,11,9,14,15,15,13,9,10,12,11,11,8],
         'review'=>[10,12,22,12,44],
     ],
@@ -65,6 +67,7 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
         throw new ApiError('ip_report_period','Укажите месяцы начала и конца периода.',422);
     }
 
+    $monthSummaries=[];
     try {
         $definition=$verifyCatalog || (!$rent && !$expense) ? workspace_ip_report_definition($read(),$report) : null;
         if ($rent) return ['report'=>$report,'data'=>workspace_ip_rent_all_months($read)];
@@ -86,7 +89,11 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
                 if (!workspace_ip_report_is_month($availableMonth)) {
                     throw new IntegrationServiceError('response','Некорректный расчётный месяц.');
                 }
+                if ($verifyCatalog || ($query['view']??null)==='month' || isset($monthSummaries[$availableMonth])) continue;
+                $monthData=$availableMonth===$month ? $data : workspace_ip_expense_result($read,$availableMonth)[0];
+                $monthSummaries[$availableMonth]=['totals'=>$monthData['totals'],'collections'=>$monthData['collections']];
             }
+            ksort($monthSummaries);
         } else {
             $data=workspace_ip_report_data($read,$report,[]);
         }
@@ -99,7 +106,7 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
         throw new ApiError('ip_report_unavailable',$message,503);
     }
 
-    return compact('report','month','months','data');
+    return compact('report','month','months','data','monthSummaries');
 }
 
 function workspace_ip_report_is_month(mixed $value): bool {
@@ -438,6 +445,30 @@ function workspace_ip_closing_documents_valid(array $data): bool {
 function workspace_ip_report_minor_decimal(int $minor): string {
     $absolute=abs($minor);
     return ($minor<0 ? '-' : '').intdiv($absolute,100).'.'.str_pad((string)($absolute%100),2,'0',STR_PAD_LEFT);
+}
+
+function workspace_ip_expense_amount_rows(array $column): array {
+    $totals=$column['totals'];
+    $collections=$column['collections'];
+    $money=static fn(mixed $value): string=>workspace_ip_report_decimal($value,'₽');
+    $moneyWithoutZero=static function(mixed $value) use ($money): string {
+        $formatted=$money($value);
+        return $formatted==='0 ₽' ? '—' : $formatted;
+    };
+    return [
+        [
+            'Всего расходов по расчёту'=>$money($totals['allocated_charges']??null),
+            'К возмещению арендаторами по расчёту'=>$money($totals['reimbursable']??null),
+            'Расходы за дни без аренды'=>$moneyWithoutZero($totals['noncompensated']??null),
+            'Сумма выставленных счетов'=>$money($totals['posted']??null),
+        ],
+        [
+            'Поступило по счетам'=>$money($totals['paid']??null),
+            'Остаток без просрочки'=>$money($collections['waiting']['amount']??null),
+            'Просроченный остаток'=>$moneyWithoutZero($collections['overdue']['amount']??null),
+            'Всего осталось оплатить'=>$money($totals['balance']??null),
+        ],
+    ];
 }
 
 function workspace_ip_report_decimal(mixed $value,string $unit): string {
