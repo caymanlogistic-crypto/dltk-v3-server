@@ -48,14 +48,23 @@ $pdfUpd=<<<'TEXT'
 TEXT;
 $facts=diadoc_invoice_support_pdf_upd_facts($pdfUpd);
 incoming_support_check($facts!==null && $facts['number']==='101' && $facts['total']===6000000
+    && $facts['function']==='ДОП' && $facts['accountingLines']===[['text'=>$facts['description'],
+        'grossMinor'=>6000000,'netMinor'=>6000000,'vatMinor'=>0,'vatRate'=>'none','quantity'=>1.0]]
     && diadoc_package_invoice_register_reference($facts['description'])===['from'=>'2026-12-09','to'=>'2026-12-10'],
     'Read a printed status-two UPD and its registry reference.');
 foreach ([
     str_replace('Статус:    2','Статус:    1',$pdfUpd),
+    $pdfUpd."\nСтатус: 1",
     str_replace('№ 101 от 12.12.2026','№ 102 от 12.12.2026',$pdfUpd),
     str_replace('рубль, 643','рубль, 840',$pdfUpd),
     str_replace('Х      --       60 000,00','Х      --       60 001,00',$pdfUpd),
 ] as $negative) {
     incoming_support_check(diadoc_invoice_support_pdf_upd_facts($negative)===null,'Reject conflicting PDF UPD evidence.');
 }
+$wrongQuantity=diadoc_invoice_support_pdf_upd_facts(str_replace('шт   1,000','шт   2,000',$pdfUpd));
+incoming_support_check($wrongQuantity!==null && $wrongQuantity['function']==='ДОП' && $wrongQuantity['accountingLines']===[],
+    'The printed function can be proved without inventing inconsistent 1C quantities.');
+incoming_support_check(diadoc_invoice_support_metadata_kind('Nonformalized','Электронный документ','УПД (статус 2) №101.pdf')==='upd'
+    && diadoc_invoice_support_metadata_kind('Nonformalized','Акт №101','УПД №101.pdf')==='unknown',
+    'Use the filename alongside the title and block contradictory types.');
 echo "Single transport VAT and PDF UPD evidence passed.\n";

@@ -17,7 +17,10 @@ function diadoc_invoice_support_links(array $entity,string $field,string $messag
     return is_array($links) ? diadoc_invoice_package_document_ids($links,$message) : null;
 }
 
-function diadoc_invoice_support_relation(array $entities,string $invoice,string $support,string $message): ?string {
+function diadoc_invoice_support_relation(array $entities,string $invoice,string $support,string $message,string $box): ?string {
+    $invoiceLinks=diadoc_invoice_support_document_links($entities[$invoice]['DocumentInfo']??[],$box);
+    $supportLinks=diadoc_invoice_support_document_links($entities[$support]['DocumentInfo']??[],$box);
+    if (isset($invoiceLinks[$message.'/'.$support]) || isset($supportLinks[$message.'/'.$invoice])) return 'direct';
     $parents=[];
     foreach ([$invoice,$support] as $entity) {
         $initial=diadoc_invoice_support_links($entities[$entity],'InitialDocumentIds',$message);
@@ -88,7 +91,8 @@ function diadoc_invoice_support_pdf_upd_facts(string $text): ?array {
         $text,$headings,PREG_SET_ORDER)!==1
         || preg_match_all('~^\h*Документ\h+об\h+отгрузке\h+Универсальный\h+передаточный\h+документ,\h*№\h*'.$number.'\h*\(5а\)~imu',
             $text,$shipment,PREG_SET_ORDER)!==1
-        || preg_match_all('~^\h*Статус\h*:\h*2(?=\h|$)~imu',$text)!==1
+        || preg_match_all('~^\h*Статус\h*:\h*(\d+)(?=\h|$)~imu',$text,$statuses)!==1
+        || $statuses[1][0]!=='2'
         || preg_match_all('~Валюта:\h*наименование,\h*код\h+Российский\h+рубль,\h*643\h*\(7\)~iu',$text)!==1
         || preg_match_all('~^\h*ИНН/КПП\h+продавца:\h*(\d{10}|\d{12})(?:/\d{9})?\h+\(2б\)\h+'
             .'ИНН/КПП\h+покупателя:\h*(\d{10}|\d{12})(?:/\d{9})?\h+\(6б\)~imu',$text,$parties,PREG_SET_ORDER)!==1
@@ -118,8 +122,11 @@ function diadoc_invoice_support_pdf_upd_facts(string $text): ?array {
         if ($piece==='') break;
         $description[]=$piece;
     }
+    $description=implode(' ',$description);
+    $lines=preg_match('~\h{3,}--\h+796\h+шт\.?\h+1(?:[.,]0{1,3})?\h{2,}'.$money.'~iu',$item[0][0])
+        ? [['text'=>$description,'grossMinor'=>$total,'netMinor'=>$total,'vatMinor'=>0,'vatRate'=>'none','quantity'=>1.0]] : [];
     return ['number'=>mb_strtoupper($reference['number']),'date'=>$date,'seller'=>$parties[0][1],
-        'buyer'=>$parties[0][2],'total'=>$total,'description'=>implode(' ',$description)];
+        'buyer'=>$parties[0][2],'total'=>$total,'function'=>'ДОП','description'=>$description,'accountingLines'=>$lines];
 }
 
 function diadoc_invoice_support_holder(array $row,ZipArchive $zip,int $deadline): ?array {
@@ -234,14 +241,20 @@ function diadoc_invoice_support_kind_from_metadata(mixed $type,mixed $title): ?s
     return null;
 }
 
+function diadoc_invoice_support_metadata_kind(mixed $type,mixed $title,mixed $filename): ?string {
+    $titleKind=diadoc_invoice_support_kind_from_metadata($type,$title);
+    $fileKind=diadoc_invoice_support_kind_from_metadata($type,$filename);
+    if ($type==='Nonformalized') {
+        if ($titleKind===null && diadoc_invoice_register_attachment_name((string)$title)) $titleKind='register';
+        if ($fileKind===null && diadoc_invoice_register_attachment_name((string)$filename)) $fileKind='register';
+    }
+    return $titleKind!==null && $fileKind!==null && $titleKind!==$fileKind ? 'unknown' : ($titleKind??$fileKind);
+}
+
 function diadoc_invoice_support_kind(array $entity): ?string {
     if (!diadoc_invoice_support_entity($entity)) return null;
-    $type=$entity['AttachmentType']??null;
-    $kind=diadoc_invoice_support_kind_from_metadata($type,$entity['DocumentInfo']['Title']??$entity['FileName']??'');
-    if ($kind===null && $type==='Nonformalized') {
-        $kind=diadoc_invoice_support_kind_from_metadata($type,$entity['FileName']??'');
-    }
-    return $kind;
+    return diadoc_invoice_support_metadata_kind($entity['AttachmentType']??null,
+        $entity['DocumentInfo']['Title']??null,$entity['FileName']??null);
 }
 
 function diadoc_invoice_support_verified_file(array $holder,array $child,array $entity,string $kind,
@@ -291,21 +304,26 @@ function diadoc_invoice_support_verified_file(array $holder,array $child,array $
     if ($holder['seller']!==$facts['seller'] || $holder['buyer']!==$facts['buyer'] || $holder['total']!==$facts['total']) return null;
     $name=($kind==='upd' ? 'УПД' : 'Акт').' №'.mb_substr($facts['number'],0,80);
     return ['index'=>$index,'name'=>$name,'kind'=>$kind,'row'=>$child,'member'=>$member,'preview'=>['title'=>$name]+$preview,
-        'closing'=>['kind'=>$kind,'function'=>($preview['upd']??null)?->getAttribute('Функция'),
+        'closing'=>['kind'=>$kind,'function'=>$facts['function']??($preview['upd']??null)?->getAttribute('Функция'),
             'identity'=>hash('sha256',$bytes),
             'locator'=>['member'=>$zip->getNameIndex($index),'name'=>$member[1]]
                 +array_intersect_key($child,array_fill_keys(['box_id','message_id','archive_version'],true)),
-            'transport'=>['document_type'=>(string)$entity['AttachmentType']]+$child]+$facts];
+            'transport'=>['document_type'=>(string)$entity['AttachmentType']]
+                +array_intersect_key($child,array_fill_keys(['box_id','message_id','entity_id','archive_version'],true))]+$facts];
 }
 
 function diadoc_invoice_support_candidates(
-    array $row,ZipArchive $zip,?array &$expected=null,bool $onlyExpected=false,?array &$holder=null
+    array $row,ZipArchive $zip,?array &$expected=null,bool $onlyExpected=false,?array &$holder=null,array $previous=[]
 ): array {
     $entities=diadoc_invoice_support_entities($row,$zip);
     $message=$row['message_id']; $invoice=$row['entity_id'];
     $support=[];
+    $kinds=[];
     foreach ($entities as $id=>$entity) {
-        if ($invoice!==$id && ($kind=diadoc_invoice_support_kind($entity))!==null) $support[$id]=$kind;
+        if ($invoice===$id) continue;
+        $kind=diadoc_invoice_support_kind($entity);
+        if ($kind!==null) $kinds[$id]=$kind;
+        if (in_array($kind,['act','upd'],true)) $support[$id]=$kind;
     }
     if ($expected!==null) foreach ($entities as $id=>$entity) {
         if ($id===$invoice) continue;
@@ -316,21 +334,22 @@ function diadoc_invoice_support_candidates(
             $expected[$row['box_id'].'/'.$message.'/'.$id]='register';
             continue;
         }
-        if ((!$register && !isset($support[$id])) || !diadoc_invoice_support_entity($entity)) continue;
-        $relation=diadoc_invoice_support_relation($entities,$invoice,$id,$message);
+        if ((!$register && !isset($kinds[$id])) || !diadoc_invoice_support_entity($entity)) continue;
+        $relation=diadoc_invoice_support_relation($entities,$invoice,$id,$message,$row['box_id']);
         if ($relation==='direct' || ($relation==='shared' && diadoc_invoice_support_single_bill($entities,$invoice,$support+[$id=>true]))) {
-            $expected[$row['box_id'].'/'.$message.'/'.$id]=$register ? 'register' : $support[$id];
+            $expected[$row['box_id'].'/'.$message.'/'.$id]=$kinds[$id]??'register';
         }
     }
-    if ($onlyExpected || !$support || count($support)>12) return [];
+    if ($onlyExpected) return [];
     $deadline=hrtime(true)+DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS;
     $holder=diadoc_invoice_support_holder($row,$zip,$deadline);
-    if ($holder===null) return [];
+    if ($holder===null || count($support)>DIADOC_INCOMING_INVOICE_RELATION_LIMIT) return [];
     $counts=array_count_values($support);
     $files=[];
     foreach ($support as $id=>$kind) {
         if (hrtime(true)>=$deadline) break;
-        $relation=diadoc_invoice_support_relation($entities,$invoice,$id,$message);
+        if (isset($previous[$row['box_id'].'/'.$message.'/'.$id])) continue;
+        $relation=diadoc_invoice_support_relation($entities,$invoice,$id,$message,$row['box_id']);
         if ($relation===null || (($relation==='unlinked' || ($relation==='shared' && $kind==='upd')) && ($counts[$kind]!==1
             || !diadoc_invoice_support_single_bill($entities,$invoice,$support)))) continue;
         $file=diadoc_invoice_support_verified_file($holder,['entity_id'=>$id]+$row,$entities[$id],$kind,$relation,$zip,$deadline);
@@ -376,8 +395,12 @@ function diadoc_invoice_support_files(array $row): array {
     $zip=diadoc_invoice_connection_open_archive($row);
     if ($zip===null) return [];
     try {
-        $files=diadoc_invoice_support_candidates($row,$zip);
-        $files+=diadoc_invoice_late_support_candidates($row,$zip,$files);
+        $expected=[];
+        $holder=null;
+        $files=diadoc_invoice_support_candidates($row,$zip,holder:$holder);
+        $invoiceInfo=diadoc_invoice_support_entities($row,$zip)[$row['entity_id']]['DocumentInfo']??[];
+        $files+=diadoc_invoice_late_support_candidates($row,$invoiceInfo,$holder,$expected,
+            hrtime(true)+DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS);
     } finally { $zip->close(); }
     return diadoc_incoming_invoice_updated_rules() ? $files+diadoc_invoice_decision_support_files($row,$files) : $files;
 }

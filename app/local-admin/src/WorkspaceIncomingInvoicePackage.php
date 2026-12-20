@@ -9,7 +9,7 @@ function diadoc_incoming_invoice_signature_package_reason(
     $present=array_fill_keys(array_map('diadoc_incoming_invoice_transport_key',$transport),true);
     $missing=[];
     foreach ($expected as $key=>$kind) {
-        if ($kind==='register' ? $key!==$registerKey : !isset($present[$key])) $missing[$kind]=true;
+        if ($kind==='unknown' || ($kind==='register' ? $key!==$registerKey : !isset($present[$key]))) $missing[$kind]=true;
     }
     $waitingForClosing=!$closings || !$transport || isset($missing['act']) || isset($missing['upd']);
     if ($registerRequired && $registerKey===null) $missing['register']=true;
@@ -30,13 +30,23 @@ function diadoc_incoming_invoice_prepare_package(array $row,array $package,?stri
         $package['closings']??=[];
         return [$package,[],null,'unavailable'];
     }
-    $expected=array_diff_key($package['expectedOriginals']??[],['overflow'=>true,'linkIndex'=>true]);
-    $closing=diadoc_incoming_invoice_closings($row,$expected);
+    $expected=array_diff_key($package['expectedOriginals']??[],['overflow'=>true,'linkIndex'=>true,'unverifiedLinks'=>true]);
+    $previous=[];
+    foreach ($package['closings']??[] as $document) {
+        $transport=$document['transport']??[];
+        $key=diadoc_incoming_invoice_transport_key($transport);
+        if ($key===null || (($document['kind']??null)==='upd' && empty($document['function']))) continue;
+        $version=wquery('SELECT archive_version FROM diadoc_messages WHERE box_id=? AND message_id=? AND pending=0',
+            [$transport['box_id'],$transport['message_id']])->fetchColumn();
+        if (is_string($version) && $version===($transport['archive_version']??null)) $previous[$key]=true;
+    }
+    $closing=diadoc_incoming_invoice_closings($row,$expected,$previous);
     $known=[];
     foreach ([...($package['closings']??[]),...$closing] as $document) {
         $key=diadoc_incoming_invoice_transport_key($document['transport']??[]);
         if ($key===null) continue;
-        $expected[$key]=$document['kind'];
+        $expected[$key]??=$document['kind'];
+        if ($expected[$key]!==$document['kind']) $expected[$key]='unknown';
         // A refresh may replace archive metadata for the same verified original.
         if (!isset($known[$key]) || $known[$key]['identity']===$document['identity']) $known[$key]=$document;
     }
@@ -196,14 +206,32 @@ function diadoc_incoming_invoice_accounting_package_ready(array $row,array $work
         if (!isset($confirmed[diadoc_incoming_invoice_transport_key($closing['transport']??[])])) return false;
     }
     if (!diadoc_incoming_invoice_links_ready() || !diadoc_invoice_workflow_package_matches($payload['documents']??[])
-        || !diadoc_invoice_workflow_package_matches($package['invoice']??[])) return false;
-    $known=[];
-    diadoc_incoming_invoice_later_closings($row,null,$known);
+        || !diadoc_invoice_workflow_package_matches($package['invoice']??[])
+        || !diadoc_incoming_invoice_indexed_originals_accessible([...$package['invoice'],...$payload['documents']])) return false;
     $zip=diadoc_invoice_connection_open_archive($row);
     if ($zip===null) return false;
-    try { diadoc_invoice_support_candidates($row,$zip,$known,onlyExpected:true); }
+    try { $known=diadoc_incoming_invoice_known_originals($row,$zip); }
     finally { $zip->close(); }
-    return !array_diff_assoc($known,$package['expectedOriginals']??[]);
+    return !in_array('unknown',$known,true) && !array_diff_assoc($known,$package['expectedOriginals']??[]);
+}
+
+function diadoc_incoming_invoice_indexed_originals_accessible(array $documents): bool {
+    foreach ($documents as $document) {
+        $version=wquery('SELECT archive_version FROM diadoc_messages WHERE box_id=? AND message_id=? AND pending=0',
+            [$document['box_id'],$document['message_id']])->fetchColumn();
+        if (!is_string($version) || $version==='') return false;
+        $document['archive_version']=$version;
+        $zip=diadoc_invoice_connection_open_archive($document);
+        if ($zip===null) return false;
+        try {
+            [$members]=workspace_carrier_register_diadoc_members($zip,PHP_INT_MAX);
+            $found=array_column($members,2);
+            foreach ($document['content_entities']??[$document['entity_id']] as $entity) {
+                if (!in_array($entity,$found,true)) return false;
+            }
+        } finally { $zip->close(); }
+    }
+    return true;
 }
 
 function diadoc_incoming_invoice_primary_signature_proved(array $result,array $target): bool {

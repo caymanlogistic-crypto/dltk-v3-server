@@ -71,7 +71,8 @@ try {
     $zip->addFromString('diadoc-message.json',wjson(['MessageId'=>$message,'ToBoxId'=>$box,'FromBoxId'=>$partner,'Entities'=>[
         $entity($invoiceId,'ProformaInvoice',['SubordinateDocumentIds'=>[$target($actId),$target($updId)]]),
         $entity($actId,'XmlAcceptanceCertificate',['InitialDocumentIds'=>[$target($invoiceId)]]),
-        $entity($updId,'UniversalTransferDocument',['InitialDocumentIds'=>[$target($invoiceId)]]),
+        ['FileName'=>'УПД (статус 2) №1.pdf']+$entity($updId,'Nonformalized',
+            ['LinkedDocumentIds'=>[$target($invoiceId)]]),
         $entity($unrelatedId,'UniversalTransferDocument'),
     ]]));
     $zip->close();
@@ -91,7 +92,9 @@ try {
             throw new RuntimeException('Either known missing original must block signature dispatch');
         }
     }
-    if (diadoc_incoming_invoice_signature_package_reason($expected,$closings,[$act,$upd],'current',false,null)!==null
+    $ambiguous=[diadoc_incoming_invoice_transport_key($upd)=>'unknown']+$expected;
+    if (diadoc_incoming_invoice_signature_package_reason($ambiguous,$closings,[$act,$upd],'current',false,null)===null
+        || diadoc_incoming_invoice_signature_package_reason($expected,$closings,[$act,$upd],'current',false,null)!==null
         || diadoc_incoming_invoice_signature_package_reason($expected,$closings,[$act,$upd],'current',true,null)===null
         || diadoc_incoming_invoice_signature_package_reason($expected,$closings,[$act,$upd],'unavailable',false,null)===null
         || diadoc_incoming_invoice_prepare_transport_covers([$act,$upd],[$act])

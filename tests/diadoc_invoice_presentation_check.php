@@ -11,6 +11,7 @@ function check_invoice_presentation(bool $condition,string $message): void {
 
 $message=str_repeat('a',32);
 $billId=str_repeat('b',32);
+$box=str_repeat('f',32);
 $actId=str_repeat('c',32);
 $registerId=str_repeat('d',32);
 $ref=static fn(string $id): array=>['EntityId'=>$id,'MessageId'=>$message];
@@ -18,15 +19,15 @@ $entity=static fn(array $links=[]): array=>['EntityType'=>'Attachment','Attachme
     'DocumentInfo'=>['DocumentDirection'=>'Inbound']+$links];
 $entities=[$billId=>$entity(['SubordinateDocumentIds'=>[$ref($actId)]]),
     $actId=>$entity(['InitialDocumentIds'=>[$ref($billId)]]),$registerId=>$entity()];
-check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message)==='direct',
+check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message,$box)==='direct',
     'An act linked as a separate document is visible from its invoice');
 $entities[$registerId]=$entity(['SubordinateDocumentIds'=>[$ref($billId),$ref($actId)]]);
 $entities[$billId]=$entity(['InitialDocumentIds'=>[$ref($registerId)]]);
 $entities[$actId]=$entity(['InitialDocumentIds'=>[$ref($registerId)]]);
-check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message)==='shared',
+check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message,$box)==='shared',
     'Reciprocal links identify an invoice and act under the same register');
 $entities[$actId]['DocumentInfo']['InitialDocumentIds'][0]['MessageId']=str_repeat('e',32);
-check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message)===null,
+check_invoice_presentation(diadoc_invoice_support_relation($entities,$billId,$actId,$message,$box)===null,
     'An explicit foreign message cannot use the unlinked fallback');
 $entities[$actId]=$entity(['RevocationStatus'=>'RevocationAccepted']);
 check_invoice_presentation(!diadoc_invoice_support_entity($entities[$actId]),'A revoked act cannot be exposed');

@@ -11,136 +11,36 @@ function diadoc_incoming_invoice_source(array $row): string {
     return $row['box_id']==='00000000000040008000000000000001' ? 'manual' : 'diadoc';
 }
 
-function diadoc_incoming_invoice_closings(array $row,?array &$expected=null): array {
+function diadoc_incoming_invoice_closings(array $row,?array &$expected=null,array $previous=[]): array {
     if (diadoc_incoming_invoice_source($row)==='manual') {
         return function_exists('manual_invoice_closing_documents') ? manual_invoice_closing_documents($row) : [];
     }
     $zip=diadoc_invoice_connection_open_archive($row);
     $files=[];
     $holder=null;
+    $invoiceInfo=[];
+    $deadline=hrtime(true)+DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS;
     if ($zip!==null) try {
-        $files=diadoc_invoice_support_candidates($row,$zip,$expected,holder:$holder);
-        $holder??=diadoc_invoice_support_holder($row,$zip,hrtime(true)+3_000_000_000);
+        $invoiceInfo=diadoc_invoice_support_entities($row,$zip)[$row['entity_id']]['DocumentInfo']??[];
+        $files=diadoc_invoice_support_candidates($row,$zip,$expected,holder:$holder,previous:$previous);
     } finally { $zip->close(); }
     $closings=array_column($files,'closing');
-    if ($holder!==null || $expected!==null) array_push($closings,...diadoc_incoming_invoice_later_closings($row,$holder,$expected));
-    if ($expected!==null) return $closings;
+    $links=$expected??[];
+    $late=diadoc_invoice_late_support_candidates($row,$invoiceInfo,$holder,$links,$deadline,$previous);
+    array_push($closings,...array_column($late,'closing'));
+    if ($expected!==null) {
+        $expected=$links;
+        return $closings;
+    }
     return array_values(array_column($closings,null,'identity'));
 }
 
-function diadoc_incoming_invoice_later_closings(array $row,?array $holder,?array &$expected=null): array {
-    if ($expected!==null && !diadoc_incoming_invoice_links_ready()) {
-        $expected['linkIndex']='unknown';
-        return [];
-    }
-    $rows=diadoc_incoming_invoice_related_rows($row,$holder,$expected!==null);
-    if (count($rows)>12) {
-        if ($expected!==null) $expected['overflow']='unknown';
-        return [];
-    }
-    $closings=[];
-    foreach ($rows as $candidate) {
-        $info=json_decode($candidate['payload'],true);
-        if (!is_array($info) || !empty($info['IsDeleted']) || !empty($info['IsTest'])) continue;
-        $title=$info['Title']??'';
-        $kind=diadoc_invoice_support_kind_from_metadata($candidate['document_type'],$title);
-        if ($kind===null && $candidate['document_type']==='Nonformalized'
-            && diadoc_invoice_register_attachment_name((string)$title)) $kind='register';
-        if ($expected!==null && $kind!==null) $expected[diadoc_incoming_invoice_transport_key($candidate)]=$kind;
-        if ($holder===null || $kind===null || $kind==='register' || $candidate['message_id']===$row['message_id']
-            || $candidate['archive_pending'] || !$candidate['archive_version']) continue;
-        $zip=diadoc_invoice_connection_open_archive($candidate);
-        if ($zip===null) continue;
-        try {
-            if ($kind==='upd' && $candidate['document_type']==='Nonformalized') {
-                $entity=diadoc_invoice_support_entities($candidate+['partner'=>$row['partner']],$zip)[$candidate['entity_id']]??null;
-                $file=$entity===null ? null : diadoc_invoice_support_verified_file($holder,$candidate,$entity,$kind,'direct',
-                    $zip,hrtime(true)+DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS);
-                $closing=$file['closing']??null;
-                if ($closing!==null && $closing['date']>=$holder['date']) {
-                    $closing['transport']=array_intersect_key($closing['transport'],
-                        array_fill_keys(['box_id','message_id','entity_id','document_type','archive_version'],true));
-                    $closings[]=$closing;
-                }
-                continue;
-            }
-            $root=diadoc_invoice_support_root($candidate,$zip);
-            $bytes=$root!==null && $root[1][0]<=DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT ? $zip->getFromIndex($root[0]) : false;
-            $name=$root===null ? null : $zip->getNameIndex($root[0]);
-        } finally { $zip->close(); }
-        if (!is_string($bytes)) continue;
-        $upd=$candidate['document_type']==='UniversalTransferDocument' ? diadoc_invoice_support_upd($bytes) : null;
-        $facts=$upd!==null ? diadoc_invoice_support_upd_facts($upd)
-            : match ($candidate['document_type']) {
-                'AcceptanceCertificate','XmlAcceptanceCertificate' => diadoc_invoice_support_formal_act($bytes,$info,$holder),
-                'Nonformalized' => diadoc_invoice_support_act_facts($bytes,
-                    strtolower(pathinfo($root[1][1],PATHINFO_EXTENSION)),hrtime(true)+3_000_000_000),
-                default => null,
-            };
-        if ($facts===null || $facts['seller']!==$holder['seller'] || $facts['buyer']!==$holder['buyer']
-            || $facts['total']!==$holder['total'] || $facts['date']<$holder['date']) continue;
-        unset($candidate['id'],$candidate['payload'],$candidate['document_date'],$candidate['archive_pending']);
-        $closings[]=['kind'=>$upd===null ? 'act' : 'upd','function'=>$upd?->getAttribute('Функция'),
-            'identity'=>hash('sha256',$bytes),'transport'=>$candidate,
-            'locator'=>['member'=>$name,'name'=>$root[1][1]]
-                +array_intersect_key($candidate,array_fill_keys(['box_id','message_id','archive_version'],true))]+$facts;
-    }
-    return $closings;
-}
-
-function diadoc_incoming_invoice_links_ready(): bool {
-    static $ready=null;
-    return $ready??=(bool)wquery("SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE()
-        AND table_name='diadoc_documents' AND index_name='diadoc_incoming_invoice_initial_entity' LIMIT 1")->fetchColumn();
-}
-
-function diadoc_incoming_invoice_related_rows(array $row,?array $holder,bool $includeKnown): array {
-    $select="SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_type,d.document_date,d.payload,m.archive_version,m.pending AS archive_pending";
-    $source="LEFT JOIN diadoc_messages m USING (box_id,message_id) WHERE d.box_id=?
-        AND d.document_direction='Inbound' AND d.document_type IN ('UniversalTransferDocument','AcceptanceCertificate','XmlAcceptanceCertificate','Nonformalized')
-        AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
-        AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')";
-    if (!$includeKnown) {
-        return wquery("$select FROM diadoc_documents d $source AND d.message_id<>? AND d.document_date>=?
-            AND m.pending=0 AND m.archive_version IS NOT NULL
-            AND JSON_CONTAINS(d.payload->'$.InitialDocumentIds',JSON_OBJECT('EntityId',?,'MessageId',?))
-            ORDER BY d.id LIMIT 13",[$row['box_id'],$row['message_id'],$holder['date'],
-            diadoc_invoice_workflow_remote_guid($row['entity_id']),diadoc_invoice_workflow_remote_guid($row['message_id'])])->fetchAll();
-    }
-    $entity=diadoc_invoice_workflow_remote_guid($row['entity_id']);
-    $rows=wquery("$select FROM diadoc_documents d FORCE INDEX (diadoc_incoming_invoice_initial_entity) $source
-        AND JSON_OVERLAPS(JSON_EXTRACT(d.payload,'$.InitialDocumentIds[*].EntityId'),JSON_ARRAY(?,?,?,?))
-        AND (d.message_id<>? OR d.entity_id<>?) LIMIT 13",
-        [$row['box_id'],$entity,strtoupper($entity),$row['entity_id'],strtoupper($row['entity_id']),
-        $row['message_id'],$row['entity_id']])->fetchAll();
-    if (count($rows)>12) return $rows;
-    // The index proves membership by entity. Match its message on the same link before trusting it.
-    $rows=array_filter($rows,static function(array $candidate) use ($row): bool {
-        $info=json_decode($candidate['payload'],true);
-        foreach ($info['InitialDocumentIds']??[] as $reference) {
-            if (integration_diadoc_id($reference['EntityId']??null)===$row['entity_id']
-                && integration_diadoc_id($reference['MessageId']??null)===$row['message_id']) return true;
-        }
-        return false;
-    });
-    $linked=[];
-    foreach (['initial_documents','subordinate_documents'] as $field) {
-        foreach (json_decode($row[$field]??'null',true)??[] as $ref) {
-            $message=integration_diadoc_id($ref['MessageId']??null);
-            $entity=integration_diadoc_id($ref['EntityId']??null);
-            if ($message!==null && $entity!==null) $linked[$message.'/'.$entity]=[$message,$entity];
-        }
-    }
-    if ($linked) {
-        $slots=implode(',',array_fill(0,count($linked),'(?,?)'));
-        $declared=wquery("$select FROM diadoc_documents d FORCE INDEX (diadoc_document_source) $source
-            AND (d.message_id,d.entity_id) IN ($slots) AND (d.message_id<>? OR d.entity_id<>?) LIMIT 13",
-            [$row['box_id'],...array_merge(...array_values($linked)),$row['message_id'],$row['entity_id']])->fetchAll();
-        $rows=array_merge($rows,$declared);
-    }
-    $byId=array_column($rows,null,'id');
-    ksort($byId,SORT_NUMERIC);
-    return array_values($byId);
+function diadoc_incoming_invoice_known_originals(array $row,ZipArchive $zip): array {
+    $expected=[];
+    diadoc_invoice_support_candidates($row,$zip,$expected,onlyExpected:true);
+    $invoiceInfo=diadoc_invoice_support_entities($row,$zip)[$row['entity_id']]['DocumentInfo']??[];
+    diadoc_invoice_late_support_candidates($row,$invoiceInfo,null,$expected,hrtime(true));
+    return $expected;
 }
 
 function diadoc_incoming_invoice_view(
