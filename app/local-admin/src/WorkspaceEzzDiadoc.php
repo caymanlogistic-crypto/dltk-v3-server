@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/IntegrationDiadoc.php';
+require_once __DIR__.'/WorkspaceEzzDiadocErrors.php';
 
 const WORKSPACE_EZZ_DIADOC_TYPE='LogisticsOrderRequest';
 const WORKSPACE_EZZ_DIADOC_VERSION='zakzvper_05_01_01';
@@ -330,7 +331,7 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
         }
     } catch (IntegrationServiceError $error) {
         if (!$wasAttempted) workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected',$table);
-        throw new ApiError('ezz_diadoc','Контур не сформировал титул. '.$error->getMessage(),502);
+        throw new ApiError('ezz_diadoc','Не удалось сформировать ЭЗЗ. '.workspace_ezz_diadoc_error_message($error),502);
     }
     $start=workspace_transaction(static function() use ($table,$id,$expected,$wanted,$xml): bool {
         workspace_current_role_codes(true);
@@ -359,7 +360,7 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
         }
         if (in_array($error->httpStatus,[400,422],true) || (!$wasAttempted && in_array($error->httpStatus,[401,403],true))) {
             workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected');
-            throw new ApiError('ezz_diadoc','Контур не принял черновик. '.$error->getMessage(),422);
+            throw new ApiError('ezz_diadoc','Диадок не сохранил черновик. '.workspace_ezz_diadoc_error_message($error),422);
         }
         throw new ApiError('ezz_pending','Контур ещё сохраняет черновик или ответ потерян. Откройте заявку для проверки.',409);
     }
@@ -426,7 +427,7 @@ function workspace_ezz_diadoc_recycle_draft(array $document): void {
             throw new ApiError('ezz_pending','Удаление черновика ещё не подтверждено Диадоком. Повторите откат.',409);
         }
     } catch (IntegrationServiceError $error) {
-        throw new ApiError('ezz_diadoc','Диадок не подтвердил удаление черновика. '.$error->getMessage(),502);
+        throw new ApiError('ezz_diadoc','Диадок не подтвердил удаление черновика. '.workspace_ezz_diadoc_error_message($error),502);
     }
 }
 
@@ -528,7 +529,7 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
             }
         }
     } catch (IntegrationServiceError $error) {
-        throw new ApiError('ezz_diadoc','Статус Контура не получен. '.$error->getMessage(),502);
+        throw new ApiError('ezz_diadoc','Не удалось получить статус ЭЗЗ. '.workspace_ezz_diadoc_error_message($error),502);
     }
     workspace_transaction(static function() use ($table,$id,$document,$message,$attachment,$response,$reply,$epd): void {
         workspace_current_role_codes(true);
@@ -545,7 +546,7 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
             try {
                 workspace_ezz_sent_message($message,$current);
             } catch (IntegrationServiceError $error) {
-                throw new ApiError('ezz_diadoc','Статус Контура не получен. '.$error->getMessage(),502);
+                throw new ApiError('ezz_diadoc','Не удалось получить статус ЭЗЗ. '.workspace_ezz_diadoc_error_message($error),502);
             }
             $provider['revision']++;
             $provider['state']='sent';
