@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const WORKSPACE_TERMINAL_REQUISITE_LABELS = ['E'=>'Адрес','F'=>'ИНН'];
+const WORKSPACE_TERMINAL_REQUISITE_LABELS = ['E'=>'Адрес загрузки','F'=>'ИНН','G'=>'КПП','H'=>'Владелец терминала'];
 const WORKSPACE_TERMINAL_ADDRESS_LIMIT = 1024;
 const WORKSPACE_TERMINAL_REQUISITE_READ_ONLY = 'Реквизит доступен для просмотра.';
 const WORKSPACE_MARGIN_RULE_LABELS = ['A'=>'Дата начала','D'=>'Юрлицо','E'=>'Граница дохода, ₽',
@@ -14,6 +14,11 @@ function workspace_catalog_shows_terminal_requisites(string $kind): bool {
 
 function workspace_terminal_requisite_text(string $value): string {
     return str_replace(["\r\n","\r"],"\n",$value);
+}
+
+function workspace_terminal_inn_numbers(string $value): array {
+    preg_match_all('/(?<![0-9])(?:[0-9]{12}|[0-9]{10})(?![0-9])/',$value,$matches);
+    return array_values(array_unique($matches[0]));
 }
 
 function workspace_terminal_address_input(mixed $value): string {
@@ -44,23 +49,36 @@ function workspace_terminal_directory_details(int $catalogId,?int $entryId=null)
         $details['entries'][$id][0]??=['values'=>['','','']];
         $details['entries'][$id][0]['values'][1]=$address;
     }
+    $officialRequisites=workspace_client_catalog_metadata('terminal_official_requisites_'.$catalogId);
+    if ($officialRequisites) $details['officialRequisites']=$officialRequisites;
     return $details;
 }
 
 function workspace_terminal_requisite_values(array $details,int $entryId): array {
-    $addresses=$inns=[];
+    $addresses=$sourceInns=[];
     foreach ((array)($details['entries'][$entryId]??[]) as $occurrence) {
         $values=$occurrence['values']??null;
         if (!is_array($values)) continue;
         $address=is_string($values[1]??null) ? workspace_terminal_requisite_text($values[1]) : '';
-        $inn=is_string($values[2]??null) ? workspace_terminal_requisite_text($values[2]) : '';
+        $sourceInn=is_string($values[2]??null) ? workspace_terminal_requisite_text($values[2]) : '';
         $addressBreaks=substr_count($address,"\n");
-        $innBreaks=substr_count($inn,"\n");
-        // A missing value or an internal line break must not shift the next pair to a different position.
-        $addresses[]=$address.str_repeat("\n",max(0,$innBreaks-$addressBreaks));
-        $inns[]=$inn.str_repeat("\n",max(0,$addressBreaks-$innBreaks));
+        $addresses[]=$address.str_repeat("\n",max(0,substr_count($sourceInn,"\n")-$addressBreaks));
+        $sourceInns[]=$sourceInn;
     }
-    return ['E'=>implode("\n",$addresses),'F'=>implode("\n",$inns)];
+    $inns=workspace_terminal_inn_numbers(implode("\n",$sourceInns));
+    $kpps=$names=[];
+    $hasKpp=$hasName=false;
+    foreach ($inns as $inn) {
+        $official=$details['officialRequisites'][$inn]??[];
+        $name=(string)($official['name']??'');
+        $kpp=(string)($official['kpp']??'');
+        $hasName=$hasName || $name!=='';
+        $hasKpp=$hasKpp || $kpp!=='';
+        $names[]=$name!=='' ? $name : '—';
+        $kpps[]=$kpp;
+    }
+    return ['E'=>implode("\n",$addresses),'F'=>implode("\n",$inns),
+        'G'=>$hasKpp ? implode("\n",$kpps) : '', 'H'=>$hasName ? implode("\n",$names) : ''];
 }
 
 function workspace_catalog_directory_model(): array {
@@ -139,7 +157,7 @@ function workspace_catalog_directory_model(): array {
         }
         if ($kind==='terminals-main' && isset(WORKSPACE_TERMINAL_REQUISITE_LABELS[$letter])) {
             $column['multiline']=true;
-            if ($letter==='F') $column['readOnly']=WORKSPACE_TERMINAL_REQUISITE_READ_ONLY;
+            if ($letter!=='E') $column['readOnly']=WORKSPACE_TERMINAL_REQUISITE_READ_ONLY;
         }
         if ($kind==='carriers' && isset(WORKSPACE_CARRIER_REQUISITE_LABELS[$letter])) {
             $column['readOnly']='Реквизит доступен для просмотра.';
@@ -277,7 +295,8 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         if (isset($terminalPrices)) unset($row['singleLine']['D'],$row['edits']['D']);
         if ($kind==='carriers') unset($row['singleLine']['I'],$row['edits']['I']);
         if ($terminalDetails!==null) {
-            unset($row['singleLine']['E'],$row['singleLine']['F'],$row['edits']['F']);
+            unset($row['singleLine']['E'],$row['singleLine']['F'],$row['singleLine']['G'],$row['singleLine']['H'],
+                $row['edits']['F'],$row['edits']['G'],$row['edits']['H']);
             if (!workspace_terminal_address_editable($terminalDetails,$entryId)) {
                 unset($row['edits']['E']);
                 $row['readOnly']['E']=WORKSPACE_TERMINAL_REQUISITE_READ_ONLY;
@@ -442,7 +461,7 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     if ($kind==='terminals-main' && $column==='D') {
         throw new ApiError('forbidden','Скидки редактируются на вкладке «Скидки» в справочнике «Терминалы».',403);
     }
-    if ($kind==='terminals-main' && $column==='F') {
+    if ($kind==='terminals-main' && $column!=='E' && isset(WORKSPACE_TERMINAL_REQUISITE_LABELS[$column])) {
         throw new ApiError('forbidden',WORKSPACE_TERMINAL_REQUISITE_READ_ONLY,403);
     }
     if ($kind==='clients' && $column==='B' && workspace_client_account_managers_enabled() &&

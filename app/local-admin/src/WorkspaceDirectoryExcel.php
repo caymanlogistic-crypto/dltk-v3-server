@@ -113,6 +113,9 @@ function workspace_directory_excel_entries(array $schema): array {
 
 function workspace_directory_excel_header(array $labels,array $sheet,string $kind,array $displayOnlyLabels): array {
     $header=array_filter(array_map('trim',$sheet[1]??[]),'strlen');
+    if ($kind==='terminals-main' && ($labels['E']??null)==='Адрес загрузки') {
+        $header=array_map(static fn(string $label): string=>$label==='Адрес' ? $labels['E'] : $label,$header);
+    }
     $legacyMargin=$kind==='margin-rules' && in_array('Минимум, %',$header,true) && in_array('Минимум, ₽',$header,true);
     if ($kind==='margin-rules') {
         $marginAliases=['До границы, %'=>$labels['B'],'До границы, минимум ₽'=>$labels['C'],
@@ -281,8 +284,13 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
             if ($kind==='terminals-main') {
                 foreach (array_intersect_key(WORKSPACE_TERMINAL_REQUISITE_LABELS,$schema['labels']) as $column=>$label) {
                     $saved=$old['values'][$column]??'';
-                    if (isset($positions[$label]) && workspace_terminal_requisite_text($cells[$positions[$label]]??'')!==$saved) {
-                        directory_xlsx_error('Реквизит «'.$label.'» доступен только для просмотра.');
+                    if (isset($positions[$label])) {
+                        $incoming=workspace_terminal_requisite_text($cells[$positions[$label]]??'');
+                        // Previous exports can include KPP labels and other original INN text.
+                        $matches=$column==='F'
+                            ? workspace_terminal_inn_numbers($incoming)===workspace_terminal_inn_numbers($saved)
+                            : $incoming===$saved;
+                        if (!$matches) directory_xlsx_error('Реквизит «'.$label.'» доступен только для просмотра.');
                     }
                     $values[$column]=$saved;
                 }

@@ -31,4 +31,31 @@ try {
 } catch (ApiError $error) {
     if ($error->publicCode!=='invalid_xlsx') throw $error;
 }
+$details=['entries'=>[12=>[
+    ['values'=>['Учебный терминал','Москва, д. 1',"7701234567/КПП770101001\n6902345678"]],
+]],'officialRequisites'=>['7701234567'=>['name'=>'ООО «Первое»','kpp'=>'770101001'],
+    '6902345678'=>['name'=>'АО «Второе»','kpp'=>'690201001']]];
+$terminals=workspace_terminal_requisite_values($details,12);
+if ($terminals!==['E'=>"Москва, д. 1\n",'F'=>"7701234567\n6902345678",
+    'G'=>"770101001\n690201001",'H'=>"ООО «Первое»\nАО «Второе»"] ||
+    workspace_terminal_requisite_values($details,13)!==['E'=>'','F'=>'','G'=>'','H'=>'']) {
+    throw new RuntimeException('Terminal owners must follow the unique INNs without changing the address display.');
+}
+unset($details['officialRequisites']['7701234567']);
+if (workspace_terminal_requisite_values($details,12)['H']!=="—\nАО «Второе»" ||
+    workspace_terminal_requisite_values($details,12)['G']!=="\n690201001") {
+    throw new RuntimeException('An unresolved INN must retain its position next to the corresponding name.');
+}
+if (workspace_terminal_inn_numbers("ИНН 0123456789 / КПП 012345678\nИНН 012345678901")!==['0123456789','012345678901']) {
+    throw new RuntimeException('Only INNs must be extracted, with leading zeros preserved.');
+}
+
+$terminalLabels=['A'=>'Терминал','B'=>'Цвет']+WORKSPACE_TERMINAL_REQUISITE_LABELS;
+foreach (['Адрес','Адрес загрузки'] as $addressHeader) {
+    [$positions]=workspace_directory_excel_header($terminalLabels,
+        [1=>[1=>'Терминал',2=>'Цвет',3=>$addressHeader,4=>'ИНН']],'terminals-main',[]);
+    if (($positions['Адрес загрузки']??null)!==3 || isset($positions['КПП']) || isset($positions['Владелец терминала'])) {
+        throw new RuntimeException('Terminal upload must accept the previous address label without the added read-only columns.');
+    }
+}
 echo "Directory Excel import header compatibility passed.\n";
