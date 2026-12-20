@@ -109,15 +109,28 @@ function workspace_trip_etrn_mirror_candidates(array $records,bool $forCargo=fal
     if (!$numbers) return [];
     $keys=array_keys($numbers);
     $marks=implode(',',array_fill(0,count($numbers),'?'));
-    $candidates=[];
-    foreach(wquery("SELECT id,transportation_id,source_modified,detail,summary->>'$.waybillDocument.number' AS number,
-            detail->>'$.transportationInfo.orderDocument.number' AS order_number
+    $rows=wquery("SELECT id,transportation_id,source_modified,detail,summary->>'$.waybillDocument.number' AS number,
+            detail->>'$.transportationInfo.orderDocument.number' AS order_number,
+            LOWER(detail->>'$.transportationInfo.mintransStatus.id') AS etrn_uid
         FROM kontur_logistics_transportations WHERE box_id=? AND detail IS NOT NULL
             AND COALESCE(LOWER(summary->>'$.status'),'')<>'draftdeleted'
             AND (summary->>'$.waybillDocument.number' IN ($marks)
                 OR REGEXP_REPLACE(REGEXP_SUBSTR(UPPER(summary->>'$.waybillDocument.number'),?),'[[:blank:]]+','') IN ($marks)
                 OR REGEXP_REPLACE(REGEXP_SUBSTR(UPPER(detail->>'$.transportationInfo.orderDocument.number'),?),'[[:blank:]]+','') IN ($marks))",
-        [$box,...$keys,WORKSPACE_ETRN_CONTAINER_PATTERN,...$keys,WORKSPACE_ETRN_CONTAINER_PATTERN,...$keys])->fetchAll() as $row) {
+        [$box,...$keys,WORKSPACE_ETRN_CONTAINER_PATTERN,...$keys,WORKSPACE_ETRN_CONTAINER_PATTERN,...$keys])->fetchAll();
+    $uids=array_values(array_unique(array_filter(array_column($rows,'etrn_uid'),'workspace_trip_etrn_uuid')));
+    $duplicateUids=[];
+    if ($uids) {
+        $uidMarks=implode(',',array_fill(0,count($uids),'?'));
+        $duplicateUids=array_fill_keys(wquery("SELECT LOWER(detail->>'$.transportationInfo.mintransStatus.id') AS etrn_uid
+            FROM kontur_logistics_transportations WHERE box_id=? AND detail IS NOT NULL
+            AND COALESCE(LOWER(summary->>'$.status'),'')<>'draftdeleted'
+            AND LOWER(detail->>'$.transportationInfo.mintransStatus.id') IN ($uidMarks)
+            GROUP BY etrn_uid HAVING COUNT(*)>1",[$box,...$uids])->fetchAll(PDO::FETCH_COLUMN),true);
+    }
+    $candidates=[];
+    foreach ($rows as $row) {
+        if (isset($duplicateUids[$row['etrn_uid']??''])) continue;
         $exact=workspace_trip_etrn_container_key($row['number']??'');
         $legacy=workspace_trip_etrn_document_containers($row['number']??'',$row['order_number']??'');
         if (count($legacy)>1) continue;
