@@ -63,7 +63,6 @@ $registerGrid=static function(string $body,string $caption,array $columns,bool $
       ?>
     </form>
   </section>
-  <p class="vitrine-message" role="status">Счета перевозчиков доступны для просмотра.</p>
     <div class="vitrine-catalog-toolbar" data-register-selection-toolbar hidden>
       <button class="btn btn-secondary" type="button" data-register-back data-register-back-from-create hidden>К списку реестров</button>
       <form class="vitrine-catalog-actions" data-register-filters>

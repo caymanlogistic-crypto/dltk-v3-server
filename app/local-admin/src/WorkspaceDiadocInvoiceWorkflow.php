@@ -275,7 +275,9 @@ function diadoc_invoice_workflow_actions(
     if ($comparison['state']==='posted') return [];
     if ($originalVerified && diadoc_invoice_workflow_all_approval_allowed() && $blockReason===null
         && (in_array($state,['review','senior_review'],true) || ($state==='operation_failed' && $lastAction==='approve'))) {
-        if ($state==='review' || !diadoc_rate_override_allowed($bucket)) return ['approve'];
+        if ($state==='review' || !diadoc_rate_override_allowed($bucket)) {
+            return diadoc_rate_full_archive_allowed() && $documents ? ['approve','revoke'] : ['approve'];
+        }
     }
     if (!diadoc_invoice_workflow_worker_allowed($bucket)) return [];
     $senior=diadoc_rate_override_allowed($bucket);
@@ -481,7 +483,7 @@ function diadoc_invoice_workflow_request(string $bucket,array $body): array {
         $actor=(int)workspace_current_user()['id'];
         $table=workspace_table('vyvoz');
         $directories=diadoc_invoice_catalog_directories($table);
-        [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true,seniorApproval:$seniorApproval);
+        [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true,seniorApproval:$seniorApproval,workingInbox:true);
         if (!diadoc_incoming_invoice_updated_rules() && diadoc_incoming_invoice_source($row)==='manual') {
             throw new ApiError('invoice_workflow_unavailable','Обработка загруженных вручную счетов сейчас отключена.',503);
         }

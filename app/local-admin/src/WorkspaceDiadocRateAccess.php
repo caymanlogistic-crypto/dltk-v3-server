@@ -32,8 +32,17 @@ function diadoc_invoice_require_registry(): void {
     }
 }
 
-function diadoc_invoice_inbox_available(): bool {
-    return !diadoc_rate_full_archive_allowed() && (diadoc_rate_tab_allowed('carriers') || diadoc_rate_tab_allowed('terminals'));
+function diadoc_invoice_inbox_tab_allowed(string $bucket): bool {
+    return in_array($bucket,['carriers','terminals'],true) && diadoc_rate_tab_allowed($bucket);
+}
+
+function diadoc_invoice_inbox_available(bool $includeSuperadmin=false): bool {
+    return ($includeSuperadmin || !diadoc_rate_full_archive_allowed())
+        && (diadoc_invoice_inbox_tab_allowed('carriers') || diadoc_invoice_inbox_tab_allowed('terminals'));
+}
+
+function diadoc_invoice_catalog_uses_registry(bool $workingInbox): bool {
+    return !$workingInbox && diadoc_rate_full_archive_allowed();
 }
 
 function diadoc_rate_require_tab(string $bucket): void {
@@ -79,19 +88,20 @@ function diadoc_rate_carrier_allowed(?string $inn,array $directory,?array $scope
 }
 
 function diadoc_rate_override_allowed(string $bucket): bool {
+    if (diadoc_rate_full_archive_allowed() && in_array($bucket,['carriers','terminals'],true)) return true;
     $role=$bucket==='carriers' ? 'directory_senior_logist' : 'directory_senior_manager';
     return in_array($role,workspace_current_role_codes(),true)
         && workspace_role_matrix_can('diadoc.rates.'.$bucket);
 }
 
 function diadoc_invoice_workflow_all_approval_allowed(): bool {
-    return !diadoc_rate_full_archive_allowed()
-        && (bool)array_intersect(['directory_senior_logist','directory_senior_manager'],workspace_current_role_codes())
-        && workspace_role_matrix_can('diadoc.workflow.approve.all');
+    return diadoc_rate_full_archive_allowed()
+        || ((bool)array_intersect(['directory_senior_logist','directory_senior_manager'],workspace_current_role_codes())
+            && workspace_role_matrix_can('diadoc.workflow.approve.all'));
 }
 
 function diadoc_invoice_workflow_worker_allowed(string $bucket): bool {
-    if (diadoc_rate_full_archive_allowed()) return false;
+    if (diadoc_rate_full_archive_allowed()) return in_array($bucket,['carriers','terminals'],true);
     if ($bucket==='terminals') return diadoc_incoming_invoice_updated_rules()
         ? workspace_role_matrix_can('diadoc.rates.terminals')
             && (bool)array_intersect(['manager','directory_senior_manager'],workspace_current_role_codes())
