@@ -35,6 +35,19 @@ const WORKSPACE_IP_REPORT_COLUMN_WEIGHTS=[
     ],
 ];
 
+function workspace_ip_report_invoices_by_tenant(array $rows,string $statusField,string $paidStatus): array {
+    $name=static fn(array $row): string=>str_replace('ё','е',mb_strtolower(trim((string)($row['tenant']??'')),'UTF-8'));
+    usort($rows,static function(array $left,array $right) use ($statusField,$paidStatus,$name): int {
+        $paymentOrder=(($left[$statusField]??null)===$paidStatus)<=>(($right[$statusField]??null)===$paidStatus);
+        if ($paymentOrder!==0) return $paymentOrder;
+
+        $leftName=$name($left);
+        $rightName=$name($right);
+        return (($leftName==='')<=>($rightName==='')) ?: strcmp($leftName,$rightName);
+    });
+    return $rows;
+}
+
 function workspace_ip_reports_request(string $suffix=''): array {
     [$keys,$version]=workspace_ip_reports_connection();
     return integration_ip_reports_get($keys,$suffix,$version!==0);

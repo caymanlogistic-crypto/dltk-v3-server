@@ -16,12 +16,11 @@ $rows=static function(array $columns): array {
 };
 $headings=['Показатель','Часть 1','Часть 2','Итого'];
 $warningCells=[0,1,2,3];
-$invoiceGroups=['overdue'=>[],'waiting'=>[],'review'=>[],'paid'=>[]];
-foreach ($ipData['rows'] as $entry) {
+$invoiceRows=$overdueAmounts=[];
+foreach (workspace_ip_report_invoices_by_tenant($ipData['rows'],'collection_status','paid') as $entry) {
     $invoice=$entry['invoice']??[];
     if (($invoice['state']??null)!=='posted') continue;
     $collection=$entry['collection_status']??'review';
-    if (!isset($invoiceGroups[$collection])) $collection='review';
     $payment=$entry['payment_status']??'unknown';
     $status=match ($collection) {
         'overdue'=>$payment==='partial' ? 'Оплачено частично · остаток просрочен' : 'Просрочено',
@@ -29,7 +28,8 @@ foreach ($ipData['rows'] as $entry) {
         'paid'=>'Оплачено полностью',
         default=>$payment==='unknown' ? 'Нет данных об оплате' : 'Срок оплаты не определён',
     };
-    $invoiceGroups[$collection][]=[
+    if ($collection==='overdue') $overdueAmounts[count($invoiceRows)]=6;
+    $invoiceRows[]=[
         $entry['tenant']??null,
         $entry['expense_part']??null,
         $invoice['number']??null,
@@ -40,8 +40,6 @@ foreach ($ipData['rows'] as $entry) {
         $collection==='overdue' ? workspace_ip_report_date($entry['overdue_from']??null) : null,
     ];
 }
-$invoiceRows=array_merge(...array_values($invoiceGroups));
-$overdueAmounts=array_fill(0,count($invoiceGroups['overdue']),6);
 $standalone=!($ipInMonthPanel??false);
 ?>
 <?php if ($standalone): ?>
