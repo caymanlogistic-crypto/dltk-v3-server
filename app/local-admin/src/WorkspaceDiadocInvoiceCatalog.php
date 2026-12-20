@@ -980,11 +980,12 @@ function diadoc_invoice_catalog_api(string $bucket): never {
             $item['workflow']=diadoc_invoice_workflow_view($row,$item,$comparison,$rates,$workflow,
                 diadoc_invoice_workflow_documents($row,$item),$originalVerified);
             $canPostAccepted=diadoc_invoice_workflow_can_post($workflow,$row,$item,$comparison,$rates);
-            if (!$saved && $item['workflow']['state']==='accepted' && !$canPostAccepted) {
+            $automatic=diadoc_incoming_invoice_updated_rules() && !empty($workflow['decision_package']);
+            if (!$saved && !$automatic && $item['workflow']['state']==='accepted' && !$canPostAccepted) {
                 $item['workflow']['needsRecheck']=true;
                 $item['workflow']['blockReason']='Сверка изменилась после согласования. Проверьте суммы и рейсы ниже. После исправления данных обновите сверку. Разнести счёт можно, когда данные совпадут с согласованным расчётом.';
             }
-            $comparison['canPost']=$comparison['canPost'] && $canPostAccepted;
+            $comparison['canPost']=$comparison['canPost'] && $canPostAccepted && !$automatic;
         }
         if (diadoc_rate_read_only($bucket) || $carrierObserver) {
             $comparison['canPost']=false;

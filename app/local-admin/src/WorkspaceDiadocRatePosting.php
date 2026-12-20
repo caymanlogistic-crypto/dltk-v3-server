@@ -333,6 +333,16 @@ function diadoc_rate_terminal_written(array $claims): array {
     return [implode(' / ',$numbers),array_sum(array_column($services,'amount'))];
 }
 
+function diadoc_rate_provider_pair_occupied(string $number,string $amount,array $claims,bool $terminal): bool {
+    if ($terminal) {
+        [$knownNumbers,$knownAmount]=diadoc_rate_terminal_written($claims);
+        if ($knownNumbers!=='') {
+            return $number!==$knownNumbers || workspace_trip_amount_minor($amount)!==$knownAmount;
+        }
+    }
+    return $number!=='' || $amount!=='';
+}
+
 function diadoc_rate_aggregate_trip_base(array $row,string $sellerInn): array {
     $base=workspace_trip_amount_minor($row['values']['Y']??null);
     if ($base===null || $base<0) return [null,'Нет стоимости в базе'];
@@ -481,15 +491,9 @@ function diadoc_rate_comparison(array $item,array $input,array $rows,array $tabl
         if ($compareOnly) continue;
         $numberValue=$row['actual'][$definition['number']]??'';
         $amountValue=$row['actual'][$definition['amount']]??'';
-        $already=$numberValue!=='' || $amountValue!=='';
         $legacy=$row['legacy']??[];
-        if ($terminal) {
-            [$knownNumbers,$knownAmount]=diadoc_rate_terminal_written($claims);
-            if ($knownNumbers!=='') {
-                $already=$numberValue!==$knownNumbers || workspace_trip_amount_minor($amountValue)!==$knownAmount;
-            }
-        }
-        if (isset($claims[$key]) || isset($legacy[$key]) || isset($legacy['*']) || $already) {
+        if (isset($claims[$key]) || isset($legacy[$key]) || isset($legacy['*'])
+            || diadoc_rate_provider_pair_occupied($numberValue,$amountValue,$claims,$terminal)) {
             $line['issue']='Расход уже учтён в рейсе.';
         }
         $fingerprints[$line['trip']]=[workspace_table_row_token($row['record']),$claims];

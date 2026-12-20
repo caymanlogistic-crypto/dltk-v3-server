@@ -80,6 +80,9 @@ function diadoc_invoice_workflow_order_snapshot(array $snapshot,bool $sameTrips)
 function diadoc_invoice_workflow_require_accepted(array $row,array $item,array $comparison,array $rates): void {
     if (!diadoc_invoice_workflow_storage_ready()) return;
     $record=diadoc_invoice_workflow_record($row,true);
+    if (diadoc_incoming_invoice_updated_rules() && !empty($record['decision_package'])) {
+        throw new ApiError('invoice_workflow_automatic_posting','Разноска выполняется автоматически после согласования полного комплекта.',409);
+    }
     if (empty($record['decision_package']) && ($record['state']??null)!=='accepted') {
         throw new ApiError('invoice_workflow_acceptance_required','Разнести счёт можно после принятия бухгалтерией.',409);
     }
