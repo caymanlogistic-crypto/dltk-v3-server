@@ -256,4 +256,20 @@ $newShipper=['data'=>$shipperIdentity,'stamp'=>['carrier'=>17]];
 check_ezz_reply(array_keys(workspace_ezz_review_errors($shipperIdentity,$legacyDraft,$newShipper,['shipper'=>'changed'],[]))
     ===WORKSPACE_EZZ_CARRIER_CONTRACT,'A new shipper INN still requires reviewing the manual contract in a legacy draft.');
 
+$validation="Location: Line: 29, Position: 113, /Файл[1]/Документ[1]/СодИнфГО[1]/СвПрв[1]/Адрес[1]/АдрРФ[1]/@Кварт, Message: The 'Кварт' attribute is invalid - The value '<private-address>' is invalid according to its datatype 'String' - The actual length is greater than the MaxLength value.";
+$diagnostic=workspace_ezz_diadoc_error_message(new IntegrationServiceError('credentials','HTTP 400',400,$validation));
+check_ezz_reply(str_contains($diagnostic,'Квартира') && str_contains($diagnostic,'юридический адрес перевозчика')
+    && str_contains($diagnostic,'длиннее 20 символов') && !str_contains($diagnostic,'private-address'),
+    'Explain the actual Diadoc address validation failure without copying the address.');
+$routeValidation=str_replace('/СвПрв[1]/Адрес[1]/','/ПунктПод[1]/АдрПунктПод[1]/',$validation);
+check_ezz_reply(str_contains(workspace_ezz_diadoc_error_message(new IntegrationServiceError('upstream','HTTP 422',422,
+    json_encode(['Message'=>$routeValidation],JSON_THROW_ON_ERROR))),'Маршрут и сроки'),
+    'Address validation at a route point must point to route fields.');
+check_ezz_reply(!str_contains(workspace_ezz_diadoc_error_message(new IntegrationServiceError('credentials','HTTP 400',400,
+    '<html>private-token</html>')),'private-token'),'Never display arbitrary provider responses.');
+check_ezz_reply(str_contains(workspace_ezz_diadoc_error_message(new IntegrationServiceError('credentials','HTTP 403',403)),'права сотрудника'),
+    'Explain provider permission errors in operational terms.');
+check_ezz_reply(workspace_ezz_diadoc_error_message(new IntegrationServiceError('configuration','Проверьте ящик.'))==='Проверьте ящик.',
+    'Keep existing application diagnostics.');
+
 echo "EZZ carrier reply checks passed\n";
