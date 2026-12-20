@@ -38,7 +38,20 @@ if (workspace_ip_retired_expense_url(['report'=>$expenses,'month'=>'2026-11','vi
     || workspace_ip_retired_expense_url(['report'=>$expenseSummary])!==null) {
     throw new RuntimeException('Old part links must lead to the combined report');
 }
-$vacancyPage=workspace_ip_reports_page([],$source);
+$vacancyCalls=[];
+$trackVacancy=static function(string $suffix='') use ($source,&$vacancyCalls): array {
+    $vacancyCalls[]=$suffix;
+    return $source($suffix);
+};
+$vacancyPage=workspace_ip_reports_page([],$trackVacancy);
+if ($vacancyCalls!==['/vacant-areas?source_basis=legacy']) {
+    throw new RuntimeException('Opening vacancies must request only the report');
+}
+$vacancyCalls=[];
+workspace_ip_reports_page([],$trackVacancy,verifyCatalog:true);
+if ($vacancyCalls!==['','/vacant-areas?source_basis=legacy']) {
+    throw new RuntimeException('Connection diagnostics must still check the report catalogue');
+}
 if ($vacancyPage['report']!==$vacancy || $vacancyPage['data']['rows'][0]['object']!=='Учебный офис' ||
     workspace_ip_reports_page(['report'=>$expenseSummary],$source)['month']!=='2026-11' ||
     workspace_ip_reports_page(['report'=>$expenseSummary,'month'=>'2026-10'],$source)['data']['rows'][0]['previous_monthly_rent']!==null ||
@@ -135,13 +148,36 @@ $oneRequest=static function(string $suffix='') use ($source,&$calls): array {
     $calls[]=$suffix;
     if ($suffix==='') throw new RuntimeException('The combined API already returns the available months');
     $reply=$source($suffix);
-    $reply['data']['available_months']=['2026-10','2026-11'];
+    $reply['data']['available_months']=['2026-11'];
     return $reply;
 };
 $fast=workspace_ip_reports_page(['report'=>$expenseSummary],$oneRequest);
-if ($fast['month']!=='2026-11' || $fast['months']!==['2026-10','2026-11']
+if ($fast['month']!=='2026-11' || $fast['months']!==['2026-11']
+    || array_keys($fast['monthSummaries'])!==['2026-11']
     || $calls!==['/variable-expenses?amount_basis=net&source_basis=erp']) {
     throw new RuntimeException('The ERP default and available months must come from the single report request');
+}
+$calls=[];
+$twoMonths=static function(string $suffix) use ($oneRequest): array {
+    $reply=$oneRequest($suffix);
+    $reply['data']['available_months']=['2026-11','2026-10'];
+    $reply['data']['totals']['posted']=$reply['parameters']['month']==='2026-10'?'100.00':'300.00';
+    $reply['data']['collections']['overdue']['amount']='0.00';
+    $reply['data']['missing_sources']=['В 1С не известен остаток оплаты.','Покрытие исходных дат счетов 1С начинается 2026-09-15.'];
+    return $reply;
+};
+$monthlyExpenses=workspace_ip_reports_page(['report'=>$expenseSummary],$twoMonths);
+if (array_keys($monthlyExpenses['monthSummaries'])!==['2026-10','2026-11']
+    || $monthlyExpenses['monthSummaries']['2026-10']['totals']['posted']!=='100.00'
+    || $monthlyExpenses['monthSummaries']['2026-11']['totals']['posted']!=='300.00'
+    || $calls!==['/variable-expenses?amount_basis=net&source_basis=erp','/variable-expenses?month=2026-10&amount_basis=net&source_basis=erp']) {
+    throw new RuntimeException('Each month must retain its totals and the default month must be fetched only once');
+}
+$calls=[];
+$expenseDetail=workspace_ip_reports_page(['report'=>$expenseSummary,'month'=>'2026-10','view'=>'month'],$twoMonths);
+if ($expenseDetail['month']!=='2026-10'|| $expenseDetail['monthSummaries']!==[]
+    || $calls!==['/variable-expenses?month=2026-10&amount_basis=net&source_basis=erp']) {
+    throw new RuntimeException('The full month detail must request only that month');
 }
 try {
     workspace_ip_reports_page(['report'=>$expenseSummary,'month'=>'2026-10'],static function(string $suffix) use ($oneRequest): array {
@@ -296,22 +332,28 @@ foreach ([['amount_basis'=>'gross'],['source_basis'=>'erp'],['missing_sources'=>
 
 $ipReport=['month'=>'2026-11','months'=>['2026-11']];
 $escape=static fn(string $value): string=>htmlspecialchars($value,ENT_QUOTES,'UTF-8');
-$ipUrl=static fn(string $id,?string $month=null): string=>'/ip-reports?'.http_build_query(['report'=>$id,'month'=>$month]);
+$ipUrl=static fn(string $id,?string $month=null,?string $view=null): string=>'/ip-reports?'.http_build_query(
+    array_filter(['report'=>$id,'month'=>$month,'view'=>$view],static fn(?string $value): bool=>$value!==null));
 $tables=[];
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
-    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[]) use (&$tables): void {
-    $tables[$label]=compact('headings','rows','total','subtotals','labelSpan','alertAmounts','layoutPart','secondaryAmounts');
+    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[],array $rowLinks=[]) use (&$tables): void {
+    $tables[$label]=compact('headings','rows','total','subtotals','labelSpan','alertAmounts','layoutPart','secondaryAmounts','rowLinks');
 };
 $ipData=workspace_ip_reports_page(['report'=>$expenseSummary],$source)['data'];
 $ipSelected=$expenseSummary;
 $ipData['parts'][$expenses]['totals']['posted']='80.45';
 $ipData['parts'][$expensesTwo]['totals']['posted']='50.50';
+$ipData['parts'][$expenses]['totals']['noncompensated']='21.50';
+$ipData['parts'][$expensesTwo]['totals']['noncompensated']='0.00';
+$ipData['totals']['noncompensated']='21.50';
 $ipData['totals']['posted']='100.95';
 $ipData['totals']['without_compensation']='912.34';
 $ipData['totals']['balance']='25.95';
 $ipData['collections']['waiting']['amount']='15.00';
 $ipData['collections']['overdue']['amount']='10.95';
+$ipData['parts'][$expenses]['collections']['overdue']['amount']='10.95';
+$ipData['parts'][$expensesTwo]['collections']['overdue']['amount']='0.00';
 $ipData['missing_sources']=[
     'Покрытие исходных дат счетов 1С начинается 2026-09-15.',
     'Регистр оплаты счетов 1С ещё не загружен.',
@@ -343,7 +385,10 @@ if (!str_contains($combinedExpenseSummary,'Суммы без НДС')
     || !in_array(['Сумма выставленных счетов','80,45 ₽','50,50 ₽','100,95 ₽'],$moneyRows,true)
     || !in_array(['Всего осталось оплатить','—','—','25,95 ₽'],$moneyRows,true)
     || !in_array(['Остаток без просрочки','—','—','15 ₽'],$moneyRows,true)
-    || !in_array(['Просроченный остаток','—','—','10,95 ₽'],$moneyRows,true)
+    || $tables['Выставление']['rows'][2]!==['Не компенсируемые','21,50 ₽','—','21,50 ₽']
+    || $tables['Оплата']['rows'][2]!==['Просроченный остаток','10,95 ₽','—','10,95 ₽']
+    || $tables['Выставление']['alertAmounts']!==[2=>[0,1,2,3]]
+    || $tables['Оплата']['alertAmounts']!==[2=>[0,1,2,3]]
     || count($moneyRows)!==8
     || array_column($tables,'layoutPart')!==['summary','payments','invoices']) {
     throw new RuntimeException('The expense summary must show money, retain source warnings and omit the archive note');
@@ -360,6 +405,40 @@ if (array_column($invoiceDetails['rows'],2)!==['ПРОСРОЧЕН','ЧАСТИ�
     || $invoiceDetails['alertAmounts']!==[6]) {
     throw new RuntimeException('The detail must show actual posted invoices, payments and overdue balances in status order');
 }
+$ipReport=$monthlyExpenses;
+$ipWidthScope='personal';
+$ipPanelMonth=null;
+$_GET=[];
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-month-overview.php';
+$expenseOverview=ob_get_clean();
+$expenseOverviewTable=$tables['Переменные расходы по месяцам'];
+if ($expenseOverviewTable['rows'][0][0]!=='10.2026'
+    || $expenseOverviewTable['total'][1]!=='400 ₽'
+    || $expenseOverviewTable['rows'][0][4]!=='—' || $expenseOverviewTable['total'][4]!=='—'
+    || $expenseOverviewTable['rowLinks'][1]['href']!=='/ip-reports?report=variable-expenses&month=2026-11'
+    || !str_contains($expenseOverview,'В 1С не известен остаток оплаты.')
+    || str_contains($expenseOverview,'Покрытие исходных дат счетов')
+    || str_contains($expenseOverview,'id="analytics-panel"')) {
+    throw new RuntimeException('Variable expenses must start with the per-month table and closed details');
+}
+$_GET=['month'=>'2026-11'];
+$ipPanelMonth='2026-11';
+$tables=[];
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-expense-month-overview.php';
+$expensePanel=ob_get_clean();
+if (array_keys($tables)!==['Переменные расходы по месяцам','Выставление','Оплата','Оплата по арендаторам']
+    || $tables['Оплата']['rows'][2]!==['Просроченный остаток','10,95 ₽','—','10,95 ₽']
+    || count($tables['Оплата по арендаторам']['rows'])!==5
+    || !$tables['Переменные расходы по месяцам']['rowLinks'][1]['active']
+    || !str_contains($expensePanel,'class="analytics-panel"') || !str_contains($expensePanel,'data-ip-month-divider')
+    || !str_contains($expensePanel,'#ip-month-2026-11') || str_contains($expensePanel,'<dialog')
+    || !str_contains($expensePanel,'Регистр оплаты счетов 1С ещё не загружен.')) {
+    throw new RuntimeException('The selected month must show the three full expense tables beside the overview');
+}
+$_GET=[];
+$ipPanelMonth=null;
 
 $ipData=['as_of'=>'2026-12-12','rows'=>[
     ['object'=>'А','type_label'=>'Офис','previous_tenant'=>'Учебный арендатор','previous_start'=>'2025-01-01','previous_end'=>'2025-12-31'],
@@ -388,20 +467,39 @@ if ($tables['Свободные объекты']['total'][0]!=='Всего · �
 }
 $renderIpTable=static function(string $label,array $headings,array $rows,array $amounts=[],?array $total=null,
     array $subtotals=[],int $labelSpan=1,array $alertAmounts=[],string $layoutPart='',?int $alertTotalAmount=null,
-    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[]) use (&$tables): void {
-    $tables[$label]=compact('headings','rows','total','secondaryAmounts');
+    array $secondaryAmounts=[],?int $minimumTableWidth=null,array $minimumColumnWidths=[],array $rowLinks=[]) use (&$tables): void {
+    $tables[$label]=compact('headings','rows','total','secondaryAmounts','rowLinks');
 };
 $ipData=$unknownRent['data'];
+$ipSelected='monthly-rent-invoices';
 $ipRentView='summary';
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
 $rentSummary=ob_get_clean();
 if ($tables['Отчёт по месяцам услуг']['headings'][4]!=='Остаток к оплате' ||
     $tables['Отчёт по месяцам услуг']['total'][4]!=='—' ||
-    $tables['Счета по статусам']['headings'][6]!=='Нет данных об оплате' ||
+    count($tables['Отчёт по месяцам услуг']['headings'])!==7 || isset($tables['Счета по статусам']) ||
+    $tables['Отчёт по месяцам услуг']['rowLinks'][0]['href']!=='/ip-reports?report=monthly-rent-invoices&month=2026-10' ||
     !str_contains($rentSummary,'Источник — 1С') || str_contains($rentSummary,'ERP')) {
-    throw new RuntimeException('Monthly rent summary must display actual 1C balances and source gaps');
+    throw new RuntimeException('Monthly rent must display one linked summary without control and unknown payment columns');
 }
+$_GET=['month'=>'2026-10'];
+$ipPanelMonth='2026-10';
+$ipData['rows'][]=array_replace($ipData['rows'][0],['service_month'=>'2026-11']);
+ob_start();
+require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
+$rentPanel=ob_get_clean();
+if (count($tables['Счета']['headings'])!==14 || count($tables['Счета']['rows'])!==1
+    || $tables['Счета']['rows'][0][0]!=='10.2026' || $tables['Счета']['rows'][0][5]!=='200 ₽'
+    || $tables['Счета']['secondaryAmounts']!==[] || !str_contains($rentPanel,'Суммы без НДС.')
+    || !$tables['Отчёт по месяцам услуг']['rowLinks'][0]['active']
+    || !str_contains($rentPanel,'class="analytics-panel"') || !str_contains($rentPanel,'data-ip-month-divider')
+    || !str_contains($rentPanel,'#ip-month-2026-10') || str_contains($rentPanel,'<dialog')) {
+    throw new RuntimeException('The selected rent month must show every invoice column with net amounts only');
+}
+array_pop($ipData['rows']);
+$_GET=[];
+$ipPanelMonth=null;
 $ipRentView='invoices';
 ob_start();
 require __DIR__.'/../app/local-admin/views/vitrine-ip-rent-invoices.php';
@@ -421,5 +519,27 @@ ob_end_clean();
 if ($tables['Счета']['rows'][0][7]!=='200 ₽'
     || $tables['Счета']['rows'][0][12]!=='Не оплачен, срок не указан') {
     throw new RuntimeException('A confirmed unpaid invoice without a date must keep its balance and payment status');
+}
+if (workspace_ip_report_months_valid(['2026-10'],'2026-11')
+    || workspace_ip_report_months_valid(['2026-11','invalid'],'2026-11')
+    || !workspace_ip_report_months_valid(['2026-10','2026-11'],'2026-11')) {
+    throw new RuntimeException('Cache entries must include a valid list of available calculation months');
+}
+$cachePath=tempnam(sys_get_temp_dir(),'dltk-ip-report-test-');
+try {
+    $entry=['at'=>microtime(true),'source'=>'configured-source','suffix'=>'/report','response'=>['data'=>['paid'=>'123.45']]];
+    file_put_contents($cachePath,json_encode($entry,JSON_THROW_ON_ERROR));
+    if (workspace_ip_report_cached_entry($cachePath,'configured-source','/report')!==$entry
+        || workspace_ip_report_cached_entry($cachePath,'other-source','/report')!==null
+        || workspace_ip_report_cached_entry($cachePath,'configured-source','/other-month')!==null) {
+        throw new RuntimeException('Fast report reads must match the configured connection and exact request');
+    }
+    $entry['at']-=WORKSPACE_IP_REPORT_CACHE_SECONDS;
+    file_put_contents($cachePath,json_encode($entry,JSON_THROW_ON_ERROR));
+    if (workspace_ip_report_cached_entry($cachePath,'configured-source','/report')!==null) {
+        throw new RuntimeException('Expired payment data must be refreshed');
+    }
+} finally {
+    unlink($cachePath);
 }
 echo "IP catalogue, validation, workbook structure and reconciliation passed.\n";
