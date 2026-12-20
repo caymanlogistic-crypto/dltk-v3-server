@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceFleetPhones.php';
+
+const WORKSPACE_EDO_PARTY_PHONE_COLUMN='K';
+
 const WORKSPACE_TRIP_OBSERVER_EDO_COLUMN = 'DP';
 const WORKSPACE_TRIP_ORDERED_EDO_PARTIES = [
     'AE'=>['ids'=>'tripConsigneeIds','labels'=>'tripConsignees','input'=>'consigneeLabels'],
@@ -43,6 +47,7 @@ function workspace_edo_party_profile(array $input): array {
         $profile[$column]=$value;
     }
     $profile['F']=workspace_carrier_edo_id($input['F']??'');
+    $profile[WORKSPACE_EDO_PARTY_PHONE_COLUMN]=workspace_phone_storage($input[WORKSPACE_EDO_PARTY_PHONE_COLUMN]??'');
     if (($input['operatorCode']??'')!=='') {
         $profile['operatorCode']=strtolower(workspace_edo_operator_code($input['operatorCode']));
     }
@@ -60,6 +65,7 @@ function workspace_edo_party_key(string $name,array $profile): string {
 
 function workspace_edo_party_values(string $name,array $profile): array {
     $profile=workspace_edo_party_profile($profile);
+    $profile[WORKSPACE_EDO_PARTY_PHONE_COLUMN]=workspace_phone_display($profile[WORKSPACE_EDO_PARTY_PHONE_COLUMN]);
     return ['A'=>$name,'B'=>$profile['B'],'C'=>$profile['C'],'D'=>$profile['D'],
         'E'=>workspace_edo_party_operator($profile)]+array_diff_key($profile,['operatorCode'=>true]);
 }

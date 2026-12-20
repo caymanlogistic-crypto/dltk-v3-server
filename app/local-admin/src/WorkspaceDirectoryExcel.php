@@ -130,7 +130,7 @@ function workspace_directory_excel_header(array $labels,array $sheet,string $kin
     if ($kind==='clients') $required=array_diff_key($required,WORKSPACE_CLIENT_REQUISITE_LABELS);
     if ($kind==='terminals-main') $required=array_diff_key($required,WORKSPACE_TERMINAL_REQUISITE_LABELS);
     if ($kind==='carriers') $required=array_diff_key($required,['D'=>true]+WORKSPACE_CARRIER_REQUISITE_LABELS);
-    if ($kind==='edo-counterparties') unset($required['E']);
+    if ($kind==='edo-counterparties') unset($required['E'],$required[WORKSPACE_EDO_PARTY_PHONE_COLUMN]);
     if ($kind==='unload-points') unset($required['D']);
     if ($legacyMargin) $required=array_intersect_key($required,array_flip(['A','B','C']));
     if (count($header)!==count(array_unique($header)) || array_diff($header,$allowed) ||
@@ -274,6 +274,9 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
             }
             if ($kind==='edo-counterparties' && isset($old['detail']['operatorCode'])) {
                 $values['E']=workspace_edo_party_operator($values+['operatorCode'=>$old['detail']['operatorCode']]);
+            }
+            if ($kind==='edo-counterparties' && $old && !isset($positions[$schema['labels'][WORKSPACE_EDO_PARTY_PHONE_COLUMN]])) {
+                $values[WORKSPACE_EDO_PARTY_PHONE_COLUMN]=$old['values'][WORKSPACE_EDO_PARTY_PHONE_COLUMN]??'';
             }
             if ($kind==='terminals-main') {
                 foreach (array_intersect_key(WORKSPACE_TERMINAL_REQUISITE_LABELS,$schema['labels']) as $column=>$label) {
