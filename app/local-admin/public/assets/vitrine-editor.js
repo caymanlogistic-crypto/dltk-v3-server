@@ -1394,7 +1394,7 @@
       return;
     }
     const card = {'unload-contacts':window.VitrineUnloadContacts,'client-unload-points':window.VitrineClientUnloadPoints,
-      'client-managers':window.VitrineClientManagers,'carrier-fleet':window.VitrineCarrierFleet}[cell.dataset.kind];
+      'client-managers':window.VitrineClientManagers,'carrier-logists':window.VitrineClientManagers,'carrier-fleet':window.VitrineCarrierFleet}[cell.dataset.kind];
     const tripAction=cell.querySelector('[data-trip-services-button]');
     if (tripAction) {
       tripAction.click();
@@ -2497,7 +2497,11 @@
       }
     }
     if (window.VitrineTripDelivered?.blocked(target)) return;
-    if (target.dataset.kind==='client-managers') { report('Откройте список менеджеров из ячейки.','info'); return; }
+    if (target.dataset.kind==='client-managers' || target.dataset.kind==='carrier-logists') {
+      report(target.dataset.kind==='carrier-logists'
+        ? 'Откройте список логистов из ячейки.' : 'Откройте список менеджеров из ячейки.','info');
+      return;
+    }
     if (target.dataset.kind==='client-unload-points') { report('Откройте точки выгрузки из ячейки.','info'); return; }
     if (target.dataset.kind==='unload-contacts') { report('Откройте редактор контактов из ячейки.','info'); return; }
     if (!inEditor && (target.dataset.draftType === 'password' || target.dataset.kind === 'password')) {

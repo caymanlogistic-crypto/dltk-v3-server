@@ -84,7 +84,7 @@
     const terminalServicesCopy = tripGrid && window.VitrineGrid?.canPasteTerminalServices?.(target);
     const cell = target.matches(gridCell) &&
       (carrierCopy || terminalServicesCopy || !target.matches('[data-readonly-cell],[data-derived-source],[aria-readonly="true"]')) &&
-      !['client-managers','client-unload-points','unload-contacts'].includes(target.dataset.kind) &&
+      !['client-managers','carrier-logists','client-unload-points','unload-contacts'].includes(target.dataset.kind) &&
       target.dataset.draftType!=='password' && target.dataset.kind!=='password';
     return {copy, paste:edit || cell};
   }

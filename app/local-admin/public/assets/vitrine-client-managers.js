@@ -2,6 +2,9 @@
 (() => {
   const dialog=document.getElementById('client-managers-dialog');
   if (!dialog) return;
+  const carrierCatalog=Number(dialog.dataset.carrierCatalog??0);
+  const carrier=carrierCatalog>0;
+  const assignmentLabel=carrier ? 'логистов перевозчика' : 'менеджеров клиента';
   const list=dialog.querySelector('[data-client-manager-list]');
   const rows=dialog.querySelector('[data-client-manager-rows]');
   const add=dialog.querySelector('[data-client-manager-add]');
@@ -66,13 +69,19 @@
     keyboard.focusFirst(add.hidden ? (create.hidden ? close : create) : add);
   }
   async function request(body=null) {
-    const path='/api/workspace/catalogs'+(body?'':'?clientManagers='+clientId);
+    const query=carrier ? '?id='+carrierCatalog+'&carrierLogists='+clientId : '?clientManagers='+clientId;
+    const path='/api/workspace/catalogs'+(body?'':query);
     const options={credentials:'same-origin'};
-    if (body) Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-      body:JSON.stringify({action:'save_client_managers',clientId,managerSource:data.managerSource,...body})});
+    if (body) {
+      const action=carrier
+        ? {action:'save_carrier_logists',catalogId:carrierCatalog,carrierId:clientId}
+        : {action:'save_client_managers',clientId,managerSource:data.managerSource};
+      Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+        body:JSON.stringify({...action,...body})});
+    }
     const response=await fetch(window.DltkPaths?.path(path)??path,options);
     const result=await response.json();
-    if (!response.ok || result.error) throw new Error(result.error?.message||'Не удалось обновить список менеджеров.');
+    if (!response.ok || result.error) throw new Error(result.error?.message||('Не удалось обновить список '+assignmentLabel+'.'));
     return result;
   }
   function edit(manager,button) {
@@ -80,12 +89,12 @@
     returnFocus=button;
     const choices=data.options.filter(option=>option.active &&
       (option.id===manager?.id || !data.managerIds.includes(option.id)));
-    if (!choices.length) { notice('Нет доступных менеджеров для назначения.','info');return; }
+    if (!choices.length) { notice((carrier ? 'Нет доступных логистов для назначения.' : 'Нет доступных менеджеров для назначения.'),'info');return; }
     const counts=new Map();
     for (const option of choices) counts.set(option.label,(counts.get(option.label)??0)+1);
     available=choices.map(option=>({...option,value:counts.get(option.label)>1 ? option.label+' ('+option.id+')' : option.label}));
     initialValue=available.find(option=>option.id===manager?.id)?.value??'';
-    control=window.VitrineSelect.create([{value:'',label:'Выберите менеджера'},...available],initialValue,{searchable:true});
+    control=window.VitrineSelect.create([{value:'',label:carrier ? 'Выберите логиста' : 'Выберите менеджера'},...available],initialValue,{searchable:true});
     control.field.setAttribute('aria-labelledby','client-manager-label');
     control.field.required=true;
     picker.replaceChildren(control.element);
@@ -94,7 +103,7 @@
   }
   function render() {
     const byId=new Map(data.options.map(option=>[option.id,option]));
-    title.textContent='Менеджеры · '+data.client;
+    title.textContent=(carrier ? 'Логисты · ' : 'Менеджеры · ')+data.client;
     add.hidden=!data.canEdit || !data.options.some(option=>option.active&&!data.managerIds.includes(option.id));
     create.hidden=!data.canCreate;
     rows.replaceChildren();
@@ -126,7 +135,7 @@
     }
     if (!rows.children.length) {
       const row=node('tr');
-      const empty=node('td','Менеджеры не назначены.','vitrine-client-relations-empty');
+      const empty=node('td',(carrier ? 'Логисты не назначены.' : 'Менеджеры не назначены.'),'vitrine-client-relations-empty');
       empty.colSpan=4;
       row.append(empty);
       rows.append(row);
@@ -135,7 +144,7 @@
   async function open(cell) {
     if (busy || dialog.open) return;
     clientId=Number(cell.dataset.row);
-    if (clientId<=0) { notice('Сначала сохраните клиента.','info');return; }
+    if (clientId<=0) { notice((carrier ? 'Сначала сохраните перевозчика.' : 'Сначала сохраните клиента.'),'info');return; }
     opener=cell;
     busy=true;
     cell.setAttribute('aria-busy','true');
@@ -168,7 +177,7 @@
         dialog.close();
       }
       else { render();show(list);focusList(data.createdId??savedId); }
-      notice('Менеджеры клиента сохранены.','success');
+      notice((carrier ? 'Логисты перевозчика сохранены.' : 'Менеджеры клиента сохранены.'),'success');
     } catch (error) {
       fields.forEach(field=>field.disabled=false);
       previousFocus.focus({preventScroll:true});
@@ -198,7 +207,7 @@
   form.addEventListener('submit',event=>{
     event.preventDefault();
     const option=available.find(item=>item.value===control.resolveValue());
-    if (!option) { notice('Выберите менеджера из списка.','info');return; }
+    if (!option) { notice((carrier ? 'Выберите логиста из списка.' : 'Выберите менеджера из списка.'),'info');return; }
     const ids=selected ? data.managerIds.map(id=>id===selected.id ? option.id : id) : [...data.managerIds,option.id];
     submit(form,{managerIds:ids},option.id);
   });
@@ -212,7 +221,7 @@
     selected=menuManager;
     returnFocus=menuReturnFocus??menuTrigger;
     closeMenu();
-    removeForm.querySelector('[data-client-manager-confirm]').textContent='Убрать «'+selected.label+'» из списка менеджеров клиента?';
+    removeForm.querySelector('[data-client-manager-confirm]').textContent='Убрать «'+selected.label+'» из списка '+assignmentLabel+'?';
     show(removeForm);
     removeForm.querySelector('[data-client-manager-cancel]').focus({preventScroll:true});
   });
