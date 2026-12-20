@@ -8,8 +8,14 @@ require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceCatalog.php'
 require_once __DIR__.'/../app/local-admin/src/WorkspaceIncomingInvoiceOnecDemo.php';
 
 $mode=$argv[1]??'';
-if ($argc!==2 || !in_array($mode,['--probe-demo','--run-demo'],true)) {
-    fwrite(STDERR,"Использование: php tools/sync_incoming_invoice_onec.php --probe-demo|--run-demo\n");
+$only=null;
+if ($mode==='--run-demo' && in_array($argc,[3,4],true)
+    && preg_match('/^--document-id=([1-9][0-9]{0,18})$/D',$argv[2],$document)
+    && ($argc===3 || preg_match('/^--source=(diadoc|manual)$/D',$argv[3],$source))) {
+    $only=['source'=>$source[1]??'diadoc','sourceId'=>$document[1]];
+}
+if (($argc!==2 && $only===null) || !in_array($mode,['--probe-demo','--run-demo'],true)) {
+    fwrite(STDERR,"Использование: php tools/sync_incoming_invoice_onec.php --probe-demo|--run-demo [--document-id=ID [--source=diadoc|manual]]\n");
     exit(1);
 }
 try {
@@ -36,9 +42,11 @@ try {
         if (!incoming_invoice_onec_storage_ready() || !incoming_invoice_onec_trip_payment_storage_ready()) {
             throw new RuntimeException('incoming_invoice_onec_storage');
         }
-        $ready=wquery("SELECT 1 FROM incoming_invoice_onec_exports
-            WHERE state IN ('queued','retry','exported') AND next_attempt<=NOW(6) LIMIT 1")->fetchColumn();
-        if (!$ready) exit(0);
+        if (!incoming_invoice_onec_due(1,$only)) {
+            if ($only===null) exit(0);
+            fwrite(STDERR,"У выбранного счёта нет записи, доступной для проверки или выгрузки.\n");
+            exit(1);
+        }
     }
     $started=hrtime(true);
     $metadata=incoming_invoice_onec_demo_metadata();
@@ -54,7 +62,7 @@ try {
             [['step'=>'metadata','http'=>$metadata['http'],'outcome'=>$metadata['outcome']]]);
         exit(1);
     }
-    $result=incoming_invoice_onec_run(incoming_invoice_onec_demo_transport($mapping,$metadata['rows']));
+    $result=incoming_invoice_onec_run(incoming_invoice_onec_demo_transport($mapping,$metadata['rows']),only:$only);
     $outcome=$result['review'] || $result['retry'] ? 'partial' : 'ok';
     integration_connection_journal_add(0,'Система','Входящие счета · 1С ДЛТК (Демо)',$outcome,
         (int)((hrtime(true)-$started)/1000000),['provider'=>'onec-demo','operation'=>'supplier-invoice-sync'],

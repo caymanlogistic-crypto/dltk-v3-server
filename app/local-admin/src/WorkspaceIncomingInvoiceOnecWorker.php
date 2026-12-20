@@ -204,15 +204,23 @@ function incoming_invoice_onec_refresh_payment(array $row,array $refs,callable $
     }
 }
 
-function incoming_invoice_onec_run(callable $transport,int $limit=15,?callable $packageReady=null): array {
+function incoming_invoice_onec_due(int $limit,?array $only=null): array {
+    $states="state IN ('queued','retry','exported')";
+    if ($only!==null) {
+        return wquery("SELECT source,source_id FROM incoming_invoice_onec_exports WHERE $states AND source=? AND source_id=?",
+            incoming_invoice_onec_key($only['source'],$only['sourceId']))->fetchAll();
+    }
+    $limit=max(1,min(100,$limit));
+    return wquery("SELECT source,source_id FROM incoming_invoice_onec_exports
+        WHERE $states AND next_attempt<=NOW(6) ORDER BY next_attempt,source,source_id LIMIT $limit")->fetchAll();
+}
+
+function incoming_invoice_onec_run(callable $transport,int $limit=15,?callable $packageReady=null,?array $only=null): array {
     $packageReady??=static fn(string $source,string $id,array $manifest): bool=>
         function_exists('diadoc_incoming_invoice_onec_package_ready') && diadoc_incoming_invoice_onec_package_ready($source,$id,$manifest);
     $result=['exported'=>0,'payments'=>0,'review'=>0,'retry'=>0];
     if (!incoming_invoice_onec_storage_ready()) return $result;
-    $limit=max(1,min(100,$limit));
-    $due=wquery("SELECT source,source_id FROM incoming_invoice_onec_exports
-        WHERE state IN ('queued','retry','exported') AND next_attempt<=NOW(6) ORDER BY next_attempt,source,source_id LIMIT $limit")->fetchAll();
-    foreach ($due as $key) {
+    foreach (incoming_invoice_onec_due($limit,$only) as $key) {
         $name=incoming_invoice_onec_lock_name($key['source'],$key['source_id']);
         if ((int)wquery('SELECT GET_LOCK(?,0)',[$name])->fetchColumn()!==1) continue;
         try {
