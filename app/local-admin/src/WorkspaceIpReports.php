@@ -62,14 +62,20 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
     }
 
     try {
-        $definition=!$rent || $verifyCatalog ? workspace_ip_report_definition($read(),$report) : [];
+        $definition=$verifyCatalog || (!$rent && !$expense) ? workspace_ip_report_definition($read(),$report) : null;
         if ($rent) return ['report'=>$report,'data'=>workspace_ip_rent_all_months($read)];
         $months=[];
-        $parameters=[];
         if ($expense) {
-            $rule=$definition['parameters']['month']??[];
-            $months=$rule['values']??[];
-            if (!is_array($months) || !array_is_list($months) || !$months) {
+            $month??=$definition['parameters']['month']['default']??null;
+            [$data,$applied]=workspace_ip_expense_result($read,$month);
+            $month=$applied['month'];
+            if (array_key_exists('available_months',$data)) {
+                $months=$data['available_months'];
+            } else {
+                $definition??=workspace_ip_report_definition($read(),$report);
+                $months=$definition['parameters']['month']['values']??null;
+            }
+            if (!is_array($months) || !array_is_list($months) || !in_array($month,$months,true)) {
                 throw new IntegrationServiceError('response','Источник не предоставил расчётные месяцы.');
             }
             foreach ($months as $availableMonth) {
@@ -77,13 +83,9 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
                     throw new IntegrationServiceError('response','Некорректный расчётный месяц.');
                 }
             }
-            $month??=$rule['default']??null;
-            if (!in_array($month,$months,true)) {
-                throw new ApiError('ip_report_month','Отчёт за этот месяц пока недоступен.',422);
-            }
-            $parameters=['month'=>$month,'amount_basis'=>'net'];
+        } else {
+            $data=workspace_ip_report_data($read,$report,[]);
         }
-        $data=workspace_ip_report_data($read,$report,$parameters);
     } catch (IntegrationServiceError $error) {
         $message=match ($error->kind) {
             'credentials'=>'Источник отклонил доступ к отчёту ИП.',
@@ -116,7 +118,24 @@ function workspace_ip_report_definition(array $catalog,string $report): array {
     return $reports[$report];
 }
 
+function workspace_ip_expense_result(callable $read,?string $month): array {
+    $parameters=$month===null ? [] : ['month'=>$month];
+    $parameters['amount_basis']='net';
+    try {
+        return workspace_ip_report_result($read,'variable-expenses',$parameters);
+    } catch (IntegrationServiceError $error) {
+        if ($month!==null && $error->httpStatus===422) {
+            throw new ApiError('ip_report_month','Отчёт за этот месяц пока недоступен.',422);
+        }
+        throw $error;
+    }
+}
+
 function workspace_ip_report_data(callable $read,string $report,array $parameters): array {
+    return workspace_ip_report_result($read,$report,$parameters)[0];
+}
+
+function workspace_ip_report_result(callable $read,string $report,array $parameters): array {
     $sourceBasis=match ($report) {
         'vacant-areas'=>'legacy',
         'monthly-rent-invoices'=>'onec',
@@ -127,9 +146,12 @@ function workspace_ip_report_data(callable $read,string $report,array $parameter
     $data=$response['data']??null;
     $applied=$response['parameters']??[];
     $missingSources=$data['missing_sources']??($sourceBasis==='legacy' ? [] : null);
+    $month=$applied['month']??null;
+    $validMonth=$report==='variable-expenses' && !isset($parameters['month'])
+        ? workspace_ip_report_is_month($month) : $month===($parameters['month']??null);
     if (($response['api_version']??null)!==1 || ($response['schema_version']??null)!==1
         || ($response['report_id']??null)!==$report || !is_array($applied)
-        || ($applied['month']??null)!==($parameters['month']??null)
+        || !$validMonth
         || !is_array($data) || ($data['currency']??null)!=='RUB'
         || (workspace_ip_report_date($data['as_of']??null)==='—'
             && !(array_key_exists('as_of',$data) && $data['as_of']===null && ($data['invoices_complete']??null)===false))
@@ -149,7 +171,7 @@ function workspace_ip_report_data(callable $read,string $report,array $parameter
         || ($data['amount_basis']??null)!==$parameters['amount_basis'])) {
         throw new IntegrationServiceError('response','Источник не предоставил суммы без НДС.');
     }
-    return $data;
+    return [$data,$applied];
 }
 
 function workspace_ip_rent_all_months(callable $read,?DateTimeImmutable $now=null): array {

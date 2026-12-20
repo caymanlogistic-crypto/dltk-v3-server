@@ -23,6 +23,8 @@ $source=static function(string $suffix='') use ($catalog,$vacancy,$expenses,$exp
             'data'=>['currency'=>'RUB','as_of'=>'2026-12-12','rows'=>[['object'=>'Учебный офис']],'totals'=>['count'=>1]]];
     }
     if (($parameters['source_basis']??null)!=='erp') throw new RuntimeException('Expenses must request calculations from ERP');
+    $parameters['month']??='2026-11';
+    if (!in_array($parameters['month'],['2026-10','2026-11'],true)) throw new IntegrationServiceError('upstream','Unknown month',422);
     $summary=['invoice_count'=>0,'totals'=>[],'collections'=>['paid'=>[],'waiting'=>[],'overdue'=>[]],
         'closing_documents'=>array_fill_keys(['confirmed_count','realization_only_count','not_found_count','unknown_count','realizations_count','issued_invoices_count'],0)];
     return ['api_version'=>1,'schema_version'=>1,'report_id'=>$report,'parameters'=>$parameters,
@@ -127,6 +129,29 @@ $partial=workspace_ip_reports_page(['report'=>$expenseSummary],static function(s
 });
 if ($partial['data']['rows'][0]['invoice']!==['number'=>null,'amount'=>null]) {
     throw new RuntimeException('Unknown nested report values must be preserved');
+}
+$calls=[];
+$oneRequest=static function(string $suffix='') use ($source,&$calls): array {
+    $calls[]=$suffix;
+    if ($suffix==='') throw new RuntimeException('The combined API already returns the available months');
+    $reply=$source($suffix);
+    $reply['data']['available_months']=['2026-10','2026-11'];
+    return $reply;
+};
+$fast=workspace_ip_reports_page(['report'=>$expenseSummary],$oneRequest);
+if ($fast['month']!=='2026-11' || $fast['months']!==['2026-10','2026-11']
+    || $calls!==['/variable-expenses?amount_basis=net&source_basis=erp']) {
+    throw new RuntimeException('The ERP default and available months must come from the single report request');
+}
+try {
+    workspace_ip_reports_page(['report'=>$expenseSummary,'month'=>'2026-10'],static function(string $suffix) use ($oneRequest): array {
+        $reply=$oneRequest($suffix);
+        $reply['data']['available_months']=['2026-11'];
+        return $reply;
+    });
+    throw new RuntimeException('Expected an invalid available month response');
+} catch (ApiError $error) {
+    if ($error->httpStatus!==503) throw $error;
 }
 if (workspace_ip_report_decimal(null,'₽')!=='—' || workspace_ip_report_decimal('0.00','₽')!=='0 ₽'
     || workspace_ip_report_decimal('1234567.20','₽')!=='1 234 567,20 ₽'
