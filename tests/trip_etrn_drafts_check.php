@@ -11,6 +11,15 @@ function expect_etrn(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+expect_etrn(workspace_trip_etrn_document_containers('5895 / abcu 1234567','ABCU1234567_1')===['ABCU1234567'],
+    'Old numbers can embed the same normalized container in the waybill and order.');
+expect_etrn(workspace_trip_etrn_document_containers('ABCU1234567_XYZU7654321')===['ABCU1234567','XYZU7654321'],
+    'Multiple container numbers require inspection.');
+expect_etrn(workspace_trip_etrn_document_containers('ABCU12345678')===[],
+    'Do not treat a longer number as a container.');
+expect_etrn(workspace_trip_etrn_document_containers('ABCU12345678 / XYZU7654321')===['XYZU7654321'],
+    'Keep searching after an unrelated longer number.');
+
 expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>['broken'],'expires'=>time()+600]])===null,
     'A legacy malformed OAuth value triggers a refresh rather than breaking the form');
 expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>'demo.access-token','expires'=>time()+600]])==='demo.access-token',
@@ -50,6 +59,9 @@ expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$
 expect_etrn(workspace_trip_etrn_cell_status('На проверке · Т1',$statuses)===['label'=>'На проверке · Т1','fill'=>''],
     'An unmatched provider status stays neutral');
 expect_etrn(workspace_trip_etrn_cell_status('Завершена',$statuses)['fill']==='','Ignore invalid catalogue colors');
+expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses,true)
+    ===['label'=>'Ждём водителя · Т4','fill'=>workspace_directory_color('Серый')],
+    'Use the system grey status fill for an external document and preserve the title.');
 
 $date='2026-12-15';
 $destination='г. Новосибирск, ул. Учебная, д. 2';

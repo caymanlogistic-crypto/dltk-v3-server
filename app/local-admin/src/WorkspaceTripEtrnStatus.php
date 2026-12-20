@@ -9,7 +9,7 @@ function workspace_trip_etrn_cell_label(array $stage,bool $canOpen,bool $cancell
     return $canOpen ? WORKSPACE_ETRN_RELEASE_LABEL : 'Т1 не создан';
 }
 
-function workspace_trip_etrn_cell_status(string $label,array $entries): array {
+function workspace_trip_etrn_cell_status(string $label,array $entries,bool $external=false): array {
     $entry=$entries[vitrine_catalog_key($label)]??null;
     if (!$entry && $label===WORKSPACE_ETRN_RELEASE_LABEL) {
         $entry=$entries[vitrine_catalog_key('СЭТ (сделать ЭТРН)')]??null;
@@ -18,7 +18,7 @@ function workspace_trip_etrn_cell_status(string $label,array $entries): array {
         $entry=$entries[vitrine_catalog_key($parts[1])]??null;
         if ($entry) $entry['name'].=' · '.$parts[2];
     }
-    $fill=(string)($entry['color']??'');
+    $fill=$external ? workspace_directory_color('Серый') : (string)($entry['color']??'');
     return ['label'=>$label===WORKSPACE_ETRN_RELEASE_LABEL ? $label : ($entry['name']??$label),
         'fill'=>preg_match('/^#[0-9a-f]{6}$/iD',$fill) ? $fill : ''];
 }
