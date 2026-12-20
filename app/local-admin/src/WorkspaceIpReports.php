@@ -89,13 +89,10 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
                 $definition??=workspace_ip_report_definition($read(),$report);
                 $months=$definition['parameters']['month']['values']??null;
             }
-            if (!is_array($months) || !array_is_list($months) || !in_array($month,$months,true)) {
+            if (!workspace_ip_report_months_valid($months,$month)) {
                 throw new IntegrationServiceError('response','Источник не предоставил расчётные месяцы.');
             }
             foreach ($months as $availableMonth) {
-                if (!workspace_ip_report_is_month($availableMonth)) {
-                    throw new IntegrationServiceError('response','Некорректный расчётный месяц.');
-                }
                 if ($verifyCatalog || ($query['view']??null)==='month' || isset($monthSummaries[$availableMonth])) continue;
                 $monthData=$availableMonth===$month ? $data : workspace_ip_expense_result($read,$availableMonth)[0];
                 $monthSummaries[$availableMonth]=['totals'=>$monthData['totals'],'collections'=>$monthData['collections'],
@@ -119,6 +116,12 @@ function workspace_ip_reports_page(array $query,?callable $read=null,bool $verif
 
 function workspace_ip_report_is_month(mixed $value): bool {
     return is_string($value) && preg_match('/^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$/D',$value)===1;
+}
+
+function workspace_ip_report_months_valid(mixed $months,string $month): bool {
+    if (!is_array($months) || !array_is_list($months) || !in_array($month,$months,true)) return false;
+    foreach ($months as $availableMonth) if (!workspace_ip_report_is_month($availableMonth)) return false;
+    return true;
 }
 
 function workspace_ip_report_definition(array $catalog,string $report): array {
@@ -214,7 +217,10 @@ function workspace_ip_report_result(callable $read,string $report,array $paramet
         || ($data['amount_basis']??null)!==$parameters['amount_basis'])) {
         throw new IntegrationServiceError('response','Источник не предоставил суммы без НДС.');
     }
-    if ($cache!==null) workspace_ip_report_store_response($cache,$response);
+    if ($cache!==null && ($report!=='variable-expenses'
+        || workspace_ip_report_months_valid($data['available_months']??null,$month))) {
+        workspace_ip_report_store_response($cache,$response);
+    }
     return [$data,$applied];
 }
 

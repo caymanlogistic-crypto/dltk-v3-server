@@ -520,6 +520,11 @@ if ($tables['Счета']['rows'][0][7]!=='200 ₽'
     || $tables['Счета']['rows'][0][12]!=='Не оплачен, срок не указан') {
     throw new RuntimeException('A confirmed unpaid invoice without a date must keep its balance and payment status');
 }
+if (workspace_ip_report_months_valid(['2026-10'],'2026-11')
+    || workspace_ip_report_months_valid(['2026-11','invalid'],'2026-11')
+    || !workspace_ip_report_months_valid(['2026-10','2026-11'],'2026-11')) {
+    throw new RuntimeException('Cache entries must include a valid list of available calculation months');
+}
 $cachePath=tempnam(sys_get_temp_dir(),'dltk-ip-report-test-');
 try {
     $entry=['at'=>microtime(true),'source'=>'configured-source','suffix'=>'/report','response'=>['data'=>['paid'=>'123.45']]];
