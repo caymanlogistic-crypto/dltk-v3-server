@@ -20,6 +20,7 @@ if ($ipReport!==null && workspace_ip_report_is_month($requestedMonth)) {
         $ipPanelMonth=$ipReport['month'];
     }
 }
+$compactExpensePanel=$ipSelected==='variable-expenses' && $ipPanelMonth!==null;
 $ipUrl=static function(string $report,?string $month=null,?string $view=null) use ($viewUrl,$ipWidthScope): string {
     $query=['report'=>$report];
     if ($month!==null) $query['month']=$month;
@@ -100,7 +101,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=invoice-overlay-8',
       ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=15'] : []),'vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=10',
-      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=9',
+      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=10',
       'workspace-activity.js?v=legacy-tables'] as $name): ?>
     <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
@@ -142,7 +143,9 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
     </section>
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-ip-reports>
-        <div class="analytics-layout<?= $ipPanelMonth===null ? '' : ' has-panel' ?>">
+        <div class="analytics-layout<?= $ipPanelMonth===null ? '' : ' has-panel' ?>"<?=
+            $compactExpensePanel
+                ? ' data-ip-panel-minimum="'.(WORKSPACE_IP_EXPENSE_INVOICES_PANEL_WIDTH+28).'"' : '' ?>>
           <?php if ($ipReport===null): ?>
           <section class="analytics-list">
             <header class="analytics-report-heading"><h2><?= $escape($ipSelected==='monthly-rent-invoices'

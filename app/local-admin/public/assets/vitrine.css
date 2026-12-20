@@ -5508,7 +5508,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .ip-reports-page .ws-table { table-layout:auto; min-inline-size:26rem; }
 .vitrine .ip-reports-page .ws-table[data-ip-columns-ready] { table-layout:fixed; }
-.vitrine .ip-reports-page .ws-table:has(thead th:nth-child(8)) { min-inline-size:56rem; }
+.vitrine .ip-reports-page .ws-table:has(thead th:nth-child(8)) { min-inline-size:var(--ip-table-minimum,56rem); }
 .vitrine .ip-reports-page .ws-table :is(.vitrine-column-label,tbody th,tfoot th) { white-space:normal; }
 .vitrine .analytics-page .analytics-heading-with-access {
   align-items:flex-start;
