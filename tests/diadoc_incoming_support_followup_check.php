@@ -67,4 +67,8 @@ incoming_support_check($wrongQuantity!==null && $wrongQuantity['function']==='Д
 incoming_support_check(diadoc_invoice_support_metadata_kind('Nonformalized','Электронный документ','УПД (статус 2) №101.pdf')==='upd'
     && diadoc_invoice_support_metadata_kind('Nonformalized','Акт №101','УПД №101.pdf')==='unknown',
     'Use the filename alongside the title and block contradictory types.');
+incoming_support_check(!diadoc_invoice_support_known_nonclosing('Nonformalized','Документ',null)
+    && diadoc_invoice_support_known_nonclosing('Nonformalized','Документ','Транспортная накладная №3.pdf')
+    && diadoc_invoice_support_known_nonclosing('PowerOfAttorney','Документ',null),
+    'A neutral linked label is not evidence that the file is outside the closing package.');
 echo "Single transport VAT and PDF UPD evidence passed.\n";

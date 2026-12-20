@@ -251,6 +251,19 @@ function diadoc_invoice_support_metadata_kind(mixed $type,mixed $title,mixed $fi
     return $titleKind!==null && $fileKind!==null && $titleKind!==$fileKind ? 'unknown' : ($titleKind??$fileKind);
 }
 
+function diadoc_invoice_support_known_nonclosing(mixed $type,mixed $title,mixed $filename): bool {
+    if ($type!=='Nonformalized') {
+        return in_array($type,['ProformaInvoice','XmlProformaInvoice','PowerOfAttorney','TransportWaybill',
+            'XmlTransportWaybill','Receipt','InvoiceReceipt'],true);
+    }
+    foreach ([$title,$filename] as $hint) {
+        if (is_string($hint) && preg_match('~^\h*(?:сч[её]т\h+на\h+оплату|доверенность|машиночитаемая\h+доверенность'
+            .'|транспортная\h+накладная|товарно-транспортная\h+накладная|плат[её]жное\h+поручение'
+            .'|акт\h+сверки|уведомление\h+о\h+получении|извещение\h+о\h+получении)(?=[.\h_№-]|$)~iu',$hint)) return true;
+    }
+    return false;
+}
+
 function diadoc_invoice_support_kind(array $entity): ?string {
     if (!diadoc_invoice_support_entity($entity)) return null;
     return diadoc_invoice_support_metadata_kind($entity['AttachmentType']??null,
@@ -334,10 +347,16 @@ function diadoc_invoice_support_candidates(
             $expected[$row['box_id'].'/'.$message.'/'.$id]='register';
             continue;
         }
-        if ((!$register && !isset($kinds[$id])) || !diadoc_invoice_support_entity($entity)) continue;
+        if (!diadoc_invoice_support_entity($entity)) continue;
+        $kind=$kinds[$id]??null;
         $relation=diadoc_invoice_support_relation($entities,$invoice,$id,$message,$row['box_id']);
-        if ($relation==='direct' || ($relation==='shared' && diadoc_invoice_support_single_bill($entities,$invoice,$support+[$id=>true]))) {
-            $expected[$row['box_id'].'/'.$message.'/'.$id]=$kinds[$id]??'register';
+        if ($relation==='direct' && $kind===null && $type==='Nonformalized'
+            && !diadoc_invoice_support_known_nonclosing($type,$entity['DocumentInfo']['Title']??null,$entity['FileName']??null)) {
+            $kind='unknown';
+        }
+        if ($kind!==null && ($relation==='direct'
+            || ($relation==='shared' && diadoc_invoice_support_single_bill($entities,$invoice,$support+[$id=>true])))) {
+            $expected[$row['box_id'].'/'.$message.'/'.$id]=$kind;
         }
     }
     if ($onlyExpected) return [];

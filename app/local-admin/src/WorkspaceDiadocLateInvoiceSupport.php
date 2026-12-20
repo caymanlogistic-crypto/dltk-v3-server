@@ -97,7 +97,9 @@ function diadoc_invoice_late_support_candidates(
     $files=[];
     foreach ($rows as $child) {
         $info=json_decode($child['payload'],true,64,JSON_THROW_ON_ERROR);
-        $kind=diadoc_invoice_support_metadata_kind($child['document_type'],$info['Title']??null,$info['FileName']??null);
+        $type=$child['document_type'];
+        $kind=diadoc_invoice_support_metadata_kind($type,$info['Title']??null,$info['FileName']??null);
+        $knownNonclosing=diadoc_invoice_support_known_nonclosing($type,$info['Title']??null,$info['FileName']??null);
         $key=diadoc_incoming_invoice_transport_key($child);
         if ($key===null) continue;
         $canRead=!$child['archive_pending'] && is_string($child['archive_version']);
@@ -113,8 +115,12 @@ function diadoc_invoice_late_support_candidates(
             if ($zip!==null) try {
                 $entity=diadoc_invoice_support_entities($child,$zip)[$child['entity_id']]??null;
                 if ($entity!==null) {
-                    $archiveKind=diadoc_invoice_support_metadata_kind($entity['AttachmentType']??null,
-                        $entity['DocumentInfo']['Title']??null,$entity['FileName']??null);
+                    $archiveType=$entity['AttachmentType']??null;
+                    $archiveTitle=$entity['DocumentInfo']['Title']??null;
+                    $archiveName=$entity['FileName']??null;
+                    $archiveKind=diadoc_invoice_support_metadata_kind($archiveType,$archiveTitle,$archiveName);
+                    $knownNonclosing=$knownNonclosing
+                        || diadoc_invoice_support_known_nonclosing($archiveType,$archiveTitle,$archiveName);
                     if ($kind!==null && $archiveKind!==null && $kind!==$archiveKind) $kind='unknown';
                     else $kind??=$archiveKind;
                 }
@@ -127,7 +133,7 @@ function diadoc_invoice_late_support_candidates(
                 }
             } finally { $zip->close(); }
         }
-        if ($kind===null && !$canRead && empty($info['Title']) && empty($info['FileName'])) $kind='unknown';
+        if ($kind===null && !$knownNonclosing) $kind='unknown';
         if ($kind!==null) $expected[$key]=$kind;
     }
     return $files;

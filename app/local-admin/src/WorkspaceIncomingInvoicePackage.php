@@ -30,7 +30,7 @@ function diadoc_incoming_invoice_prepare_package(array $row,array $package,?stri
         $package['closings']??=[];
         return [$package,[],null,'unavailable'];
     }
-    $expected=array_diff_key($package['expectedOriginals']??[],['overflow'=>true,'linkIndex'=>true,'unverifiedLinks'=>true]);
+    $expected=array_filter($package['expectedOriginals']??[],static fn(string $kind): bool=>$kind!=='unknown');
     $previous=[];
     foreach ($package['closings']??[] as $document) {
         $transport=$document['transport']??[];
