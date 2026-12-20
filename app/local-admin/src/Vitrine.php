@@ -1078,6 +1078,11 @@ function render_vitrine(bool $roleMatrixView=false,bool $analyticsView=false,?st
         } elseif ($ipReportsView) {
             $data['table']=['id'=>0,'slug'=>'ip-reports','title'=>'ИП','directoryKey'=>'ip-reports','columns'=>[]];
             require_once __DIR__.'/WorkspaceIpReports.php';
+            $redirect=workspace_ip_retired_expense_url($_GET);
+            if ($redirect!==null) {
+                header('Location: '.app_url_path($redirect),true,302);
+                return;
+            }
             $ipReport=workspace_ip_reports_page($_GET);
         } elseif ($billingView) {
             require_once __DIR__.'/WorkspaceTripBilling.php';

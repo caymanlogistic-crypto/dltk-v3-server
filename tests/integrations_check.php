@@ -423,12 +423,10 @@ try {
                 'parts'=>array_fill_keys(WORKSPACE_IP_EXPENSE_REPORTS,$summary)]+$summary];
     };
     $ipCheck=integrations_check('ip-reports',1,$transport)['lastCheck'];
-    verify($ipCheck['outcome']==='ok' && count($ipCheck['checks'])===5
-        && array_slice($calls,0,5)===[$ipUrl,$ipUrl.'/vacant-areas?source_basis=legacy',
-            $ipUrl.'/variable-expenses?month=2026-11&amount_basis=net&source_basis=erp',
-            $ipUrl.'/variable-expenses-part-one?month=2026-11&amount_basis=net&source_basis=erp',
-            $ipUrl.'/variable-expenses-part-two?month=2026-11&amount_basis=net&source_basis=erp']
-        && str_starts_with($calls[5],$ipUrl.'/monthly-rent-invoices?from=2026-10&to=')
+    verify($ipCheck['outcome']==='ok' && count($ipCheck['checks'])===3
+        && array_slice($calls,0,3)===[$ipUrl,$ipUrl.'/vacant-areas?source_basis=legacy',
+            $ipUrl.'/variable-expenses?month=2026-11&amount_basis=net&source_basis=erp']
+        && str_starts_with($calls[3],$ipUrl.'/monthly-rent-invoices?from=2026-10&to=')
         && str_ends_with($calls[array_key_last($calls)],'&to='.$rentEnd.'&amount_basis=net&source_basis=onec'),
         'IP checks the catalogue once and all report scopes');
     $singleScope=static function(string $service,string $url,?array $payload,array $headers) use ($transport,$ipUrl): array {
@@ -438,7 +436,7 @@ try {
     };
     $partialIpCheck=integrations_check('ip-reports',1,$singleScope)['lastCheck'];
     verify($partialIpCheck['outcome']==='forbidden'
-        && array_column($partialIpCheck['checks'],'outcome')===['forbidden','ok','ok','ok','ok'],
+        && array_column($partialIpCheck['checks'],'outcome')===['forbidden','ok','ok'],
         'IP checks an available report even if the token lacks another report scope');
     $rejected=integrations_check('ip-reports',1,static function() use ($ipToken): never {
         throw new IntegrationServiceError('credentials',$ipToken,403);
