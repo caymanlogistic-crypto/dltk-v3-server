@@ -3,7 +3,7 @@ declare(strict_types=1);
 $escape = static fn(mixed $value): string => htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $vitrineStylesheet = static function(): void {
 ?>
-    <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?edo-card-layout=3&v=unload-client-menu-position&role-access=1&trip-transport-add-fleet=1&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&diagnostics-report-header=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=3&terminal-pickup-filter=4&terminal-processing-pending=1&diadoc-layout=4&all-analytics-column-order=1&observer-labels=1&cancelled-status=4&transport-expense-clear-focus=1&transport-assignment-clear-focus=1&analytics-receivables=11&dropoff-keyboard=1&consignee-editor-focus=1&cell-history=1&ip-reports=5&terminal-invoice-tools=4&carrier-received-inbox=1&etrn-diadoc=1&invoice-templates=2&etrn-diadoc=6&etrn-party-rows=1&international-registers=4&client-billing-queue=2&billing-row-number=1&ezz-dialog=14&ezz-source-columns=3&ezz-readiness=1&billing-result-actions=2&diadoc-services-table=3&diadoc-rate-posting=1&diadoc-comparison-popup=5&billing-print-repair=2&diadoc-invoice-notice=2&diadoc-batch-toolbar=1&diadoc-invoice-actions=4&diadoc-difference-tone=3'),ENT_QUOTES,'UTF-8') ?>">
+    <link rel="stylesheet" href="<?= htmlspecialchars(app_url_path('/assets/vitrine.css?edo-card-layout=3&v=unload-client-menu-position&role-access=1&trip-transport-add-fleet=1&ticket-workflow=3&trip-driver-full-form=1&activity-day-chart=1&nav-overflow=1&unload-contact-count=1&dropoff-release=1&ticket-attachments=1&transport-statuses=3&display-scope-menu=2&margin-override=1&international-day-band=3&order-row-grey=1&executive-week=9&international-summary=1&expense-distance-formula=2&ticket-42-trip-copy=3&status-menu-scroll=1&unload-contact-extension=2&margin-color=1&two-day-slot=1&diagnostics-report-header=1&margin-rule-tiers=1&analytics-directions=1&margin-popup-width=1&analytics-column-width=1&analytics-divider=1&analytics-unload-points=1&full-cell-controls=1&onec-grid=2&analytics-access=2&expense-vat-layout=3&dropoff-copy-button=1&cancelled-carrier=2&trip-vat-display=3&terminal-pickup-filter=4&terminal-processing-pending=1&diadoc-layout=4&all-analytics-column-order=1&observer-labels=1&cancelled-status=4&transport-expense-clear-focus=1&transport-assignment-clear-focus=1&analytics-receivables=11&dropoff-keyboard=1&consignee-editor-focus=1&cell-history=1&ip-reports=5&terminal-invoice-tools=4&carrier-received-inbox=1&etrn-diadoc=1&invoice-templates=2&etrn-diadoc=6&etrn-party-rows=1&international-registers=4&client-billing-queue=2&billing-row-number=1&ezz-dialog=14&ezz-source-columns=3&ezz-readiness=1&billing-result-actions=2&diadoc-services-table=3&diadoc-rate-posting=1&diadoc-comparison-popup=5&diadoc-invoice-summary=3&billing-print-repair=2&diadoc-invoice-notice=3&diadoc-batch-toolbar=1&diadoc-invoice-actions=4&diadoc-difference-tone=3'),ENT_QUOTES,'UTF-8') ?>">
 <?php
 };
 if (isset($tabRetryUrl) || isset($vitrinePageMessage)) {
@@ -322,7 +322,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?kontur-tabs=1&onec-grid=3&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&diadoc-tabs=1&invoice-template-layout=2&database-dump-group=1&etrn-columns=1&trip-client-billing=1&ezz-filter-scope=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=invoice-overlay-8'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (diadoc_invoice_inbox_available()): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-notices.js?v=13')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-notices.js?v=15')) ?>"></script>
   <?php endif; ?>
   <?php if ($isDatabaseDumpDirectory && ($_GET['unavailable']??null)==='1'): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-database-dumps.js')) ?>"></script><?php endif; ?>
   <?php if ($roleMatrixView): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-role-access.js?v=1')) ?>"></script><?php endif; ?>
@@ -395,17 +395,17 @@ if ($tripViewFragment) ob_start();
   <?php if (!$directory): ?>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-presence.js?v=short-names-1&view-mount=1'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=analytics-margin-popup&terminal-pickup-filter=1&terminal-invoices=1&carrier-registers=1&trip-billing-search=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=analytics-margin-popup&terminal-pickup-filter=1&terminal-invoices=1&carrier-registers=1&trip-billing-search=1&incoming-filter=1&manual-origin=1')) ?>"></script>
   <?php if (isset($diadocInvoiceTab)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=48&idle-comparison=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=58&idle-comparison=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($carrierRegisterView && workspace_carrier_register_tab()==='incoming'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=42')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=44&incoming-filter=1&manual-origin=1')) ?>"></script>
   <?php elseif ($carrierRegisterView): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-registers.js?v=carrier-invoices-18&shared-amounts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalInvoiceView): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=31')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-invoices.js?v=33&incoming-filter=1&manual-origin=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($terminalTariffs !== null): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-terminal-tariffs.js?v=tariff-price-dialog&discounts=1&undo-scopes=1')) ?>"></script>

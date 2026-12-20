@@ -13,6 +13,7 @@ $switchQuery=http_build_query(($searchValue==='' ? [] : ['q'=>$searchValue])+$la
 $switch='/terminal-invoices'.($switchQuery==='' ? '' : '?'.$switchQuery);
 $savedList='/terminal-invoices?'.http_build_query(['tab'=>'saved']+$layout);
 $back=$pageQuery+$layout+($searchValue==='' ? [] : ['q'=>$searchValue]);
+if (!empty($diadocInvoiceInbox) && in_array($_GET['filter']??null,['mine','different'],true)) $back['filter']=$_GET['filter'];
 $backId=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
 if ($backId) $back['from']=$backId;
 require __DIR__.'/vitrine-hide-column-dialog.php';

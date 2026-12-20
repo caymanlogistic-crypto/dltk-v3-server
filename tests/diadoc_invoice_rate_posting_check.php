@@ -266,4 +266,34 @@ $existing=['transport'=>['number'=>'ignored','amount'=>9999],'DO'=>['number'=>'Q
     'DN'=>['number'=>'QA-2','amount'=>200000]];
 assert_rate_posting(diadoc_rate_terminal_written($existing)===['QA-1 / QA-2',328100],
     'Unrelated transport expenses are excluded from terminal fact');
+assert_rate_posting(!diadoc_rate_provider_pair_occupied('QA-1 / QA-2','3281.00',$existing,true)
+    && diadoc_rate_provider_pair_occupied('QA-1 / QA-2','3281.01',$existing,true)
+    && diadoc_rate_provider_pair_occupied('Other carrier invoice','100.00',[],false)
+    && !diadoc_rate_provider_pair_occupied('','',[],false),
+    'Only the terminal aggregate already explained by active claims can be extended');
+
+$locked=['id'=>777,'updated_at'=>'2026-12-20 09:00:00.000000','archived'=>0,'values_json'=>'{"H":"TEST0000001","Y":"100"}'];
+$tokens=[851=>['id'=>777,'token'=>workspace_table_row_token($locked)]];
+assert_rate_posting(diadoc_incoming_invoice_locked_trips_current($tokens,[777=>$locked])
+    && !diadoc_incoming_invoice_locked_trips_current($tokens,[])
+    && !diadoc_incoming_invoice_locked_trips_current($tokens,[777=>array_replace($locked,['values_json'=>'{"Y":"101"}'])]),
+    'Actual locked rows must still match the approved trip keys even when a normal SELECT sees the old snapshot');
+
+foreach (['carriers','terminals'] as $bucket) {
+    $archive=str_repeat('a',64);
+    $revision=str_repeat('b',64);
+    $comparison=str_repeat('c',64);
+    $approvalAt='2026-12-20 09:00:00.000000';
+    $row=['id'=>700,'approved_bucket'=>$bucket,'archive_version'=>$archive,'approved_at'=>$approvalAt,'approved_revision'=>$revision];
+    $workflow=['id'=>800,'comparison_revision'=>$comparison];
+    $closing=[['kind'=>'upd','identity'=>str_repeat('d',64)]];
+    $package=['closings'=>$closing];
+    assert_rate_posting(diadoc_incoming_invoice_automatic_receipt_evidence($row,$workflow,$package,true)===[
+        'version'=>1,'method'=>'automatic','trigger'=>'late_closing','serviceActor'=>'diadoc-incoming-invoice-refresh',
+        'source'=>'diadoc','documentId'=>700,'workflowId'=>800,'bucket'=>$bucket,'invoiceArchiveVersion'=>$archive,
+        'approvalAt'=>$approvalAt,'approvalRevision'=>$revision,'comparisonRevision'=>$comparison,'closings'=>$closing],
+        'The late-closing receipt identifies the exact current invoice, approval, comparison and original for both categories');
+    assert_rate_posting(diadoc_incoming_invoice_automatic_receipt_evidence($row,$workflow,$package,false)['trigger']==='package_completed',
+        'Completing a package without a known closing wait is not evidence that the closing arrived late');
+}
 echo "Diadoc posting reference, financial identity, rate components, period and terminal amounts passed.\n";

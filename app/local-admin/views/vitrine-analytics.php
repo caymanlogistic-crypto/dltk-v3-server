@@ -21,7 +21,7 @@ $canCreateTicket = workspace_tickets_can_create();
   <script src="<?= $escape($viewUrl('/assets/vitrine-theme.js?v=ticket-palette&trip-opening=2')) ?>"></script>
   <script src="<?= $escape($viewUrl('/assets/vitrine-page-navigation.js?v=terminal-views-handoff&viewport-import=1&trip-opening=2')) ?>" data-await-page></script>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=invoice-overlay-8',
-      ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=13'] : []),'vitrine.js?v=topbar-opens-right&audit-v1=1',
+      ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=15'] : []),'vitrine.js?v=topbar-opens-right&audit-v1=1',
       'vitrine-select.js?v=filter-field-anchor&option-display=1&audit-v1=1',
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
       ...(function_exists('diagnostics_enabled') && diagnostics_enabled() ? ['vitrine-diagnostics.js?v=coverage-1'] : []),

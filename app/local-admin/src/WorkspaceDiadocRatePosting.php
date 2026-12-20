@@ -16,7 +16,9 @@ function diadoc_rate_storage_ready(): bool {
 function diadoc_rate_receipts(array $ids): array {
     if (!$ids || !diadoc_rate_storage_ready()) return [];
     $slots=implode(',',array_fill(0,count($ids),'?'));
-    return array_column(wquery("SELECT * FROM diadoc_invoice_rate_postings WHERE document_id IN ($slots)",$ids)->fetchAll(),null,'document_id');
+    $active=diadoc_incoming_invoice_updated_rules() ? ' AND reversed_at IS NULL' : '';
+    return array_column(wquery("SELECT * FROM diadoc_invoice_rate_postings WHERE document_id IN ($slots)".$active,$ids)
+        ->fetchAll(),null,'document_id');
 }
 
 function diadoc_rate_fully_matched(array $comparison): bool {
@@ -214,6 +216,9 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,
         $amount=$position['amountMinor']??null;
         $issue=diadoc_rate_trip_status($trip,!empty($position['dateConflict'])) ?? match (true) {
             !is_int($amount) || $amount<0=>'Проверьте сумму услуги.',
+            !$terminal && $key===null && ($position['source']??null)==='register'
+                && in_array($position['label']??null,['Доплата без денежной разбивки','Доплаты без денежной разбивки'],true)
+                =>'Нужна денежная разбивка доплат в реестре',
             $key===null=>'Не определено поле ЛК для услуги',
             default=>null,
         };
@@ -326,6 +331,16 @@ function diadoc_rate_terminal_written(array $claims): array {
     $numbers=array_values(array_unique(array_column($services,'number')));
     sort($numbers,SORT_STRING);
     return [implode(' / ',$numbers),array_sum(array_column($services,'amount'))];
+}
+
+function diadoc_rate_provider_pair_occupied(string $number,string $amount,array $claims,bool $terminal): bool {
+    if ($terminal) {
+        [$knownNumbers,$knownAmount]=diadoc_rate_terminal_written($claims);
+        if ($knownNumbers!=='') {
+            return $number!==$knownNumbers || workspace_trip_amount_minor($amount)!==$knownAmount;
+        }
+    }
+    return $number!=='' || $amount!=='';
 }
 
 function diadoc_rate_aggregate_trip_base(array $row,string $sellerInn): array {
@@ -476,15 +491,9 @@ function diadoc_rate_comparison(array $item,array $input,array $rows,array $tabl
         if ($compareOnly) continue;
         $numberValue=$row['actual'][$definition['number']]??'';
         $amountValue=$row['actual'][$definition['amount']]??'';
-        $already=$numberValue!=='' || $amountValue!=='';
         $legacy=$row['legacy']??[];
-        if ($terminal) {
-            [$knownNumbers,$knownAmount]=diadoc_rate_terminal_written($claims);
-            if ($knownNumbers!=='') {
-                $already=$numberValue!==$knownNumbers || workspace_trip_amount_minor($amountValue)!==$knownAmount;
-            }
-        }
-        if (isset($claims[$key]) || isset($legacy[$key]) || isset($legacy['*']) || $already) {
+        if (isset($claims[$key]) || isset($legacy[$key]) || isset($legacy['*'])
+            || diadoc_rate_provider_pair_occupied($numberValue,$amountValue,$claims,$terminal)) {
             $line['issue']='Расход уже учтён в рейсе.';
         }
         $fingerprints[$line['trip']]=[workspace_table_row_token($row['record']),$claims];
