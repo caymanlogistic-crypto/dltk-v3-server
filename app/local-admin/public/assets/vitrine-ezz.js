@@ -445,6 +445,10 @@
       showSourceReview(dialog, control.sourceChanges, model.draftSourceStamp
         ? 'Рейс изменился после сохранения этой версии.' : 'У этой версии нет сохранённой сверки с рейсом.');
     }
+    if (model.carrierNameLookup && !control.lookupCarrierName) {
+      control.lookupCarrierName = true;
+      void resolveCarrierName(dialog, control, model);
+    }
   }
 
   async function open(dialog, button) {
@@ -1047,6 +1051,7 @@
     const item = control?.fields.get(key);
     if (!control?.model || !canChangeForm(control.model) || !item) return;
     if (control.reviewToken) control.verifiedFields.add(key);
+    if (key==='carrierName') control.carrierNameEdited=true;
     const input = String(item.read() ?? '').trim();
     for (const [name,selection] of Object.entries(control.selectedSources)) {
       if (!Object.hasOwn(selection.values,key) || selection.values[key] === input) continue;
@@ -1130,6 +1135,44 @@
   }
   window.addEventListener('vitrine-rows-updated',scheduleContractDefaults);
   scheduleContractDefaults();
+
+  async function resolveCarrierName(dialog, control, model) {
+    try {
+      const latest = await request(detailUrl(dialog, control.id), {action:'resolveCarrierName', recordId:Number(control.id),
+        carrierId:model.sourceCarrier, inn:model.sourceData.carrierInn});
+      if (!dialog.open || controls.get(dialog)!==control || control.model!==model || control.saving
+          || latest.revision!==model.revision || latest.preview!==model.preview || latest.editable!==model.editable
+          || latest.sourceCarrier!==model.sourceCarrier) return;
+      const name = latest.sourceData?.carrierName;
+      if (!name || latest.sourceData.carrierInn!==model.sourceData?.carrierInn
+          || control.fields.get('carrierInn')?.read()!==latest.sourceData.carrierInn) return;
+      const previous = control.sourceStamp, current = latest.sourceStamp;
+      if (previous && (!current || previous.carrier!==current.carrier
+          || Object.keys(previous.contractParties).some(key=>previous.contractParties[key]!==current.contractParties[key])
+          || Object.keys(previous.carrierFields).some(key=>key!=='carrierName' && previous.carrierFields[key]!==current.carrierFields[key]))) return;
+      if (previous) {
+        previous.revision.carrier = current.revision.carrier;
+        previous.carrierFields.carrierName = current.carrierFields.carrierName;
+        previous.nativeCarrierRevision = current.nativeCarrierRevision;
+        previous.archiveCarrierFields = current.archiveCarrierFields;
+      }
+      const item = control.fields.get('carrierName');
+      if (!item || control.carrierNameEdited || item.read()!==model.data.carrierName || item.read()===name) return;
+      item.field.value = name;
+      item.field.title = name.length>35 ? name : '';
+      item.sourceValue = name;
+      if (item.note && !latest.sourceNotes.carrierName) {
+        item.note.hidden = true;
+        item.field.setAttribute('aria-describedby',item.hint.id);
+      }
+      model.data.carrierName = model.sourceData.carrierName = name;
+      setFieldError(item, '');
+      schedulePreviewValidation(dialog, control, item.group, false);
+      updateProgress(dialog);
+    } catch {
+      // Ошибка фонового поиска оставляет поле доступным для ввода.
+    }
+  }
 
   const attemptedOwners = new Map();
   const resolvedOwners = new Map();
