@@ -5,10 +5,8 @@
   const formBody = card.querySelector('.modal-body');
   const fields = Object.fromEntries([...form.querySelectorAll('input[name]')].map(field => [field.name, field]));
   const status = card.querySelector('[data-edo-status]');
-  const lookup = card.querySelector('[data-edo-dadata]');
-  const diadoc = card.querySelector('[data-edo-diadoc]');
+  const lookup = card.querySelector('[data-edo-fill]');
   const picker = card.querySelector('[data-edo-operator]');
-  const lookupNote = document.getElementById('edo-party-lookup-note');
   const idNote = document.getElementById('edo-party-id-note');
   const candidateBox = card.querySelector('[data-edo-dadata-choice]');
   const save = form.querySelector('button[type="submit"]');
@@ -60,9 +58,8 @@
   function updateButtons() {
     const validInn = /^(?:[0-9]{10}|[0-9]{12})$/.test(fields.B.value.trim());
     const staleId = canEdit && idNeedsUpdate(values());
+    if (staleId) clearHighlight(fields.F);
     lookup.disabled = !canEdit || busy || !validInn;
-    diadoc.disabled = !canEdit || busy || !validInn || !operator?.resolveValue();
-    lookupNote.hidden = !canEdit || !validInn || fields.B.value.trim().length !== 10 || !!fields.C.value.trim();
     idNote.hidden = !staleId;
     fields.F.setAttribute('aria-invalid', String(staleId));
     save.disabled = !canEdit || busy || staleId;
@@ -107,6 +104,7 @@
       revision = result.revision;
       canEdit = result.canEdit;
       for (const [name, field] of Object.entries(fields)) {
+        clearHighlight(field);
         const value = result.values[name];
         if (field.type === 'checkbox') {
           field.checked = value === 'Да';
@@ -123,7 +121,10 @@
       }
       if (canEdit) {
         operator = window.VitrineSelect.create([{value:'',label:'Выберите оператора'},...operators],
-          currentOperator,{showLabels:true,onSelect:updateButtons});
+          currentOperator,{showLabels:true,onSelect:() => {
+            clearHighlight(fields.F);
+            updateButtons();
+          }});
         operator.field.setAttribute('aria-labelledby','edo-party-operator-label');
         picker.replaceChildren(operator.element);
       } else {
@@ -138,7 +139,7 @@
       candidateBox.hidden = true;
       leave.hidden = true;
       actions.hidden = false;
-      lookup.hidden = diadoc.hidden = save.hidden = !canEdit;
+      lookup.hidden = save.hidden = !canEdit;
       close.textContent = canEdit ? 'Отмена' : 'Закрыть';
       message('');
       card.showModal();
@@ -184,12 +185,61 @@
     window.PlanexNotifications?.show({message:'Вставляйте данные в поля карточки контрагента.',tone:'info'});
   }, true);
 
+  function clearHighlight(field) {
+    field.removeAttribute('data-edo-external');
+    field.removeAttribute('data-display-color');
+    field.style.removeProperty('--vitrine-swatch-fill');
+    field.style.removeProperty('--vitrine-swatch-ink');
+  }
+
+  function applyExternal(name,value) {
+    const field = fields[name];
+    clearHighlight(field);
+    field.value = value;
+    if (value) {
+      field.setAttribute('data-edo-external','');
+      window.VitrineDisplay?.paintGroup(field,'Зелёный');
+    }
+  }
+
   function applyCandidate(candidate) {
-    for (const [name,value] of Object.entries(candidate.values)) fields[name].value = value;
+    for (const [name,value] of Object.entries(candidate.values)) applyExternal(name,value);
     candidateBox.hidden = true;
     updateButtons();
-    message('Реквизиты подставлены. Сохраните карточку.');
-    fields.A.focus();
+  }
+
+  async function fillId(input) {
+    if (input.B.length === 10 && !input.C) throw new Error('Для поиска ID ЭДО укажите КПП организации.');
+    const result = await request(row,{action:'diadoc',inn:input.B,kpp:input.C,operator:input.E});
+    const current = values();
+    if (current.B !== input.B || current.C !== input.C || current.E !== input.E || current.F !== input.F) {
+      return 'Данные изменились во время поиска. ID ЭДО в карточке сохранён.';
+    }
+    applyExternal('F',result.id);
+    boundId = values();
+    return 'ID ЭДО подставлен.';
+  }
+
+  async function finishLookup(input, candidate, dadataError = '') {
+    if (candidate) applyCandidate(candidate);
+    const notes = [];
+    if (candidate) notes.push('Реквизиты подставлены.');
+    if (dadataError) notes.push(dadataError);
+    let tone = dadataError ? 'danger' : 'info';
+    const current = values();
+    if (input.E) {
+      if (current.B !== input.B || current.E !== input.E || current.F !== input.F) {
+        notes.push('ИНН, оператор или ID изменились. Поиск по Контуру можно повторить кнопкой «Заполнить».');
+      } else {
+        try {
+          notes.push(await fillId(current));
+        } catch (error) {
+          notes.push(error.message);
+          tone = 'danger';
+        }
+      }
+    }
+    message(notes.join(' '),tone);
   }
 
   lookup.addEventListener('click', async () => {
@@ -199,7 +249,18 @@
     candidateBox.hidden = true;
     message('');
     try {
-      const result = await request(row,{action:'dadata',inn:input.B,kpp:input.C});
+      let result;
+      try {
+        result = await request(row,{action:'dadata',inn:input.B,kpp:input.C});
+      } catch (error) {
+        const current = values();
+        if (current.B !== input.B || current.C !== input.C) {
+          message('Реквизиты изменились во время поиска. Запустите поиск повторно.');
+          return;
+        }
+        await finishLookup(input,null,error.message);
+        return;
+      }
       const current = values();
       if (current.B !== input.B || current.C !== input.C) {
         message('Реквизиты изменились во время поиска. Запустите поиск повторно.');
@@ -213,7 +274,7 @@
       const unchanged = current.A === input.A && current.D === input.D;
       if (candidates.length === 1 && unchanged && (!current.A || sameName) && (!current.D || current.D === first.values.D)) {
         if (sameName) first.values.A = current.A;
-        applyCandidate(first);
+        await finishLookup(input,first);
         return;
       }
       choices = window.VitrineSelect.create(candidates.map((candidate,index) => ({
@@ -228,15 +289,15 @@
         'Ввод изменился во время поиска. Сверьте результат перед подстановкой.' :
         'Название или ОГРН в карточке отличается от данных DaData. Сверьте результат перед подстановкой.');
       choices.field.focus();
-    } catch (error) {
-      message(error.message,'danger');
-      fields.B.focus();
     } finally {
       busy = false;
       updateButtons();
+      if (document.activeElement === document.body) lookup.focus();
     }
   });
-  candidateBox.querySelector('[data-edo-use-choice]').addEventListener('click', () => {
+  const useChoice = candidateBox.querySelector('[data-edo-use-choice]');
+  useChoice.addEventListener('click', async () => {
+    if (busy) return;
     const current = values();
     if (current.B !== candidateInput.B || current.C !== candidateInput.C) {
       candidateBox.hidden = true;
@@ -250,38 +311,28 @@
       choices.field.focus();
       return;
     }
-    applyCandidate(candidates[selected]);
-  });
-  for (const field of [fields.B,fields.C]) field.addEventListener('input', () => {
-    candidateBox.hidden = true;
-    updateButtons();
-  });
-  fields.F.addEventListener('input', updateButtons);
-
-  diadoc.addEventListener('click', async () => {
-    const input = values();
     busy = true;
     updateButtons();
-    message('');
     try {
-      const result = await request(row,{action:'diadoc',inn:input.B,kpp:input.C,operator:input.E});
-      const current = values();
-      if (current.B !== input.B || current.C !== input.C || current.E !== input.E || current.F !== input.F) {
-        message('Данные изменились во время поиска. ID ЭДО в карточке сохранён.');
-        return;
-      }
-      fields.F.value = result.id;
-      boundId = values();
-      message('ID ЭДО подставлен. Сохраните карточку.');
-      fields.F.focus();
-    } catch (error) {
-      message(error.message,'danger');
-      (input.C || input.B.length === 12 ? operator.field : fields.C).focus();
+      await finishLookup(candidateInput,candidates[selected]);
     } finally {
       busy = false;
       updateButtons();
+      if (document.activeElement === document.body) fields.A.focus();
     }
   });
+  for (const field of [fields.A,fields.C,fields.D,fields.F]) {
+    field.addEventListener('input', () => clearHighlight(field));
+  }
+  for (const field of [fields.B,fields.C]) field.addEventListener('input', () => {
+    candidateBox.hidden = true;
+    clearHighlight(fields.F);
+    updateButtons();
+  });
+  fields.B.addEventListener('input', () => {
+    for (const field of [fields.A,fields.C,fields.D]) clearHighlight(field);
+  });
+  fields.F.addEventListener('input', updateButtons);
 
   form.addEventListener('submit', async event => {
     event.preventDefault();

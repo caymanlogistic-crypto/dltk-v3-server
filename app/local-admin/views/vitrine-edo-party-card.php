@@ -7,22 +7,14 @@
       <button class="modal-close" type="button" aria-label="Закрыть" data-edo-close-icon>×</button>
     </header>
     <div class="modal-body">
-      <section class="edo-party-section" aria-labelledby="edo-party-requisites">
-        <h3 class="section-title" id="edo-party-requisites">Реквизиты</h3>
-        <div class="edo-party-contact">
-          <label class="field"><span class="field-label">Название</span><input class="field-input" name="A" maxlength="160" required></label>
-          <label class="field"><span class="field-label">Телефон</span><input class="field-input" name="K" type="tel" maxlength="100"></label>
-        </div>
-        <div class="edo-party-tax">
+      <section class="edo-party-section" aria-label="Заполнение по ИНН">
+        <div class="edo-party-source">
+          <label class="field"><span class="field-label">ИНН</span><input class="field-input" name="B" inputmode="numeric" maxlength="12" pattern="[0-9]{10}|[0-9]{12}"></label>
           <div class="field">
-            <label class="field-label" for="edo-party-inn">ИНН</label>
-            <div class="edo-party-lookup">
-              <input id="edo-party-inn" class="field-input" name="B" inputmode="numeric" maxlength="12" pattern="[0-9]{10}|[0-9]{12}">
-              <button class="btn btn-secondary" type="button" aria-label="Заполнить по DaData" data-edo-dadata>По DaData</button>
-            </div>
+            <span class="field-label" id="edo-party-operator-label">Оператор ЭДО</span>
+            <div data-edo-operator></div>
           </div>
-          <label class="field"><span class="field-label">КПП</span><input class="field-input" name="C" inputmode="numeric" maxlength="9" pattern="[0-9]{9}"></label>
-          <label class="field"><span class="field-label">ОГРН</span><input class="field-input" name="D" inputmode="numeric" maxlength="15" pattern="[0-9]{13}|[0-9]{15}"></label>
+          <button class="btn btn-secondary" type="button" data-edo-fill>Заполнить</button>
         </div>
         <div class="form-alert edo-party-result" data-edo-dadata-choice hidden>
           <div class="field">
@@ -32,23 +24,21 @@
           <button class="btn btn-secondary" type="button" data-edo-use-choice>Подставить</button>
         </div>
       </section>
-      <section class="edo-party-section" aria-labelledby="edo-party-channel">
-        <h3 class="section-title" id="edo-party-channel">Электронный документооборот</h3>
-        <div class="edo-party-channel">
-          <div class="field">
-            <span class="field-label" id="edo-party-operator-label">Оператор ЭДО</span>
-            <div class="edo-party-lookup">
-              <div data-edo-operator></div>
-              <button class="btn btn-secondary" type="button" aria-label="Заполнить ID ЭДО по Контуру" data-edo-diadoc aria-describedby="edo-party-lookup-note">По Контуру</button>
-            </div>
-          </div>
+      <section class="edo-party-section" aria-labelledby="edo-party-requisites">
+        <h3 class="section-title" id="edo-party-requisites">Реквизиты</h3>
+        <div class="edo-party-contact">
+          <label class="field"><span class="field-label">Название</span><input class="field-input" name="A" maxlength="160" required></label>
+          <label class="field"><span class="field-label">Телефон</span><input class="field-input" name="K" type="tel" maxlength="100"></label>
+        </div>
+        <div class="edo-party-tax">
+          <label class="field"><span class="field-label">КПП</span><input class="field-input" name="C" inputmode="numeric" maxlength="9" pattern="[0-9]{9}"></label>
+          <label class="field"><span class="field-label">ОГРН</span><input class="field-input" name="D" inputmode="numeric" maxlength="15" pattern="[0-9]{13}|[0-9]{15}"></label>
           <div class="field">
             <label class="field-label" for="edo-party-id">ID ЭДО</label>
             <input id="edo-party-id" class="field-input" name="F" maxlength="156" aria-describedby="edo-party-id-note">
             <p id="edo-party-id-note" class="field-msg is-error" hidden>Реквизиты изменились. Обновите ID ЭДО или очистите поле.</p>
           </div>
         </div>
-        <p id="edo-party-lookup-note" class="registry-ui-modal-text" hidden>Укажите КПП организации для поиска ID ЭДО.</p>
       </section>
       <section class="edo-party-section" aria-labelledby="edo-party-roles">
         <h3 class="section-title" id="edo-party-roles">Роли контрагента</h3>
