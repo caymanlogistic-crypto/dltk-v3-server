@@ -122,19 +122,21 @@ function workspace_ip_report_definition(array $catalog,string $report): array {
 }
 
 function workspace_ip_report_data(callable $read,string $report,array $parameters): array {
-    $parameters['source_basis']='onec';
-    $response=$read('/'.$report.($parameters ? '?'.http_build_query($parameters) : ''));
+    $sourceBasis=$report==='vacant-areas' ? 'legacy' : 'onec';
+    $parameters['source_basis']=$sourceBasis;
+    $response=$read('/'.$report.'?'.http_build_query($parameters));
     $data=$response['data']??null;
     $applied=$response['parameters']??[];
+    $missingSources=$data['missing_sources']??($sourceBasis==='legacy' ? [] : null);
     if (($response['api_version']??null)!==1 || ($response['schema_version']??null)!==1
         || ($response['report_id']??null)!==$report || !is_array($applied)
         || ($applied['month']??null)!==($parameters['month']??null)
         || !is_array($data) || ($data['currency']??null)!=='RUB'
         || (workspace_ip_report_date($data['as_of']??null)==='—'
             && !(array_key_exists('as_of',$data) && $data['as_of']===null && ($data['invoices_complete']??null)===false))
-        || ($applied['source_basis']??null)!=='onec' || ($data['source_basis']??null)!=='onec'
-        || !is_array($data['missing_sources']??null) || !array_is_list($data['missing_sources'])
-        || count(array_filter($data['missing_sources'],'is_string'))!==count($data['missing_sources'])
+        || ($applied['source_basis']??null)!==$sourceBasis || ($data['source_basis']??'legacy')!==$sourceBasis
+        || !is_array($missingSources) || !array_is_list($missingSources)
+        || count(array_filter($missingSources,'is_string'))!==count($missingSources)
         || !is_array($data['rows']??null) || !array_is_list($data['rows']) || !is_array($data['totals']??null)
         || count(array_filter($data['rows'],'is_array'))!==count($data['rows'])
         || !workspace_ip_report_details_valid($report,$data)) {
