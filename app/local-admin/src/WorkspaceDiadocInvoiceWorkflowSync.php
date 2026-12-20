@@ -152,11 +152,6 @@ function diadoc_invoice_workflow_sync_result(
     return $results;
 }
 
-function diadoc_incoming_invoice_signer_target(array $config): array {
-    $user=diadoc_invoice_workflow_remote_guid($config['DIADOC_INCOMING_INVOICE_SIGNER_USER_ID']??null);
-    return $user===null ? [] : ['TargetUserId'=>$user];
-}
-
 function diadoc_incoming_invoice_revocation_key(array $document): ?string {
     $box=integration_diadoc_id($document['boxId']??null);
     $message=integration_diadoc_id($document['messageId']??null);

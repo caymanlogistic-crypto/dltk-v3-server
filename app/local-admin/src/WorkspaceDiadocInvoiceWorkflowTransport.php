@@ -362,6 +362,11 @@ function diadoc_invoice_workflow_remote_guid(mixed $value): ?string {
     return $id===null ? null : substr($id,0,8).'-'.substr($id,8,4).'-'.substr($id,12,4).'-'.substr($id,16,4).'-'.substr($id,20);
 }
 
+function diadoc_incoming_invoice_signer_target(array $config): array {
+    $user=diadoc_invoice_workflow_remote_guid($config['DIADOC_INCOMING_INVOICE_SIGNER_USER_ID']??null);
+    return $user===null ? [] : ['TargetUserId'=>$user];
+}
+
 function diadoc_invoice_workflow_remote_target(array $config): array {
     $user=$config['DIADOC_INVOICE_WORKFLOW_TARGET_USER_ID']??'';
     $department=$config['DIADOC_INVOICE_WORKFLOW_TARGET_DEPARTMENT_ID']??'';

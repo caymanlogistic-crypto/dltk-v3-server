@@ -5,6 +5,12 @@ require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceCatalog.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTableRowActions.php';
 
+$namedUser='11111111-2222-3333-4444-555555555555';
+if (function_exists('diadoc_invoice_workflow_sync')
+    || diadoc_incoming_invoice_signer_target(['DIADOC_INCOMING_INVOICE_SIGNER_USER_ID'=>$namedUser])!==['TargetUserId'=>$namedUser]) {
+    throw new RuntimeException('The invoice catalog and notices must resolve the named signer without loading the synchronization worker');
+}
+
 $folder=sys_get_temp_dir().'/dltk-workflow-'.bin2hex(random_bytes(6));
 if (!mkdir($folder,0700)) throw new RuntimeException('Cannot create workflow test directory');
 $config=$folder.'/runtime.ini';
