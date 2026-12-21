@@ -301,7 +301,10 @@
   card.addEventListener('close',()=>context?.opener?.focus({preventScroll:true}));
 
   const add = document.querySelector('[data-directory-address-add]');
-  add?.addEventListener('click',()=>open({opener:add,clientId:Number(card.dataset.client)}));
+  if (add) {
+    add.addEventListener('click',()=>open({opener:add,clientId:Number(card.dataset.client)}));
+    window.addEventListener('vitrine-tab-ready',()=>{ add.disabled = false; },{once:true});
+  }
   function openCell(cell,firstCharacter) {
     if (!card.dataset.editColumn || cell.dataset.column!==card.dataset.editColumn || cell.getAttribute('aria-readonly')==='true') return false;
     const entryId = Number(cell.closest('tr[data-row-number]')?.dataset.rowNumber);
