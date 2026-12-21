@@ -465,7 +465,7 @@ function workspace_ezz_endpoint(string $method): never {
             .workspace_ezz_status_label(workspace_ezz_archive_status($external)).'.');
     }
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
-        'statusColor'=>workspace_ezz_status_color($status),
+        'statusCode'=>$status,'statusColor'=>workspace_ezz_status_color($status),
         'sendingLabel'=>workspace_ezz_status_label('sending_now'),
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,'preview'=>$canPreview,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
