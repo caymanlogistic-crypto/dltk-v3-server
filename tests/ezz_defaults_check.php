@@ -270,6 +270,28 @@ ezz_defaults_assert($usesCarrierAddress && $onecAddress['ZipCode']==='143903' &&
     && $onecAddress['Block']==='стр. 1' && $onecAddress['Apartment']==='5'
     && $onecXPath->evaluate('string(//Carrier/OrganizationDetails/Address/RussianAddress/@ZipCode)')==='143903',
     'Use the exact legal 1C address with building, index and matching DaData locality, even when DaData ends at city level.');
+$blockedOnecParty=$onecParty+['dv_Заблокирован'=>true];
+$activeOnecRecord=['ref_key'=>'00000000-0000-4000-8000-000000000001',
+    'payload'=>json_encode($onecParty,JSON_THROW_ON_ERROR)];
+$blockedOnecRecord=['ref_key'=>'00000000-0000-4000-8000-000000000002',
+    'payload'=>json_encode($blockedOnecParty,JSON_THROW_ON_ERROR)];
+$findOnecParties=static fn(array $rows): array=>workspace_contract_parties(
+    'counterparties',$entrepreneurIdentity['inn'],rows:$rows,allowBlockedFallback:true);
+ezz_defaults_assert(
+    workspace_contract_parties('counterparties',$entrepreneurIdentity['inn'],rows:[$blockedOnecRecord])===[]
+    && workspace_ezz_onec_carrier_address_fields(
+        $findOnecParties([$blockedOnecRecord]),$entrepreneurIdentity,$region)===$onecAddress,
+    'The EZZ legal address can use a blocked party while standard 1C selections still exclude it.');
+ezz_defaults_assert(array_keys($findOnecParties([$blockedOnecRecord,$activeOnecRecord]))===[$activeOnecRecord['ref_key']]
+    && workspace_ezz_onec_carrier_address_fields($findOnecParties([$blockedOnecRecord,
+        array_replace($blockedOnecRecord,['ref_key'=>'00000000-0000-4000-8000-000000000003'])]),
+        $entrepreneurIdentity,$region)===[],
+    'An active party keeps priority and ambiguous blocked parties cannot supply the address.');
+foreach (['ВАрхиве','DeletionMark','IsFolder'] as $inactive) {
+    ezz_defaults_assert($findOnecParties([array_replace($blockedOnecRecord,[
+        'payload'=>json_encode($blockedOnecParty+[$inactive=>true],JSON_THROW_ON_ERROR)])])===[],
+        'Exclude non-operational 1C records even when the blocked fallback is enabled.');
+}
 $otherRegion=array_replace($region,['name'=>'Новгородская обл']);
 $otherCity=array_replace($region,['settlement'=>'Другой город']);
 $wrongOnecBranch=array_replace($onecParty,['ИНН'=>$legalIdentity['inn'],'КПП'=>'111111111']);
