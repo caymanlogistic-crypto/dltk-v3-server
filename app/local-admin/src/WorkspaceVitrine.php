@@ -587,6 +587,8 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $values=json_decode($r['values_json'],true);$baseline=json_decode($r['baseline_json'],true);
         $etrnIssuer=$values['tripEtrnIssuer']??null;
         unset($values['tripEtrnIssuer']);
+        $incomingEtrn=$readEtrnIssuer && workspace_trip_etrn_incoming_only_client($refs[(int)$r['id']]['B']['name']??null,
+            workspace_string($values['B']??''));
         $tripVehicleBrands=$values['tripVehicleBrands']??null;
         unset($values['tripVehicleBrands']);
         $imported=isset($r['import_display']) ? json_decode($r['import_display'],true,512,JSON_THROW_ON_ERROR) : null;
@@ -808,8 +810,6 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
                 WORKSPACE_TRIP_TERMINAL_FIELDS_PLACEHOLDER) : [];
         $displayValues=array_replace($values,$terminalPlaceholders);
         if ($readEtrnIssuer) {
-            $incomingEtrn=workspace_trip_etrn_incoming_only_client($refs[(int)$r['id']]['B']['name']??null,
-                workspace_string($values['B']??''));
             $displayValues['DX']=(int)$r['id']>0 ? WORKSPACE_ETRN_ISSUERS[workspace_trip_etrn_effective_issuer($etrnIssuer,$incomingEtrn)] : '';
         }
         if ($projecting) {
@@ -866,6 +866,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             'fieldColorStatuses'=>$fieldColorStatuses,'fieldColorFills'=>$fieldColorFills,
             'expenseMarginOverride'=>$isAvtovyvoz && isset($visibleFields['Y']) && !empty($values['tripExpenseMarginOverride']),
             'tripTerminalFieldsBlocked'=>$storageEnabled ? $terminalFieldsBlocked : null]+$orderedPartyDetails;
+        if ($readEtrnIssuer && !$incomingEtrn && !isset(WORKSPACE_ETRN_ISSUERS[is_string($etrnIssuer) ? $etrnIssuer : ''])) {
+            $rows[array_key_last($rows)]['etrnIssuerDefault']=true;
+        }
         if ($tripVatEnabled) {
             $netAmounts=[];
             if (isset($visibleFields['X'])) $netAmounts['X']=workspace_trip_income_net_minor($values['X']??null);

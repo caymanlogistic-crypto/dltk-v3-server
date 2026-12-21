@@ -445,6 +445,7 @@ function workspace_trip_etrn_rows(array $data): array {
         $row['values']['DY']=$status['label'];
         if (array_key_exists('DX',$row['values'])) {
             $row['values']['DX']=WORKSPACE_ETRN_ISSUERS[$owner]??'Выбрать';
+            if ($owner!=='dltk' || !in_array($doc['phase']??null,[null,'discarded'],true)) unset($row['etrnIssuerDefault']);
         }
         $row['catalogFills']['DY']=$status['fill'];
         $row['tripEtrnAction']=$action ? (int)$record['id'] : null;
