@@ -164,7 +164,9 @@ function workspace_trip_etrn_address_key(string $value): string {
 function workspace_trip_etrn_address_details(string $address,array $suggestions): array {
     $key=workspace_trip_etrn_address_key($address);
     preg_match('/^\s*(\d{6})(?:\D|$)/u',$address,$zip);
-    $matches=[];
+    preg_match('/(?:^|,)\h*([^,]+?)\h+(?:район|р-н)\b/ui',$address,$district);
+    $explicit=workspace_trip_etrn_explicit_address_parts($address);
+    $matches=$structuredMatches=[];
     foreach ($suggestions as $item) {
         if ((string)$item['fias_level']!=='8'
             || empty($item['fias_id']) || empty($item['house']) || (isset($zip[1]) && $zip[1]!==$item['postal_code'])
@@ -176,28 +178,66 @@ function workspace_trip_etrn_address_details(string $address,array $suggestions)
         }
         $elements=array_filter(explode(',',$item['address']),static fn(string $part): bool=>
             !isset($extra[workspace_trip_etrn_address_key($part)]));
-        if ($key!==workspace_trip_etrn_address_key(implode(',',$elements))) continue;
         $city=implode(', ',array_values(array_unique(array_filter([$item['city'],$item['settlement']]))));
         $block=empty($item['block']) ? '' : ' '.trim(($item['block_type']??'').' '.$item['block']);
         $parts=array_filter(['Zip'=>(string)$item['postal_code'],'Region'=>$region[1],
             'City'=>$city,'Street'=>$item['street']??$item['settlement_area']??'', 'Building'=>$item['house'].$block]);
-        $matches[wjson([$item['fias_id'],$parts])]=$parts;
+        $identity=wjson([$item['fias_id'],$parts]);
+        if ($key===workspace_trip_etrn_address_key(implode(',',$elements))) {
+            $matches[$identity]=$parts;
+        } elseif (isset($zip[1]) && workspace_trip_etrn_explicit_address_matches($explicit,$parts,$item['settlement']??$item['city']??'')) {
+            $hasMatchingDistrict=false;
+            $hasDistrict=false;
+            foreach (['area','city_district'] as $name) {
+                if (!preg_match('/^(.+?)\h+(?:район|р-н)\.?$/uiD',$item[$name]??'',$candidateDistrict)) continue;
+                $hasDistrict=true;
+                $hasMatchingDistrict=$hasMatchingDistrict || !isset($district[1])
+                    || workspace_trip_etrn_address_key($candidateDistrict[1])===workspace_trip_etrn_address_key($district[1]);
+            }
+            if ($hasDistrict && !$hasMatchingDistrict) continue;
+            $structuredMatches[$identity]=$parts;
+        }
     }
+    if (!$matches) $matches=$structuredMatches;
     return count($matches)===1 ? reset($matches) : [];
+}
+
+function workspace_trip_etrn_explicit_address_parts(string $address): array {
+    $pattern='~(?:^|,\h*|\bр-н\.\h+)(?<City>(?:г(?:ород)?|пгт|п|пос(?:[её]лок)?|рп|с(?:ело)?|дер(?:евня)?|д)\.?\h+'.
+        '[\pL\d][\pL\d\h.-]*),\h*(?<Street>(?:ул(?:ица)?|пер(?:еулок)?|проспект|пр-т|ш(?:оссе)?)\.?\h+'.
+        '[\pL\d][\pL\d\h.-]*),\h*(?<Building>(?:д(?:ом)?|стр(?:оение)?|зд(?:ание)?)\.?\h*'.
+        '\d+[\pL\d]*(?:[/\-]\d+[\pL\d]*)?(?:\h+[\pL])?(?:[,\h]+(?:корп(?:ус)?|стр(?:оение)?)\.?\h*\d+[\pL\d]*)?)$~uiD';
+    if (!preg_match($pattern,trim($address),$matches)) return [];
+    $parts=array_intersect_key($matches,array_flip(['City','Street','Building']));
+    if (preg_match('/(?:^|,)\h*(?:московская\h+обл(?:асть)?\.?|МО)\h*(?=,|$)/ui',$address)) $parts['Region']='50';
+    return $parts;
+}
+
+function workspace_trip_etrn_explicit_address_matches(array $explicit,array $parts,string $locality): bool {
+    if (!isset($explicit['Region']) || $explicit['Region']!==$parts['Region'] || empty($parts['Street'])) return false;
+    $localityKey=static fn(string $name): string=>workspace_trip_etrn_address_key(
+        preg_replace('/^(?:п|пос|пос[её]лок)\.?\h+/ui','п ',$name));
+    // A standalone structure in a directory address is not a house number from a suggestion.
+    return preg_match('/^д(?:ом)?\.?\h*(\d.*)$/uiD',$explicit['Building'],$house)
+        && $localityKey($explicit['City'])===$localityKey($locality)
+        && workspace_trip_etrn_address_key($explicit['Street'])===workspace_trip_etrn_address_key($parts['Street'])
+        && workspace_trip_etrn_address_key($house[1])===workspace_trip_etrn_address_key($parts['Building']);
 }
 
 function workspace_trip_etrn_enrich_addresses(array $sources,bool $refresh,array &$sourceLabels): array {
     foreach (['origin','destination'] as $name) {
         $address=$sources[$name]??'';
         if ($address==='' || mb_strlen($address)>300) continue;
-        $cached=workspace_trip_etrn_party_lookup('dadata',['address-v1',$address],$refresh,
+        $cached=workspace_trip_etrn_party_lookup('dadata',['address-v2',$address],$refresh,
             static function(array $keys) use($address): string {
                 $fields=workspace_trip_etrn_address_details($address,integration_dadata_suggest_addresses($keys['apiKey'],$address));
                 return $fields ? wjson($fields) : '';
             });
-        foreach (json_decode($cached,true)??[] as $field=>$value) {
+        $confirmed=json_decode($cached,true)??[];
+        foreach ($confirmed+workspace_trip_etrn_explicit_address_parts($address) as $field=>$value) {
             $sources[$name.$field]=$value;
-            $sourceLabels[$name.$field]='ДаДата · подтверждённый адрес';
+            $sourceLabels[$name.$field]=isset($confirmed[$field]) ? 'ДаДата · подтверждённый адрес'
+                : ($sourceLabels[$name]??($name==='origin' ? 'Адрес терминала · E' : 'Адрес точки выгрузки · K'));
         }
     }
     return $sources;

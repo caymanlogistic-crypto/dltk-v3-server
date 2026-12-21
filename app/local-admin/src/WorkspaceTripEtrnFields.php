@@ -382,7 +382,7 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
 
 function workspace_trip_etrn_source_values(array $table,array $record,?array &$observerDetails=null,?array &$routeDetails=null,
     ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null,?array &$partyCards=null,bool $freshObservers=false,
-    ?array &$directoryCache=null,?array &$sentEzzFields=null): array {
+    ?array &$directoryCache=null,?array &$sentEzzFields=null,?array &$draftDefaults=null): array {
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $links=vitrine_catalog_links($table);
     $references=wquery('SELECT field_key,entry_id FROM record_references WHERE record_id=?',[$record['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -409,6 +409,9 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
                 $parties[$role]=workspace_trip_etrn_party($changedRecipient ? '' : $label,$profile,$entry['name']);
                 $operators[$role]=strtoupper((string)($profile['operatorCode']??''));
                 if (!empty($profile['B']) && ($profile[$link['role']]??'')==='Да') {
+                    if (workspace_catalog_directory_available($link['kind'])) {
+                        $parties[$role]['phone']=workspace_trip_etrn_contact_phone((string)($profile[WORKSPACE_EDO_PARTY_PHONE_COLUMN]??''));
+                    }
                     $partyCards[$role]=['id'=>$entryId,'catalogId'=>$link['id'],'kind'=>$link['kind'],
                         'revision'=>(int)$entry['revision'],'inn'=>$profile['B'],'kpp'=>$profile['C']??'','edo'=>$profile['F']??'',
                         'cardRole'=>$link['role']];
@@ -584,6 +587,16 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $fields['consigneePhone']=$consigneePhone ?: workspace_trip_etrn_contact_phone($read('L'));
             if ($consigneePhone!=='') $sourceLabels['consigneePhone']='Основной телефон выбранной точки выгрузки';
         }
+        foreach (['consignor','customer','consignee'] as $role) {
+            $phone=$parties[$role]['phone']??'';
+            if ($phone==='' || !empty($fields[$role.'Phone'])) continue;
+            $draftDefaults[$role.'Phone']=[$phone,'Контрагенты ЭДО · K «Телефон»'];
+        }
+        if (vitrine_container_input($fields['number'])) {
+            $draftDefaults['containerCode']=['CN','Номер контейнера · H'];
+            $draftDefaults['mark']=['Отсутствует','Значение по умолчанию для контейнерного рейса'];
+            $draftDefaults['loadingPlaces']=['1','При погрузке считается один контейнер'];
+        }
         foreach (['driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate'] as $name) {
             if (!empty($fields[$name])) $sourceLabels[$name]='Документы водителя';
         }
@@ -658,6 +671,7 @@ function workspace_trip_etrn_sent_ezz_fields(array $data,array $stamp,array $fie
             ? ($data['supplyTime']??'') : '',
         'cargoName'=>$data['cargoName']??'',
         'cargoPlaces'=>$containerPlaces ? '' : ($data['cargoPlaces']??''),
+        'containerCode'=>($data['cargoPackaging']??'')==='CN' ? 'CN' : '',
         'gross'=>$data['cargoGross']??'',
         'net'=>$data['cargoNet']??'',
         // The T1 capacities describe the whole combination, not the tractor or trailer individually.

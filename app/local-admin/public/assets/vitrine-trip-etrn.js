@@ -286,6 +286,7 @@
       return;
     }
     renderFields(state,result,expanded);
+    if (state.contractSelection) schedulePreparationValidation(state,'customerContract');
     if (result.route?.deliveries.length>1) {
       const addresses = result.route.deliveries.map(address=>[address]);
       fields.append(disclosureList('Точки выгрузки ('+addresses.length+')',addresses));
@@ -442,6 +443,7 @@
 
   const contractFields = ['customerInn','customerKpp','consignorInn','consignorKpp','waybillDate'];
   const contractItems = choices=>choices.map(({id,label})=>({value:id,label}));
+  const defaultContract = choices=>choices.length===1 ? choices[0] : choices.find(choice=>choice.preferred);
 
   function refreshContracts(state,value) {
     const control = state.contractPicker;
@@ -467,8 +469,7 @@
       try {
         const {contractChoices} = await getResult(state,{intent:'contractChoices',fields});
         if (!current()) return;
-        const preferred = !control.manual && !picker.field.value && !state.busy
-          ? contractChoices.find(option=>option.preferred) : null;
+        const preferred = !control.manual && !picker.field.value && !state.busy ? defaultContract(contractChoices) : null;
         const reopen = document.activeElement===picker.field;
         picker.replaceOptions(contractItems(contractChoices),preferred?.id);
         if (preferred) {
@@ -569,7 +570,7 @@
     } else if (name==='customerContract' && state.result.canChooseContract && !field.readOnly) {
       const choices = contractItems(state.result.contractChoices);
       const preferred = (!state.result.phase || state.result.phase==='discarded') && !field.value && state.result.fields.forwarder?.value==='Да'
-        ? state.result.contractChoices.find(choice=>choice.preferred) : null;
+        ? defaultContract(state.result.contractChoices) : null;
       const picker = window.VitrineSelect.create(choices,preferred?.id ?? '',{
         searchable:true,showLabels:true,floating:true,
         onSelect(id) {
@@ -660,11 +661,19 @@
 
   function reviewSources(state,current,updates) {
     const old = state.result.fields;
+    const previousContract = state.contractSelection;
     state.changedFields = new Set(Object.keys(current.fields).filter(name=>old[name]?.sourceStamp!==current.fields[name].sourceStamp));
     state.oldEdits = new Map(Object.entries(updates).filter(([name])=>state.changedFields.has(name)));
     render(state,current);
     for (const [name,value] of Object.entries(updates)) {
-      if (!state.changedFields.has(name)) state.inputs.get(name)?.set(value);
+      if (state.changedFields.has(name)) continue;
+      if (name==='customerContract' && previousContract) {
+        if (!state.contractPicker || contractFields.some(field=>old[field]?.value!==current.fields[field]?.value)
+            || !current.contractChoices.some(choice=>choice.id===previousContract.id && choice.label===value)) continue;
+        state.inputs.get(name)?.set(value);
+        state.contractSelection = previousContract;
+        state.contractPicker.manual = false;
+      } else state.inputs.get(name)?.set(value);
     }
     if (Object.keys(preparationEdits(state)).length) {
       state.preparationReadiness = null;
