@@ -1,0 +1,28 @@
+# Candidate fragment. Reviewed separately before replacing the deploy jobs in check.yml.
+deploy_pair:
+  needs: check
+  if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+  runs-on: ubuntu-latest
+  timeout-minutes: 30
+  concurrency:
+    group: dltk-v3-lk-paired-release
+    cancel-in-progress: false
+  environment: lk-paired-release
+  steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: Prepare, activate and verify both LK servers
+      env:
+        LK_PAIR_PRIMARY_HOST: ${{ vars.LK_PAIR_PRIMARY_HOST }}
+        LK_PAIR_PRIMARY_PORT: ${{ vars.LK_PAIR_PRIMARY_PORT }}
+        LK_PAIR_PRIMARY_USER: ${{ vars.LK_PAIR_PRIMARY_USER }}
+        LK_PAIR_PRIMARY_KEY: ${{ secrets.LK_PAIR_PRIMARY_KEY }}
+        LK_PAIR_PRIMARY_KNOWN_HOSTS: ${{ secrets.LK_PAIR_PRIMARY_KNOWN_HOSTS }}
+        LK_PAIR_STANDBY_HOST: ${{ vars.LK_PAIR_STANDBY_HOST }}
+        LK_PAIR_STANDBY_PORT: ${{ vars.LK_PAIR_STANDBY_PORT }}
+        LK_PAIR_STANDBY_USER: ${{ vars.LK_PAIR_STANDBY_USER }}
+        LK_PAIR_STANDBY_KNOCK: ${{ secrets.LK_PAIR_STANDBY_KNOCK }}
+        LK_PAIR_STANDBY_KEY: ${{ secrets.LK_PAIR_STANDBY_KEY }}
+        LK_PAIR_STANDBY_KNOWN_HOSTS: ${{ secrets.LK_PAIR_STANDBY_KNOWN_HOSTS }}
+      run: python3 deploy/paired-release/runner.py
