@@ -42,11 +42,7 @@ function workspace_ezz_status_label(?string $code,?array $entries=null): ?string
 }
 
 function workspace_ezz_status_color(?string $code,?array $archive=null,?array $entries=null): ?string {
-    if ($code==='archived') {
-        $actual=workspace_ezz_archive_status($archive??[]);
-        if (in_array($actual,['sent','draft','annulled','needs_review','observed','signature_error','accepted_partial',
-            'revocation_pending'],true)) $code=$actual;
-    }
+    if ($code==='archived') $code=workspace_ezz_archive_status($archive??[]);
     if ($code===null || !isset(WORKSPACE_EZZ_STATUS_DEFAULTS[$code])) return null;
     $entry=($entries??workspace_ezz_status_entries())[$code]??null;
     if ($entry!==null) return $entry['color'];
