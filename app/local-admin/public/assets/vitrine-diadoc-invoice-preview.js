@@ -27,6 +27,7 @@ const diadocWorkflowStates={
 };
 
 window.VitrineDiadocWorkflowLabel=workflow=>{
+  if (workflow?.actionableStatus?.status) return workflow.actionableStatus.status;
   if (workflow?.workflowVersion===2 && workflow.state==='waiting_support') return 'Согласован · ожидает УПД или акт';
   if (workflow?.workflowVersion===2 && workflow.state==='operation_failed' && workflow.agreedBeforeSignatureFailure) {
     return 'Согласован · '+diadocWorkflowStates.operation_failed;
@@ -36,18 +37,27 @@ window.VitrineDiadocWorkflowLabel=workflow=>{
 };
 
 window.VitrineDiadocWorkflowDocument=(link,workflow,posted=false)=>{
+  const actionable=workflow?.actionableStatus;
   const decision=workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
-  const label=workflow?.workflowVersion===2 && (workflow.state==='waiting_support' || workflow.agreedBeforeSignatureFailure) ? decision
+  const label=actionable?.status ?? (workflow?.workflowVersion===2 && (workflow.state==='waiting_support' || workflow.agreedBeforeSignatureFailure) ? decision
     : workflow?.workflowVersion===2 && workflow.signatureLabel
     ? [decision,workflow.signatureLabel].join(' · ')
-    : posted ? diadocPostingLabel : decision;
+    : posted ? diadocPostingLabel : decision);
   if (!label) return link;
   const status=document.createElement('span');
   status.className='registry-ui-secondary';
   status.dataset.diadocInvoiceWorkflowLabel='';
   status.textContent=label;
   const cell=document.createElement('span');
-  cell.append(link,' · ',status);
+  if (actionable?.nextStep) {
+    cell.dataset.diadocInvoiceActionable='';
+    const nextStep=document.createElement('small');
+    nextStep.className='registry-ui-secondary';
+    nextStep.dataset.diadocInvoiceNextStep='';
+    nextStep.textContent=actionable.nextStep;
+    cell.title=[label,actionable.nextStep].join('\n');
+    cell.append(link,'\n',status,'\n',nextStep);
+  } else cell.append(link,' · ',status);
   return cell;
 };
 
@@ -476,8 +486,16 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     if (!label) return;
     const id=opener?.dataset.diadocInvoiceDocument;
     const link=id && root.querySelector(`#${CSS.escape('carrier-inbox-document-'+id)}`);
-    const status=link?.parentElement.querySelector('[data-diadoc-invoice-workflow-label]');
+    const cell=link?.parentElement;
+    const status=cell?.querySelector('[data-diadoc-invoice-workflow-label]');
     if (status) status.textContent=label;
+    const nextStep=cell?.querySelector('[data-diadoc-invoice-next-step]');
+    if (nextStep) {
+      cell.replaceChildren(link,' · ',status);
+      cell.parentElement?.removeAttribute('data-multiline');
+      delete cell.dataset.diadocInvoiceActionable;
+      cell.removeAttribute('title');
+    }
   }
 
   async function load() {

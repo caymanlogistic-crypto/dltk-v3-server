@@ -370,7 +370,8 @@ function diadoc_invoice_carrier_trip_review_reason(array $reading): ?string {
 }
 
 function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,array $directories,bool $allowTransfer,
-    bool $forDiscrepancies=false,bool $forPersonalFilter=false,bool $workingInbox=false,bool $monitor=false): array {
+    bool $forDiscrepancies=false,bool $forPersonalFilter=false,bool $workingInbox=false,bool $monitor=false,
+    array $recoveryKinds=[]): array {
     $lookups=[];
     foreach ($selected as [$row,$inn]) {
         if (((int)$row['register_flags'] & DIADOC_REGISTER_PACKAGE_CHECKED)===0) {
@@ -390,6 +391,18 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $logistLabels=$catalog===null ? [] : workspace_carrier_logist_values((int)$catalog);
     }
     $terminal=$bucket==='terminals';
+    $showWorkflow=$bucket!=='unclassified' && !diadoc_invoice_catalog_uses_registry($workingInbox)
+        && diadoc_invoice_workflow_storage_ready();
+    $newRules=diadoc_incoming_invoice_updated_rules();
+    $workflows=$showWorkflow ? diadoc_invoice_workflow_records(array_column(array_column($selected,0),'id')) : [];
+    if ($showWorkflow && $newRules) {
+        $failed=array_filter($workflows,static fn(array $workflow): bool=>$workflow['state']==='operation_failed');
+        $operations=diadoc_invoice_monitor_operations($failed,prepareOnly:true);
+        foreach ($failed as $id=>$workflow) {
+            $kind=diadoc_incoming_invoice_recovery_list_kind($workflow,$operations[$workflow['id']]??null);
+            if ($kind!==null) $recoveryKinds[$id]=$kind;
+        }
+    }
     $key=$bucket==='terminals' ? 'id' : 'document';
     foreach ($selected as [$row,$inn,$name,$state]) {
         $document=diadoc_invoice_catalog_item($row,$inn,$name);
@@ -434,8 +447,8 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $documents[]=$document;
     }
     $trips=diadoc_invoice_trip_lookup($containers,$terminal,$directories);
-    $inputs=$verifiedOriginals=[];
-    $verifyTransfer=$allowTransfer && diadoc_incoming_invoice_updated_rules();
+    $inputs=$verifiedOriginals=$recoveryOriginals=[];
+    $verifyTransfer=$allowTransfer && $newRules;
     $receipts=$bucket==='unclassified' ? [] : diadoc_rate_receipts(array_keys($readings));
     foreach ($documents as &$document) {
         $id=$document['id'];
@@ -444,16 +457,18 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$document['sellerInn']]??[]);
         if (!isset($receipts[$id])) {
             $row=$originals[$id];
-            $input=diadoc_rate_input($document,$row,$evidence,$terminal,$forDiscrepancies || $allowTransfer);
+            $verifyRecovery=($recoveryKinds[$id]??null)==='unsent';
+            $input=diadoc_rate_input($document,$row,$evidence,$terminal,$forDiscrepancies || $allowTransfer || $verifyRecovery);
             // A total-only register needs the same duplicate check as the card before any amounts can be compared.
             if ($bucket==='carriers' && array_filter($input['registryTripTotals'],static fn(array $total): bool=>
                 !empty($total['totalOnly']) && $total['trip']!==null)
                 && diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories)) {
                 $input=diadoc_rate_input($document,['rate_currency'=>true,'rate_duplicate'=>true]+$row,
-                    $evidence,$terminal,$forDiscrepancies);
+                    $evidence,$terminal,$forDiscrepancies || $verifyRecovery);
             }
             $inputs[$id]=$input;
             if ($verifyTransfer) $verifiedOriginals[$id]=diadoc_invoice_catalog_original_verified($evidence,$input,$terminal);
+            if ($verifyRecovery) $recoveryOriginals[$id]=diadoc_invoice_catalog_original_verified($evidence,$input,$terminal);
         }
         $summary=diadoc_invoice_trip_matched_services($evidence);
         $document['newServiceCount']=$summary['serviceCount'];
@@ -474,8 +489,6 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
     unset($document);
     if ($bucket!=='unclassified') {
         $table=workspace_table('vyvoz');
-        $showWorkflow=!diadoc_invoice_catalog_uses_registry($workingInbox) && diadoc_invoice_workflow_storage_ready();
-        $workflows=$showWorkflow ? diadoc_invoice_workflow_records(array_keys($originals)) : [];
         $rates=diadoc_rate_trip_state($table,$inputs,$terminal);
         foreach ($documents as &$document) {
             $id=$document['id'];
@@ -496,6 +509,12 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                 }
             }
             $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$saved);
+            if (isset($recoveryKinds[$id])) {
+                $status=diadoc_invoice_catalog_recovery_status($recoveryKinds[$id],$originals[$id],$document,$comparison,
+                    $bucket,$directories,$recoveryOriginals[$id]??false);
+                if ($showWorkflow) $document['workflow']['actionableStatus']=$status;
+                else $document['actionableStatus']=$status;
+            }
             if ($forPersonalFilter) {
                 $document['matchedTrips']=array_values(array_unique(array_filter(array_column($comparison['lines'],'trip'))));
             }
@@ -547,6 +566,27 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         unset($document);
     }
     return $documents;
+}
+
+function diadoc_invoice_catalog_recovery_status(string $kind,array $row,array $item,array $comparison,
+    string $bucket,array $directories,bool $verified): array {
+    $packageState=null;
+    if ($kind==='check_previous') return diadoc_incoming_invoice_recovery_list_status($kind,$packageState);
+    if ($kind==='unsent') {
+        $worker=diadoc_invoice_workflow_worker_allowed($bucket);
+        $senior=diadoc_invoice_workflow_all_approval_allowed() || diadoc_rate_override_allowed($bucket);
+        [$actions]=diadoc_incoming_invoice_review_actions($comparison,'review',$verified,$worker,$senior);
+        if (!in_array('approve',$actions,true) || diadoc_invoice_approval_hidden($row)
+            || diadoc_rate_currency_original($row)!==true || diadoc_rate_conflicting_original($row,$item['sellerInn'],$directories)) {
+            return diadoc_incoming_invoice_recovery_list_status($kind,$packageState);
+        }
+    }
+    $packageState=diadoc_incoming_invoice_recovery_package_state($row,$item,diadoc_invoice_workflow_documents($row,$item));
+    $status=diadoc_incoming_invoice_recovery_list_status($kind,$packageState);
+    if ($status['stage']==='ready_for_approval' && $comparison['hasDifference']) {
+        $status['owner']=$bucket==='terminals' ? 'Старший менеджер' : 'Старший логист';
+    }
+    return $status;
 }
 
 function diadoc_invoice_catalog_carrier_page(array $selected,int $before): array {
@@ -667,7 +707,9 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
         $receipts=$allowRecall ? diadoc_rate_receipts($ids) : [];
         $workflows=$sent ? diadoc_invoice_workflow_records($ids) : [];
         $operations=$sent && $monitor ? diadoc_invoice_monitor_operations($workflows) : [];
-        $documents=array_map(static function(array $entry) use ($allowRecall,$receipts,$workflows,$sent,$monitor,$operations): array {
+        $actionable=$sent && $monitor && diadoc_incoming_invoice_updated_rules()
+            ? diadoc_invoice_catalog_sent_recovery_statuses($selected,$workflows,$operations,$directories) : [];
+        $documents=array_map(static function(array $entry) use ($allowRecall,$receipts,$workflows,$sent,$monitor,$operations,$actionable): array {
             [$row,$inn,$name,,$category,$hidden]=$entry;
             $item=diadoc_invoice_catalog_item($row,$inn,$name)
                 +['bucket'=>$category,'bucketLabel'=>DIADOC_INVOICE_CONNECTION_TABS[$category],'hidden'=>$hidden];
@@ -678,7 +720,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
             if ($sent && $monitor) {
                 $workflow=$workflows[$item['id']]??null;
                 $operation=isset($workflow['id']) ? ($operations[$workflow['id']]??null) : null;
-                $item['monitor']=diadoc_invoice_monitor_sent($row,$workflow,$operation);
+                $item['monitor']=diadoc_invoice_monitor_sent($row,$workflow,$operation,$actionable[$item['id']]??null);
             }
             return $item;
         },$selected);
@@ -700,6 +742,30 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
         usort($result['carrierChoices'],static fn(array $left,array $right): int=>
             [diadoc_invoice_catalog_search($left['label']),(int)$left['value']]
                 <=> [diadoc_invoice_catalog_search($right['label']),(int)$right['value']]);
+    }
+    return $result;
+}
+
+function diadoc_invoice_catalog_sent_recovery_statuses(
+    array $selected,array $workflows,array $operations,array $directories
+): array {
+    $byBucket=$kinds=$result=[];
+    foreach ($selected as $entry) {
+        $id=$entry[0]['id'];
+        $workflow=$workflows[$id]??null;
+        $kind=diadoc_incoming_invoice_recovery_list_kind($workflow,$operations[$workflow['id']??0]??null);
+        if ($kind===null) continue;
+        if ($kind==='check_previous') {
+            $result[$id]=diadoc_incoming_invoice_recovery_list_status($kind,null);
+            continue;
+        }
+        $byBucket[$entry[4]][]=$entry;
+        $kinds[$id]=$kind;
+    }
+    foreach ($byBucket as $bucket=>$entries) {
+        foreach (diadoc_invoice_catalog_list_documents($entries,$bucket,$directories,false,recoveryKinds:$kinds) as $document) {
+            $result[$document['id']]=$document['actionableStatus'];
+        }
     }
     return $result;
 }

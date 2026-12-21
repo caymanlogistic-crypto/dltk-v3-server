@@ -67,6 +67,7 @@
     for (const [index,value] of values.entries()) {
       const cell=node('td','',numeric.includes(index) ? 'registry-ui-number' : '');
       cell.dataset.column=columns?.[index] ?? String.fromCharCode(65+index);
+      if (value instanceof HTMLElement && value.hasAttribute('data-diadoc-invoice-actionable')) cell.dataset.multiline='';
       cell.append(value instanceof Node ? value : String(value??'—'));
       tr.append(cell);
     }
