@@ -16,6 +16,7 @@
   const back = dialog.querySelector('[data-etrn-back]');
   const error = dialog.querySelector('[data-etrn-error]');
   const save = dialog.querySelector('[data-etrn-save]');
+  const draftReadiness = dialog.querySelector('[data-etrn-draft-readiness]');
   const konturPlaceholder = dialog.querySelector('[data-etrn-kontur-placeholder]');
   const discard = dialog.querySelector('[data-etrn-discard]');
   const discardQuestion = dialog.querySelector('[data-etrn-discard-question]');
@@ -109,8 +110,8 @@
     const result = await response.json();
     if (!response.ok || result.error) {
       throw Object.assign(new Error(result.error?.message ?? 'Не удалось прочитать данные ЭТрН.'),
-        {status:response.status,field:result.error?.details?.field,reopened:result.error?.details?.reopened,
-          reviewSources:result.error?.details?.reviewSources});
+        {status:response.status,field:result.error?.details?.field,readiness:result.error?.details?.readiness,reopened:result.error?.details?.reopened,
+          reviewSources:result.error?.details?.reviewSources,preparationRestricted:result.error?.details?.preparationRestricted});
     }
     return result;
   }
@@ -207,6 +208,9 @@
     fieldHelp.close();
     for (const {calendar} of state.inputs?.values() ?? []) calendar?.close();
     state.result = result;
+    state.preparationReadiness = result.preparationReadiness;
+    state.preparationRestricted = result.preparationRestricted;
+    state.preparationFailed = false;
     state.inputs = new Map();
     state.fieldErrors = new Set(result.invalidFields ?? []);
     state.contractSelection = state.contractPicker = null;
@@ -288,6 +292,22 @@
     }
   }
 
+  function renderDraftAvailability(state) {
+    const editable = !save.hidden && state.result.editable && !state.issuerPicker && !state.issuerOnly;
+    draftReadiness.hidden = !editable || state.busy || state.preparationReadiness===100;
+    if (draftReadiness.hidden) save.removeAttribute('aria-describedby');
+    else {
+      save.setAttribute('aria-describedby',draftReadiness.id);
+      draftReadiness.textContent = state.preparationValidation ? 'Проверяем заполнение…'
+        : state.preparationFailed ? 'Не удалось проверить заполнение. Измените поле, чтобы повторить проверку.'
+          : state.preparationRestricted ? 'Часть обязательных полей недоступна с вашей ролью.'
+          : 'Готовность '+(state.preparationReadiness ?? 0)+'%. Черновик доступен при 100%.';
+    }
+    if (!state.issuerPicker && !state.issuerOnly) {
+      save.disabled = state.busy || (editable && (Boolean(state.preparationValidation) || state.preparationReadiness!==100));
+    }
+  }
+
   function renderActions(state) {
     const confirming = Boolean(state.confirmDiscard || state.confirmSign);
     konturPlaceholder.hidden = true;
@@ -300,6 +320,7 @@
       save.textContent = 'Сохранить оформителя';
       save.hidden = !state.issuerPicker;
       discard.hidden = discardConfirm.hidden = true;
+      renderDraftAvailability(state);
       return;
     }
     close.textContent = confirming ? 'Отмена' : 'Закрыть';
@@ -314,6 +335,7 @@
     trialSign.hidden = confirming || !state.result.trialSigning;
     if (state.result.trialSigning) trialSign.textContent = 'Учебно подписать '+state.result.trialSigning.title;
     trialConfirm.hidden = !state.confirmSign;
+    renderDraftAvailability(state);
   }
 
   function confirmTrialSign(state,open) {
@@ -347,6 +369,7 @@
       renderTitle(state);
     }
     renderActions(state);
+    if (!shown && state.preparationReadiness===null) schedulePreparationValidation(state);
     (shown ? close : discard.hidden ? close : discard).focus();
   }
 
@@ -639,6 +662,10 @@
     for (const [name,value] of Object.entries(updates)) {
       if (!state.changedFields.has(name)) state.inputs.get(name)?.set(value);
     }
+    if (Object.keys(preparationEdits(state)).length) {
+      state.preparationReadiness = null;
+      queueMicrotask(()=>{ if (active===state) schedulePreparationValidation(state); });
+    }
     updateProgress(state);
     const changed = Array.from(state.changedFields).map(name=>current.fields[name]?.label).filter(Boolean);
     const target = Array.from(state.changedFields).map(name=>state.inputs.get(name)?.input).find(Boolean);
@@ -657,6 +684,7 @@
     status.hidden = true;
     error.hidden = true;
     save.hidden = konturPlaceholder.hidden = history.hidden = detail.hidden = back.hidden = discard.hidden = discardConfirm.hidden = discardQuestion.hidden = true;
+    draftReadiness.hidden = true;
     trialSign.hidden = trialConfirm.hidden = trialQuestion.hidden = true;
     close.removeAttribute('aria-describedby');
     fields.hidden = false;
@@ -696,6 +724,16 @@
     validation.controller.abort();
   }
 
+  function preparationEdits(state) {
+    const updates = {};
+    for (const [name,input] of state.inputs) {
+      const value = input.value();
+      if (!input.input.readOnly && !input.input.disabled && input.initial!==value) updates[name] = value;
+    }
+    if (state.contractSelection) updates.customerContract = state.inputs.get('customerContract').value();
+    return updates;
+  }
+
   function schedulePreparationValidation(state,name) {
     if (!state.result.editable || state.busy || state.confirmDiscard || state.confirmSign) return;
     const pending = state.preparationValidation?.pending ?? new Set();
@@ -703,22 +741,27 @@
     clearPreparationValidation(state);
     const validation = {controller:new AbortController(),pending};
     state.preparationValidation = validation;
+    state.preparationReadiness = null;
+    state.preparationFailed = false;
+    renderDraftAvailability(state);
     validation.timer = setTimeout(async ()=>{
       const current = ()=>active===state && dialog.open && !state.busy && !state.confirmDiscard
         && !state.confirmSign && state.preparationValidation===validation;
       if (!current()) return;
-      const values = Object.fromEntries([...state.inputs].map(([key,{value}])=>[key,value()]));
       try {
-        const result = await getResult(state,{intent:'validatePreparation',fields:values},validation.controller.signal);
-        if (current() && Array.isArray(result.invalidFields)) {
-          state.fieldErrors = new Set(result.invalidFields);
+        const result = await getResult(state,{intent:'validatePreparation',fields:preparationEdits(state)},validation.controller.signal);
+        if (current()) {
+          state.preparationReadiness = result.readiness;
+          state.preparationRestricted = result.preparationRestricted;
+          state.fieldErrors = new Set([...result.invalidFields,...result.missingFields]);
         }
       } catch {
-        // Keep the draft editable and retain the last confirmed feedback if preview validation fails.
+        if (current()) state.preparationFailed = true;
       } finally {
         if (current()) {
           state.preparationValidation = null;
           updateProgress(state);
+          renderDraftAvailability(state);
         }
       }
     },180);
@@ -843,25 +886,22 @@
         if (active===state) showError(problem.message,state.issuerPicker?.field);
       } finally {
         state.busy = close.disabled = false;
-        save.disabled = state.issuerPicker ? !state.issuerPicker.resolveValue() : false;
+        if (state.issuerPicker) save.disabled = !state.issuerPicker.resolveValue();
+        else renderDraftAvailability(state);
       }
       return;
     }
     if (!state.result.editable && !state.result.canRetry) return;
     clearPreparationValidation(state);
     updateProgress(state);
-    const updates = {};
-    for (const [name,input] of state.inputs) {
-      const value = input.value();
-      if (input.initial!==value) updates[name]=value;
-    }
+    const updates = preparationEdits(state);
     error.hidden = true;
     const restoreStatus = showWorking(state,state.result.canRetry ? 'Проверяем черновик…' : 'Сохраняем черновик…');
     state.busy = save.disabled = close.disabled = discard.disabled = true;
+    renderDraftAvailability(state);
     try {
       const {record,revision,sourceRevision} = state.result;
       const intent = state.result.canRetry ? 'recover' : 'saveDraft';
-      if (state.contractSelection) updates.customerContract=state.inputs.get('customerContract').value();
       const result = await getResult(state,{record,revision,sourceRevision,intent,fields:updates,
         contractSelection:state.contractSelection});
       if (active!==state) return;
@@ -913,6 +953,10 @@
         } catch { /* Keep the open form and its values if reloading the sources fails. */ }
       }
       restoreStatus();
+      if (Number.isInteger(problem.readiness)) {
+        state.preparationReadiness = problem.readiness;
+        state.preparationRestricted = problem.preparationRestricted;
+      }
       const target = state.inputs?.get(problem.field)?.input;
       if (target) {
         state.fieldErrors.add(problem.field);
@@ -925,7 +969,8 @@
         (status.hidden ? close : status).focus();
       }
     } finally {
-      state.busy = save.disabled = close.disabled = discard.disabled = false;
+      state.busy = close.disabled = discard.disabled = false;
+      if (active===state) renderDraftAvailability(state);
       restoreStatus();
       if (!error.hidden && active===state && state.result.phase==='pending') save.focus();
     }
