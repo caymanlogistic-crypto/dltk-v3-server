@@ -14,8 +14,8 @@
     </div>
   </section>
   <form data-client-unload-form hidden>
-    <label class="vitrine-editor-field-group"><span class="field-label">Адрес выгрузки</span><textarea class="field-input vitrine-editor-field" name="address" rows="3" maxlength="6000" required></textarea></label>
-    <label class="vitrine-editor-field-group"><span class="field-label">Контакты</span><input class="field-input vitrine-editor-field" type="text" name="contact" maxlength="6000" required></label>
+    <label class="vitrine-editor-field-group" data-client-unload-new-address><span class="field-label">Адрес выгрузки</span><textarea class="field-input vitrine-editor-field" name="address" rows="3" maxlength="6000"></textarea></label>
+    <label class="vitrine-editor-field-group"><span class="field-label">Контакты</span><input class="field-input vitrine-editor-field" type="text" name="contact" maxlength="6000"></label>
     <div class="vitrine-editor-actions">
       <button class="btn btn-primary" type="submit">Сохранить</button>
       <button class="btn btn-secondary" type="button" data-client-unload-cancel>Отмена</button>

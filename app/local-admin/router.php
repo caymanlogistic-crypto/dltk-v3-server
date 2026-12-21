@@ -44,6 +44,10 @@ try {
         require_once __DIR__.'/src/WorkspaceEdoPartyCard.php';
         workspace_edo_party_card_endpoint();
     }
+    if ($path==='/api/vitrine/directory-address') {
+        require_once __DIR__.'/src/WorkspaceDirectoryAddressCard.php';
+        workspace_directory_address_card_endpoint();
+    }
     if ($path==='/analytics' || ($path==='/workspace' && ($_GET['section']??null)==='analytics')) {
         $scope=workspace_analytics_access_scope();
         $query=$_GET;

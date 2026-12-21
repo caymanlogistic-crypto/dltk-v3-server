@@ -6,6 +6,7 @@ require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 require_once __DIR__.'/../app/local-admin/src/Vitrine.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripEtrn.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripEtrnTrial.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDirectoryAddressCard.php';
 
 function expect_etrn(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -339,6 +340,16 @@ expect_etrn(workspace_trip_etrn_address_details(str_replace('143999 ','143999, �
     'An explicitly different region must not be discarded');
 expect_etrn(workspace_trip_etrn_address_details($districtAddress,[$districtBuilding,['fias_id'=>'qa-duplicate-building']+$districtBuilding])===[],
     'Different FIAS identifiers remain ambiguous when the territorial parts agree');
+$verifiedFias='00000000-0000-4000-8000-000000000003';
+$resolved=workspace_trip_etrn_address_details($districtAddress,[['fias_id'=>$verifiedFias]+$districtBuilding],$matchedFias);
+expect_etrn($matchedFias===$verifiedFias && workspace_directory_address_valid_for_t1($resolved),
+    'Keep the FIAS identifier of the exact building and validate its T1 address fields');
+expect_etrn(!workspace_directory_address_valid_for_t1(['Building'=>str_repeat('1',21)]+$resolved),
+    'Reject a building value exceeding the published T1 format');
+expect_etrn(!workspace_directory_address_valid_for_t1(['City'=>'']+$resolved),
+    'An incomplete structured address is not marked confirmed');
+expect_etrn(workspace_directory_address_key($districtAddress)!==workspace_directory_address_key(str_replace('стр. 2','стр. 3',$districtAddress)),
+    'Editing the source building invalidates the association with the stored address');
 $quarterAddress='108999, г Москва, Тестовый р-н, кв-л 63, д 1А стр 2';
 $quarterBuilding=['address'=>$quarterAddress,'postal_code'=>'108999','house'=>'1А','street'=>null,
     'settlement'=>'кв-л 63']+$building;
@@ -374,6 +385,47 @@ expect_etrn(workspace_trip_etrn_gar_response_code(str_replace('стр 2','стр
     && workspace_trip_etrn_gar_response_code(str_replace('108999','108998',$quarterAddress),$garQuarter)===''
     && workspace_trip_etrn_gar_response_code($quarterAddress,['Garhouse'=>[]]+$garQuarter)==='',
     'A different structure, quarter or postal code and a coarse lookup cannot acquire the code');
+$parsedKontur=workspace_directory_address_kontur_result($quarterAddress,$garQuarter);
+expect_etrn(($parsedKontur['parts']['Building']??null)==='1А стр 2' && ($parsedKontur['konturFiasId']??null)===$garCode,
+    'GAR can confirm a directory address independently of DaData');
+expect_etrn(workspace_directory_address_kontur_result(str_replace('стр 2','стр 3',$quarterAddress),$garQuarter)===null,
+    'The directory address cannot acquire the GAR code of another structure');
+$namedTerritory='142999, д. Учебная, промышленного парка Тестовый, 4 стр 2';
+$garTerritory=['FiasId'=>$garCode,'ZipCode'=>'142999','RegionCode'=>'50',
+    'Settlement'=>['Abbreviation'=>'д','Name'=>'Учебная'],
+    'PlanningStructure'=>['Abbreviation'=>'тер','Name'=>'промышленного парка Тестовый'],
+    'Garhouse'=>['Abbreviation'=>'д','Number'=>'4','AddAbbreviation1'=>'стр','AddNumber1'=>'2']];
+expect_etrn(workspace_directory_address_kontur_result($namedTerritory,$garTerritory)['konturFiasId']===$garCode &&
+    workspace_directory_address_kontur_result(str_replace('4 стр 2','2 стр 4',$namedTerritory),$garTerritory)===null,
+    'Match a planning structure by its name while rejecting a swapped house and structure');
+$directoryScope=[18,1461,229,true];
+$pendingKontur=$parsedKontur;
+unset($pendingKontur['konturFiasId']);
+$_SESSION['directoryAddressChoices']['qa']=['scope'=>$directoryScope,'record'=>$pendingKontur,'until'=>time()+60];
+$konturPreview=workspace_directory_address_card_verify('qa',$directoryScope,$quarterAddress,static fn()=> $garQuarter);
+expect_etrn($konturPreview['confirmed'] && workspace_directory_address_card_selection('qa',$directoryScope,$quarterAddress)['konturFiasId']===$garCode,
+    'A successful check binds the confirmed GAR code to the same entry and address');
+$otherZip=['ZipCode'=>'108998']+$garQuarter;
+$parsedZipConflict=workspace_directory_address_kontur_result($quarterAddress,$otherZip);
+expect_etrn(($parsedZipConflict['fiasId']??null)===$garCode && $parsedZipConflict['konturFiasId']===''
+    && $parsedZipConflict['parts']['Zip']==='108999',
+    'A direct GAR lookup can offer the exact house with a different postal code, pending explicit confirmation');
+$_SESSION['directoryAddressChoices']['qa-index']=['scope'=>$directoryScope,'record'=>$pendingKontur,'until'=>time()+60];
+$indexConflict=workspace_directory_address_card_verify('qa-index',$directoryScope,$quarterAddress,static fn()=> $otherZip);
+expect_etrn(!$indexConflict['confirmed'] && $indexConflict['officialZip']==='108998'
+    && !isset(workspace_directory_address_card_selection('qa-index',$directoryScope,$quarterAddress)['konturFiasId']),
+    'A different official index must be shown before it can be accepted');
+$indexAgreed=workspace_directory_address_card_verify('qa-index',$directoryScope,$quarterAddress,static fn()=> $otherZip,'108998');
+expect_etrn($indexAgreed['confirmed'] && $indexAgreed['parts']['Zip']==='108998'
+    && workspace_directory_address_card_selection('qa-index',$directoryScope,$quarterAddress)['source']===$quarterAddress,
+    'Explicit acceptance changes only the EDO index and preserves the source string');
+try {
+    workspace_directory_address_card_selection('qa',$directoryScope,$quarterAddress.' стр. 3');
+    throw new RuntimeException('An edited address inherited another address confirmation');
+} catch (ApiError $error) {
+    expect_etrn($error->publicCode==='address_choice','Reject confirmation after changing the source');
+}
+unset($_SESSION['directoryAddressChoices']);
 $garDraft=['destination'=>$quarterAddress,'destinationAddressCode'=>$garCode,'destinationZip'=>'108999'];
 [$garEdited]=workspace_trip_etrn_effective_fields($garDraft,[],[],[],['destination'=>'Другой адрес выгрузки']);
 expect_etrn($garEdited['destinationAddressCode']==='','A code cannot survive an edit of the full address');

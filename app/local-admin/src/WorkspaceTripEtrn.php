@@ -7,6 +7,7 @@ require_once __DIR__.'/WorkspaceTripEtrnCargo.php';
 require_once __DIR__.'/WorkspaceTripEtrnParties.php';
 require_once __DIR__.'/WorkspaceTripEtrnStatus.php';
 require_once __DIR__.'/WorkspaceTripEtrnXml.php';
+require_once __DIR__.'/WorkspaceDirectoryAddressNormalization.php';
 require_once __DIR__.'/WorkspaceTripEtrnDiadoc.php';
 require_once __DIR__.'/WorkspaceTripEtrnKontur.php';
 require_once __DIR__.'/WorkspaceTripEtrnSigning.php';
@@ -643,7 +644,19 @@ function workspace_trip_etrn_draft_values(array $fields,array $sources,array $ma
         }
     }
     [$effective,,$identities,$confirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$stored,$input,$edits);
+    foreach (['origin','destination'] as $side) {
+        $codeField=$side.'AddressCode';
+        if (($fields[$codeField]['source']??null)!=='Справочник · код ФИАС подтверждён Контуром') continue;
+        if (!workspace_trip_etrn_address_parts_match($side,$sources,$effective)) $effective[$codeField]='';
+    }
     return [array_intersect_key(workspace_trip_etrn_phone_values($effective,$fields),$fields),$identities,$confirmation];
+}
+
+function workspace_trip_etrn_address_parts_match(string $side,array $source,array $effective): bool {
+    foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) {
+        if (($source[$side.$part]??'')!==($effective[$side.$part]??'')) return false;
+    }
+    return true;
 }
 
 function workspace_trip_etrn_phone_values(array $values,array $fields): array {
@@ -738,9 +751,13 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $definitions=WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS;
     $diadocUnavailable=false;
     $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
-    $observerSources=$sentEzzFields=$draftDefaults=[];
+    $observerSources=$sentEzzFields=$draftDefaults=$addressEntries=$selectedAddresses=[];
+    $documentInput=$canDraft ? json_decode($doc['document_input']??'null',true,32,JSON_THROW_ON_ERROR) : null;
+    $pending=($doc['phase']??null)==='pending';
+    $pendingAddresses=$pending ? ($documentInput['directoryAddressSources']??null) : null;
+    $legacyPending=$pending && $pendingAddresses===null;
     $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,true,
-        $sourceLabels,$partyCards,$diadoc && ($doc['phase']??null)==='pending',$directoryCache,$sentEzzFields,$draftDefaults) : [];
+        $sourceLabels,$partyCards,$diadoc && ($doc['phase']??null)==='pending',$directoryCache,$sentEzzFields,$draftDefaults,$addressEntries) : [];
     if ($canDraft) {
         $sources['waybillDate']=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
         $sourceLabels['waybillDate']='Дата подготовки Т1';
@@ -771,14 +788,14 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     }
     if ($canDraft && in_array($doc['phase']??null,[null,'local','pending','discarded'],true)) {
         $refresh=$refreshParties && !workspace_trip_etrn_identity()['demo'] && ($doc['phase']??null)!=='pending';
-        $sources=workspace_trip_etrn_enrich_addresses($sources,$refresh,$sourceLabels);
+        $sources=workspace_trip_etrn_enrich_addresses($sources,$sourceLabels,$directoryCache,$pendingAddresses,$legacyPending,
+            $addressEntries,$selectedAddresses);
         $sources=workspace_trip_etrn_enrich_parties($sources,$operators,$refresh,$sourceLabels,$diadocUnavailable);
         $observerSources=workspace_trip_etrn_enrich_observers($observerDetails,$partyCards,$refresh,$sourceLabels,$diadocUnavailable);
     }
     $saved=$canDraft && $doc ? json_decode($doc['fields'],true,32,JSON_THROW_ON_ERROR) : [];
     unset($saved['observers'],$saved['loadingTimezone']);
     $manualSources=$canDraft ? workspace_trip_etrn_manual_sources($sources,$record,$routeDetails) : [];
-    $documentInput=$canDraft ? json_decode($doc['document_input']??'null',true,32,JSON_THROW_ON_ERROR) : null;
     // A later T1 fill does not invalidate a manual entry tied to unchanged trip sources.
     if ((isset($sentEzzFields['gross']) || isset($sentEzzFields['net'])) && (isset($saved['gross']) || isset($saved['net']))) {
         [$beforeEzz]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
@@ -802,7 +819,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             preg_match('/^\s*(\d{6})(?:\D|$)/u',$address,$postal);
             $sentAddresses[$name.'Zip']=$postal[1]??'';
         }
-        $sources=array_replace($sources,workspace_trip_etrn_enrich_addresses($sentAddresses,$refresh??false,$sourceLabels));
+        $sources=array_replace($sources,workspace_trip_etrn_enrich_addresses($sentAddresses,$sourceLabels,$directoryCache,
+            $pendingAddresses,$legacyPending));
     }
     if ($canDraft && isset($refresh)) {
         foreach (['origin','destination'] as $side) {
@@ -812,13 +830,17 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             if (($doc['phase']??null)==='pending') {
                 $snapshot=$documentInput['garSources'][$side]??[];
                 if ($address===($snapshot['address']??null)) $code=workspace_trip_etrn_gar_id($snapshot['code']??null);
+            } elseif (isset($selectedAddresses[$side])) {
+                [$currentAddress]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
+                if (workspace_trip_etrn_address_parts_match($side,$sources,$currentAddress)) $code=$selectedAddresses[$side];
             } else {
                 $code=$directoryCache===null ? workspace_trip_etrn_gar_lookup($address,$refresh)
                     : ($directoryCache['gar'][$address][(int)$refresh]??=workspace_trip_etrn_gar_lookup($address,$refresh));
             }
             if ($code==='') continue;
             $sources[$name]=$code;
-            $sourceLabels[$name]='ГАР · подтверждённый код адреса';
+            $sourceLabels[$name]=isset($selectedAddresses[$side]) && !$pending ? 'Справочник · код ФИАС подтверждён Контуром'
+                : 'ГАР · подтверждённый код адреса';
         }
     }
     if ($canDraft && isset($refresh)) {
@@ -839,6 +861,11 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $fixTractor=$editable || ($useTransportDefaults && ($documentInput['fixedTractor']??false)===true);
     [$values,$previous,,$requiredConfirmation,$transportDefaults]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,
         $documentInput??[],useTransportDefaults:$useTransportDefaults,fixTractor:$fixTractor);
+    if ($pending && $pendingAddresses!==null) {
+        foreach (['originAddressCode','destinationAddressCode'] as $name) {
+            if (array_key_exists($name,$documentInput['fields']??[])) $values[$name]=$documentInput['fields'][$name];
+        }
+    }
     foreach (array_keys($transportDefaults) as $name) {
         $sourceLabels[$name]=match ($name) {
             'vehicleCapacity'=>'Вместимость тягача по умолчанию',
@@ -1148,8 +1175,15 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $savedIdentities=array_replace($previousInput['partyIdentities']??[],array_intersect_key($identities,$manual));
         $documentInput=['sourceRevision'=>$form['sourceRevision'],'manualSources'=>array_intersect_key($savedSources,$stored),
             'partyIdentities'=>array_intersect_key($savedIdentities,$stored),'pairConfirmation'=>$pairConfirmation,
-            'fields'=>($konturReady || !$missing) ? $effective : null,'observerParties'=>$observerDetails,'fixedTractor'=>true];
+            'fields'=>($konturReady || !$missing) ? $effective : null,'observerParties'=>$observerDetails,'fixedTractor'=>true,
+            'directoryAddressSources'=>[]];
         foreach (['origin','destination'] as $side) {
+            if (($sources[$side]??'')==='') continue;
+            $parts=[];
+            foreach ($sources as $field=>$value) {
+                if (workspace_trip_etrn_address_part_side($field)===$side) $parts[substr($field,strlen($side))]=$value;
+            }
+            $documentInput['directoryAddressSources'][$side]=['address'=>$sources[$side],'parts'=>$parts];
             if (empty($sources[$side.'AddressCode'])) continue;
             $documentInput['garSources'][$side]=['address'=>$sources[$side],'code'=>$sources[$side.'AddressCode']];
         }
