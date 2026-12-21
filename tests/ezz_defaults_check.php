@@ -306,6 +306,22 @@ ezz_defaults_assert(workspace_ezz_pick_contract([$sole,$expired],'2026-12-17')==
     && workspace_ezz_pick_contract([$sole,array_replace($second,['preferred'=>true])],'2026-12-17')['id']==='second'
     && workspace_ezz_pick_contract([$sole],'2026-03-26')===null,
     'Only a dated, unambiguous contract or an existing valid preference is selected.');
+
+$carrierInn='1234567890';
+$activeRef='00000000-0000-4000-8000-000000000001';
+$blockedRef='00000000-0000-4000-8000-000000000002';
+$activeParty=['ref_key'=>$activeRef,'payload'=>'{}'];
+$blockedParty=['ref_key'=>$blockedRef,'payload'=>json_encode(['dv_Заблокирован'=>true],JSON_THROW_ON_ERROR)];
+$archivedParty=['ref_key'=>$blockedRef,'payload'=>json_encode(['dv_Заблокирован'=>true,'ВАрхиве'=>true],JSON_THROW_ON_ERROR)];
+ezz_defaults_assert(
+    workspace_contract_parties('counterparties',$carrierInn,rows:[$blockedParty])===[]
+    && array_keys(workspace_contract_parties('counterparties',$carrierInn,rows:[$blockedParty],allowBlockedFallback:true))===[$blockedRef],
+    'Only a caller opting into the EZZ fallback can find the blocked carrier.');
+ezz_defaults_assert(
+    array_keys(workspace_contract_parties('counterparties',$carrierInn,rows:[$blockedParty,$activeParty],allowBlockedFallback:true))===[$activeRef]
+    && workspace_contract_parties('counterparties',$carrierInn,rows:[$archivedParty],allowBlockedFallback:true)===[],
+    'Preserve the active carrier match and exclude archived records in the fallback.');
+
 $senderBox=$readyDraft['shipperBox'];
 $archiveBox=$readyDraft['carrierBox'];
 $recipient='2BM-archive-participant';
