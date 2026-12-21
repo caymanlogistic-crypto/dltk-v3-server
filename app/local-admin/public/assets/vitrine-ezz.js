@@ -1110,41 +1110,12 @@
     }
   }
   let gridRefreshing = false;
-  let liveRefreshTimer=null, liveRefreshRequested=false, remoteStatusPending=false;
-  const lastRemoteStatusCheck=new Map();
+  let liveRefreshTimer=null, liveRefreshRequested=false;
   const liveSourceColumns=new Set(['A','B','C','E','F','G','H','I','J','K','S','AI','AJ','AK']);
   function scheduleLiveRefresh() {
     if (liveRefreshTimer!==null || document.hidden) return;
     if (gridRefreshing) { liveRefreshRequested=true; return; }
     liveRefreshTimer=setTimeout(()=>{liveRefreshTimer=null;void refreshView();},200);
-  }
-  function observeVisibleStatus(dialog,candidates) {
-    if (remoteStatusPending || !dialog.isConnected || dialog.open || document.hidden) return;
-    const now=Date.now();
-    const viewport=window.VitrineRows?.rowViewport();
-    const due=candidates.filter(item=>{
-      const rect=item.cell.getBoundingClientRect();
-      return (!viewport || (rect.bottom>viewport.top && rect.top<viewport.bottom))
-        && now-(lastRemoteStatusCheck.get(item.id)??0)>=30000;
-    }).sort((a,b)=>(lastRemoteStatusCheck.get(a.id)??0)-(lastRemoteStatusCheck.get(b.id)??0)).slice(0,12);
-    if (!due.length) return;
-    remoteStatusPending=true;
-    let index=0,changed=false;
-    const observe=async ()=>{
-      while (index<due.length && dialog.isConnected && !dialog.open && !document.hidden) {
-        const candidate=due[index++];
-        if (!candidate.cell.isConnected) continue;
-        lastRemoteStatusCheck.set(candidate.id,Date.now());
-        try {
-          const result=await request(dialog.dataset.endpoint,{recordId:Number(candidate.id),action:'observeStatus'});
-          if (result.state!==candidate.state) changed=true;
-        } catch { /* A subsequent read can recover when Diadoc is available. */ }
-      }
-    };
-    void Promise.all(Array.from({length:Math.min(3,due.length)},observe)).finally(()=>{
-      remoteStatusPending=false;
-      if (changed) scheduleLiveRefresh();
-    });
   }
   async function refreshView() {
     if (document.hidden || gridRefreshing) return;
@@ -1169,7 +1140,7 @@
         }
         return;
       }
-      const reload=[],remote=[];
+      const reload=[];
       for (const cell of cells) {
         if (!cell.isConnected) continue;
         const id=cell.dataset.ezzRecord, state=result.rows?.[id];
@@ -1194,10 +1165,8 @@
           sourceCell.textContent=value;
           if (column==='F') reload.push(Number(cell.dataset.row));
         }
-        if (result.observe && ['draft','sent','sending'].includes(state.state)) remote.push({id,state:state.state,cell});
       }
       if (reload.length) await window.VitrineRows?.refreshManifest({rowIds:[...new Set(reload)],keepViewport:true,keepVisible:true});
-      observeVisibleStatus(dialog,remote);
     } catch {
       // The next refresh can recover without replacing the table.
     } finally {

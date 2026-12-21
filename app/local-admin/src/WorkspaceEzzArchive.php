@@ -5,13 +5,74 @@ function workspace_ezz_archive_sources(): array {
     return workspace_client_catalog_metadata('ezz_verified_archive_v1');
 }
 
-function workspace_ezz_archived_trips(array $ids): array {
-    return array_intersect_key(workspace_ezz_archive_sources()['trips']??[],array_fill_keys($ids,true));
+function workspace_ezz_archived_trips(array $ids,?array &$parallel=null): array {
+    $historical=array_intersect_key(workspace_ezz_archive_sources()['trips']??[],array_fill_keys($ids,true));
+    if (!$ids || !workspace_ezz_synced_status_available()) return $historical;
+    $synced=[];
+    foreach (array_chunk($ids,500) as $batch) {
+        $marks=implode(',',array_fill(0,count($batch),'?'));
+        foreach (wquery("SELECT s.record_id,s.evidence,d.state,d.box_id,d.message_id,d.entity_id,
+            d.pending_json IS NOT NULL OR d.send_pending_json IS NOT NULL AS pending,
+            r.values_json->>'$.F' AS trip_day,r.values_json->>'$.H' AS trip_container
+            FROM trip_ezz_synced_status s JOIN records r ON r.id=s.record_id AND r.archived=FALSE
+            LEFT JOIN trip_ezz_documents d ON d.record_id=s.record_id
+            WHERE s.evidence IS NOT NULL AND s.record_id IN ($marks)",$batch) as $row) {
+            if ($row['state']==='draft') {
+                if ($parallel===null) continue;
+            } elseif ($row['pending'] || $row['state']!==null) continue;
+            $evidence=json_decode($row['evidence'],true,flags:JSON_THROW_ON_ERROR);
+            if (workspace_trip_date_key($row['trip_day'])!==$evidence['shipmentDate']
+                || strtoupper(preg_replace('/\s+/','',(string)$row['trip_container']))!==$evidence['container']) continue;
+            if ($row['state']==='draft') {
+                $external=array_map('workspace_ezz_archive_guid',[$evidence['box']??null,$evidence['message']??null,$evidence['entity']??null]);
+                $own=array_map('workspace_ezz_archive_guid',[$row['box_id'],$row['message_id'],$row['entity_id']]);
+                if (!in_array(null,$external,true) && $external!==$own && !in_array($evidence['status'],['draft','needs_review','observed'],true)) {
+                    $parallel[(int)$row['record_id']]=$evidence;
+                }
+                continue;
+            }
+
+            $old=$historical[$row['record_id']]??null;
+            if ($old!==null) {
+                if (empty($evidence['documentId']) || $evidence['documentId']!==(int)($old['documentId']??0)
+                    || in_array($evidence['status'],['draft','observed'],true)) continue;
+                $evidence=array_replace($old,['status'=>$evidence['status'],'externalSync'=>true,
+                    'statusObservedAt'=>$evidence['observedAt']]);
+            }
+            $synced[(int)$row['record_id']]=$evidence;
+        }
+    }
+    return $synced+$historical;
+}
+
+function workspace_ezz_synced_status_available(): bool {
+    static $exists;
+    return $exists??=(bool)wquery("SELECT 1 FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='trip_ezz_synced_status'")->fetchColumn();
+}
+
+function workspace_ezz_synced_own_statuses(array $ids): array {
+    if (!$ids || !workspace_ezz_synced_status_available()) return [];
+    $marks=implode(',',array_fill(0,count($ids),'?'));
+    return array_column(wquery("SELECT d.record_id,s.state FROM trip_ezz_documents d
+        JOIN transport_ezz_documents s ON
+            s.box_id=LOWER(REPLACE(d.box_id,'-','')) AND
+            s.message_id=LOWER(REPLACE(d.message_id,'-','')) AND s.entity_id=LOWER(REPLACE(d.entity_id,'-',''))
+        JOIN transport_status_cursors c ON c.provider='diadoc' AND c.box_id=s.box_id AND c.synced_through IS NOT NULL
+        WHERE d.record_id IN ($marks) AND d.state IN ('sent','accepted','rejected')
+            AND d.pending_json IS NULL AND d.send_pending_json IS NULL AND s.event_ticks>0
+            AND (s.state IN ('annulled','revocation_pending')
+                OR d.state='sent' AND (s.state IN ('rejected','accepted_partial','signature_error')
+                    OR s.state='accepted' AND s.reply_confirmed))",
+        $ids)->fetchAll(),'state','record_id');
 }
 
 function workspace_ezz_archive_status(array $archive): string {
     $status=$archive['status']??null;
-    return in_array($status,['sent','accepted','rejected'],true) ? $status : 'archived';
+    $allowed=['sent','accepted','rejected'];
+    if (!empty($archive['externalSync'])) array_push($allowed,'draft','annulled','needs_review','observed',
+        'accepted_partial','signature_error','revocation_pending');
+    return in_array($status,$allowed,true) ? $status : 'archived';
 }
 
 function workspace_ezz_duplicate_match(string $candidate,string $number,?string $container): ?string {
@@ -59,9 +120,13 @@ function workspace_ezz_duplicate(array $trip,string $number,array $sender): ?str
     return $match;
 }
 
-function workspace_ezz_require_unissued(int $id): void {
-    if (isset(workspace_ezz_archived_trips([$id])[$id])) {
+function workspace_ezz_require_unissued(int $id,bool $forSending=false): void {
+    $parallel=$forSending ? [] : null;
+    if (isset(workspace_ezz_archived_trips([$id],$parallel)[$id])) {
         throw new ApiError('ezz_archived','На этот рейс уже оформлена ЭЗЗ. Откройте её статус для сведений об архивной заявке.',409);
+    }
+    if (isset($parallel[$id]) && $parallel[$id]['status']!=='annulled') {
+        throw new ApiError('ezz_duplicate','Для этого рейса найдена действующая внешняя ЭЗЗ. Сверьте её с черновиком перед отправкой.',409);
     }
 }
 
@@ -143,12 +208,20 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
     $fields=['number'=>$archive['number'],'date'=>$archive['date'],'points'=>[]];
     $local=workspace_ezz_document((int)$trip['id']);
     $history=workspace_ezz_history((int)$trip['id'],(int)($local['revision']??0));
-    $history[]=['title'=>'Т1','label'=>'Отправленный титул сохранён в архиве','reason'=>'','observedAt'=>$archive['observedAt']];
+    $status=workspace_ezz_archive_status($archive);
+    if (!empty($archive['externalSync'])) {
+        $history[]=['title'=>'Т1','label'=>workspace_ezz_status_label($status),'reason'=>'Контур.Диадок','observedAt'=>$archive['observedAt']];
+        if (in_array($status,['accepted','rejected'],true) && !empty($archive['statusObservedAt'])) {
+            $history[]=['title'=>'Т2','label'=>workspace_ezz_status_label($status),'reason'=>'','observedAt'=>$archive['statusObservedAt']];
+        }
+    } else {
+        $history[]=['title'=>'Т1','label'=>'Отправленный титул сохранён в архиве','reason'=>'','observedAt'=>$archive['observedAt']];
+    }
     usort($history,static fn(array $a,array $b): int=>strtotime($a['observedAt'])<=>strtotime($b['observedAt']));
     foreach ($history as $index=>&$event) $event['revision']=$index+1;
     unset($event);
     $url=null;
-    if (in_array('superadmin',workspace_current_role_codes(),true)) {
+    if (!empty($archive['documentId']) && in_array('superadmin',workspace_current_role_codes(),true)) {
         require_once __DIR__.'/WorkspaceDiadocPages.php';
         $original=diadoc_data_record((int)$archive['documentId'],'LogisticsOrderRequest');
         if ($original && $original['archive_version']!==null
@@ -156,14 +229,15 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
             $url=app_url_path('/diadoc-data/archive?'.http_build_query(['tab'=>'all','id'=>$archive['documentId']]));
         }
     }
-    $changed=(int)$trip['carrier_id']!==($archive['carrierId']??null)
+    $changed=(isset($archive['carrierId']) && (int)$trip['carrier_id']!==$archive['carrierId'])
         || trim((string)($trip['values']['H']??''))!==$archive['container']
         || workspace_trip_date_key($trip['values']['F']??null)!==$archive['shipmentDate'];
     return ['recordId'=>(int)$trip['id'],'rowNumber'=>(int)$trip['row_num'],'state'=>'archived',
-        'label'=>workspace_ezz_status_label(workspace_ezz_archive_status($archive)),
+        'label'=>workspace_ezz_status_label($status),
         'statusColor'=>workspace_ezz_status_color('archived',$archive),'editable'=>false,'revision'=>0,
         'reason'=>$changed ? 'Сверьте архивную заявку с текущими данными рейса' : '',
-        'sourceMessage'=>$url ? '' : 'Оригинал можно запросить у администратора ЭДО.',
+        'sourceMessage'=>!empty($archive['externalSync']) ? 'Контур.Диадок'
+            : ($url ? '' : 'Оригинал можно запросить у администратора ЭДО.'),
         'planDate'=>$archive['shipmentDate'],'container'=>$archive['container'],
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)[],
         'history'=>$history,'providerUrl'=>$url,'reference'=>null];
