@@ -11,7 +11,9 @@
       </div>
     </header>
     <div class="modal-body">
-      <p data-ezz-status role="status" hidden></p>
+      <p data-ezz-status role="status" hidden>
+        <span data-ezz-status-text></span><span data-ezz-provider-inline><span aria-hidden="true"> · </span></span><span data-ezz-status-detail></span>
+      </p>
       <p class="vitrine-editor-error" data-ezz-error role="alert" hidden></p>
       <a class="vitrine-tariff-back" data-ezz-provider tabindex="0" target="_blank" rel="noopener" hidden>Открыть учебный черновик</a>
       <div data-ezz-fields></div>
