@@ -4850,6 +4850,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   box-shadow:none; outline:2px solid var(--accent); outline-offset:-2px;
 }
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) { width:min(1260px,calc(100vw - 24px)); }
+#trip-etrn-title { user-select:none; }
 .vitrine :is(#ezz-dialog,#trip-etrn-dialog) {
   --ezz-top:clamp(24px,10dvh,72px);
   flex-direction:column;

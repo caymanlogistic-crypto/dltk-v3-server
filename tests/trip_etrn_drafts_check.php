@@ -23,6 +23,10 @@ foreach (['2026-12-25'=>false,'2026-12-26'=>true,'2027-01-02'=>true,'2027-01-09'
     expect_etrn(workspace_trip_etrn_match_day($day,'2027-01-02')===$matches,"Inclusive seven-day matching across years: $day");
 }
 expect_etrn(!workspace_trip_etrn_match_day(null,'2027-01-02'),'A trip needs a date to match');
+expect_etrn(workspace_trip_etrn_effective_issuer(null,false)==='dltk'
+    && workspace_trip_etrn_effective_issuer('client',false)==='client'
+    && workspace_trip_etrn_effective_issuer('dltk',true)==='client',
+    'Issuer defaults to DLTK, preserves a manual choice and keeps incoming-only clients incoming');
 $signedVehicles=[
     'tractor'=>['plate'=>'А187АА77','ownership'=>'1','weight'=>'20.00'],
     'trailer'=>['plate'=>'АА187577','ownership'=>'3','weight'=>'25.00','volume'=>'100.00'],
