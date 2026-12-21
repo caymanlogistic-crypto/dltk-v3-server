@@ -188,7 +188,7 @@ function workspace_trip_etrn_address_details(string $address,array $suggestions)
 
 function workspace_trip_etrn_enrich_addresses(array $sources,bool $refresh,array &$sourceLabels): array {
     foreach (['origin','destination'] as $name) {
-        $address=$sources[$name];
+        $address=$sources[$name]??'';
         if ($address==='' || mb_strlen($address)>300) continue;
         $cached=workspace_trip_etrn_party_lookup('dadata',['address-v1',$address],$refresh,
             static function(array $keys) use($address): string {
