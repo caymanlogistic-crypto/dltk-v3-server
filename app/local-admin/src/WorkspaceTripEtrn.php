@@ -16,6 +16,7 @@ const WORKSPACE_ETRN_INCOMING_ONLY='Ожидаем входящую ЭТрН';
 const WORKSPACE_ETRN_INCOMING_CLIENTS=['хар'=>true,'хаир'=>true,'горенье бт'=>true];
 const WORKSPACE_ETRN_MATCH_DAYS=7;
 const WORKSPACE_ETRN_MATCH_PARTIES=['consignor'=>'consignorInn','carrier'=>'carrierInn','consignee'=>'consigneeInn'];
+const WORKSPACE_ETRN_MATCH_INN_PATTERN='/^(?:[0-9]{10}|[0-9]{12})$/D';
 
 function workspace_trip_etrn_incoming_only_client(?string $canonical,string $saved): bool {
     return isset(WORKSPACE_ETRN_INCOMING_CLIENTS[vitrine_catalog_key($canonical??$saved)]);
@@ -195,7 +196,7 @@ function workspace_trip_etrn_mirror_parties_match(array $parties,array $mirrored
     foreach ($parties as $role=>$inn) {
         $actual=array_values(array_unique($mirrored[$role]??[]));
         if ($role==='consignor' && $inn==='' && $allowMissingConsignor) {
-            if (count($actual)!==1 || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$actual[0])) return false;
+            if (count($actual)!==1 || !preg_match(WORKSPACE_ETRN_MATCH_INN_PATTERN,$actual[0])) return false;
         } elseif ($inn==='' || $actual!==[$inn]) return false;
     }
     return true;
@@ -210,7 +211,9 @@ function workspace_trip_etrn_match_day(?string $tripDay,string $documentDay): bo
 function workspace_trip_etrn_known_party_conflict(array $sources,array $documentParties): bool {
     foreach (WORKSPACE_ETRN_MATCH_PARTIES as $role=>$field) {
         $inn=$sources[$field]??'';
-        if ($inn!=='' && $inn!==$documentParties[$role][0]) return true;
+        $documentInn=$documentParties[$role][0]??'';
+        if ($inn!==$documentInn && preg_match(WORKSPACE_ETRN_MATCH_INN_PATTERN,$inn)
+            && preg_match(WORKSPACE_ETRN_MATCH_INN_PATTERN,$documentInn)) return true;
     }
     return false;
 }
