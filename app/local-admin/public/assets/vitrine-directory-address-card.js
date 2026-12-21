@@ -186,8 +186,11 @@
             const candidate=candidates.get(choicePicker.resolveValue());
             if (!candidate) {
               selection = '';
+              indexConflict = null;
+              indexAction.hidden = true;
               renderDetails(null);
               status.textContent = 'Выберите точный адрес для проверки в Контуре.';
+              buttons();
               return;
             }
             busy = true;
@@ -223,7 +226,11 @@
     busy = true;
     buttons();
     try { await verify(candidate,values,fingerprint,zip); }
-    finally { busy = false; buttons(); saveButton.focus(); }
+    finally {
+      busy = false;
+      buttons();
+      if (selection) saveButton.focus();
+    }
   });
   source.addEventListener('input',clearCheck);
   form.addEventListener('submit',async event=>{
