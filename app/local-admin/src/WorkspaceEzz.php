@@ -439,7 +439,8 @@ function workspace_ezz_endpoint(string $method): never {
     $review=$changes ? ['changes'=>$changes,'token'=>workspace_ezz_review_token($document,$saved['source'],$stamp)] : null;
     $state=$document['state']??null;
     $revision=(int)($document['revision']??0);
-    $reply=$state==='accepted' ? wquery('SELECT application_message FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetchColumn() : false;
+    $reply=$state==='accepted' ? wquery("SELECT IF(application_status='applied','',application_message)
+        FROM trip_ezz_carrier_replies WHERE record_id=?",[$id])->fetchColumn() : false;
     $backfillTransport=$state==='accepted' && $mayManage && workspace_ezz_diadoc_enabled()
         && workspace_ezz_reply_transport_pending($id,$document['title_id']);
     $providerUrl=$document && $state && !$pendingRemote && $reviewKind!=='rejected'
