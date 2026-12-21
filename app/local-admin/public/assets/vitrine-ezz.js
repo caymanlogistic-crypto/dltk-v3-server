@@ -206,7 +206,7 @@
     const link = dialog.querySelector('[data-ezz-provider]');
     const opensLogistics = model.providerUrl === 'https://logist.kontur.ru/';
     link.hidden = !model.providerUrl || Boolean(control.sourceChanges);
-    const inline = !link.hidden && model.state === 'accepted' && opensLogistics;
+    const inline = !link.hidden && model.statusCode === 'accepted' && opensLogistics;
     const inlineSlot = dialog.querySelector('[data-ezz-provider-inline]');
     if (inline && link.parentElement !== inlineSlot) inlineSlot.append(link);
     if (!inline && link.parentElement === inlineSlot) dialog.querySelector('[data-ezz-error]').after(link);
