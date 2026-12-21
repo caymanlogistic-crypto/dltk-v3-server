@@ -210,8 +210,8 @@ function workspace_assert_employee_unused(array $employee): void {
     foreach (wquery("SELECT id,kind FROM catalogs WHERE kind IN ('clients','carriers')")->fetchAll() as $catalog) {
         $catalogId=(int)$catalog['id'];
         if ($catalog['kind']==='carriers') {
-            foreach (workspace_carrier_logist_accounts($catalogId) as $carrierId=>$accountId) {
-                if ((int)$accountId===$employee['id'] && !workspace_row_deleted('catalog_deleted_client_',(int)$carrierId)) $count++;
+            foreach (workspace_carrier_logist_groups($catalogId) as $carrierId=>$accountIds) {
+                if (in_array($employee['id'],$accountIds,true) && !workspace_row_deleted('catalog_deleted_client_',(int)$carrierId)) $count++;
             }
         } elseif (!$accounts) {
             foreach (workspace_client_manager_values($catalogId) as $name) {
