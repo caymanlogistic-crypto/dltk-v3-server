@@ -370,7 +370,8 @@ function workspace_trip_view_grid(array $grid): array {
 function workspace_trip_view_layout(array $grid,string $view): array {
     $grid['columns']=workspace_trip_view_columns($grid['columns'],$view);
     if ($grid['slug']==='vyvoz' && in_array($view,['','main'],true)
-        && !in_array($_GET['archive']??null,['1','all'],true) && workspace_ezz_can_view($grid)) {
+        && !in_array($_GET['archive']??null,['1','all'],true) && workspace_ezz_can_view($grid)
+        && workspace_can('field','EZS','view',$grid['id'])) {
         $grid['columns']=workspace_ezz_main_columns($grid['columns']);
         $grid['ezzInMain']=true;
     }
