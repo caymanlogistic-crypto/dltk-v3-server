@@ -104,14 +104,18 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             </td>
             <?php continue; endif;
               if (($data['table']['tripView']??null)==='etrn'):
-              $cellStyle=$letter==='DY' && !$exportTripValues && !empty($row['catalogFills']['DY'])
-                  ? '--catalog-fill: '.$row['catalogFills']['DY'] : '';
+              $etrnColor=$letter==='DY' && !$exportTripValues ? ($row['catalogFills']['DY']??'') : '';
+              $cellStyle=$etrnColor!=='' ? '--status-fill: '.$etrnColor : '';
             ?>
             <td data-edit-cell data-row="<?= (int)$row['rowIndex'] ?>" data-column="<?= $escape($letter) ?>"
                 data-kind="text" data-label="<?= $escape($column['label']) ?>" aria-readonly="true" data-readonly-cell=""
-                class="<?= trim($columnClass($column)) ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?><?= $cellStyle !== '' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
+                class="<?= trim($columnClass($column)) ?><?= $etrnColor!=='' ? ' has-status-color' : '' ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>
+                <?php if ($etrnColor!==''): ?>data-status-color="<?= $escape($etrnColor) ?>"<?php endif; ?><?= $cellStyle!=='' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
               <?php if ($letter==='DY' && !empty($row['tripEtrnAction']) && !$exportTripValues): ?>
               <button type="button" data-trip-etrn-record="<?= $row['tripEtrnAction'] ?>"
+                      <?php if (isset($row['etrnReadiness'])): ?>
+                      aria-label="<?= $escape('Готовность ЭТрН '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['etrnReadiness']===100 ? ' data-etrn-complete' : '' ?>
+                      <?php endif; ?>
                       aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><?= $escape($row['values']['DY']) ?></button>
               <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>
             </td>

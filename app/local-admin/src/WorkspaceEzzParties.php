@@ -50,10 +50,14 @@ function workspace_ezz_carrier_name_candidate(array $table,array $trip,bool $loc
     if (!$trip['mayManage'] || workspace_ezz_restriction($trip)!=='') return null;
     $recordId=(int)$trip['id'];
     $id=(int)$trip['carrier_id'];
+    if (workspace_ezz_archived_trips([$recordId]) || workspace_ezz_document($recordId,$lock)!==null) return null;
+    return workspace_trip_carrier_name_candidate($table,$id,$lock);
+}
+
+function workspace_trip_carrier_name_candidate(array $table,int $id,bool $lock=false): ?array {
     $catalog=(int)(vitrine_catalog_links($table)['S']['id']??0);
     if (!$catalog || !workspace_can('field','S','view',$table['id'])
-        || !workspace_can('catalog',(string)$catalog,'view',$table['id'])
-        || workspace_ezz_archived_trips([$recordId]) || workspace_ezz_document($recordId,$lock)!==null) return null;
+        || !workspace_can('catalog',(string)$catalog,'view',$table['id'])) return null;
     $active=wquery("SELECT e.id FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
         WHERE e.id=? AND e.catalog_id=? AND e.active=TRUE AND c.kind='carriers' AND NOT EXISTS (
             SELECT 1 FROM workspace_meta m WHERE m.`key`=CONCAT('catalog_deleted_client_',e.id))"
@@ -86,18 +90,22 @@ function workspace_ezz_resolve_carrier_name(array $table,array $trip,mixed $id,m
         if ($fresh===null || $fresh['id']!==$candidate['id'] || $fresh['catalog']!==$candidate['catalog']
             || $fresh['inn']!==$candidate['inn'] || $fresh['name']!==''
             || !workspace_carrier_fleet_can_edit($fresh['catalog'])) return;
-        $id=$fresh['id'];
-        $fleet=$fresh['fleet'];
-        $previous=$fleet['legalName']??'';
-        $fleet['legalName']=$name;
-        $fleet['legalNameDadata']=['inn'=>$fresh['inn'],'value'=>$name];
-        $fleet['revision']=(int)($fleet['revision']??0)+1;
-        wquery('INSERT INTO workspace_meta VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
-            ['carrier_fleet_'.$id,wjson($fleet)]);
-        workspace_audit(['category'=>'catalog','action'=>'edit','column'=>'G','label'=>'Официальное наименование перевозчика',
-            'before'=>['carrierId'=>$id,'legalName'=>$previous],
-            'after'=>['carrierId'=>$id,'legalName'=>$name,'inn'=>$fresh['inn'],'source'=>'DaData']]);
+        workspace_trip_remember_carrier_name($fresh,$name);
     },stableAccess:true);
+}
+
+function workspace_trip_remember_carrier_name(array $candidate,string $name): void {
+    $id=$candidate['id'];
+    $fleet=$candidate['fleet'];
+    $previous=$fleet['legalName']??'';
+    $fleet['legalName']=$name;
+    $fleet['legalNameDadata']=['inn'=>$candidate['inn'],'value'=>$name];
+    $fleet['revision']=(int)($fleet['revision']??0)+1;
+    wquery('INSERT INTO workspace_meta VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+        ['carrier_fleet_'.$id,wjson($fleet)]);
+    workspace_audit(['category'=>'catalog','action'=>'edit','column'=>'G','label'=>'Официальное наименование перевозчика',
+        'before'=>['carrierId'=>$id,'legalName'=>$previous],
+        'after'=>['carrierId'=>$id,'legalName'=>$name,'inn'=>$candidate['inn'],'source'=>'DaData']]);
 }
 
 require_once __DIR__.'/WorkspaceFleetPhones.php';

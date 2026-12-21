@@ -13,6 +13,10 @@ const WORKSPACE_EZZ_DEFAULT_COLUMNS=['EZR','EZS','H','I','S','E','K','C','F','G'
 const WORKSPACE_EZZ_COLUMNS=[...WORKSPACE_EZZ_DEFAULT_COLUMNS,'O'];
 const WORKSPACE_EZZ_PREVIEW_LABEL='Предпросмотр ЭЗЗ';
 const WORKSPACE_EZZ_EXCLUDED_CLIENTS=['хар'=>true,'хаир'=>true,'горенье бт'=>true];
+
+function workspace_trip_external_epd_client(?string $canonical,string $saved): bool {
+    return isset(WORKSPACE_EZZ_EXCLUDED_CLIENTS[vitrine_catalog_key($canonical??$saved)]);
+}
 const WORKSPACE_EZZ_NOT_REQUIRED='—';
 const WORKSPACE_EZZ_STATUS=[
     'saving'=>'Сохраняем черновик',
@@ -111,8 +115,7 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
             }
             if (!$readAll && $logist!==$actor) continue;
             $record['mayManage']=true;
-            $clientName=vitrine_catalog_key((string)($record['client_name']??$values['B']??''));
-            $record['ezzExcluded']=isset(WORKSPACE_EZZ_EXCLUDED_CLIENTS[$clientName]);
+            $record['ezzExcluded']=workspace_trip_external_epd_client($record['client_name'],workspace_string($values['B']??''));
             $record['values']=$values;
             unset($record['values_json']);
             $trips[(int)$record[$key]]=$record;
@@ -362,7 +365,10 @@ function workspace_ezz_endpoint(string $method): never {
             json_response(['state'=>$state,'label'=>WORKSPACE_EZZ_STATUS[$state??'']??null,
                 'color'=>workspace_ezz_status_color($state)]);
         } elseif (($input['action']??null)==='refresh') {
-            if (workspace_ezz_diadoc_enabled()) workspace_ezz_diadoc_observe($table,$id);
+            if (workspace_ezz_diadoc_enabled()) {
+                if ((workspace_ezz_document($id)['state']??null)==='accepted') workspace_ezz_observe_live_status($table,$id);
+                else workspace_ezz_diadoc_observe($table,$id);
+            }
         } elseif (($input['action']??null)==='rollback') {
             workspace_ezz_rollback_draft($table,$id,$input);
         } elseif (($input['action']??null)==='prepareSend') {
@@ -418,6 +424,8 @@ function workspace_ezz_endpoint(string $method): never {
     $state=$document['state']??null;
     $revision=(int)($document['revision']??0);
     $reply=$state==='accepted' ? wquery('SELECT application_message FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetchColumn() : false;
+    $backfillTransport=$state==='accepted' && $mayManage && workspace_ezz_diadoc_enabled()
+        && workspace_ezz_reply_transport_pending($id,$document['title_id']);
     $providerUrl=$document && $state && !$pendingRemote && $reviewKind!=='rejected'
         && !$changes && ($state!=='draft' || !$errors) && $mayManage
         ? workspace_ezz_provider_url($document) : null;
@@ -458,7 +466,7 @@ function workspace_ezz_endpoint(string $method): never {
         'pendingRemote'=>$mayManage && $pendingRemote,
         'pendingSend'=>$mayManage && $pendingSend,
         'remoteReview'=>$reviewDraft!==null,
-        'remoteRefresh'=>$mayManage && workspace_ezz_diadoc_enabled() && ($pendingRemote || in_array($state,['draft','sent'],true)),
+        'remoteRefresh'=>$mayManage && workspace_ezz_diadoc_enabled() && ($pendingRemote || $backfillTransport || in_array($state,['draft','sent'],true)),
         'canRollback'=>$mayManage && $transport && $state==='draft' && empty($document['pending_json']) && $reviewKind!=='conflict',
         'sendEnabled'=>workspace_ezz_send_enabled(),
         'providerUrl'=>$providerUrl]);

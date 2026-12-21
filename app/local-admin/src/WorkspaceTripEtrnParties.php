@@ -200,10 +200,6 @@ function workspace_trip_etrn_enrich_addresses(array $sources,bool $refresh,array
             $sourceLabels[$name.$field]='ДаДата · подтверждённый адрес';
         }
     }
-    if (in_array($sources['originRegion']??null,['50','77'],true) || workspace_trip_etrn_local_destination($sources['origin'])) {
-        $sources['loadingTimezone']='+03:00';
-        $sourceLabels['loadingTimezone']='Московское время · адрес погрузки';
-    }
     return $sources;
 }
 
