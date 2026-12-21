@@ -212,7 +212,7 @@ function workspace_trip_etrn_address_details(string $address,array $suggestions)
                 && workspace_trip_etrn_address_key(preg_replace(
                     '/^(?:домовладение|владение|влд?|д(?:ом)?|зд(?:ание)?)\.?\h*(?=\d)/ui','',$site['Building']))
                     ===workspace_trip_etrn_address_key($house)
-                && workspace_trip_etrn_site_address_key($address)===workspace_trip_etrn_site_address_key($item['address'])) {
+                && workspace_trip_etrn_site_address_matches($address,$item)) {
                 $parts=['Zip'=>(string)$item['postal_code'],'Region'=>$region[1],'City'=>$site['City'],
                     'Street'=>$site['Street'],'Building'=>$house];
                 $matches[wjson([$item['fias_id'],$parts])]=$parts;
@@ -305,6 +305,32 @@ function workspace_trip_etrn_site_address_key(string $address): string {
     $address=preg_replace('/,\h*(?:домовладение|владение|влд?)\.?\h*(?=\d)/ui',', вл ',$address);
     $address=preg_replace('/,\h*квартал\.?\h+/ui',', кв-л ',$address);
     return workspace_trip_etrn_address_key($address);
+}
+
+function workspace_trip_etrn_site_address_matches(string $address,array $suggestion): bool {
+    $formatted=$suggestion['address'];
+    if (workspace_trip_etrn_site_address_key($address)===workspace_trip_etrn_site_address_key($formatted)) return true;
+
+    $parts=static function(string $value): array {
+        $value=preg_replace('/^\s*\d{6}[\s,]+/u','',$value);
+        $value=preg_replace('/,\h*(?=(?:стр(?:оение)?|корп(?:ус)?)\.?\h*\d)/ui',' ',$value);
+        return array_map(static fn(string $part): string=>trim($part),explode(',',$value));
+    };
+    $source=$parts($address);
+    $candidate=$parts($formatted);
+    $region=workspace_trip_etrn_address_key($suggestion['region']??'');
+    $city=workspace_trip_etrn_address_key($suggestion['city']??'');
+    if ($region==='' || $city==='' || workspace_trip_etrn_address_key($candidate[0])!==$region) return false;
+    if (workspace_trip_etrn_address_key($source[0])===$region) array_shift($source);
+    array_shift($candidate);
+
+    // The verified city and a same-named urban district can introduce the same settlement and site.
+    if (!isset($source[0],$candidate[0]) || workspace_trip_etrn_address_key($candidate[0])!==$city
+        || !preg_match('/^(?:г\.?\h*о\.?|городск(?:ой|ого)\h+округ(?:а)?)\h+(.+)$/uiD',$source[0],$district)
+        || workspace_trip_etrn_address_key('г '.$district[1])!==$city) return false;
+
+    $comparable=static fn(string $part): string=>workspace_trip_etrn_site_address_key(', '.$part);
+    return array_map($comparable,array_slice($source,1))===array_map($comparable,array_slice($candidate,1));
 }
 
 function workspace_trip_etrn_explicit_address_matches(array $explicit,array $parts,string $locality): bool {

@@ -319,6 +319,26 @@ expect_etrn(workspace_trip_etrn_address_details(str_replace('Тестовый р
     'A territorial lookup requires the exact source district');
 expect_etrn(workspace_trip_etrn_address_details($siteAddress,[['house'=>'19']+$siteBuilding])===[],
     'The provider house number must agree with the text of the estate');
+$districtAddress='143999 г.о. Учебный, д. Тестовая, тер. промышленного парка Тестовый, д. 4, стр. 2';
+$districtBuilding=['address'=>'143999, Московская обл, г Учебный, деревня Тестовая, тер промышленного парка Тестовый, д 4 стр 2',
+    'postal_code'=>'143999','region'=>'Московская обл','region_kladr_id'=>'5000000000000',
+    'city'=>'г Учебный','settlement'=>'деревня Тестовая','street'=>null,'house'=>'4','block'=>'2']+$building;
+$swappedBuilding=['address'=>str_replace('д 4 стр 2','д 2 стр 4',$districtBuilding['address']),
+    'house'=>'2','block'=>'4','fias_id'=>'qa-other-building']+$districtBuilding;
+expect_etrn(workspace_trip_etrn_address_details($districtAddress,[$swappedBuilding,$districtBuilding])===['Zip'=>'143999',
+    'Region'=>'50','City'=>'д. Тестовая','Street'=>'промышленного парка Тестовый','Building'=>'4 стр 2'],
+    'Match the same city and urban district when the verified region is absent from the source');
+expect_etrn(workspace_trip_etrn_address_details($districtAddress,[$swappedBuilding])===[],
+    'Reject a swapped house and structure');
+foreach (['г.о. Учебный'=>'г.о. Другой','д. Тестовая'=>'д. Соседняя',
+            'парка Тестовый'=>'парка Другой','143999 '=>'143998 '] as $original=>$replacement) {
+    expect_etrn(workspace_trip_etrn_address_details(str_replace($original,$replacement,$districtAddress),[$districtBuilding])===[],
+        'Reject a different component of a territorial address');
+}
+expect_etrn(workspace_trip_etrn_address_details(str_replace('143999 ','143999, Калужская обл, ',$districtAddress),[$districtBuilding])===[],
+    'An explicitly different region must not be discarded');
+expect_etrn(workspace_trip_etrn_address_details($districtAddress,[$districtBuilding,['fias_id'=>'qa-duplicate-building']+$districtBuilding])===[],
+    'Different FIAS identifiers remain ambiguous when the territorial parts agree');
 $quarterAddress='108999, г Москва, Тестовый р-н, кв-л 63, д 1А стр 2';
 $quarterBuilding=['address'=>$quarterAddress,'postal_code'=>'108999','house'=>'1А','street'=>null,
     'settlement'=>'кв-л 63']+$building;
