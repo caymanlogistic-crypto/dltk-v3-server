@@ -146,6 +146,14 @@ function diadoc_rate_currency_marker(array $row): string|false {
     return @file_get_contents(diadoc_rate_currency_marker_path($row),false,null,0,1);
 }
 
+function diadoc_rate_cached_currency(array $row): ?bool {
+    return match (diadoc_rate_currency_marker($row)) {
+        '1'=>true,
+        '0'=>false,
+        default=>diadoc_rate_currency_metadata($row)===false ? false : null,
+    };
+}
+
 function diadoc_rate_store_currency_marker(array $row,?bool $currency): bool {
     // The marker is derived from the archive and current currency metadata. The posting path still checks the original.
     $path=diadoc_rate_currency_marker_path($row);
