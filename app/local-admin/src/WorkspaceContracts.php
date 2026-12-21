@@ -32,18 +32,21 @@ function workspace_contract_party_records(string $resource,array $inns,bool $liv
     return $groups;
 }
 
-function workspace_contract_parties(string $resource,string $inn,string $kpp='',?array $rows=null): array {
+function workspace_contract_parties(string $resource,string $inn,string $kpp='',?array $rows=null,
+    bool $allowBlockedFallback=false): array {
     $rows??=workspace_contract_party_records($resource,[$inn])[$inn]??[];
-    $matches=[];
+    $matches=$blocked=[];
     foreach ($rows as $row) {
         $party=json_decode($row['payload'],true);
         if (!is_array($party) || !empty($party['DeletionMark']) || !empty($party['IsFolder'])
-            || !empty($party['ВАрхиве']) || !empty($party['dv_Заблокирован'])
+            || !empty($party['ВАрхиве'])
             || ($kpp!=='' && trim((string)($party['КПП']??''))!==$kpp)) continue;
         $reference=onec_data_guid($row['ref_key']);
-        if ($reference!==null) $matches[$reference]=$party;
+        if ($reference===null) continue;
+        if (empty($party['dv_Заблокирован'])) $matches[$reference]=$party;
+        elseif ($allowBlockedFallback) $blocked[$reference]=$party;
     }
-    return $matches;
+    return $matches ?: $blocked;
 }
 
 function workspace_contract_kind(string $kind): string {
