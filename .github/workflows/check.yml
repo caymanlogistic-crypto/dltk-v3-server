@@ -5,10 +5,20 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      recovery:
+        description: Optional previous RUN_ID RUN_NUMBER ATTEMPT SHA for recovery only
+        type: string
+        required: false
+        default: ''
+concurrency:
+  group: dltk-lk-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   check:
+    if: github.event_name != 'workflow_dispatch' || inputs.recovery == ''
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -79,48 +89,64 @@ jobs:
           path: artifacts/dltk-v3-*
           if-no-files-found: error
           retention-days: 7
-  deploy:
+  deploy_pair:
     needs: check
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.recovery == '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    concurrency:
-      group: dltk-v3-server-deploy
-      cancel-in-progress: false
-    environment:
-      name: demo
-      url: https://89.208.213.14/dltk-v3/
+    timeout-minutes: 30
+    environment: lk-paired-release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: dltk-v3-release-${{ github.sha }}
-          path: artifacts
-      - name: Deploy checked source and verify public version
+      - name: Prepare, activate and verify both LK servers
         env:
-          DLTK_DEPLOY_SSH_KEY: ${{ secrets.DLTK_DEPLOY_SSH_KEY }}
-          DLTK_DEPLOY_KNOWN_HOSTS: ${{ secrets.DLTK_DEPLOY_KNOWN_HOSTS }}
-        run: python3 deploy/send_release.py
-  deploy_new:
-    needs: check
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+          LK_PAIR_PRIMARY_HOST: ${{ secrets.LK_PAIR_PRIMARY_HOST }}
+          LK_PAIR_PRIMARY_PORT: ${{ secrets.LK_PAIR_PRIMARY_PORT }}
+          LK_PAIR_PRIMARY_USER: ${{ secrets.LK_PAIR_PRIMARY_USER }}
+          LK_PAIR_PRIMARY_KEY: ${{ secrets.LK_PAIR_PRIMARY_KEY }}
+          LK_PAIR_PRIMARY_KNOWN_HOSTS: ${{ secrets.LK_PAIR_PRIMARY_KNOWN_HOSTS }}
+          LK_PAIR_STANDBY_HOST: ${{ secrets.LK_PAIR_STANDBY_HOST }}
+          LK_PAIR_STANDBY_PORT: ${{ secrets.LK_PAIR_STANDBY_PORT }}
+          LK_PAIR_STANDBY_USER: ${{ secrets.LK_PAIR_STANDBY_USER }}
+          LK_PAIR_STANDBY_KNOCK: ${{ secrets.LK_PAIR_STANDBY_KNOCK }}
+          LK_PAIR_STANDBY_KEY: ${{ secrets.LK_PAIR_STANDBY_KEY }}
+          LK_PAIR_STANDBY_KNOWN_HOSTS: ${{ secrets.LK_PAIR_STANDBY_KNOWN_HOSTS }}
+        run: python3 deploy/paired-release/runner.py
+
+  recover_pair:
+    needs: [check, deploy_pair]
+    if: ${{ always() && github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.recovery != '') || (needs.check.result == 'success' && (needs.deploy_pair.result == 'failure' || needs.deploy_pair.result == 'cancelled'))) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    concurrency:
-      group: dltk-v3-new-server
-      cancel-in-progress: false
-    environment: new-server
+    timeout-minutes: 22
+    environment: lk-paired-release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Publish checked code on new server
+      - name: Recover the exact two-host attempt
         env:
-          DEPLOY_HOST: ${{ secrets.NATIVE_DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ secrets.NATIVE_DEPLOY_PORT }}
-          DEPLOY_KNOCK: ${{ secrets.NATIVE_DEPLOY_KNOCK }}
-          DEPLOY_KEY: ${{ secrets.NATIVE_DEPLOY_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ secrets.NATIVE_DEPLOY_KNOWN_HOSTS }}
-        run: bash .github/deploy-native.sh lk "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA"
+          LK_PAIR_PRIMARY_HOST: ${{ secrets.LK_PAIR_PRIMARY_HOST }}
+          LK_PAIR_PRIMARY_PORT: ${{ secrets.LK_PAIR_PRIMARY_PORT }}
+          LK_PAIR_PRIMARY_USER: ${{ secrets.LK_PAIR_PRIMARY_USER }}
+          LK_PAIR_PRIMARY_KEY: ${{ secrets.LK_PAIR_PRIMARY_KEY }}
+          LK_PAIR_PRIMARY_KNOWN_HOSTS: ${{ secrets.LK_PAIR_PRIMARY_KNOWN_HOSTS }}
+          LK_PAIR_STANDBY_HOST: ${{ secrets.LK_PAIR_STANDBY_HOST }}
+          LK_PAIR_STANDBY_PORT: ${{ secrets.LK_PAIR_STANDBY_PORT }}
+          LK_PAIR_STANDBY_USER: ${{ secrets.LK_PAIR_STANDBY_USER }}
+          LK_PAIR_STANDBY_KNOCK: ${{ secrets.LK_PAIR_STANDBY_KNOCK }}
+          LK_PAIR_STANDBY_KEY: ${{ secrets.LK_PAIR_STANDBY_KEY }}
+          LK_PAIR_STANDBY_KNOWN_HOSTS: ${{ secrets.LK_PAIR_STANDBY_KNOWN_HOSTS }}
+          RECOVERY_IDENTITY: ${{ inputs.recovery }}
+        run: |
+          set -euo pipefail
+          identity=( "$GITHUB_RUN_ID" "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ATTEMPT" "$GITHUB_SHA" )
+          if [[ -n "${RECOVERY_IDENTITY}" ]]; then
+            [[ "${RECOVERY_IDENTITY}" =~ ^[1-9][0-9]{0,17}\ [1-9][0-9]{0,17}\ [1-9][0-9]{0,8}\ [0-9a-f]{40}$ ]]
+            read -r -a identity <<< "${RECOVERY_IDENTITY}"
+          fi
+          for delay in 0 5 15; do
+            sleep "$delay"
+            if python3 deploy/paired-release/runner.py --recover "${identity[@]}"; then exit 0; fi
+          done
+          exit 1

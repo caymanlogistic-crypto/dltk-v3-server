@@ -14,6 +14,10 @@ Receiver установлен root-owned ВНЕ releases, не обновляе�
 
 Runner deploy/send_release.py отправляет stdin JSON(commit,sha256,size,runNumber)+архив; любая SSH-клиентская команда игнорируется receiver. Проверяются SHA256, лимит20MB gzip/~54MB tar-потока/50MB файлов/2000members, пути/типы/дубликаты, root ownership и marker. Symlinks/devices/traversal/private/runtime.ini отвергаются. Архив не запускает shell/deploy scripts/SQL. Все PHP файлы проходят php -n -l. Изменённый requirements.txt автоматически не устанавливается: сначала требуется отдельно подготовить зависимости.
 
+## Переход на парную выкладку ЛК
+
+При смене схемы выпуска на две площадки применяется [порядок совместной выкладки](PAIRED_RELEASE.md).
+
 ## Применение и откат
 
 Новый код root-owned помещается в /srv/dltk-v3-test/releases/<commit>. Runtime.ini, private, база, справочники, пользователи, их настройки и история остаются на месте. Никакого повторного импорта или сброса БД нет; SQL migrations не выполняются. current переключается атомарно. Общий PHP-FPM получает graceful reload; перезапускается только собственный WS dltk-v3-realtime. Apache/MySQL и чужие службы не перезапускаются и их конфигурации не изменяются при автодеплое.
