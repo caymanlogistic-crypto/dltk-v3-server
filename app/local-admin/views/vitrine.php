@@ -449,7 +449,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-relations-keyboard.js')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['clientUnloadCatalog'])): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-unload-points.js?v=edo-address-edit')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-unload-points.js?v=edo-address-edit-2')) ?>"></script>
   <?php endif; ?>
   <?php if (!empty($catalogGrid['clientManagers']) || !empty($catalogGrid['carrierFleet'])): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-client-managers.js?v=carrier-logists-1')) ?>"></script>

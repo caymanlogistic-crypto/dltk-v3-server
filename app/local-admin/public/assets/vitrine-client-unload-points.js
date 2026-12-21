@@ -32,13 +32,13 @@
     else button.addEventListener('click',activate);
     return button;
   }
-  async function request(body=null) {
-    const query=body ? '' : '?clientUnloadPoints='+clientId;
+  async function request(body=null,targetClientId=clientId) {
+    const query=body ? '' : '?clientUnloadPoints='+targetClientId;
     const path='/api/workspace/catalogs'+query;
     const options={credentials:'same-origin'};
     if (body) Object.assign(options,{method:'POST',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-      body:JSON.stringify({clientId,...body})});
+      body:JSON.stringify({clientId:targetClientId,...body})});
     const response=await fetch(window.DltkPaths?.path(path)??path,options);
     const result=await response.json();
     if (!response.ok || result.error) throw new Error(result.error?.message||'Не удалось обновить точки выгрузки.');
@@ -59,6 +59,7 @@
     menuTrigger=null;
   }
   function rowMenu(point,button,event) {
+    if (busy) return;
     if (menuTrigger===button) { closeMenu(true);return; }
     closeMenu();
     menuTrigger=button;
@@ -74,16 +75,30 @@
     menu.style.setProperty('--vitrine-menu-top',Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px');
     menu.querySelector('button').focus({preventScroll:true});
   }
-  function editAddress(point,button) {
+  async function editAddress(point,button) {
+    if (busy) return;
+    const pointClientId=clientId;
+    const parentCell=opener;
+    const sameList=()=>dialog.open && clientId===pointClientId && opener===parentCell;
     returnFocus=button;
-    window.VitrineDirectoryAddress.open({entryId:point.id,clientId,fromClient:true,opener:button,
-      onSaved:async id=>{
-        data=await request();
-        render();
-        focusList(id);
-      }});
+    busy=true;
+    try {
+      await window.VitrineDirectoryAddress.open({entryId:point.id,clientId:pointClientId,fromClient:true,opener:button,
+        onSaved:async id=>{
+          if (!sameList()) return;
+          busy=true;
+          try {
+            const updated=await request(null,pointClientId);
+            if (!sameList()) return;
+            data=updated;
+            render();
+            focusList(id);
+          } finally { busy=false; }
+        }});
+    } finally { busy=false; }
   }
   function openPointForm(point,button) {
+    if (busy) return;
     selectedPoint=point;
     returnFocus=button;
     address.value='';
@@ -201,7 +216,7 @@
       'Точка удалена.');
   });
   add.addEventListener('click',()=>openPointForm(null,add));
-  close.addEventListener('click',()=>dialog.close());
+  close.addEventListener('click',()=>{if (!busy) dialog.close();});
   menu.querySelector('[data-client-unload-remove]').addEventListener('click',()=>{
     const button=menuReturnFocus??menuTrigger;
     closeMenu();
