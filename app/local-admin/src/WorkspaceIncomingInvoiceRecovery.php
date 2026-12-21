@@ -125,7 +125,10 @@ function diadoc_incoming_invoice_recovery_list_kind(?array $workflow,?array $ope
         if (empty($payload['incomingInvoiceV2'])
             && in_array($saved['documents'][$key]['document_type']??null,['XmlProformaInvoice','ProformaInvoice'],true)
             && ($saved['proved'][$key]['completionKind']??null)==='receipt_signature'
-            && ($evidence['resolutionStatus']??null)==='ApprovementRequested') return 'previous_receipt';
+            && ($evidence['resolutionStatus']??null)==='ApprovementRequested') {
+            return diadoc_incoming_invoice_agreed_before_signature_failure($workflow)
+                ? 'agreed_previous_receipt' : 'previous_receipt';
+        }
         return 'check_previous';
     }
     return null;
@@ -139,11 +142,24 @@ function diadoc_incoming_invoice_recovery_list_status(string $kind,?string $pack
         'agreed_previous'=>$packageState==='waiting_closing'
             ? ['stage'=>'waiting_closing','status'=>'Согласован · Ожидает УПД или акт','nextStep'=>'После поступления сверьте комплект.']
             : ['stage'=>'diadoc_attention','status'=>'Согласован · Прежнее поручение','nextStep'=>'Сверьте прежнее поручение с комплектом.'],
-        'previous_receipt'=>['stage'=>$packageState==='waiting_closing' ? 'waiting_closing' : 'diadoc_attention',
-            'status'=>'Прежнее поручение по счёту','nextStep'=>$packageState==='waiting_closing'
-                ? 'Дождитесь УПД или акта.' : 'Проверьте комплект и адресата в Диадоке.'],
+        'previous_receipt','agreed_previous_receipt'=>$packageState==='waiting_closing'
+            ? ['stage'=>'waiting_closing','status'=>($kind==='agreed_previous_receipt' ? 'Согласован · ' : '').'Ожидает УПД или акт',
+                'nextStep'=>'После получения документа сверьте прежнее поручение в Диадоке.']
+            : ['stage'=>'diadoc_attention','status'=>$kind==='agreed_previous_receipt'
+                ? 'Согласован · Прежнее поручение' : 'Прежнее поручение по счёту',
+                'nextStep'=>'Проверьте комплект и адресата в Диадоке.'],
         'check_previous'=>['stage'=>'diadoc_attention','status'=>'Поручение требует проверки','nextStep'=>'Проверьте адресата в Диадоке.'],
     };
+}
+
+function diadoc_incoming_invoice_previous_receipt_wait_reason(string $nextStep,array $comparison): string {
+    $reasons=[];
+    foreach ($comparison['lines']??[] as $line) {
+        if (($line['supplement']??null)!=='idle' || ($line['issue']??null)!=='Нет суммы простоя в рейсе'
+            || !is_int($line['trip']??null) || $line['trip']<=0 || !is_int($line['incomingMinor']??null)) continue;
+        $reasons[]='Сверьте простой по рейсу №'.$line['trip'].'. В счёте указано '.workspace_trip_amount_label($line['incomingMinor']).' ₽.';
+    }
+    return implode(' ',[$nextStep,...$reasons]);
 }
 
 function diadoc_incoming_invoice_recovery_package_state(array $row,array $item,array $documents): ?string {

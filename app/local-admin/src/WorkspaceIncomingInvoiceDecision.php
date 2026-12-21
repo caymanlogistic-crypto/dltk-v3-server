@@ -139,7 +139,7 @@ function diadoc_incoming_invoice_view(
             $reason=diadoc_incoming_invoice_recovery_reason($operationPayload)??(($operation['last_error']??null) ?: $reason);
         }
         $kind=diadoc_incoming_invoice_recovery_list_kind($record,$operation);
-        $priorReceipt=$kind==='previous_receipt';
+        $priorReceipt=in_array($kind,['previous_receipt','agreed_previous_receipt'],true);
         $saved=($worker || $senior) && $state==='operation_failed'
             && (diadoc_incoming_invoice_agreed_before_signature_failure($record) || $priorReceipt
                 || !empty($operationPayload['legacyPackageDispatchBlocked']))
@@ -157,7 +157,9 @@ function diadoc_incoming_invoice_view(
             $known=$kind==='agreed_previous' || $priorReceipt;
             $packageState=$known ? diadoc_incoming_invoice_recovery_package_state($row,$item,$documents) : null;
             if ($known) $actionableStatus=diadoc_incoming_invoice_recovery_list_status($kind,$packageState);
-            if ($packageState==='waiting_closing' || (!$known && !diadoc_incoming_invoice_closings($row))) {
+            if ($priorReceipt && $packageState==='waiting_closing') {
+                $reason=diadoc_incoming_invoice_previous_receipt_wait_reason($actionableStatus['nextStep'],$comparison);
+            } elseif ($packageState==='waiting_closing' || (!$known && !diadoc_incoming_invoice_closings($row))) {
                 $reason=trim(($reason??'').' Для продолжения нужен подтверждённый УПД или акт.');
             }
         }
