@@ -60,13 +60,11 @@ function workspace_ezz_columns(array $columns,bool $includeAdditional=true): arr
     return $result;
 }
 
-function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool $lock=false): array {
+function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool $lock=false,bool $assignedOnly=false): array {
     $trips=[];
     $key=$byRecord ? 'id' : 'row_num';
-    $actor=(int)workspace_current_user()['id'];
-    $roles=workspace_current_role_codes();
-    $isSuperadmin=in_array('superadmin',$roles,true);
-    $readAll=$isSuperadmin || in_array('directory_senior_logist',$roles,true);
+    $assignedUser=$assignedOnly && !array_intersect(['superadmin','directory_senior_logist'],workspace_current_role_codes())
+        ? (int)workspace_current_user()['id'] : null;
     $links=vitrine_catalog_links($table);
     $catalogId=(int)($links['S']['id']??0);
     $clientCatalogId=(int)($links['B']['id']??0);
@@ -88,12 +86,14 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
                 .($lock ? ' FOR UPDATE OF r' : ''),$arguments)->fetchAll();
         foreach ($records as $record) {
             $values=json_decode($record['values_json'],true,flags:JSON_THROW_ON_ERROR);
-            $logist=(int)($values['tripLogistAccountId']??0);
-            if (!$isSuperadmin && !$logist && $record['carrier_id']) {
-                $carrierLogists??=workspace_carrier_logist_accounts($catalogId,$lock);
-                $logist=(int)($carrierLogists[$record['carrier_id']]??0);
+            if ($assignedUser!==null) {
+                $logist=(int)($values['tripLogistAccountId']??0);
+                if (!$logist && $record['carrier_id']) {
+                    $carrierLogists??=workspace_carrier_logist_accounts($catalogId,$lock);
+                    $logist=(int)($carrierLogists[$record['carrier_id']]??0);
+                }
+                if ($logist!==$assignedUser) continue;
             }
-            if (!$readAll && $logist!==$actor) continue;
             $record['mayManage']=true;
             $record['values']=$values;
             unset($record['values_json']);
@@ -122,9 +122,7 @@ function workspace_ezz_manifest(array $table,bool $archive,?bool $groupTripsByDa
 }
 
 function workspace_ezz_allowed_rows(array $table,bool $ignoreToolbar=false): array {
-    $ids=workspace_manifest($table,false,fullPeriod:true,ignoreToolbar:$ignoreToolbar);
-    if (array_intersect(['superadmin','directory_senior_logist'],workspace_current_role_codes())) return $ids;
-    return array_values(array_intersect($ids,array_keys(workspace_ezz_trips($table,$ids))));
+    return workspace_manifest($table,false,fullPeriod:true,ignoreToolbar:$ignoreToolbar);
 }
 
 function workspace_ezz_restriction_code(array $trip): string {
