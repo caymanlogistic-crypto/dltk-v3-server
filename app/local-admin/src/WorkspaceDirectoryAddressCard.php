@@ -28,42 +28,28 @@ function workspace_directory_address_card_endpoint(?callable $dadata=null,?calla
             throw new ApiError('not_found','Действующий клиент не найден.',404);
         }
     }
-    $entry=$entryId ? wquery('SELECT id,name,revision,active FROM catalog_entries WHERE catalog_id=? AND id=?',[$catalogId,$entryId])->fetch() : null;
-    if ($entryId && (!$entry || !$entry['active'] || workspace_row_deleted('catalog_deleted_client_',$entryId))) {
+    if ($entryId<=0) throw new ApiError('address_entry_required','Сначала добавьте запись в справочник.',422);
+    $entry=wquery('SELECT id,name,revision,active FROM catalog_entries WHERE catalog_id=? AND id=?',[$catalogId,$entryId])->fetch();
+    if (!$entry || !$entry['active'] || workspace_row_deleted('catalog_deleted_client_',$entryId)) {
         throw new ApiError('not_found','Запись недоступна.',404);
     }
-    $address=$contact='';
-    $clients=[];
-    if ($terminal && $entry) {
+    if ($terminal) {
         $terminalDetails=workspace_terminal_directory_details($catalogId,$entryId);
         if (!workspace_terminal_address_editable($terminalDetails,$entryId)) {
             throw new ApiError('forbidden',WORKSPACE_TERMINAL_REQUISITE_READ_ONLY,403);
         }
         $address=trim(workspace_terminal_requisite_values($terminalDetails,$entryId)['E']??'');
-    } elseif (!$terminal) {
-        $point=$entry ? (workspace_unload_points($catalogId,$clientId ?: null)[$entryId]??null) : null;
-        if ($entry && (!$point || $fromClient && $point['review_required'])) throw new ApiError('not_found','Точка выгрузки недоступна.',404);
-        if ($point) {
-            $address=trim($point['address']);
-            $contact=workspace_unload_contact_line(workspace_unload_primary($point));
-            $clientId=(int)$point['client_id'];
-            $clients=[['id'=>$clientId,'name'=>$point['client']]];
-        } elseif ($clientId) {
-            $clientCatalog=(int)(workspace_client_grid_catalog()['id']??0);
-            $client=wquery('SELECT id,name FROM catalog_entries WHERE catalog_id=? AND id=? AND active=1',[$clientCatalog,$clientId])->fetch();
-            if (!$client) throw new ApiError('not_found','Действующий клиент не найден.',404);
-            $clients=[$client];
-        } elseif ($method==='GET') {
-            $clients=workspace_unload_client_entries();
-        }
+    } else {
+        $point=workspace_unload_points($catalogId,$clientId ?: null)[$entryId]??null;
+        if (!$point || $fromClient && $point['review_required']) throw new ApiError('not_found','Точка выгрузки недоступна.',404);
+        $address=trim($point['address']);
+        $clientId=(int)$point['client_id'];
     }
     $scope=[$catalogId,$entryId,$clientId,$fromClient];
     if ($method==='GET') {
         $normalized=workspace_directory_address_card_result($address,$entryId);
-        json_response(['kind'=>$kind,'entryId'=>$entryId,'revision'=>$entry ? (int)$entry['revision'] : null,
-            'name'=>$entry['name']??'','address'=>$address,'contact'=>$contact,'clients'=>$clients,'clientId'=>$clientId,
-            'editContact'=>!$terminal && ($fromClient || !$entry),'requireContact'=>$fromClient && (!$entry || $contact!==''),
-            'normalized'=>$normalized]);
+        json_response(['kind'=>$kind,'entryId'=>$entryId,'revision'=>(int)$entry['revision'],
+            'address'=>$address,'clientId'=>$clientId,'confirmed'=>workspace_trip_etrn_gar_id($normalized['konturFiasId']??null)!=='']);
     }
     $newAddress=trim($terminal ? workspace_terminal_address_input($body['address']??null) : workspace_unload_text($body['address']??null,6000,true));
     $action=$body['action']??'';
@@ -72,26 +58,20 @@ function workspace_directory_address_card_endpoint(?callable $dadata=null,?calla
         acceptedZip:is_string($body['acceptedZip']??null) ? $body['acceptedZip'] : ''));
     if ($action!=='save') throw new ApiError('invalid_action','Проверьте действие.');
     $revision=$body['revision']??null;
-    if ($entry && (!is_int($revision) || $revision!==(int)$entry['revision'])) workspace_directory_conflict();
+    if (!is_int($revision) || $revision!==(int)$entry['revision']) workspace_directory_conflict();
     $choice=$body['choice']??'';
     if (!is_string($choice)) throw new ApiError('address_choice','Выберите адрес для ЭДО.');
     $normalized=$choice==='' ? null : workspace_directory_address_card_selection($choice,$scope,$newAddress);
-    $confirmation=$normalized ?? ($entry && $newAddress===$address ? workspace_directory_address_card_result($address,$entryId) : null);
+    $confirmation=$normalized ?? ($newAddress===$address ? workspace_directory_address_card_result($address,$entryId) : null);
     if (workspace_trip_etrn_gar_id($confirmation['konturFiasId']??null)==='') {
         throw new ApiError('address_unconfirmed','Сначала получите подтверждение адреса в Контуре.',422);
     }
-    $clientLocked=$fromClient || (!$entry && $clientId>0);
-    $result=workspace_transaction(static function() use($body,$terminal,$catalogId,$entryId,$revision,$clientId,$clientLocked,$fromClient,$entry,$contact,$newAddress,$normalized): array {
+    $result=workspace_transaction(static function() use($terminal,$catalogId,$entryId,$revision,$clientId,$fromClient,$entry,$newAddress,$normalized): array {
         if ($terminal) {
-            $payload=['catalogId'=>$catalogId,'terminalAddress'=>$newAddress,'name'=>$body['name']??''];
-            if ($entryId) $payload+=['id'=>$entryId,'revision'=>$revision,'active'=>true];
-            $saved=workspace_catalog_write($payload);
+            $saved=workspace_catalog_write(['catalogId'=>$catalogId,'id'=>$entryId,'revision'=>$revision,
+                'active'=>true,'name'=>$entry['name'],'terminalAddress'=>$newAddress]);
         } else {
-            if (!$entry && !$clientId) throw new ApiError('invalid_unload_client','Выберите клиента.');
-            $newContact=$fromClient || !$entry ? workspace_unload_text($body['contact']??null,6000) : null;
-            if ($fromClient && $newContact==='' && (!$entry || $contact!=='')) throw new ApiError('invalid_unload_contact','Укажите контакты точки выгрузки.');
-            $saved=workspace_unload_write_point($catalogId,['B'=>$newAddress],$entryId ?: null,$revision,
-                $clientLocked ? $clientId : null,!$fromClient && $newContact==='' ? null : $newContact);
+            $saved=workspace_unload_write_point($catalogId,['B'=>$newAddress],$entryId,$revision,$fromClient ? $clientId : null);
         }
         if ($normalized!==null && workspace_directory_address_store_entry((int)$saved['id'],$normalized) && $terminal) {
             if ($revision===$saved['revision']) {

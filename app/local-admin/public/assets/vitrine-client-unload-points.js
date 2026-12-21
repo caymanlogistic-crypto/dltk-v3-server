@@ -6,6 +6,9 @@
   const rows=dialog.querySelector('[data-client-unload-rows]');
   const add=dialog.querySelector('[data-client-unload-add]');
   const close=dialog.querySelector('[data-client-unload-close]');
+  const pointForm=dialog.querySelector('[data-client-unload-form]');
+  const address=pointForm.elements.address;
+  const contact=pointForm.elements.contact;
   const deleteForm=dialog.querySelector('[data-client-unload-delete]');
   const confirmLabel=deleteForm.querySelector('[data-client-unload-confirm]');
   const deleteReason=deleteForm.elements.reason;
@@ -42,7 +45,7 @@
     return result;
   }
   function showOnly(section) {
-    for (const part of [list,deleteForm]) part.hidden=part!==section;
+    for (const part of [list,pointForm,deleteForm]) part.hidden=part!==section;
     position();
   }
   function position() {
@@ -71,14 +74,25 @@
     menu.style.setProperty('--vitrine-menu-top',Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px');
     menu.querySelector('button').focus({preventScroll:true});
   }
-  function edit(point,button) {
-    window.VitrineDirectoryAddress.open({entryId:point?.id??0,clientId,fromClient:true,opener:button,
-      focusContact:Boolean(button.dataset.unloadContact),onSaved:async id=>{
+  function editAddress(point,button) {
+    returnFocus=button;
+    window.VitrineDirectoryAddress.open({entryId:point.id,clientId,fromClient:true,opener:button,
+      onSaved:async id=>{
         data=await request();
         render();
-        showOnly(list);
         focusList(id);
       }});
+  }
+  function openPointForm(point,button) {
+    selectedPoint=point;
+    returnFocus=button;
+    address.value='';
+    address.required=!point;
+    pointForm.querySelector('[data-client-unload-new-address]').hidden=Boolean(point);
+    contact.value=point?.contact??'';
+    contact.required=!point || Boolean(point.contact);
+    showOnly(pointForm);
+    (point ? contact : address).focus({preventScroll:true});
   }
   function askDelete(point,button) {
     selectedPoint=point;
@@ -109,15 +123,12 @@
         actions.append(more);
       }
       const location=node('td');
-      const addressCell=data.canEdit ? action(point.address,button=>edit(point,button))
+      const addressCell=data.canEdit ? action(point.address,button=>editAddress(point,button))
         : node('span',point.address,'vitrine-client-relations-cell');
       location.append(addressCell);
       const contactCell=node('td');
-      const contacts=data.canEdit ? action(point.contact||'—',button=>edit(point,button))
+      const contacts=data.canEdit ? action(point.contact||'—',button=>openPointForm(point,button))
         : node('span',point.contact||'—','vitrine-client-relations-cell');
-      if (data.canEdit) {
-        contacts.dataset.unloadContact='true';
-      }
       contactCell.append(contacts);
       row.append(actions,location,contactCell);
       rows.append(row);
@@ -160,9 +171,16 @@
     controls.forEach(control=>control.disabled=true);
     try {
       data=await request(payload);
-      showOnly(list);
-      await window.VitrineRows.animateRowRemoval(rows.querySelector('tr[data-relation-id="'+payload.entryId+'"]'));
-      dialog.close();
+      if (form===deleteForm) {
+        showOnly(list);
+        await window.VitrineRows.animateRowRemoval(rows.querySelector('tr[data-relation-id="'+payload.entryId+'"]'));
+        dialog.close();
+      } else {
+        render();
+        const savedId=selectedPoint?.id??data.points.find(point=>point.address===payload.address.trim())?.id;
+        showOnly(list);
+        focusList(savedId);
+      }
       notice(message,'success');
     } catch (error) {
       controls.forEach(control=>control.disabled=false);
@@ -171,12 +189,18 @@
     }
     finally { busy=false;controls.forEach(control=>control.disabled=false); }
   }
+  pointForm.addEventListener('submit',event=>{
+    event.preventDefault();
+    const fields=selectedPoint ? {entryId:selectedPoint.id,revision:selectedPoint.revision} : {address:address.value};
+    submit(pointForm,{action:'save_client_unload_point',contact:contact.value,...fields},
+      selectedPoint ? 'Контакты сохранены.' : 'Точка добавлена.');
+  });
   deleteForm.addEventListener('submit',event=>{
     event.preventDefault();
     submit(deleteForm,{action:'delete_client_unload_point',entryId:selectedPoint.id,revision:selectedPoint.revision,reason:deleteReason.value},
       'Точка удалена.');
   });
-  add.addEventListener('click',()=>edit(null,add));
+  add.addEventListener('click',()=>openPointForm(null,add));
   close.addEventListener('click',()=>dialog.close());
   menu.querySelector('[data-client-unload-remove]').addEventListener('click',()=>{
     const button=menuReturnFocus??menuTrigger;
@@ -192,6 +216,12 @@
       else dialog.close();
     },
   });
+  dialog.addEventListener('keydown',event=>{
+    if (event.key==='Enter' && event.target===address && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      pointForm.requestSubmit();
+    }
+  });
   dialog.addEventListener('close',()=>{
     closeMenu();
     const cell=window.VitrineRows?.resolveCell(opener)??opener;
@@ -203,7 +233,8 @@
       if (menuTrigger && !menu.contains(event.target) && !menuTrigger.contains(event.target)) closeMenu();
       return;
     }
-    const hasDraft=!deleteForm.hidden && Boolean(deleteReason.value.trim());
+    const hasDraft=(!pointForm.hidden && (address.value!=='' || contact.value!==(selectedPoint?.contact??''))) ||
+      (!deleteForm.hidden && Boolean(deleteReason.value.trim()));
     if (hasDraft || busy) {
       event.preventDefault();
       event.stopImmediatePropagation();

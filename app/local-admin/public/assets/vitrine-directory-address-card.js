@@ -4,21 +4,18 @@
   if (!card) return;
   const form = card.querySelector('form');
   const source = form.elements.address;
-  const terminalName = form.elements.name;
-  const contact = form.elements.contact;
   const checkButton = card.querySelector('[data-address-check]');
   const saveButton = form.querySelector('[type=submit]');
   const message = card.querySelector('[data-address-message]');
   const status = card.querySelector('[data-address-status]');
   const confirmed = card.querySelector('[data-address-confirmed]');
-  const details = card.querySelector('[data-address-result]');
   const choicesBox = card.querySelector('[data-address-choices]');
   const indexAction = card.querySelector('[data-address-index-action]');
   const indexButton = card.querySelector('[data-address-index]');
   const actions = card.querySelector('[data-address-actions]');
   const leave = card.querySelector('[data-address-leave]');
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
-  let context, initial, clientPicker, choicePicker, candidates, selection, focusBeforeLeave, indexConflict;
+  let context, initialAddress, selection, focusBeforeLeave, indexConflict;
   let storedConfirmation = false;
   let busy = false;
 
@@ -55,26 +52,13 @@
     return result;
   }
 
-  function renderDetails(result) {
-    details.hidden = !result;
-    for (const field of details.querySelectorAll('[data-address-value]')) {
-      const key = field.dataset.addressValue;
-      const value = key === 'fiasId' ? result?.konturFiasId : result?.parts[key];
-      field.textContent = value || '—';
-      field.parentElement.hidden = key === 'fiasId' && !value;
-    }
-  }
-
   function buttons() {
     saveButton.disabled = busy || !(storedConfirmation || selection);
     checkButton.disabled = busy || !source.value.trim();
     card.toggleAttribute('aria-busy',busy);
   }
 
-  function current() {
-    return {address:source.value.trim(), name:terminalName.value.trim(), contact:contact.value.trim(),
-      clientId:Number(clientPicker?.resolveValue() ?? context.clientId)};
-  }
+  const currentAddress = ()=>source.value.trim();
 
   function clearCheck() {
     storedConfirmation = false;
@@ -82,12 +66,11 @@
     choicesBox.hidden = true;
     indexAction.hidden = true;
     indexConflict = null;
-    renderDetails(null);
     showStatus('Проверьте адрес в Контуре, чтобы сохранить карточку.');
     buttons();
   }
 
-  async function open({entryId=0, clientId=0, fromClient=false, opener, onSaved, focusContact=false, firstCharacter=null}) {
+  async function open({entryId, clientId=0, fromClient=false, opener, onSaved, firstCharacter=null}) {
     if (busy || card.open) return;
     const target = {catalogId:Number(card.dataset.catalog), entryId, clientId, fromClient, opener, onSaved};
     busy = true;
@@ -95,35 +78,13 @@
       const result = await request(target);
       context = {...target,clientId:Number(result.clientId),revision:result.revision};
       const terminal = result.kind === 'terminals-main';
-      card.querySelector('h2').textContent = terminal ? (entryId ? 'Терминал' : 'Добавить терминал')
-        : (entryId ? 'Точка выгрузки' : 'Добавить точку выгрузки');
-      card.querySelector('[data-address-label]').textContent = terminal ? 'Адрес погрузки' : 'Адрес выгрузки';
-      card.querySelector('[data-address-terminal]').hidden = !terminal;
-      card.querySelector('[data-address-client]').hidden = terminal;
-      card.querySelector('[data-address-contact]').hidden = !result.editContact;
-      terminalName.required = terminal;
-      terminalName.value = terminal ? result.name : '';
-      contact.required = result.requireContact;
-      card.querySelector('[data-address-contact-label]').textContent = contact.required ? 'Контакты *' : 'Контакты';
-      contact.value = result.contact;
+      card.querySelector('h2').textContent = terminal ? 'Адрес погрузки' : 'Адрес выгрузки';
       source.value = result.address;
       source.maxLength = terminal ? 1024 : 6000;
-      const clientSlot = card.querySelector('[data-address-client-select]');
-      clientPicker = null;
-      if (!terminal && !context.clientId && !entryId) {
-        const options = result.clients.map(client=>({value:String(client.id),label:client.name}));
-        clientPicker = window.VitrineSelect.create([{value:'',label:'Выберите клиента'},...options],'',
-          {showLabels:true,onSelect:clearCheck});
-        clientPicker.field.setAttribute('aria-labelledby','directory-address-client-label');
-        clientSlot.replaceChildren(clientPicker.element);
-      } else clientSlot.textContent = result.clients[0]?.name || '';
       clearCheck();
-      if (result.normalized) {
-        renderDetails(result.normalized);
-        storedConfirmation = Boolean(result.normalized.konturFiasId);
-        if (storedConfirmation) showStatus('', 'success');
-      }
-      initial = JSON.stringify(current());
+      storedConfirmation = result.confirmed;
+      if (storedConfirmation) showStatus('', 'success');
+      initialAddress = currentAddress();
       if (firstCharacter!==null) {
         source.value = firstCharacter;
         clearCheck();
@@ -131,7 +92,7 @@
       actions.hidden = false;
       leave.hidden = true;
       card.showModal();
-      (focusContact && result.editContact ? contact : terminal && !entryId ? terminalName : clientPicker?.field || source).focus();
+      source.focus();
     } catch (error) {
       notice(error.message);
     } finally {
@@ -140,11 +101,10 @@
     }
   }
 
-  async function verify(candidate, values, fingerprint, acceptedZip='') {
+  async function verify(candidate, address, acceptedZip='') {
     selection = '';
     indexAction.hidden = true;
     indexConflict = null;
-    renderDetails(candidate);
     if (candidate.konturFiasId) {
       selection = candidate.token;
       showStatus('', 'success');
@@ -153,29 +113,27 @@
     showStatus('Сверяем выбранный адрес с Контуром…');
     choicesBox.inert = true;
     try {
-      const result = await request(context,{action:'verify',choice:candidate.token,acceptedZip,...values});
-      if (JSON.stringify([current().address,current().clientId]) !== fingerprint) return;
+      const result = await request(context,{action:'verify',choice:candidate.token,acceptedZip,address});
+      if (currentAddress() !== address) return;
       if (result.confirmed) {
         selection = candidate.token;
         showStatus('', 'success');
-        renderDetails({...candidate,parts:result.parts,konturFiasId:result.konturFiasId});
       } else {
         showStatus(result.message,'error');
         if (result.officialZip) {
-          indexConflict = {candidate,values,fingerprint,zip:result.officialZip};
+          indexConflict = {candidate,address,zip:result.officialZip};
           indexAction.hidden = false;
           indexButton.focus();
         }
       }
     } catch (error) {
-      if (JSON.stringify([current().address,current().clientId]) === fingerprint) showStatus(error.message,'error');
+      if (currentAddress() === address) showStatus(error.message,'error');
     } finally {
       choicesBox.inert = false;
     }
   }
 
-  async function check(values) {
-    const fingerprint = JSON.stringify([values.address,values.clientId]);
+  async function check(address) {
     busy = true;
     storedConfirmation = false;
     selection = '';
@@ -185,29 +143,28 @@
     showStatus('Проверяем адрес…');
     buttons();
     try {
-      const result = await request(context,{action:'check',...values});
-      if (JSON.stringify([current().address,current().clientId]) !== fingerprint) return;
-      candidates = new Map(result.choices.map(option=>[option.token,option]));
+      const result = await request(context,{action:'check',address});
+      if (currentAddress() !== address) return;
       if (result.automatic) {
-        await verify(result.choices[0],values,fingerprint);
+        await verify(result.choices[0],address);
       } else if (result.choices.length) {
+        const candidates = new Map(result.choices.map(option=>[option.token,option]));
         const options = result.choices.map(option=>({value:option.token,label:
           [option.parts.Zip, option.parts.City, option.parts.Street, option.parts.Building].filter(Boolean).join(', ')}));
-        choicePicker = window.VitrineSelect.create([{value:'',label:'Выберите нужный адрес'},...options],'',
+        const choicePicker = window.VitrineSelect.create([{value:'',label:'Выберите нужный адрес'},...options],'',
           {showLabels:true,onSelect:async()=>{
             const candidate=candidates.get(choicePicker.resolveValue());
             if (!candidate) {
               selection = '';
               indexConflict = null;
               indexAction.hidden = true;
-              renderDetails(null);
               showStatus('Выберите точный адрес для проверки в Контуре.');
               buttons();
               return;
             }
             busy = true;
             buttons();
-            try { await verify(candidate,values,fingerprint); }
+            try { await verify(candidate,address); }
             finally {
               busy = false;
               buttons();
@@ -217,15 +174,13 @@
         choicePicker.field.setAttribute('aria-labelledby','directory-address-choices-label');
         card.querySelector('[data-address-choice-select]').replaceChildren(choicePicker.element);
         choicesBox.hidden = false;
-        renderDetails(null);
         showStatus('Проверьте дом и строение в предложенных вариантах.');
         choicePicker.field.focus();
       } else {
-        renderDetails(null);
         showStatus(result.notice,'error');
       }
     } catch (error) {
-      if (JSON.stringify([current().address,current().clientId]) !== fingerprint) return;
+      if (currentAddress() !== address) return;
       showStatus(error.message,'error');
     } finally {
       busy = false;
@@ -234,13 +189,13 @@
     }
   }
 
-  checkButton.addEventListener('click',()=>check(current()));
+  checkButton.addEventListener('click',()=>check(currentAddress()));
   indexButton.addEventListener('click',async()=>{
     if (busy || !indexConflict) return;
-    const {candidate,values,fingerprint,zip}=indexConflict;
+    const {candidate,address,zip}=indexConflict;
     busy = true;
     buttons();
-    try { await verify(candidate,values,fingerprint,zip); }
+    try { await verify(candidate,address,zip); }
     finally {
       busy = false;
       buttons();
@@ -252,12 +207,6 @@
   form.addEventListener('submit',async event=>{
     event.preventDefault();
     if (saveButton.disabled || !leave.hidden) return;
-    const values = current();
-    if (clientPicker && !values.clientId) {
-      notice('Выберите клиента.');
-      clientPicker.field.focus();
-      return;
-    }
     const returnTarget = document.activeElement;
     let recoverFocus = false;
     busy = true;
@@ -265,7 +214,7 @@
     const body = card.querySelector('.modal-body');
     body.inert = true;
     try {
-      const result = await request(context,{action:'save',revision:context.revision,choice:selection,...values});
+      const result = await request(context,{action:'save',revision:context.revision,choice:selection,address:currentAddress()});
       card.close();
       try {
         if (context.onSaved) await context.onSaved(result.id);
@@ -295,7 +244,7 @@
 
   function askToClose() {
     if (busy) return;
-    if (JSON.stringify(current())===initial && !selection) { card.close(); return; }
+    if (currentAddress()===initialAddress && !selection) { card.close(); return; }
     focusBeforeLeave = document.activeElement;
     actions.hidden = true;
     leave.hidden = false;
@@ -312,11 +261,6 @@
   card.addEventListener('cancel',event=>{event.preventDefault();leave.hidden ? askToClose() : stay();});
   card.addEventListener('close',()=>context?.opener?.focus({preventScroll:true}));
 
-  const add = document.querySelector('[data-directory-address-add]');
-  if (add) {
-    add.addEventListener('click',()=>open({opener:add,clientId:Number(card.dataset.client)}));
-    window.addEventListener('vitrine-tab-ready',()=>{ add.disabled = false; },{once:true});
-  }
   function openCell(cell,firstCharacter) {
     if (!card.dataset.editColumn || cell.dataset.column!==card.dataset.editColumn || cell.getAttribute('aria-readonly')==='true') return false;
     const entryId = Number(cell.closest('tr[data-row-number]')?.dataset.rowNumber);

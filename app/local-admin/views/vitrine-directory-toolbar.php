@@ -75,9 +75,6 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     <?php if ($edoPartyCard && $catalogGrid['canEdit'] && !$archive): ?>
     <button class="btn btn-primary" type="button" data-edo-party-add disabled>Добавить</button>
     <?php endif; ?>
-    <?php if ($catalogGrid['canEdit'] && !$archive && (!empty($catalogGrid['unloadPoints']) || $terminalAddressCard)): ?>
-    <button class="btn btn-primary" type="button" data-directory-address-add disabled>Добавить</button>
-    <?php endif; ?>
     <?php if ($canUploadExcel): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-directory-import
             aria-label="Загрузить Excel">

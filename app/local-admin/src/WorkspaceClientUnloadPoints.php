@@ -56,7 +56,7 @@ function workspace_client_unload_points(int $clientId,?array $body=null): array 
             if ($contact==='' && (!$point || workspace_unload_contact_line(workspace_unload_primary($point))!=='')) {
                 throw new ApiError('invalid_unload_contact','Укажите контакты точки выгрузки.');
             }
-            workspace_unload_save_point($catalogId,['B'=>$body['address']??null],$entryId,$revision,$clientId,$contact);
+            workspace_unload_save_point($catalogId,['B'=>$body['address']??$point['address']??null],$entryId,$revision,$clientId,$contact);
         } elseif ($body['action']==='delete_client_unload_point' && $point) {
             workspace_catalog_save(['catalogId'=>$catalogId,'id'=>$entryId,'revision'=>$revision,
                 'name'=>$point['name'],'active'=>false],workspace_row_delete_reason($body['reason']??null));
