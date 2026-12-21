@@ -187,9 +187,16 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const amounts=new Map();
   const totals=new Map();
   const groupedServices=new Set();
-  const historical=[];
+  const postedWithoutSource=[];
+  const historicalWithoutSource=[];
   const byTrip=new Map();
   for (const line of comparison?.lines??[]) {
+    if (line.old && comparison.state==='posted' && line.date && !registryTotals.has(`${line.container}|${line.date}`)
+      && !viewRows.some(entry=>entry.tripResult?.state==='old_period' && (entry.container??null)===(line.container??null)
+        && entry.date===line.date && (entry.dateTo??entry.date)===(line.dateTo??line.date)
+        && entry.amountMinor===line.incomingMinor && entry.label===line.service)) {
+      historicalWithoutSource.push(line);
+    }
     if (!line.trip || line.old) continue;
     if (!byTrip.has(line.trip)) byTrip.set(line.trip,[]);
     byTrip.get(line.trip).push(line);
@@ -202,7 +209,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         entries.forEach(entry=>groupedServices.add(entry));
         totals.set(entries.at(-1),line);
       }
-    } else if (comparison.state==='posted') historical.push(line);
+    } else if (comparison.state==='posted') postedWithoutSource.push(line);
   }
   function serviceRow([label,reference,date,billed,expected,fields,trip],difference,[status,colorGroup]) {
     const differenceForUs=Number.isInteger(difference) ? -difference : null;
@@ -283,7 +290,9 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       result.push(serviceRow(['Итого по рейсу',tripReference,'',money(incoming),money(base),'',trip],delta,check));
     }
     return result;
-  }),...registryRows,...historical.map(line=>serviceRow([line.service,'','',money(line.incomingMinor),money(line.baseMinor),
+  }),...registryRows,...historicalWithoutSource.map(line=>serviceRow([line.service,line.container??'',dateOf(line.date,line.dateTo),
+    money(line.incomingMinor),'','',''],null,[oldPeriodLabel])),
+  ...postedWithoutSource.map(line=>serviceRow([line.service,'','',money(line.incomingMinor),money(line.baseMinor),
     mapping[line.key]??line.key,`№${line.trip}`],line.differenceMinor,['Разнесено'])));
   if (!list.children.length) {
     const empty=diadocPreviewRow([matched===null ? 'Услуги не распознаны' : 'Нет услуг по рейсам новой базы']);
@@ -299,6 +308,10 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   }
   const messages=(comparison?.messages??[]).map(text=>text==='Нужен реестр.' && registryTotals.size
     ? 'Нужен оригинал реестра.' : text);
+  const periods=comparison?.periodTotals;
+  if (Number.isInteger(periods?.historicalMinor) && Number.isInteger(periods?.currentMinor)) {
+    messages.push(`Старый период · ${money(periods.historicalMinor)}. Новый период · ${money(periods.currentMinor)}.`);
+  }
   if ([...registryTotals.values()].some(total=>total.totalOnly)) {
     messages.push('В реестре только итог за рейс. Для разнесения нужна разбивка услуг.');
   }
@@ -415,7 +428,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       }
       if (operation==='escalate' && workflow?.workflowVersion===2) button.textContent='Передать старшему на согласование';
     }
-    const urls=workflow?.revocationDocuments??[];
+    const recoveryUrls=workflow?.recoveryDocuments??[];
+    const urls=recoveryUrls.length ? recoveryUrls : (workflow?.revocationDocuments??[]);
     while (revocationLinks.length>2) revocationLinks.pop().remove();
     if (workflow?.workflowVersion===2 && revocationLinks.length) {
       for (let index=revocationLinks.length;index<urls.length;index++) {
@@ -428,8 +442,12 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     for (const [index,link] of revocationLinks.entries()) {
       const url=urls[index];
       link.hidden=!url;
-      if (workflow?.workflowVersion===2) link.textContent=index===0
-        ? 'Открыть счёт в Диадоке' : `Открыть закрывающий документ ${index} в Диадоке`;
+      if (recoveryUrls.length) {
+        link.textContent=recoveryUrls.length===1 ? 'Проверить прежнее поручение в Диадоке'
+          : `Проверить прежнее поручение ${index+1} в Диадоке`;
+      } else if (workflow?.workflowVersion===2) {
+        link.textContent=index===0 ? 'Открыть счёт в Диадоке' : `Открыть закрывающий документ ${index} в Диадоке`;
+      }
       if (url) link.href=url;
       else link.removeAttribute('href');
     }

@@ -73,4 +73,22 @@ $checked=diadoc_invoice_trip_evidence(['pairs'=>diadoc_invoice_trip_pairs($facts
 check_referenced_pdf_register(array_map(static fn(array $line): string=>$line['tripResult']['state'],$checked['services'])
     ===array_fill(0,4,'old_period'),'Old transport and idle lines do not become current trips');
 
+$invoice=['id'=>1,'box_id'=>'box','message_id'=>'invoice','archive_version'=>'invoice-v1'];
+$register=['id'=>2,'box_id'=>'box','message_id'=>'registry','archive_version'=>'registry-v1','archive_member'=>3,'register_scope'=>'verified_pdf'];
+$label='Реестр 63.pdf, с. 1, строка 1';
+$service=['container'=>'ABCD1234567','date'=>'2026-12-10','label'=>'Ставка за рейс',
+    'fields'=>['Y','CW','CX'],'amountMinor'=>13445500,'source'=>$label];
+$review=['invoice_archive_version'=>'invoice-v1','register_source'=>diadoc_invoice_service_register_source($register),
+    'evidence'=>wjson(['registerDocumentId'=>2,'lines'=>[$service],'status'=>'ready','note'=>null,'totalMinor'=>13445500])];
+$verified=diadoc_invoice_service_display($invoice,[$register],[],$review);
+check_referenced_pdf_register(diadoc_invoice_trip_complete_register_positions($verified)
+    && $verified['services'][0]['source']===$label && $verified['services'][0]['sourceKind']==='register',
+    'A reviewed PDF keeps the source label and supplies the machine source only after registry identity checks');
+foreach ([array_replace($register,['archive_version'=>'registry-v2']),array_replace($register,['id'=>7])] as $changed) {
+    $different=diadoc_invoice_service_display($invoice,[$changed],[],$review);
+    check_referenced_pdf_register(empty($different['services'][0]['sourceKind'])
+        && !diadoc_invoice_trip_complete_register_positions($different),
+        'An updated registry or incorrect registry identity does not inherit trusted PDF source');
+}
+
 echo "diadoc referenced PDF register: OK\n";

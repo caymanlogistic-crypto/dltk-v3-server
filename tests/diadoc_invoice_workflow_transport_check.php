@@ -120,6 +120,61 @@ $requestProof=diadoc_invoice_workflow_sync_accounting_proof(diadoc_invoice_workf
 check_workflow_transport(diadoc_incoming_invoice_primary_signature_proved($requestProof,$namedTarget)
     && !diadoc_incoming_invoice_primary_signature_proved($requestProof,['TargetUserId'=>$supplier]),
     'A primary request is confirmed only for the recipient read from the matching resolution');
+
+$oldRecord=['state'=>'operation_failed','last_action'=>'prepare','approved_at'=>null,'accepted_at'=>null];
+$oldPayload=['documents'=>[$row]];
+$oldOperation=['operation'=>'prepare','state'=>'failed','payload'=>wjson($oldPayload),
+    'result'=>wjson([['outcome'=>'unsupported']])];
+$newRules=['DIADOC_INCOMING_INVOICE_WORKFLOW_V2'=>'1']+$config;
+foreach (['queued','awaiting_diadoc','processing','confirmed'] as $oldState) {
+    foreach ([$oldPayload,$oldPayload+['accountingTarget'=>$namedTarget,'dispatch'=>[false]]] as $oldTransportPayload) {
+        $blocked=diadoc_invoice_workflow_sync_result(['state'=>$oldState]+$oldOperation,$oldTransportPayload,$newRules,
+            static fn(): array=>throw new RuntimeException('Legacy preparation must not submit or retry during migration'));
+        check_workflow_transport($blocked===[['outcome'=>'legacy_package_held']],
+            'All legacy prepare states are held before Diadoc transport under the new rules');
+    }
+}
+check_workflow_transport(!diadoc_incoming_invoice_legacy_preparation_requires_hold($oldOperation,
+    $oldPayload+['incomingInvoiceV2'=>true],$newRules), 'The migration guard leaves the normal V2 transport to its full-package check');
+check_workflow_transport(diadoc_incoming_invoice_initial_preparation_failed($oldRecord,$oldOperation)
+    && !diadoc_incoming_invoice_initial_preparation_failed(['approved_at'=>'2026-12-10']+$oldRecord,$oldOperation)
+    && !diadoc_incoming_invoice_initial_preparation_failed(['last_action'=>'approve']+$oldRecord,$oldOperation)
+    && !diadoc_incoming_invoice_initial_preparation_failed($oldRecord,
+        ['payload'=>wjson($oldPayload+['dispatch'=>[]])]+$oldOperation),
+    'A fresh decision is permitted only for an unsupported legacy preparation with no dispatch or prior approval');
+$held=['result'=>'[]','payload'=>wjson($oldPayload+['legacyPackageDispatchBlocked'=>true])]+$oldOperation;
+check_workflow_transport(diadoc_incoming_invoice_initial_preparation_failed($oldRecord,$held)
+    && !diadoc_incoming_invoice_initial_preparation_failed($oldRecord,
+        ['payload'=>wjson($oldPayload+['legacyPackageDispatchBlocked'=>true,'dispatch'=>[false]])]+$held),
+    'Only a held legacy operation with no dispatch evidence can resume from a newly verified package');
+$storedPayload=$oldPayload+['accountingTarget'=>$namedTarget,'dispatch'=>[]];
+$storedOperation=['result'=>wjson([$requestProof])]+$oldOperation;
+$stored=diadoc_incoming_invoice_saved_preparation($storedOperation,$storedPayload);
+$scope=['documents'=>[$row],'primaryRequired'=>true];
+$calls=[];
+$observed=diadoc_incoming_invoice_inspect_saved_preparation($stored,$config,$request);
+check_workflow_transport(array_column($observed,'outcome')===['requested']
+    && array_column($calls,0)===['/V5/GetDocflows','/GetDocumentActions']
+    && diadoc_incoming_invoice_observed_signature_results($scope,$observed)!==null,
+    'An observed prior request uses only lookups and retains the previously saved recipient');
+$calls=[];
+$uncertain=diadoc_incoming_invoice_saved_preparation(['result'=>wjson([['outcome'=>'sending']])]+$oldOperation,
+    $oldPayload+['dispatch'=>[false],'accountingTarget'=>$namedTarget,'legacyPackageDispatchBlocked'=>true]);
+check_workflow_transport($uncertain!==null
+    && array_column(diadoc_incoming_invoice_inspect_saved_preparation($uncertain,$config,$request),'outcome')===['requested']
+    && array_column($calls,0)===['/V5/GetDocflows','/GetDocumentActions'],
+    'A legacy dispatch with a lost response permits only reads for the historical target and document recorded before the call');
+$remote['Docflow']['Resolution']['CurrentResolutionEntityId']=$supplier;
+$remote['Docflow']['Resolution']['ResolutionEntities']['Requests'][0]['Entity']['EntityId']=$supplier;
+$replaced=diadoc_incoming_invoice_inspect_saved_preparation($stored,$config,$request);
+check_workflow_transport(array_column($replaced,'outcome')===['unconfirmed']
+    && diadoc_incoming_invoice_observed_signature_results($scope,$replaced)===null
+    && diadoc_incoming_invoice_observed_signature_results($scope,array_map(static fn(array $proof): array=>
+        ['completionKind'=>'receipt_signature']+$proof,$observed))===null,
+    'A different request and a receipt request cannot confirm the prior primary submission');
+check_workflow_transport(str_contains(diadoc_incoming_invoice_recovery_reason(
+    ['recoveryObservation'=>[['outcome'=>'unavailable']]]),'не удалось прочитать'),
+    'An unavailable response is shown separately from an unconfirmed request');
 unset($response);
 
 $remote['Docflow']=$flow;
@@ -727,5 +782,11 @@ $newTasks=$runRevoke();
 check_workflow_transport($freshReads===[$actEntity] && $newTasks[0]===$confirmedInvoice && count($revokeTaskCalls)===1
     && $revokeTaskCalls[0][1]['MessageId']===$actMessage,
     'A late act never reposts a task for the invoice when its earlier manual dispatch is evidenced in storage');
+$confirmedAct=['outcome'=>'revoked','evidence'=>['revocationStatus'=>'RevocationAccepted',
+    'document'=>diadoc_invoice_workflow_remote_document($kitRows[2])]];
+$rollbackRetry=['workflow_state'=>'revoke_pending','result'=>wjson([$confirmedInvoice,$confirmedAct])]+$archiveOperation;
+check_workflow_transport(diadoc_invoice_workflow_sync_result($rollbackRetry,$revokePayload,[],
+    static fn(): array=>throw new RuntimeException('Unexpected Diadoc request during local rollback retry'))
+    ===[$confirmedInvoice,$confirmedAct], 'Saved cancellation evidence permits a local retry without contacting Diadoc');
 
 echo "Diadoc invoice workflow transport tests passed.\n";

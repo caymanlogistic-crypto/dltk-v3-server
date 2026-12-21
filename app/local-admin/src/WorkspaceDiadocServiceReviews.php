@@ -24,7 +24,10 @@ function diadoc_invoice_service_display(array $invoice,array $registers,array $r
         $reading['serviceReview']=$evidence['status'];
         $reading['serviceReviewNote']=$evidence['note'];
         $reading['serviceInvoiceTotal']=$evidence['totalMinor'];
-        if (($registers[0]['register_scope']??null)==='verified_pdf' && isset($evidence['registerDocumentId'])) {
+        if (($registers[0]['register_scope']??null)==='verified_pdf' && isset($evidence['registerDocumentId'],$registers[0]['id'])
+            && (int)$evidence['registerDocumentId']===(int)$registers[0]['id']) {
+            foreach ($reading['services'] as &$line) $line['sourceKind']='register';
+            unset($line);
             $reading['state']='ready';
             $reading['source']='register';
             $reading['pairs']=diadoc_invoice_trip_pairs($evidence['lines']);

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceCatalog.php';
 
@@ -14,7 +15,7 @@ $active=['state'=>'found','row'=>199];
 $services=[
     ['label'=>'Перевозка','type'=>'part_of_carrier_rate','amountMinor'=>100000,'fields'=>[],'tripResult'=>$active],
     ['label'=>'Выезд за МКАД','type'=>'part_of_carrier_rate','amountMinor'=>3500,'fields'=>[],'tripResult'=>$active],
-    ['label'=>'Простой','amountMinor'=>2000,'fields'=>['DL','DM'],'tripResult'=>['state'=>'old_period']],
+    ['label'=>'Простой','date'=>'2026-12-08','amountMinor'=>2000,'fields'=>['DL','DM'],'tripResult'=>['state'=>'old_period']],
     ['label'=>'Услуга без начисления','amountMinor'=>0],
 ];
 $reading=[
@@ -224,6 +225,103 @@ assert_rate_posting(diadoc_rate_input($document,$row,$plainRegister,false)['mess
 $plainRegister['serviceInvoiceTotal']++;
 assert_rate_posting(diadoc_rate_input($document,$row,$plainRegister,false)['messages']===['Итог услуг не подтверждён.'],
     'A one-kopeck disagreement between the original invoice and a plain register blocks matching');
+$oldRate=['container'=>'ABCD1234567','date'=>'2026-12-08','label'=>'Ставка за рейс','source'=>'register',
+    'fields'=>['Y','CW','CX'],'amountMinor'=>4400000,'registerTripTotalMinor'=>4400000,'tripResult'=>['state'=>'old_period']];
+$newRate=['container'=>'EFGH2345678','date'=>'2026-12-09','label'=>'Ставка за рейс','source'=>'register',
+    'fields'=>['Y','CW','CX'],'amountMinor'=>3700000,'registerTripTotalMinor'=>3700000,'tripResult'=>['state'=>'found','row'=>174]];
+$mixedRegister=['source'=>'register','state'=>'ready','missing'=>0,'undated'=>[],
+    'pairs'=>array_map(static fn(array $line):array=>array_intersect_key($line,['container'=>true,'date'=>true]),[$oldRate,$newRate]),
+    'services'=>[$oldRate,$newRate],'registerTotalChecked'=>true,'serviceInvoiceTotal'=>8100000];
+$mixedInput=diadoc_rate_input($document,$row,$mixedRegister,false,true);
+[$pastLine,$activeLine]=$mixedInput['groups'];
+$comparison=['state'=>'matched','hasDifference'=>false,'total'=>8100000,'lines'=>[$pastLine,$activeLine+['baseMinor'=>3700000]],
+    'periodTotals'=>['currentMinor'=>3700000,'historicalMinor'=>4400000]];
+assert_rate_posting(diadoc_invoice_catalog_original_verified($mixedRegister,$mixedInput,false)
+    && diadoc_invoice_transferable_comparison($comparison)
+    && diadoc_incoming_invoice_review_actions($comparison,'review',true,true,false)===[['approve','escalate'],null],
+    'A complete mixed-period register supports the regular approval path for the verified modern trip');
+$snapshot=diadoc_invoice_workflow_snapshot(['id'=>88,'sellerInn'=>'1234567890'],$comparison,[174=>['record'=>['id'=>991,'values_json'=>wjson(['H'=>'EFGH2345678'])]]]);
+$posting=diadoc_incoming_invoice_posting_periods($snapshot);
+assert_rate_posting($snapshot['total']===8100000 && count($snapshot['lines'])===2 && $snapshot['lines'][0]['recordId']===null
+    && array_column($posting['current'],'recordId')===[991] && array_column($posting['current'],'incomingMinor')===[3700000]
+    && array_column($posting['historical'],'incomingMinor')===[4400000]
+    && $posting===diadoc_incoming_invoice_posting_periods(json_decode(wjson($snapshot),true)),
+    'The snapshot retains the 81000 total while repeated foreground/background selection only writes 37000 to the current trip');
+$snapshotItem=['id'=>88,'sellerInn'=>'1234567890'];
+$snapshotRate=[174=>['record'=>['id'=>991,'row_num'=>174,'updated_at'=>'2026-12-10 13:00:00',
+    'archived'=>false,'values_json'=>wjson(['H'=>'EFGH2345678'])]]];
+$preceding=diadoc_invoice_workflow_snapshot($snapshotItem,$comparison,$snapshotRate);
+unset($preceding['periodTotals'],$preceding['lines'][0]['date'],$preceding['lines'][0]['dateTo'],$preceding['lines'][0]['container']);
+$acceptedMixed=['state'=>'accepted','comparison'=>wjson($preceding),
+    'comparison_revision'=>diadoc_invoice_workflow_comparison_revision($invoiceRow,$snapshotRate)];
+assert_rate_posting(diadoc_invoice_workflow_can_post($acceptedMixed,$invoiceRow,$snapshotItem,$comparison,$snapshotRate),
+    'Legacy accepted decisions remain valid when only historical snapshot display fields and totals were added');
+$changedRate=$snapshotRate;
+$changedRate[174]['record']['updated_at']='2026-12-10 14:00:00';
+foreach ([
+    [array_replace($comparison,['lines'=>[array_replace($pastLine,['date'=>'2026-12-10']),$comparison['lines'][1]]]),$snapshotRate],
+    [array_replace($comparison,['lines'=>[array_replace($pastLine,['incomingMinor'=>4400001]),$comparison['lines'][1]]]),$snapshotRate],
+    [array_replace($comparison,['lines'=>[$pastLine,array_replace($comparison['lines'][1],['baseMinor'=>3695000,'differenceMinor'=>5000])]]),$snapshotRate],
+    [$comparison,$changedRate],
+] as [$revisedComparison,$revisedRate]) assert_rate_posting(!diadoc_invoice_workflow_can_post(
+    $acceptedMixed,$invoiceRow,$snapshotItem,$revisedComparison,$revisedRate),
+    'A changed period, amount or pinned trip revision still invalidates the historical compatibility path');
+
+foreach ([
+    array_replace($comparison,['lines'=>[$pastLine]]),
+    array_replace($comparison,['lines'=>[$pastLine,array_replace($activeLine,['trip'=>null,'issue'=>'Рейс не найден'])]]),
+    array_replace($comparison,['lines'=>[array_replace($pastLine,['date'=>'2026-12-09']),$comparison['lines'][1]]]),
+    array_replace($comparison,['total'=>8099999]),
+] as $unconfirmedMixed) assert_rate_posting(!diadoc_invoice_transferable_comparison($unconfirmedMixed),
+    'An old-only, missing current trip, misclassified date or changed mixed total cannot pass the workflow gate');
+$undatedPast=array_diff_key($oldRate,['date'=>true]);
+$currentCandidate=['id'=>174,'row'=>174,'date'=>'2026-12-10','archived'=>false];
+$currentService=array_replace($newRate,['date'=>'2026-12-10']);
+$undatedReading=diadoc_invoice_trip_evidence(array_replace($mixedRegister,['pairs'=>[],'invoiceDateHint'=>'2026-11-25',
+    'services'=>[$undatedPast,$currentService]]),false,[$undatedPast['container']=>[$currentCandidate],
+        $currentService['container']=>[$currentCandidate]]);
+assert_rate_posting(array_column(array_column($undatedReading['services'],'tripResult'),'state')===['date_missing','found'],
+    'A 25.11 invoice date cannot exclude an undated position that might belong to the 10.12 trip');
+foreach ([$undatedReading,array_replace($undatedReading,['services'=>[$undatedPast,$undatedReading['services'][1]]])] as $legacyUndated) {
+    $groups=diadoc_rate_input($document,$row,$legacyUndated,false,true)['groups'];
+    assert_rate_posting(!$groups[0]['old'] && $groups[0]['issue']==='Нет даты рейса'
+        && count(diadoc_rate_invoice_periods($groups)['current'])===2,
+        'A stale precomputed old_period without a service date does not bypass either gate');
+}
+
+try {
+    diadoc_incoming_invoice_posting_periods(array_replace($snapshot,['lines'=>[array_replace($pastLine,['recordId'=>123]),$snapshot['lines'][1]]]));
+    throw new RuntimeException('An historical row with a write target passed');
+} catch (ApiError $error) {
+    assert_rate_posting($error->publicCode==='invoice_rate_approval','A forged historical write target is rejected');
+}
+$untypedNew=array_replace($activeLine,['key'=>null,'issue'=>'Не определено поле ЛК для услуги']);
+[, $reason]=diadoc_incoming_invoice_review_actions(array_replace($comparison,['state'=>'review','lines'=>[$pastLine,$untypedNew],
+    'registryTripTotals'=>[['trip'=>174,'totalOnly'=>true]]]),'review',false,true,true);
+assert_rate_posting(str_contains($reason,'Старый период') && str_contains($reason,'разбивку услуг'),
+    'The previous period and unallocated modern totals are both visible without granting approval');
+
+$standardDistance=['container'=>'IJKL3456789','date'=>'2026-12-10','source'=>'register','amountMinor'=>4200000,
+    'fields'=>[],'type'=>'part_of_carrier_rate','label'=>'Ставка за рейс','tripResult'=>['state'=>'found','row'=>180]];
+$distance=array_replace($standardDistance,['label'=>'Пробег за МКАД','amountMinor'=>490000]);
+$distanceReading=['source'=>'register','state'=>'empty','missing'=>0,'pairs'=>[],'undated'=>[],
+    'services'=>[$standardDistance,$distance,array_replace($newRate,['tripResult'=>['state'=>'found','row'=>174]])],
+    'carrierRates'=>[['sourceRows'=>[0,1],'baseMinor'=>4200000,'extraMinor'=>490000,'amountMinor'=>4690000,
+        'fields'=>['Y','CW','CX'],'container'=>'IJKL3456789','date'=>'2026-12-10','tripResult'=>['state'=>'found','row'=>180]]],
+    'serviceInvoiceTotal'=>8390000];
+$distanceInput=diadoc_rate_input($document,$row,$distanceReading,false,true);
+assert_rate_posting(diadoc_invoice_catalog_original_verified($distanceReading,$distanceInput,false),
+    'The explicit tariff and mileage, unique trip anchors, and confirmed invoice sum settle the entire register');
+foreach ([
+    array_replace($distanceReading,['services'=>[$standardDistance,array_replace($distance,['label'=>'Неизвестная доплата']),$newRate]]),
+    array_replace($distanceReading,['services'=>[$standardDistance,array_replace($distance,['date'=>'2026-12-11']),$newRate]]),
+    array_replace($distanceReading,['serviceInvoiceTotal'=>8389999]),
+] as $unconfirmedDistance) {
+    assert_rate_posting(!diadoc_invoice_catalog_original_verified($unconfirmedDistance,
+        diadoc_rate_input($document,$row,$unconfirmedDistance,false,true),false),
+        'An untyped surcharge, incorrect date or unconfirmed full amount cannot substitute for registry proof');
+}
+
 assert_rate_posting(diadoc_rate_trip_status(['state'=>'old_period'])==='Старый период · до 09.12.2026'
     && diadoc_rate_trip_status(['state'=>'not_found'])==='Рейс не найден в новой базе'
     && diadoc_rate_trip_status(['state'=>'found','row'=>160],true)==='Даты расходятся',

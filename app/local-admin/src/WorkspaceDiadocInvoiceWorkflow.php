@@ -51,6 +51,21 @@ function diadoc_invoice_workflow_comparison_matches(array $record,array $row,arr
     if (!is_array($snapshot)) return false;
     $sameTrips=$record['comparison_revision']===diadoc_invoice_workflow_comparison_revision($row,$rates);
     $current=diadoc_invoice_workflow_snapshot($item,$comparison,$rates);
+    $periods=diadoc_rate_invoice_periods($current['lines']);
+    if ($sameTrips && !array_key_exists('periodTotals',$snapshot) && !empty($periods['historical']) && $periods['current']) {
+        $totals=diadoc_rate_invoice_period_totals($periods);
+        if (($current['periodTotals']['currentMinor']??null)===$totals['currentMinor']
+            && ($current['periodTotals']['historicalMinor']??null)===$totals['historicalMinor']
+            && array_sum($totals)===($current['total']??null)) {
+            unset($current['periodTotals']);
+            foreach ($snapshot['lines'] as $i=>$line) {
+                if (($line['old']??null)!==true || ($current['lines'][$i]['old']??null)!==true) continue;
+                foreach (['date','dateTo','container'] as $key) {
+                    if (!array_key_exists($key,$line)) unset($current['lines'][$i][$key]);
+                }
+            }
+        }
+    }
     foreach ($snapshot['lines']??[] as $i=>$line) {
         $candidate=$current['lines'][$i]??[];
         if (($line['key']??null)==='idle' && !isset($line['supplement'])
@@ -68,7 +83,7 @@ function diadoc_invoice_workflow_order_snapshot(array $snapshot,bool $sameTrips)
         if (!isset($snapshot[$group])) continue;
         foreach ($snapshot[$group] as &$line) {
             // The pinned trip revision covers the container. Older snapshots may lack its display value.
-            if ($sameTrips) unset($line['container']);
+            if ($sameTrips && empty($line['old'])) unset($line['container']);
             ksort($line,SORT_STRING);
         }
         unset($line);
@@ -380,7 +395,7 @@ function diadoc_invoice_workflow_snapshot(array $item,array $comparison,array $r
         }
         return $line+['recordId'=>$record===null ? null : (int)$record['id']];
     };
-    return array_intersect_key($comparison,array_fill_keys(['state','hasDifference','number','date','supplier','total'],true))
+    return array_intersect_key($comparison,array_fill_keys(['state','hasDifference','number','date','supplier','total','periodTotals'],true))
         +['documentId'=>$item['id'],'sellerInn'=>$item['sellerInn'],
             'lines'=>array_map($withRecord,$comparison['lines']),
             'registryTripTotals'=>array_map($withRecord,$comparison['registryTripTotals']??[])];
