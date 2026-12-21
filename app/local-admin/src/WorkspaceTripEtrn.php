@@ -349,7 +349,8 @@ function workspace_trip_etrn_snapshot(array $doc): ?array {
         }
         return $saved;
     }
-    $record=wquery("SELECT id,source_modified,detail,summary->>'$.status' AS provider_status
+    $record=array_key_exists('mirrorRecord',$doc) ? $doc['mirrorRecord'] : wquery(
+        "SELECT id,source_modified,detail,summary->>'$.status' AS provider_status
         FROM kontur_logistics_transportations WHERE box_id=? AND transportation_id=?",
         [$doc['box_id'],$doc['transportation_id']])->fetch();
     if (!$record) return $saved;
@@ -397,6 +398,25 @@ function workspace_trip_etrn_status_entries(array $table): array {
     return $byTable[$tableId]=$entries;
 }
 
+function workspace_trip_etrn_batch_mirror(array $documents): array {
+    $identity=workspace_trip_etrn_identity();
+    if ($identity['demo'] || $identity['box']==='') return $documents;
+    $ids=[];
+    foreach ($documents as $doc) {
+        if ($doc['box_id']===$identity['box'] && $doc['transportation_id']!==null) $ids[$doc['transportation_id']]=true;
+    }
+    $records=[];
+    foreach (array_chunk(array_keys($ids),250) as $batch) {
+        $marks=implode(',',array_fill(0,count($batch),'?'));
+        $records+=array_column(wquery("SELECT id,transportation_id,source_modified,detail,summary->>'$.status' AS provider_status
+            FROM kontur_logistics_transportations WHERE box_id=? AND transportation_id IN ($marks)",
+            [$identity['box'],...$batch])->fetchAll(),null,'transportation_id');
+    }
+    foreach ($documents as &$doc) $doc['mirrorRecord']=$records[$doc['transportation_id']??'']??null;
+    unset($doc);
+    return $documents;
+}
+
 function workspace_trip_etrn_rows(array $data): array {
     $table=$data['table'];
     $wanted=array_values(array_filter(array_column($data['rows'],'rowIndex'),static fn(int $id): bool=>$id>0));
@@ -406,6 +426,7 @@ function workspace_trip_etrn_rows(array $data): array {
         $marks=implode(',',array_fill(0,count($recordIds),'?'));
         $docs+=array_column(wquery("SELECT * FROM trip_etrn_drafts WHERE record_id IN ($marks)",$recordIds)->fetchAll(),null,'record_id');
     }
+    $docs=workspace_trip_etrn_batch_mirror($docs);
     $candidates=workspace_trip_etrn_mirror_candidates(array_filter($records,static fn(array $record): bool=>
         in_array($docs[$record['id']]['phase']??null,[null,'local','discarded'],true)));
     $statuses=workspace_trip_etrn_status_entries($table);

@@ -55,21 +55,24 @@ function workspace_integration_grid_data(?array $requestedRows, bool $complete, 
             'integration'=>$rowType+$state,
         ];
     }
-    try {
-        $job=crone_status(CRONE_DIADOC_INVOICES_JOB);
-    } catch (ApiError $error) {
-        if ($error->publicCode!=='crone_setup') throw $error;
-        $job=null;
-    }
-    if ($job!==null) {
-        $id=WORKSPACE_INTEGRATION_DIADOC_INVOICES_ROW;
-        $values=['A'=>CRONE_DIADOC_INVOICES_TITLE,'B'=>(string)$job['minutes'],'C'=>'Реквизиты Контур.Диадока',
+    $connectionJobs=[
+        WORKSPACE_INTEGRATION_DIADOC_INVOICES_ROW=>[CRONE_DIADOC_INVOICES_JOB,CRONE_DIADOC_INVOICES_TITLE,'Реквизиты Контур.Диадока'],
+        11=>[CRONE_TRANSPORT_STATUS_JOB,CRONE_TRANSPORT_STATUS_TITLE,'Контур.Диадок и Контур.Логистика'],
+    ];
+    foreach ($connectionJobs as $id=>[$key,$title,$source]) {
+        try {
+            $job=crone_status($key);
+        } catch (ApiError $error) {
+            if ($error->publicCode!=='crone_setup') throw $error;
+            continue;
+        }
+        $values=['A'=>$title,'B'=>(string)$job['minutes'],'C'=>$source,
             'D'=>$job['queued'] ? 'В очереди' : $job['outcome']];
         if ($search==='' || mb_stripos(implode(' ',$values),$search)!==false) {
             $rowIds[]=$id;
             if ($complete || $requestedRows===null || in_array($id,$requestedRows,true)) {
                 $rows[]=['rowIndex'=>$id,'rowLabel'=>count($rowIds),'values'=>$values,
-                    'crone'=>['key'=>CRONE_DIADOC_INVOICES_JOB,'title'=>CRONE_DIADOC_INVOICES_TITLE,'integration'=>true]+$job];
+                    'crone'=>['key'=>$key,'title'=>$title,'integration'=>true]+$job];
             }
         }
     }
