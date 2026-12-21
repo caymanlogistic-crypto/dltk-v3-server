@@ -25,7 +25,7 @@
         <div class="field" data-address-message>
           <p class="field-msg" role="status">
             <span data-address-status>Проверьте адрес в Контуре, чтобы сохранить карточку.</span>
-            <strong data-address-confirmed hidden>Контур подтвердил формат адреса.</strong>
+            <b data-address-confirmed hidden>Контур подтвердил формат адреса.</b>
           </p>
         </div>
         <div data-address-index-action hidden><button class="btn btn-secondary" type="button" data-address-index>Использовать индекс Контура</button></div>
