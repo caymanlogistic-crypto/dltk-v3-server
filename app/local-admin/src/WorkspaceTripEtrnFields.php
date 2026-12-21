@@ -382,7 +382,7 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
 
 function workspace_trip_etrn_source_values(array $table,array $record,?array &$observerDetails=null,?array &$routeDetails=null,
     ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null,?array &$partyCards=null,bool $freshObservers=false,
-    ?array &$directoryCache=null): array {
+    ?array &$directoryCache=null,?array &$sentEzzFields=null): array {
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $links=vitrine_catalog_links($table);
     $references=wquery('SELECT field_key,entry_id FROM record_references WHERE record_id=?',[$record['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -590,23 +590,43 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         foreach (['vehicleModel','vehicleType','trailerModel','trailerType'] as $name) {
             if (!empty($fields[$name])) $sourceLabels[$name]='Транспорт рейса';
         }
-        workspace_trip_etrn_ezz_transport($table,(int)$record['id'],$read('O'),$fields,$sourceLabels);
+        $sentEzzFields=[];
+        workspace_trip_etrn_ezz_sources($table,(int)$record['id'],$read('O'),$fields,$routeDetails,$operators,$sourceLabels,$sentEzzFields);
     }
     return $fields;
 }
 
-function workspace_trip_etrn_ezz_transport(array $table,int $recordId,string $assigned,array &$fields,array &$sourceLabels): void {
-    if ($fields['vehicle']==='' || $fields['carrierInn']==='' || !workspace_ezz_can_view($table)
-        || !workspace_can('field','O','view',$table['id'])) return;
+function workspace_trip_etrn_ezz_sources(array $table,int $recordId,string $assigned,array &$fields,array $route,array $operators,
+    array &$sourceLabels,array &$sentFields): void {
+    if ($fields['carrierInn']==='' || !workspace_ezz_can_view($table)) return;
     $saved=wquery("SELECT d.payload_json,r.title_id,r.transport_details FROM trip_ezz_documents d
-        JOIN trip_ezz_carrier_replies r ON r.record_id=d.record_id AND r.title_id=d.title_id
-        WHERE d.record_id=? AND d.state='accepted' AND r.application_status='applied'",[$recordId])->fetch();
+        LEFT JOIN trip_ezz_carrier_replies r ON d.state='accepted' AND r.record_id=d.record_id
+            AND r.title_id=d.title_id AND r.application_status='applied'
+        WHERE d.record_id=? AND d.state IN ('sent','accepted') AND d.message_id<>'' AND d.entity_id<>''",[$recordId])->fetch();
     if (!$saved) return;
     $trip=workspace_ezz_trips($table,[$recordId],true)[$recordId]??null;
     if ($trip===null || workspace_trip_etrn_incoming_only_client($trip['client_name']??null,
         workspace_string($trip['values']['B']??''))) return;
-    $data=workspace_ezz_version($saved['payload_json'])['data']??[];
+    $version=workspace_ezz_version($saved['payload_json']);
+    $data=$version['data']??[];
     if (($data['carrierInn']??'')!==$fields['carrierInn']) return;
+    $container=vitrine_container_input($fields['number']);
+    $stamp=$version['source']??[];
+    $numberContainers=workspace_trip_etrn_document_containers((string)($data['number']??''))
+        ?: workspace_trip_etrn_document_containers((string)($stamp['planDefaults']['number']??''));
+    if ($numberContainers && $numberContainers!==[$container]) return;
+    if ($numberContainers===[$container]) {
+        $candidates=workspace_trip_etrn_sent_ezz_fields($data,$stamp,$fields,$route,$trip['values'],$operators);
+        $definitions=WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS;
+        foreach ($candidates as $name=>$value) {
+            $column=$definitions[$name][1];
+            if ($column!==null && !workspace_can('field',$column,'view',$table['id'])) continue;
+            if ($name==='loadingPlan' && !workspace_can('field','C','view',$table['id'])) continue;
+            $sentFields[$name]=$value;
+        }
+    }
+
+    if ($saved['title_id']===null || $fields['vehicle']==='' || !workspace_can('field','O','view',$table['id'])) return;
     $transport=json_decode($saved['transport_details']??'null',true,flags:JSON_THROW_ON_ERROR);
     if ($transport) {
         $verified=workspace_trip_etrn_signed_vehicle_fields($transport,$fields['vehicle'],$fields['trailer']);
@@ -622,11 +642,59 @@ function workspace_trip_etrn_ezz_transport(array $table,int $recordId,string $as
         if (!is_string($assignment) || $assignment!==$assigned) return;
         $sourceLabels['vehicle']=$sourceLabels['trailer']='Назначение из Т2 ЭЗЗ';
     }
-    // The order's T1 describes the vehicle as a whole. Its capacities never stand for the tractor or trailer.
-    if (($fields['vehicleType']??'')==='' && ($data['vehicleType']??'')!=='') {
-        $fields['vehicleType']=$data['vehicleType'];
-        $sourceLabels['vehicleType']='Принятая ЭЗЗ';
+}
+
+function workspace_trip_etrn_sent_ezz_fields(array $data,array $stamp,array $fields,array $route,array $tripValues,array $operators=[]): array {
+    $points=$data['points']??[];
+    $slot=workspace_string($tripValues['C']??'');
+    $parties=$stamp['contractParties']??[];
+    $plan=workspace_ezz_slot_start($slot);
+    $containerPlaces=in_array('cargoPlaces',$stamp['selections']['cargoLength']['keys']??[],true);
+    $candidates=[
+        'origin'=>trim(workspace_string($tripValues['E']??''))==='' ? ($points[0]['address']??'') : '',
+        'destination'=>trim(workspace_string($tripValues['K']??''))==='' && count($points)===2 && count($route['deliveries'])<=1
+            ? ($points[1]['address']??'') : '',
+        'loadingPlan'=>($slot==='' || ($plan!=='' && $plan===($stamp['planDefaults']['supplyTime']??null)))
+            ? ($data['supplyTime']??'') : '',
+        'cargoName'=>$data['cargoName']??'',
+        'cargoPlaces'=>$containerPlaces ? '' : ($data['cargoPlaces']??''),
+        'gross'=>$data['cargoGross']??'',
+        'net'=>$data['cargoNet']??'',
+        // The T1 capacities describe the whole combination, not the tractor or trailer individually.
+        'vehicleType'=>$data['vehicleType']??'',
+    ];
+    foreach (['consignor'=>['shipper','senderParticipant'],'carrier'=>['carrier','recipientParticipant']] as $role=>[$party,$participant]) {
+        $inn=$fields[$role.'Inn']??'';
+        if ($inn==='' || $inn!==($data[$party.'Inn']??'')) continue;
+        $kpp=$fields[$role.'Kpp']??'';
+        $sentKpp=$parties[$party.'Kpp']??'';
+        if ($kpp!=='' && $sentKpp!=='' && $kpp!==$sentKpp) continue;
+        $candidates[$role.'Phone']=workspace_trip_etrn_contact_phone((string)($data[$party.'Phone']??''));
+        if (strlen($inn)===12 || ($kpp!=='' && $kpp===$sentKpp)) {
+            $id=$data[$participant]??'';
+            $operator=$operators[$role]??'';
+            if (preg_match('/^[A-Za-z0-9@.\-]{4,46}$/D',$id) && ($operator==='' || strcasecmp(substr($id,0,3),$operator)===0)) {
+                $candidates[$role.'Edo']=$id;
+            }
+        }
     }
+
+    $values=[];
+    foreach ($candidates as $name=>$value) {
+        if (($fields[$name]??'')!=='' || !is_string($value) || trim($value)==='' || mb_strlen($value)>1000
+            || preg_match('/[\x00-\x1f]/',$value)) continue;
+        $value=trim($value);
+        try {
+            workspace_trip_etrn_validate_field($name,$value);
+        } catch (ApiError) {
+            continue;
+        }
+        $values[$name]=$value;
+    }
+    $gross=workspace_trip_etrn_weight_number($values['gross']??$fields['gross']??'');
+    $net=workspace_trip_etrn_weight_number($values['net']??$fields['net']??'');
+    if ($gross!==null && $net!==null && $net>$gross) unset($values['gross'],$values['net']);
+    return $values;
 }
 
 function workspace_trip_etrn_signed_vehicle_fields(array $transport,string $tractor,string $trailer): ?array {
