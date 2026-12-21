@@ -2,7 +2,6 @@
 declare(strict_types=1);
 require_once __DIR__.'/IntegrationDiadoc.php';
 require_once __DIR__.'/WorkspaceEzzDiadocErrors.php';
-require_once __DIR__.'/WorkspaceEzzCarrierAddress.php';
 
 const WORKSPACE_EZZ_DIADOC_TYPE='LogisticsOrderRequest';
 const WORKSPACE_EZZ_DIADOC_VERSION='zakzvper_05_01_01';
@@ -197,50 +196,48 @@ function workspace_ezz_diadoc_mchd_title_matches(string $xml,array $profile): bo
         && trim($poa->item(0)->getAttribute('ДатаДовер'))!=='' && trim($poa->item(0)->getAttribute('ИдСистХран'))!=='';
 }
 
-function workspace_ezz_diadoc_carrier_details(array $data,array $organization): ?array {
-    $address=$organization['Address']['RussianAddress']??null;
-    if (($organization['OrganizationType']??'')!=='Juridical' || !empty($organization['IsForeign'])
-        || ($organization['Inn']??'')!==$data['carrierInn'] || !is_array($address)
-        || !empty($organization['Address']['GarAddress']) || !empty($organization['Address']['ForeignAddress'])) return null;
-    $apartment=$address['Apartment']??null;
-    if (!is_string($apartment) || mb_strlen($apartment)<=20
-        || !preg_match('~\A\h*помещение\h+([0-9][0-9\p{L}/-]*),\h*офис\h+([0-9][0-9\p{L}/-]*)\h*\z~iu',$apartment,$parts)) {
-        return null;
-    }
-    $short='пом. '.$parts[1].', оф. '.$parts[2];
-    $name=$organization['FullName']??'';
-    $kpp=$organization['Kpp']??'';
-    $participant=$organization['FnsParticipantId']??'';
-    if (mb_strlen($short)>20 || !is_string($name) || trim($name)==='' || !is_string($kpp)
-        || !preg_match('/^[0-9]{9}$/D',$kpp) || !is_string($participant) || $participant===''
-        || ($data['recipientParticipant']!=='' && $data['recipientParticipant']!==$participant)
-        || !is_string($address['Region']??null) || trim($address['Region'])==='') return null;
-    $address['Apartment']=$short;
-    $addressFields=array_fill_keys(['ZipCode','Region','Territory','City','Locality','Street','Building','Block','Apartment'],true);
-    $titleAddress=array_intersect_key($address,$addressFields);
-    if (is_string($address['OtherInformation']??null)) $titleAddress['OtherInfo']=$address['OtherInformation'];
-    if (array_filter($titleAddress,'is_string')!==$titleAddress) return null;
-    $ogrn=$organization['Ogrn']??'';
-    return ['attributes'=>['OrgType'=>'2','OrgName'=>$name,'Inn'=>$organization['Inn'],'Kpp'=>$kpp,
-        'Ogrn'=>is_string($ogrn) ? $ogrn : '','FnsParticipantId'=>$participant],'address'=>$titleAddress];
-}
-
-function workspace_ezz_diadoc_carrier_address_details(array $data,array $organization,array $address): ?array {
-    $legacy=workspace_ezz_diadoc_carrier_details($data,$organization);
-    if (!$address || ($legacy!==null && ($address['Apartment']??'')!==$legacy['address']['Apartment'])) return $legacy;
-    $identity=workspace_ezz_carrier_address_identity($data,$organization);
+function workspace_ezz_diadoc_carrier_identity(array $data,array $organization): array {
+    $inn=$organization['Inn']??null;
     $name=$organization['FullName']??null;
-    if ($identity===null || !workspace_ezz_carrier_address_valid($address)
-        || !is_string($name) || trim($name)==='' || mb_strlen($name)>1000) return $legacy;
+    $participant=$organization['FnsParticipantId']??null;
+    $type=$organization['OrganizationType']??'';
+    $foreign=!empty($organization['IsForeign']);
+    $orgType=$foreign ? '4' : match($type) {
+        'Individual'=>'1',
+        'Juridical'=>'2',
+        'PhysicalPerson'=>'3',
+        default=>'',
+    };
+    if (!is_string($inn) || $inn!==$data['carrierInn'] || !is_string($name) || trim($name)==='' || mb_strlen($name)>1000
+        || !is_string($participant) || !preg_match('/^[A-Za-z0-9@.\-]{4,46}$/D',$participant)
+        || (($data['recipientParticipant']??'')!=='' && strcasecmp($data['recipientParticipant'],$participant)!==0)
+        || $orgType==='') {
+        throw new IntegrationServiceError('configuration','Не удалось подтвердить реквизиты перевозчика по его ящику Диадока.');
+    }
+    $identity=['OrgType'=>$orgType,'OrgName'=>$name,'FnsParticipantId'=>$participant];
+    if ($foreign) {
+        $foreignId=$organization['ForeignInformation']['ForeignTaxpayerCode']??'';
+        if (is_string($foreignId) && trim($foreignId)!=='' && mb_strlen($foreignId)<=255) {
+            return $identity+['LegalEntityId'=>$foreignId];
+        }
+        if (mb_strlen($name)>255) {
+            throw new IntegrationServiceError('configuration','Не удалось подтвердить идентификатор иностранного перевозчика.');
+        }
+        return $identity+['OrganizationOrPersonInfo'=>$name];
+    }
+    $legal=$type==='Juridical';
+    $kpp=$legal ? ($organization['Kpp']??'') : '';
+    if (!preg_match($legal ? '/^[0-9]{10}$/D' : '/^[0-9]{12}$/D',$inn)
+        || !is_string($kpp) || ($kpp!=='' && !preg_match('/^[0-9]{9}$/D',$kpp))) {
+        throw new IntegrationServiceError('configuration','ИНН или КПП перевозчика в Диадоке не соответствует типу контрагента.');
+    }
     $ogrn=$organization['Ogrn']??'';
-    $legal=$identity['type']==='LEGAL';
-    return ['attributes'=>['OrgType'=>$legal ? '2' : '1','OrgName'=>$name,'Inn'=>$identity['inn'],'Kpp'=>$identity['kpp'],
-        'Ogrn'=>is_string($ogrn) && preg_match($legal ? '/^[0-9]{13}$/D' : '/^[0-9]{15}$/D',$ogrn) ? $ogrn : '',
-        'FnsParticipantId'=>$organization['FnsParticipantId']],'address'=>$address,'fromDadata'=>true];
+    return $identity+['Inn'=>$inn,'Kpp'=>$kpp,
+        'Ogrn'=>is_string($ogrn) && preg_match($legal ? '/^[0-9]{13}$/D' : '/^[0-9]{15}$/D',$ogrn) ? $ogrn : ''];
 }
 
-function workspace_ezz_diadoc_xml(array $data,?string $thumbprint=null,array $carrierOrganization=[],array $carrierAddress=[],
-    ?bool &$usesCarrierAddress=null): string {
+function workspace_ezz_diadoc_xml(array $data,array $carrierOrganization,?string $thumbprint=null): string {
+    $carrierIdentity=workspace_ezz_diadoc_carrier_identity($data,$carrierOrganization);
     $doc=new DOMDocument('1.0','utf-8');
     $title=$doc->appendChild($doc->createElement('LogisticsOrderRequestSenderTitle'));
     $date=static fn(string $value): string=>implode('.',array_reverse(explode('-',$value)));
@@ -248,7 +245,7 @@ function workspace_ezz_diadoc_xml(array $data,?string $thumbprint=null,array $ca
         (new DateTimeImmutable($value,new DateTimeZone('Europe/Moscow')))->format('d.m.Y\TH:i:sP');
     foreach (['Number'=>$data['number'],'Date'=>$date($data['date']),'Function'=>'Application',
         'DocumentCreator'=>$data['creator'],'SenderFnsParticipantId'=>$data['senderParticipant'],
-        'RecipientFnsParticipantId'=>$data['recipientParticipant']] as $name=>$value) {
+        'RecipientFnsParticipantId'=>$carrierIdentity['FnsParticipantId']] as $name=>$value) {
         if ($value!=='') $title->setAttribute($name,$value);
     }
     if ($data['contractNumber']!=='') {
@@ -261,21 +258,14 @@ function workspace_ezz_diadoc_xml(array $data,?string $thumbprint=null,array $ca
     }
     $order=workspace_ezz_xml_element($title,'OrderRequest',['SanitaryRequirements'=>$data['sanitary'],
         'FoodRequirements'=>$data['food'],'OtherRequirements'=>$data['other'],'TransportationDeadlines'=>$data['deadlines']]);
-    $carrierDetails=workspace_ezz_diadoc_carrier_address_details($data,$carrierOrganization,$carrierAddress);
-    $usesCarrierAddress=!empty($carrierDetails['fromDadata']);
-    foreach (['Shipper','Carrier'] as $side) {
-        $organization=workspace_ezz_xml_element($order,$side);
-        $role=strtolower($side);
-        $details=$side==='Carrier' ? $carrierDetails : null;
-        $reference=$details===null
-            ? workspace_ezz_xml_element($organization,'OrganizationReference',['BoxId'=>$data[$role.'Box']])
-            : workspace_ezz_xml_element($organization,'OrganizationDetails',$details['attributes']);
-        $phone=workspace_ezz_xml_element(workspace_ezz_xml_element($reference,'Phones'),'Phone');
-        $phone->appendChild($doc->createTextNode($data[$role.'Phone']));
-        if ($details!==null) {
-            workspace_ezz_xml_element(workspace_ezz_xml_element($reference,'Address'),'RussianAddress',$details['address']);
-        }
-    }
+    $shipper=workspace_ezz_xml_element($order,'Shipper');
+    $shipperReference=workspace_ezz_xml_element($shipper,'OrganizationReference',['BoxId'=>$data['shipperBox']]);
+    $shipperPhone=workspace_ezz_xml_element(workspace_ezz_xml_element($shipperReference,'Phones'),'Phone');
+    $shipperPhone->appendChild($doc->createTextNode($data['shipperPhone']));
+    $carrier=workspace_ezz_xml_element($order,'Carrier');
+    $carrierDetails=workspace_ezz_xml_element($carrier,'OrganizationDetails',$carrierIdentity);
+    $carrierPhone=workspace_ezz_xml_element(workspace_ezz_xml_element($carrierDetails,'Phones'),'Phone');
+    $carrierPhone->appendChild($doc->createTextNode($data['carrierPhone']));
     $address=static function(DOMElement $point,string $value): void {
         $wrapper=workspace_ezz_xml_element($point,'Address');
         workspace_ezz_xml_element(workspace_ezz_xml_element($wrapper,'Address'),'ForeignAddress',['Country'=>'643','Address'=>$value]);
@@ -362,7 +352,6 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
         || !workspace_ezz_same_version(workspace_ezz_version($document['pending_json']),$wanted)) return;
     $pending=wquery('SELECT post_attempted,post_content FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch();
     $wasAttempted=!empty($pending['post_attempted']);
-    $usesCarrierAddress=false;
     try {
         $access=integration_diadoc_access(true);
         if ($wasAttempted) {
@@ -381,10 +370,9 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
             $query=http_build_query(['boxId'=>$data['shipperBox'],'documentTypeNamedId'=>WORKSPACE_EZZ_DIADOC_TYPE,
                 'documentFunction'=>'default','documentVersion'=>WORKSPACE_EZZ_DIADOC_VERSION,'titleIndex'=>0],'','&',PHP_QUERY_RFC3986);
             $thumbprint=workspace_ezz_diadoc_live_draft_enabled() ? workspace_ezz_diadoc_signer_certificate($access,$data) : null;
-            $carrierAddress=workspace_ezz_carrier_legal_address((int)$trip['carrier_id'],$data,$carrierOrganization,$carrierAddressSource);
             $xml=integration_diadoc_http(INTEGRATION_DIADOC_API.'/GenerateTitleXml?'.$query,
                 ['Authorization: Bearer '.$access,'Content-Type: application/xml; charset=utf-8','Accept: application/xml'],
-                workspace_ezz_diadoc_xml($data,$thumbprint,$carrierOrganization,$carrierAddress,$usesCarrierAddress),2_000_000);
+                workspace_ezz_diadoc_xml($data,$carrierOrganization,$thumbprint),2_000_000);
         }
     } catch (IntegrationServiceError $error) {
         if (!$wasAttempted) workspace_ezz_diadoc_discard_pending($id,$expected,$wanted,'rejected',$table);
@@ -421,7 +409,7 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
         }
         throw new ApiError('ezz_pending','Контур ещё сохраняет черновик или ответ потерян. Откройте заявку для проверки.',409);
     }
-    $saved=workspace_transaction(static function() use ($id,$operation,$expected,$wanted,$result,$attachment): bool {
+    workspace_transaction(static function() use ($id,$operation,$expected,$wanted,$result,$attachment): bool {
         $document=workspace_ezz_document($id,true);
         if (!$document || (int)$document['revision']!==$expected || $document['operation_id']!==$operation) return false;
         workspace_ezz_record_observation($document,['revision'=>$expected+1,'state'=>'draft',
@@ -433,13 +421,6 @@ function workspace_ezz_diadoc_send_pending(array $table,int $id,string $operatio
             [preg_replace('/\.xml$/i','',$attachment['FileName']),$result['MessageId'],$id]);
         return true;
     });
-    if ($saved && $usesCarrierAddress && $carrierAddressSource==='DaData') {
-        try {
-            workspace_ezz_remember_carrier_legal_address($table,$trip,$data,$carrierOrganization,$carrierAddress);
-        } catch (Throwable $error) {
-            error_log('EZZ carrier address was not stored: '.get_class($error));
-        }
-    }
 }
 
 function workspace_ezz_diadoc_post_body(array $data,string $xml,?string $previousMessage): array {
