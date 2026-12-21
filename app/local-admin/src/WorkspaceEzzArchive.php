@@ -118,9 +118,13 @@ function workspace_ezz_duplicate(array $trip,string $number,array $sender): ?str
     return $match;
 }
 
-function workspace_ezz_require_unissued(int $id): void {
-    if (isset(workspace_ezz_archived_trips([$id])[$id])) {
+function workspace_ezz_require_unissued(int $id,bool $forSending=false): void {
+    $parallel=$forSending ? [] : null;
+    if (isset(workspace_ezz_archived_trips([$id],$parallel)[$id])) {
         throw new ApiError('ezz_archived','На этот рейс уже оформлена ЭЗЗ. Откройте её статус для сведений об архивной заявке.',409);
+    }
+    if (isset($parallel[$id]) && $parallel[$id]['status']!=='annulled') {
+        throw new ApiError('ezz_duplicate','Для этого рейса найдена действующая внешняя ЭЗЗ. Сверьте её с черновиком перед отправкой.',409);
     }
 }
 
