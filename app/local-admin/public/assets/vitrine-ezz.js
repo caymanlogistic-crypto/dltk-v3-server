@@ -1225,15 +1225,16 @@
     open(dialog, button);
   }, true);
   document.addEventListener('click', event => {
-    let button = event.target.closest('[data-ezz-open]');
-    if (!button && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey
-        && !window.VitrineRangePaste?.busy()) {
-      button = event.target.closest('td[data-ezz-record]')?.querySelector(':scope > [data-ezz-open]');
-    }
-    if (button) {
-      const dialog = document.querySelector('[data-ezz-dialog]');
-      if (dialog) open(dialog, button);
-      return;
+    // The grid activates the button on double-click or Enter/F2. Keep native button and touch activation.
+    if ((event.detail === 0 || event.pointerType === 'touch') && !event.defaultPrevented && !event.ctrlKey
+        && !event.metaKey && !event.shiftKey && !event.altKey && !window.VitrineRangePaste?.busy()) {
+      const button = event.target.closest('[data-ezz-open]')
+        ?? (event.pointerType === 'touch' ? event.target.closest('td[data-ezz-record]')?.querySelector(':scope > [data-ezz-open]') : null);
+      if (button && !button.disabled) {
+        const dialog = document.querySelector('[data-ezz-dialog]');
+        if (dialog) open(dialog, button);
+        return;
+      }
     }
     const dialog = event.target.closest('[data-ezz-dialog][open]');
     if (!dialog) return;

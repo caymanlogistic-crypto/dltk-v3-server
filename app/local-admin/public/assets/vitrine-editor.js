@@ -1377,6 +1377,10 @@
     }
   }
   function open(cell, firstCharacter = null, commandTime) {
+    if (cell.hasAttribute('data-ezz-record')) {
+      cell.querySelector(':scope > [data-ezz-open]')?.click();
+      return;
+    }
     const tripLogistEditor=cell.hasAttribute('data-trip-logist-editor');
     if (terminalFieldBlocked(cell)) return;
     if (window.VitrineTripDelivered?.blocked(cell)) return;
@@ -1888,7 +1892,7 @@
     else report(active.saving ? 'Дождитесь сохранения ячейки.' : 'Сначала сохраните правку или нажмите «Отмена»');
     if (!isTripGrid) (active.field.disabled && active.requestField ? active.requestField : active.field).focus();
   }, true);
-  const clickedCell = event => event.target.closest('button, a[href], input, select, textarea')
+  const clickedCell = event => event.target.closest('button:not([data-ezz-open]), a[href], input, select, textarea')
     ? null : event.target.closest('td[data-edit-cell]');
   table?.addEventListener('click', event => {
     const passwordAction = event.target.closest('[data-password-cell-action]');
@@ -1905,6 +1909,7 @@
     if (isTripGrid && (event.ctrlKey || event.metaKey)) return;
     const cell = clickedCell(event);
     if (!cell || window.VitrineRangePaste?.busy()) return;
+    if (cell.hasAttribute('data-ezz-record') && (active || event.shiftKey || event.altKey)) return;
     open(cell,null,event.timeStamp);
   });
   const editableCells = () => Array.from(document.querySelectorAll('td[data-edit-cell]'));
