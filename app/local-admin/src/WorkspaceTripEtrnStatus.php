@@ -14,11 +14,23 @@ function workspace_trip_etrn_cell_status(string $label,array $entries,bool $exte
     if (!$entry && $label===WORKSPACE_ETRN_RELEASE_LABEL) {
         $entry=$entries[vitrine_catalog_key('СЭТ (сделать ЭТРН)')]??null;
     }
-    if (!$entry && preg_match('/^(.*) · (Т[1-7])$/uD',$label,$parts)) {
-        $entry=$entries[vitrine_catalog_key($parts[1])]??null;
-        if ($entry) $entry['name'].=' · '.$parts[2];
+    $stageName=$label;
+    if (preg_match('/^(.*) · (Т[1-7])$/uD',$label,$parts)) {
+        $stageName=$parts[1];
+        if (!$entry) {
+            $entry=$entries[vitrine_catalog_key($stageName)]??null;
+            if ($entry) $entry['name'].=' · '.$parts[2];
+        }
     }
-    $fill=$external ? workspace_directory_color('Серый') : (string)($entry['color']??'');
+    $equivalent=match ($stageName) {
+        'Черновик ДЛТК','Локальный черновик','Создан черновик в Контур.Логистике','Создан черновик в Диадоке'=>'draft',
+        'Ожидает подтверждения'=>'sending',
+        'Передано перевозчику','Ждём перевозчика'=>'sent',
+        'Завершена'=>'accepted',
+        'Отказ в приёме','Отказ в приёмке','Ошибка подписи'=>'rejected',
+        default=>null,
+    };
+    $fill=$external ? workspace_directory_color('Серый') : (workspace_ezz_status_color($equivalent)??(string)($entry['color']??''));
     return ['label'=>$label===WORKSPACE_ETRN_RELEASE_LABEL ? $label : ($entry['name']??$label),
         'fill'=>preg_match('/^#[0-9a-f]{6}$/iD',$fill) ? $fill : ''];
 }

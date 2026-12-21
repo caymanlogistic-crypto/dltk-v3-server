@@ -256,8 +256,11 @@ const WORKSPACE_TRIP_SETTLEMENT_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COL
     WORKSPACE_TRIP_IDLE_INVOICE_COLUMN,...WORKSPACE_TRIP_IDLE_INVOICE_FACTS];
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'AZ','BA','BB','BC','BD','BE','BF',
     ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
+const WORKSPACE_ETRN_LEGACY_COLUMNS=['DW','F','H','B','S','DY'];
+const WORKSPACE_ETRN_SOURCE_COLUMNS=['DX','E','K','L','C','W','I','AI','J','AJ','AK','O','P','Q','R',
+    'AA','AB','AC','AD','AE','AF','AG','DP'];
 const WORKSPACE_TRIP_VIEW_COLUMNS=[
-    'etrn'=>['DW','F','H','B','S','DY'],
+    'etrn'=>[...WORKSPACE_ETRN_LEGACY_COLUMNS,...WORKSPACE_ETRN_SOURCE_COLUMNS],
     'ezz'=>WORKSPACE_EZZ_DEFAULT_COLUMNS,
     'terminal-expenses'=>WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS,
     'counterparty-settlements'=>[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'X','Y','Z','DF','CZ','DB','DH','DG',WORKSPACE_TRIP_IDLE_INVOICE_COLUMN],
@@ -287,7 +290,7 @@ function workspace_trip_settlement_columns_unavailable_to_tab(): array {
 function workspace_project_trip_api_columns(array $columns): array {
     if (($_GET['tripView']??null)==='etrn') {
         return ($_GET['tripEtrnAllColumns']??null)==='1' ? $columns : array_values(array_filter($columns,
-            static fn(array $column): bool=>in_array($column['letter'],WORKSPACE_TRIP_VIEW_COLUMNS['etrn'],true)));
+            static fn(array $column): bool=>in_array($column['letter'],WORKSPACE_ETRN_LEGACY_COLUMNS,true)));
     }
     $services=($_GET['tripServiceColumns']??null)==='1';
     $operations=($_GET['tripOperationColumns']??null)==='1';
@@ -372,7 +375,8 @@ function workspace_trip_view_layout(array $grid,string $view): array {
     $grid['defaultHiddenColumns']=array_values(array_diff(
         array_column($grid['columns'],'letter'),WORKSPACE_TRIP_VIEW_COLUMNS[$view]
     ));
-    if (in_array($view,['etrn','ezz'],true)) $grid['columnVisibilityVersion']=1;
+    if ($view==='etrn') $grid['columnVisibilityVersion']=2;
+    if ($view==='ezz') $grid['columnVisibilityVersion']=1;
     if ($view==='terminal-expenses') {
         $grid['columnOrderVersion']=2;
         $grid['columnOrderBlock']=WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER;

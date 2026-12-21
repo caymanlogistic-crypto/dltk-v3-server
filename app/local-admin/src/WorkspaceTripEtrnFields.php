@@ -22,13 +22,14 @@ const WORKSPACE_TRIP_ETRN_FIELDS=[
     'driver'=>['Водитель','P',true], 'vehicle'=>['Тягач','O',true], 'trailer'=>['Полуприцеп','O',false],
     'loadingPlan'=>['План подачи','W',true],
     'cargoName'=>['Отгрузочное наименование','AK',true], 'cargoPlaces'=>['Количество мест','AJ',true],
+    'containerType'=>['Тип контейнера','I',false],
     'gross'=>['Масса брутто, кг','AI',true], 'net'=>['Масса нетто, кг','AI',false],
     'cargoCondition'=>['Состояние груза',null,true], 'package'=>['Упаковка',null,true],
     'seal'=>['Состояние пломбы',null,true], 'weightMethod'=>['Метод определения массы',null,true],
     'observers'=>['Наблюдатели · ИНН','AG',false],
 ];
 
-const WORKSPACE_TRIP_ETRN_FIXED_FIELDS=['number','deliveryDate','orderNumber','orderDate','loadingParty','cargoCondition','package','seal','weightMethod','observers'];
+const WORKSPACE_TRIP_ETRN_FIXED_FIELDS=['number','deliveryDate','orderNumber','orderDate','loadingParty','cargoCondition','package','seal','weightMethod','observers','loadingTimezone','containerType'];
 
 function workspace_trip_etrn_manual_sources(array $sources,array $record,array $route): array {
     $raw=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
@@ -62,12 +63,20 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record,array $
         [['J','AI','AJ','AK','I','H'],['loadingPlaces','mark','containerCode']], [['AG'],['observers']],
     ];
     $fingerprints=[];
+    $ownerSources=array_intersect_key($sources,array_flip(['loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone']));
+    $sources=array_diff_key($sources,$ownerSources);
     foreach ($groups as [$columns,$fields]) {
         $parts=[array_intersect_key($sources,array_fill_keys($fields,true)),
             array_map(static fn(string $column): mixed=>$raw[$column]??null,$columns)];
         if (in_array('K',$columns,true)) $parts[]=$route['deliveries'];
         $fingerprint=hash('sha256',wjson($parts));
         foreach ($fields as $field) $fingerprints[$field]=$fingerprint;
+    }
+    if ($ownerSources) {
+        $stamp=hash('sha256',wjson([$fingerprints['loadingOwnerMode'],$ownerSources]));
+        foreach (['loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone','loadingOwnerReason'] as $field) {
+            $fingerprints[$field]=$stamp;
+        }
     }
     return $fingerprints;
 }
@@ -417,13 +426,18 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         if ($revision!==false) {
             $carrierId=$candidateId;
             $entry=workspace_carrier_entry_details($carrierId);
+            $official=workspace_carrier_official_name($entry,workspace_client_catalog_metadata('carrier_fleet_'.$carrierId));
+            if ($official!=='') {
+                $carrier['name']=$official;
+                $sourceLabels['carrier']='Перевозчики · G «Официальное наименование»';
+            }
             $carrier['inn']=$entry['B'] ?: $carrier['inn'];
             $carrier['kpp']=$entry['kpp'] ?: $carrier['kpp'];
             $carrier['edo']=$entry['edoId'];
             $operators['carrier']=$carrier['edo']==='' ? workspace_trip_etrn_carrier_operator($carrierCatalog,$carrierId,$entry['C']) : '';
             if ($entry['B']!=='') {
                 $partyCards['carrier']=['id'=>$carrierId,'catalogId'=>$carrierCatalog,'kind'=>'carriers',
-                    'revision'=>(int)$revision,'inn'=>$entry['B'],'kpp'=>$entry['kpp'],'edo'=>$entry['edoId']];
+                    'revision'=>(int)$revision,'inn'=>$entry['B'],'kpp'=>$entry['kpp'],'edo'=>$entry['edoId'],'official'=>$official];
             }
         }
     }
@@ -451,6 +465,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     $terminalCatalog=$links['E']['id']??null;
     $terminal=$read('E');
     $origin='';
+    $terminalOwner=[];
     if ($terminal!=='' && $terminalCatalog && workspace_can('catalog',(string)$terminalCatalog,'view',$table['id'])) {
         $entry=(int)($references['E']??wquery('SELECT id FROM catalog_entries WHERE catalog_id=? AND active=1 AND normalized=?',
             [$terminalCatalog,vitrine_catalog_key($terminal)])->fetchColumn());
@@ -462,6 +477,19 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $details['entries'][$entry]??[])));
         if ($address!=='' && !str_contains($address,"\n")) $origin=$address;
         elseif ($address==='' && count($addresses)===1) $origin=reset($addresses);
+        if ($origin!=='' && workspace_role_matrix_can('terminal.main')) {
+            $selectedTerminal=workspace_ezz_loading_terminal_details($details['entries'][$entry]??[]);
+            if ($selectedTerminal['address']===$origin && $selectedTerminal['ownerInn']!=='') {
+                $inn=$selectedTerminal['ownerInn'];
+                $name=trim((string)($details['officialRequisites'][$inn]['name']??''));
+                if ($name==='') {
+                    $names=$directoryCache===null ? workspace_ezz_loading_owner_names()
+                        : ($directoryCache['loadingOwnerNames']??=workspace_ezz_loading_owner_names());
+                    $name=$names[$inn]??'';
+                }
+                $terminalOwner=['inn'=>$inn,'name'=>$name];
+            }
+        }
     }
     $routeDetails=['origin'=>$origin,'deliveries'=>$deliveries];
     $date=$read('F')==='' ? null : workspace_trip_date_key($values['F']);
@@ -518,7 +546,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         'origin'=>$origin,'destination'=>$destination,'driver'=>$read('P'),'vehicle'=>$vehicle,'trailer'=>$trailer,
         'loadingPlan'=>workspace_trip_etrn_plan($date,$read('W'),$destination),
         'cargoName'=>$read('AK'),'cargoPlaces'=>workspace_trip_etrn_cargo_places($read('AJ')),'gross'=>$gross,'net'=>$net,'cargoCondition'=>'новое',
-        'package'=>'контейнер','seal'=>'За исправной пломбой','weightMethod'=>'01',
+        'package'=>'контейнер','seal'=>'За исправной пломбой','weightMethod'=>'01','containerType'=>$read('I'),
         'observers'=>implode(', ',array_unique(array_filter(array_column($observerDetails,'inn'))))];
     foreach ($parties as $role=>$party) {
         $fields[$role]=$party['name'];
@@ -528,6 +556,16 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     }
     $fields=array_intersect_key($fields,WORKSPACE_TRIP_ETRN_FIELDS);
     if ($diadoc) {
+        if ($terminalOwner && $fields['consignorInn']!=='') {
+            $fields['loadingOwnerMode']=$terminalOwner['inn']===$fields['consignorInn'] ? '1' : '2';
+            if ($fields['loadingOwnerMode']==='2') {
+                $fields['loadingOwnerInn']=$terminalOwner['inn'];
+                $fields['loadingOwnerName']=$terminalOwner['name'];
+            }
+            foreach (['loadingOwnerMode','loadingOwnerInn','loadingOwnerName'] as $name) {
+                if (!empty($fields[$name])) $sourceLabels[$name]='Владелец площадки · Терминалы';
+            }
+        }
         $orgInn=workspace_trip_etrn_identity()['inn'];
         if ($orgInn!=='' && $fields['consignorInn']!=='') {
             $fields['loaderMode']=$fields['consignorInn']===$orgInn ? '1' : '2';
@@ -540,6 +578,8 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         $fields=array_replace($fields,workspace_trip_etrn_driver_sources($table,(int)$record['id'],(int)($links['P']['id']??0),
             (int)($references['P']??0),$fields['driver'],$read('Q'),$read('R')));
         $fields+=workspace_trip_etrn_vehicle_sources($table,$values,$links,$fields,$carrierId);
+        $fields['loadingTimezone']='+03:00';
+        $sourceLabels['loadingTimezone']='Московское время';
         if ($destination!=='') {
             $fields['consigneePhone']=$consigneePhone ?: workspace_trip_etrn_contact_phone($read('L'));
             if ($consigneePhone!=='') $sourceLabels['consigneePhone']='Основной телефон выбранной точки выгрузки';
@@ -550,6 +590,56 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         foreach (['vehicleModel','vehicleType','trailerModel','trailerType'] as $name) {
             if (!empty($fields[$name])) $sourceLabels[$name]='Транспорт рейса';
         }
+        workspace_trip_etrn_ezz_transport($table,(int)$record['id'],$read('O'),$fields,$sourceLabels);
     }
     return $fields;
+}
+
+function workspace_trip_etrn_ezz_transport(array $table,int $recordId,string $assigned,array &$fields,array &$sourceLabels): void {
+    if ($fields['vehicle']==='' || $fields['carrierInn']==='' || !workspace_ezz_can_view($table)
+        || !workspace_can('field','O','view',$table['id'])) return;
+    $saved=wquery("SELECT d.payload_json,r.title_id,r.transport_details FROM trip_ezz_documents d
+        JOIN trip_ezz_carrier_replies r ON r.record_id=d.record_id AND r.title_id=d.title_id
+        WHERE d.record_id=? AND d.state='accepted' AND r.application_status='applied'",[$recordId])->fetch();
+    if (!$saved) return;
+    $trip=workspace_ezz_trips($table,[$recordId],true)[$recordId]??null;
+    if ($trip===null || !empty($trip['ezzExcluded'])) return;
+    $data=workspace_ezz_version($saved['payload_json'])['data']??[];
+    if (($data['carrierInn']??'')!==$fields['carrierInn']) return;
+    $transport=json_decode($saved['transport_details']??'null',true,flags:JSON_THROW_ON_ERROR);
+    if ($transport) {
+        $verified=workspace_trip_etrn_signed_vehicle_fields($transport,$fields['vehicle'],$fields['trailer']);
+        if ($verified===null) return;
+        $fields=array_replace($fields,$verified);
+        $sourceLabels=array_replace($sourceLabels,array_fill_keys(array_keys($verified),'Т2 ЭЗЗ'));
+        $sourceLabels['vehicle']=$sourceLabels['trailer']='Назначение из Т2 ЭЗЗ';
+    } else {
+        $request='ezz.reply.'.substr(hash('sha256',$recordId.':'.$saved['title_id']),0,45).'.o';
+        $value=wquery("SELECT after_value FROM change_history WHERE record_id=? AND field_key='O' AND request_id=? ORDER BY id DESC LIMIT 1",
+            [$recordId,$request])->fetchColumn();
+        $assignment=$value===false ? null : json_decode($value,true,flags:JSON_THROW_ON_ERROR);
+        if (!is_string($assignment) || $assignment!==$assigned) return;
+        $sourceLabels['vehicle']=$sourceLabels['trailer']='Назначение из Т2 ЭЗЗ';
+    }
+    // The order's T1 describes the vehicle as a whole. Its capacities never stand for the tractor or trailer.
+    if (($fields['vehicleType']??'')==='' && ($data['vehicleType']??'')!=='') {
+        $fields['vehicleType']=$data['vehicleType'];
+        $sourceLabels['vehicleType']='Принятая ЭЗЗ';
+    }
+}
+
+function workspace_trip_etrn_signed_vehicle_fields(array $transport,string $tractor,string $trailer): ?array {
+    $plates=['tractor'=>workspace_fleet_plate_key($tractor),'trailer'=>workspace_fleet_plate_key($trailer)];
+    $result=[];
+    foreach (['tractor'=>'vehicle','trailer'=>'trailer'] as $side=>$prefix) {
+        $details=$transport[$side]??null;
+        if (!is_array($details)) return null;
+        if ($side==='trailer' && $details===[] && $plates[$side]==='') continue;
+        $plate=workspace_fleet_plate_key((string)($details['plate']??''));
+        if ($plate==='' || $plate!==$plates[$side]) return null;
+        foreach (['brand'=>'Model','type'=>'Type','ownership'=>'Ownership','weight'=>'MaxWeight','volume'=>'Capacity'] as $source=>$suffix) {
+            if (($details[$source]??'')!=='') $result[$prefix.$suffix]=$details[$source];
+        }
+    }
+    return $result;
 }

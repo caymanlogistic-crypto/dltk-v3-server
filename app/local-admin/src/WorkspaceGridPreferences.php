@@ -45,6 +45,9 @@ function workspace_upgrade_grid_preferences(array $grid,array $saved,bool $perso
     }
     if (is_array($saved['settings']['hidden']??null)) {
         $saved['settings']['hidden']=array_values(array_unique([...$saved['settings']['hidden'],...$optional]));
+        if (($grid['tripView']??null)==='etrn') {
+            $saved['settings']['hidden']=array_values(array_diff($saved['settings']['hidden'],WORKSPACE_ETRN_SOURCE_COLUMNS));
+        }
     }
     return $saved;
 }
@@ -457,7 +460,7 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         $optional=$visibilityVersion!==null && ($body['columnVisibilityVersion']??null)!==$visibilityVersion
             ? workspace_grid_new_hidden_columns($grid,$body['columnVisibilityVersion']??null) : [];
         if (($grid['tripView']??null)==='etrn' && ($_GET['tripEtrnAllColumns']??null)!=='1') {
-            $optional=$grid['defaultHiddenColumns'];
+            $optional=array_diff($columns,WORKSPACE_ETRN_LEGACY_COLUMNS);
             if (is_array($submitted['widths']??null)) {
                 $submitted['widths']=array_diff_key($submitted['widths'],array_fill_keys($optional,true));
             }
