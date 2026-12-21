@@ -450,6 +450,17 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
     $inputs=$verifiedOriginals=$recoveryOriginals=$inboxOriginals=[];
     $verifyTransfer=$allowTransfer && $newRules;
     $receipts=$bucket==='unclassified' ? [] : diadoc_rate_receipts(array_keys($readings));
+    $transferSources=[];
+    if ($allowTransfer) {
+        foreach ($documents as $document) {
+            $id=$document['id'];
+            $row=$originals[$id];
+            if ($document['archive'] && !isset($receipts[$id]) && !$row['revoked'] && !$row['review_revoked']) {
+                $transferSources[]=[$row,$document['sellerInn']];
+            }
+        }
+    }
+    $transferConflicts=diadoc_rate_conflicting_originals($transferSources,$directories);
     foreach ($documents as &$document) {
         $id=$document['id'];
         $reading=$readings[$id]??null;
@@ -457,10 +468,15 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$document['sellerInn']]??[]);
         if (!isset($receipts[$id])) {
             $row=$originals[$id];
+            if (isset($transferConflicts[$id])) {
+                $row['rate_duplicate']=true;
+                $document['transferBlockedStatus']=['status'=>'Передача заблокирована',
+                    'nextStep'=>DIADOC_RATE_CONFLICTING_ORIGINAL];
+            }
             $verifyRecovery=($recoveryKinds[$id]??null)==='unsent';
             $input=diadoc_rate_input($document,$row,$evidence,$terminal,$forDiscrepancies || $allowTransfer || $verifyRecovery);
             // A total-only register needs the same duplicate check as the card before any amounts can be compared.
-            if ($bucket==='carriers' && array_filter($input['registryTripTotals'],static fn(array $total): bool=>
+            if (!$allowTransfer && $bucket==='carriers' && array_filter($input['registryTripTotals'],static fn(array $total): bool=>
                 !empty($total['totalOnly']) && $total['trip']!==null)
                 && diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories)) {
                 $input=diadoc_rate_input($document,['rate_currency'=>true,'rate_duplicate'=>true]+$row,
@@ -524,7 +540,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             if ($forPersonalFilter) {
                 $document['matchedTrips']=array_values(array_unique(array_filter(array_column($comparison['lines'],'trip'))));
             }
-            if ($allowTransfer && (!$verifyTransfer
+            if ($allowTransfer && !isset($transferConflicts[$id]) && (!$verifyTransfer
                 || (!empty($verifiedOriginals[$id])
                     && diadoc_invoice_transferable_comparison($comparison)))) {
                 $row=$originals[$id];
@@ -549,8 +565,8 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             $fullyMatched=diadoc_rate_fully_matched($comparison);
             if ($fullyMatched && $saved===null) {
                 $row=$originals[$id];
-                $fullyMatched=diadoc_rate_preview_currency($row,false)===true
-                    && !diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories);
+                $fullyMatched=diadoc_rate_preview_currency($row,false)===true && ($allowTransfer
+                    ? !isset($transferConflicts[$id]) : !diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories));
                 if (!$fullyMatched) $comparison['state']='review';
             }
             $document['rateState']=$comparison['state'];
@@ -913,7 +929,7 @@ function diadoc_invoice_catalog_rate_comparison(
     $terminal=$bucket==='terminals';
     if ($saved===null) {
         $row['rate_currency']=diadoc_rate_preview_currency($row,true);
-        $row['rate_duplicate']=$row['rate_currency']===true && diadoc_rate_conflicting_original($row,$item['sellerInn'],$directories);
+        $row['rate_duplicate']=diadoc_rate_conflicting_original($row,$item['sellerInn'],$directories);
     }
     $registerDifference=$saved===null ? diadoc_rate_pending_register_difference($item,$row,$reading,$terminal) : null;
     $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal,true,$registerDifference) : [];
@@ -1112,6 +1128,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
             $comparison['canPost']=false;
             $approved=diadoc_invoice_approval_current($row,$bucket,$inn);
             $canApprove=diadoc_invoice_approval_can_transfer($row,$inn,$item['archive'],$saved,$approved)
+                && !in_array(DIADOC_RATE_CONFLICTING_ORIGINAL,$comparison['messages'],true)
                 && (!diadoc_incoming_invoice_updated_rules() || ($originalVerified && diadoc_invoice_transferable_comparison($comparison)));
             $hidden=$canApprove && diadoc_invoice_approval_hidden($row);
             $reviewReason=$approved && !$saved && diadoc_incoming_invoice_updated_rules()

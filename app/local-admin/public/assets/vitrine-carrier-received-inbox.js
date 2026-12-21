@@ -253,7 +253,8 @@
           +(item.source==='manual' ? ' · Загружен файлом' : '');
         const posted=inboxTab==='carriers' && item.rateState==='posted' && item.workflow?.state==='accepted'
           && item.tripReviewReason!=='revoked';
-        const cells=[window.VitrineDiadocWorkflowDocument(documentLink,item.workflow,posted),date(item.date),
+        const workflow=item.transferBlockedStatus ? {actionableStatus:item.transferBlockedStatus} : item.workflow;
+        const cells=[window.VitrineDiadocWorkflowDocument(documentLink,workflow,posted),date(item.date),
           item.partyName,documentType,item.sellerInn,original];
         if (overview) cells.push(item.bucketLabel);
         if (inboxTab==='carriers') {
