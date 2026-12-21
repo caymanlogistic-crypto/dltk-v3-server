@@ -473,4 +473,46 @@ foreach ([['SenderSignatureStatus'=>'SenderSignatureCheckedAndInvalid'],['IsTest
     ['Content'=>['Data'=>base64_encode('<!DOCTYPE Файл SYSTEM "example.xml">'.$xml)]]] as $change) {
     ezz_defaults_assert($inspect(array_replace($payload,$change))===null,'Invalid or mismatched XML must not supply a party.');
 }
+$boxIdentity=['edoId'=>'2BEExact-Stable','inn'=>'1234567890','kpp'=>'123456789',
+    'sender'=>'e2c70a95-1bcb-4247-a441-9d0bcd61b499'];
+$verifiedBox='71562a83-56b4-45ee-a325-c28cd47578a3';
+$boxOrg=['FnsParticipantId'=>'2BEEXACT-STABLE','Inn'=>$boxIdentity['inn'],'Kpp'=>$boxIdentity['kpp'],
+    'Boxes'=>[['BoxId'=>integration_diadoc_id($verifiedBox).'@diadoc.ru']]];
+$expectedRequest=['/GetOrganization',['fnsParticipantId'=>$boxIdentity['edoId']]];
+ezz_defaults_assert(workspace_ezz_find_carrier_box($boxIdentity,static function($path,$params) use($boxOrg,$expectedRequest) {
+    ezz_defaults_assert([$path,$params]===$expectedRequest,'A carrier box lookup uses the identified EDI participant.');
+    return $boxOrg;
+})===$verifiedBox,'A unique matching box uses canonical GUID format.');
+foreach ([['FnsParticipantId'=>'2BE-OTHER'],['Inn'=>'1234567891'],['Kpp'=>'123456788'],
+    ['JoinedDiadocTreaty'=>false],['DisconnectionFromOperatorDate'=>'01.02.2026'],
+    ['Boxes'=>[$boxOrg['Boxes'][0],['BoxId'=>'c17824ff164247b9b405bb15ad578148']]],
+    ['Boxes'=>[['BoxId'=>$boxIdentity['sender']]]]] as $invalidBox) {
+    ezz_defaults_assert(workspace_ezz_find_carrier_box($boxIdentity,static fn()=>array_replace($boxOrg,$invalidBox))==='',
+        'Reject different identities and unsuitable boxes.');
+}
+foreach (['IsMyCounteragent'=>$verifiedBox,'NotInCounteragentList'=>''] as $status=>$expectedBox) {
+    ezz_defaults_assert(workspace_ezz_find_carrier_box($boxIdentity,static function($path,$params) use($boxOrg,$status,$boxIdentity,$verifiedBox) {
+        if ($path==='/GetOrganization') return $boxOrg+['Sociability'=>'CounteragentsOnly'];
+        ezz_defaults_assert($path==='/V3/GetCounteragent' && $params===['myBoxId'=>integration_diadoc_id($boxIdentity['sender']),
+            'counteragentBoxId'=>integration_diadoc_id($verifiedBox)],'Check the sender and recipient partnership for a restricted box.');
+        return ['CurrentStatus'=>$status];
+    })===$expectedBox,'A restricted box requires a current partnership.');
+}
+$storedBox=['boxId'=>$verifiedBox,'inn'=>$boxIdentity['inn'],'kpp'=>$boxIdentity['kpp'],
+    'edoId'=>strtolower($boxIdentity['edoId'])];
+$directoryIdentity=['B'=>$boxIdentity['inn'],'kpp'=>$boxIdentity['kpp'],'edoId'=>$boxIdentity['edoId']];
+ezz_defaults_assert(workspace_ezz_configured_carrier_box($storedBox,$directoryIdentity)===$verifiedBox
+    && workspace_ezz_configured_carrier_box($verifiedBox,$directoryIdentity)===$verifiedBox
+    && workspace_ezz_configured_carrier_box($storedBox,array_replace($directoryIdentity,['edoId'=>'2BE-NEW']))==='',
+    'Reuse matching and legacy boxes. Invalidate an automatically sourced box after an identity change.');
+$verifiedSources=['carrierBoxVerified'=>true,'data'=>['carrierInn'=>$boxIdentity['inn'],
+    'recipientParticipant'=>$boxIdentity['edoId'],'carrierBox'=>$verifiedBox]];
+ezz_defaults_assert(workspace_ezz_verified_box_error($verifiedSources['data'],$verifiedSources)===null
+    && workspace_ezz_verified_box_error(array_replace($verifiedSources['data'],['recipientParticipant'=>'']),$verifiedSources)===null
+    && workspace_ezz_verified_box_error(array_replace($verifiedSources['data'],['carrierBox'=>$boxIdentity['sender'],
+        'recipientParticipant'=>'2BE-OTHER']),$verifiedSources)===null
+    && workspace_ezz_verified_box_error(array_replace($verifiedSources['data'],['recipientParticipant'=>'2BE-OTHER']),$verifiedSources)!==null
+    && workspace_ezz_verified_box_error(array_replace($verifiedSources['data'],['carrierInn'=>'1234567891']),$verifiedSources)!==null,
+    'Reject a verified box reused with a different participant or taxpayer.');
+
 echo "EZZ defaults, party routing and XML safeguards passed.\n";
