@@ -36,8 +36,16 @@ ezz_defaults_assert(workspace_ezz_status_label('sent',$editedStatuses)==='Ожи
     && workspace_ezz_status_color('archived',['status'=>'sent'],$editedStatuses)===$palette['Фиолетовый']
     && workspace_ezz_status_label('accepted',$editedStatuses)==='Подписана'
     && workspace_ezz_status_color('accepted',entries:$editedStatuses)===null
-    && workspace_ezz_status_color('archived',['status'=>'accepted'],$editedStatuses)===$palette['Бирюзовый'],
+    && workspace_ezz_status_color('archived',['status'=>'accepted'],$editedStatuses)===null
+    && workspace_ezz_status_color('archived',[],$editedStatuses)===$palette['Бирюзовый'],
     'Edited display values follow the status code in both live and archived views.');
+foreach (['accepted','rejected','sent','draft','annulled','needs_review','observed','signature_error',
+    'accepted_partial','revocation_pending'] as $state) {
+    ezz_defaults_assert(
+        workspace_ezz_status_color('archived',['status'=>$state,'externalSync'=>true],[])===
+        workspace_ezz_status_color($state,entries:[]),
+        'Use the same color for archived and current '.$state.' documents.');
+}
 ezz_defaults_assert(array_column(workspace_ezz_main_columns([['letter'=>'U'],['letter'=>'U2'],['letter'=>'V']]),'letter')
     ===['U','U2','EZS','V'],'Main view places EZZ directly after U2.');
 $mainColumns=['U','U2','EZS','V'];
