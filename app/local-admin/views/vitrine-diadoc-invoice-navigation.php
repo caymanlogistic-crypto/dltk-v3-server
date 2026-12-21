@@ -151,6 +151,7 @@ $batchLabel=$batchRecall ? 'Вернуть с работы' : 'Передать 
     <button class="btn btn-primary" type="button" data-diadoc-workflow-action="approve" hidden>Согласовать</button>
     <button class="btn btn-primary btn-success" type="button" data-diadoc-rate-post hidden>Разнести</button>
     <?php else: ?>
+    <button class="btn btn-secondary" type="button" data-diadoc-review-return-cancel hidden>Отмена</button>
     <button class="btn btn-primary btn-success" type="button" data-diadoc-invoice-approve hidden>Передать в работу</button>
     <?php endif; ?>
     <?php endif; ?>

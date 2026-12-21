@@ -79,6 +79,11 @@ function diadoc_incoming_invoice_review_actions(array $comparison,string $state,
     return [$actions,$reason];
 }
 
+function diadoc_incoming_invoice_hub_review_status(string $reason): array {
+    return ['stage'=>'return_for_review','status'=>'Требуется сверка в хабе',
+        'nextStep'=>rtrim($reason,'.').'. Попросите вернуть счёт на сверку через хаб.'];
+}
+
 function diadoc_incoming_invoice_view(
     array $row,array $item,array $comparison,?array $record,array $documents,bool $originalVerified
 ): array {
@@ -133,6 +138,11 @@ function diadoc_incoming_invoice_view(
     $urls=[];
     $recoveryUrls=[];
     $actionableStatus=null;
+    if ($operation===null && ($worker || $senior)
+        && ($reviewReason=diadoc_invoice_approval_blocked_review($comparison,$originalVerified,$record))!==null) {
+        $actionableStatus=diadoc_incoming_invoice_hub_review_status($reviewReason);
+        $reason=$actionableStatus['nextStep'];
+    }
     if ($operation) {
         $operationPayload=json_decode($operation['payload']??'null',true)??[];
         if (!$recovery || $reason===null) {

@@ -354,6 +354,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const bundle=dialog.querySelector('[data-diadoc-preview-bundle]');
   const ratePost=dialog.querySelector('[data-diadoc-rate-post]');
   const approve=dialog.querySelector('[data-diadoc-invoice-approve]');
+  const reviewReturnCancel=dialog.querySelector('[data-diadoc-review-return-cancel]');
   const summaryButton=dialog.querySelector('[data-diadoc-summary-action]');
   const summaryCancel=dialog.querySelector('[data-diadoc-summary-cancel]');
   const rateError=dialog.querySelector('[data-diadoc-rate-error]');
@@ -518,6 +519,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     if (trips) trips.hidden=true;
     if (services) services.hidden=true;
     if (approve) approve.hidden=true;
+    if (reviewReturnCancel) reviewReturnCancel.hidden=true;
     if (summaryButton) summaryButton.hidden=true;
     if (summaryCancel) summaryCancel.hidden=true;
     comparison=null;
@@ -566,7 +568,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       }
       renderWorkflow(item.workflow??null);
       if (approve && (approval?.revision || approval?.recallRevision)) {
-        approve.textContent=approval.recallRevision ? 'Вернуть с работы' : 'Передать в работу';
+        approve.textContent=approval.reviewReason ? 'Вернуть на сверку' :
+          approval.recallRevision ? 'Вернуть с работы' : 'Передать в работу';
         approve.className=approval.recallRevision ? 'btn btn-secondary' : 'btn btn-primary btn-success';
         approve.hidden=false;
         footer.hidden=false;
@@ -576,7 +579,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       status.textContent=item.recognitionMessage || (registerNotice ? 'Нужен реестр.' : (!item.needsRegister && files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : ''));
-      if (approval?.approved) status.textContent=[status.textContent,'Счёт передан в работу.'].filter(Boolean).join(' ');
+      if (approval?.approved) status.textContent=[status.textContent,approval.reviewReason || 'Счёт передан в работу.']
+        .filter(Boolean).join(' ');
       if (approval?.hidden) status.textContent=[status.textContent,'Верните счёт в сводку перед передачей.'].filter(Boolean).join(' ');
       if (bundle && item.bundleUrl) {
         bundle.href=item.bundleUrl;
@@ -798,19 +802,39 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       if (dialog.open && document.activeElement===document.body) (ratePost.hidden ? close : ratePost).focus();
     }
   });
+  function cancelReviewReturn() {
+    reviewReturnCancel.hidden=true;
+    approve.textContent='Вернуть на сверку';
+    approve.className='btn btn-secondary';
+    status.textContent=approval.reviewReason;
+    approve.focus();
+  }
+  if (reviewReturnCancel) on(reviewReturnCancel,'click',cancelReviewReturn);
   if (approve) on(approve,'click',async ()=>{
     const recall=Boolean(approval?.recallRevision);
+    const forReview=Boolean(approval?.reviewReason);
     const revision=recall ? approval.recallRevision : approval?.revision;
     if (posting || !revision) return;
-    const action=recall ? 'recall-approval' : 'approve';
-    const failure=recall ? 'Не удалось вернуть счёт с работы.' : 'Не удалось передать счёт в работу.';
-    const success=recall ? 'Счёт возвращён с работы.' : 'Счёт передан в работу.';
+    if (forReview && reviewReturnCancel.hidden) {
+      reviewReturnCancel.hidden=false;
+      approve.textContent='Подтвердить возврат';
+      approve.className='btn btn-primary';
+      status.textContent='Вернуть счёт на сверку в хаб? Он исчезнет из входящих до повторной передачи.';
+      reviewReturnCancel.focus();
+      return;
+    }
+    const action=forReview ? 'return-for-review' : recall ? 'recall-approval' : 'approve';
+    const failure=forReview ? 'Не удалось вернуть счёт на сверку.' :
+      recall ? 'Не удалось вернуть счёт с работы.' : 'Не удалось передать счёт в работу.';
+    const success=forReview ? 'Счёт возвращён на сверку в хаб.' :
+      recall ? 'Счёт возвращён с работы.' : 'Счёт передан в работу.';
     posting=true;
     let saved=false;
     approve.disabled=true;
     close.disabled=true;
     if (summaryButton) summaryButton.disabled=true;
     if (summaryCancel) summaryCancel.disabled=true;
+    if (reviewReturnCancel) reviewReturnCancel.disabled=true;
     try {
       const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
         'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
@@ -837,11 +861,16 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       close.disabled=false;
       if (summaryButton) summaryButton.disabled=false;
       if (summaryCancel) summaryCancel.disabled=false;
+      if (reviewReturnCancel) reviewReturnCancel.disabled=false;
       if (dialog.open) (saved || approve.hidden ? close : approve).focus();
     }
   });
   on(dialog,'cancel',event=>{
     if (posting) event.preventDefault();
+    else if (reviewReturnCancel && !reviewReturnCancel.hidden) {
+      event.preventDefault();
+      cancelReviewReturn();
+    }
   });
   on(retry,'click',async ()=>{
     const recheck=invoiceWorkflow?.needsRecheck;

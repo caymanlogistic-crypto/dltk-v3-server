@@ -150,6 +150,19 @@ try {
         || diadoc_incoming_invoice_review_actions($different,'review',false,true,true)[0]!==[]) {
         throw new RuntimeException('Incoming invoice review routes complete differences to senior staff and blocks incomplete evidence');
     }
+    $missingProof='Не подтверждены все строки исходного счёта или реестра.';
+    $totalsOnly=array_replace($unmatched,['registryTripTotals'=>[['trip'=>8,'totalOnly'=>true]],
+        'lines'=>[array_replace($readyLine,['issue'=>'Не определено поле ЛК для услуги'])]]);
+    $needsBreakdown='Укажите разбивку услуг в реестре по рейсам нового периода.';
+    if (diadoc_invoice_approval_blocked_review($matched,false,null)!==$missingProof
+        || diadoc_invoice_approval_blocked_review($totalsOnly,false,null)!==$needsBreakdown
+        || diadoc_invoice_approval_blocked_review($different,true,null)!==null
+        || diadoc_invoice_approval_blocked_review(['state'=>'posted'],false,null)!==null
+        || diadoc_invoice_approval_blocked_review($matched,false,['state'=>'waiting_support','last_action'=>'approve'])!==null
+        || diadoc_invoice_approval_blocked_review($totalsOnly,false,['state'=>'senior_review','approved_at'=>'2026-12-19'])!==null
+        || !str_contains(diadoc_incoming_invoice_hub_review_status($missingProof)['nextStep'],$missingProof)) {
+        throw new RuntimeException('Only a blocked invoice without a saved decision can return for hub review');
+    }
     $failedApproval=['state'=>'operation_failed','last_action'=>'approve','decided_by'=>8,'decided_at'=>'2026-12-19','approved_at'=>'2026-12-19'];
     if (!diadoc_incoming_invoice_agreed_before_signature_failure($failedApproval)
         || !diadoc_incoming_invoice_agreed_before_signature_failure(array_replace($failedApproval,
