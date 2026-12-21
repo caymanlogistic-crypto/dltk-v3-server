@@ -11,6 +11,8 @@ const CRONE_DATABASE_DUMP_JOB='database-dump';
 const CRONE_DATABASE_DUMP_TITLE='Резервное копирование базы';
 const CRONE_DIADOC_INVOICES_TITLE='Контур.Диадок — Счета';
 const CRONE_ONEC_RECEIVABLES_JOB='onec-receivables';
+const CRONE_TRANSPORT_STATUS_JOB='transport-document-status';
+const CRONE_TRANSPORT_STATUS_TITLE='Статусы ЭЗЗ и ЭТрН';
 const WORKSPACE_CRONE_JOBS=[
     1=>['key'=>CRONE_ONEC_JOB,'title'=>'Синхронизация с 1С'],
     2=>['key'=>CRONE_KONTUR_JOB,'title'=>'Синхронизация с Контур.Логистикой','journal'=>INTEGRATION_KONTUR_TITLE],
@@ -18,6 +20,7 @@ const WORKSPACE_CRONE_JOBS=[
     4=>['key'=>CRONE_ONEC_RECEIVABLES_JOB,'title'=>'Дебиторская задолженность 1С','journal'=>'Дебиторская задолженность 1С'],
     5=>['key'=>CRONE_DIADOC_INVOICES_JOB,'title'=>CRONE_DIADOC_INVOICES_TITLE,'journal'=>CRONE_DIADOC_INVOICES_TITLE],
     6=>['key'=>CRONE_DATABASE_DUMP_JOB,'title'=>CRONE_DATABASE_DUMP_TITLE,'journal'=>CRONE_DATABASE_DUMP_TITLE],
+    7=>['key'=>CRONE_TRANSPORT_STATUS_JOB,'title'=>CRONE_TRANSPORT_STATUS_TITLE,'journal'=>CRONE_TRANSPORT_STATUS_TITLE],
 ];
 
 function crone_require_admin(): void {
@@ -161,7 +164,12 @@ function crone_grid_data(?array $requestedRows,bool $complete,bool $ignoreToolba
     $search=!$ignoreToolbar && is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,160) : '';
     $rowIds=$rows=[];
     foreach (WORKSPACE_CRONE_JOBS as $id=>$job) {
-        $state=crone_status($job['key']);
+        try {
+            $state=crone_status($job['key']);
+        } catch (ApiError $error) {
+            if ($job['key']!==CRONE_TRANSPORT_STATUS_JOB || $error->publicCode!=='crone_setup') throw $error;
+            continue;
+        }
         $outcome=$state['queued'] ? 'В очереди' : $state['outcome'];
         if ($search!=='' && mb_stripos($job['title'].' '.$outcome,$search)===false) continue;
         $rowIds[]=$id;

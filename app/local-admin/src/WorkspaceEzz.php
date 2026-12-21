@@ -143,20 +143,24 @@ function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {
     return $canPrepare && !$transport;
 }
 
-function workspace_ezz_grid_documents(array $trips,?array &$archives=null): array {
+function workspace_ezz_grid_documents(array $trips,?array &$archives=null,?array &$syncedOwn=null): array {
     $archives=[];
+    $loadSyncedOwn=$syncedOwn!==null;
+    $syncedOwn=[];
     if (!$trips) return [];
     $recordIds=array_column($trips,'id');
     $documents=array_column(wquery("SELECT record_id,CASE WHEN send_pending_json IS NOT NULL THEN 'sending' WHEN pending_json IS NOT NULL THEN 'saving' ELSE state END AS state FROM trip_ezz_documents WHERE (state IS NOT NULL OR pending_json IS NOT NULL) AND record_id IN ("
         .implode(',',array_fill(0,count($recordIds),'?')).')',$recordIds)->fetchAll(),'state','record_id');
     $archives=workspace_ezz_archived_trips($recordIds);
+    if ($loadSyncedOwn) $syncedOwn=workspace_ezz_synced_own_statuses($recordIds);
     return array_fill_keys(array_keys($archives),'archived')+$documents;
 }
 
 function workspace_ezz_project_grid(array $data,?array $trips=null,bool $inline=false): array {
     $table=$data['table'];
     $trips??=workspace_ezz_trips($table,array_column($data['rows'],'rowIndex'));
-    $documents=workspace_ezz_grid_documents($trips,$archives);
+    $syncedOwn=[];
+    $documents=workspace_ezz_grid_documents($trips,$archives,$syncedOwn);
     $allowed=workspace_role_matrix_can('trip.ezz');
     $canRememberContracts=!$inline && $allowed && workspace_role_matrix_can('catalog.contracts');
     $transport=workspace_ezz_transport_enabled();
@@ -195,7 +199,7 @@ function workspace_ezz_project_grid(array $data,?array $trips=null,bool $inline=
         $id=(int)$trip['id'];
         $state=$documents[$id]??null;
         $restriction=workspace_ezz_restriction_code($trip);
-        $displayStatus=isset($archives[$id]) ? workspace_ezz_archive_status($archives[$id]) : $state;
+        $displayStatus=isset($archives[$id]) ? workspace_ezz_archive_status($archives[$id]) : ($syncedOwn[$id]??$state);
         $labelCode=$displayStatus??$restriction;
         $canPrepare=$restriction==='' && $allowed && $transport && $trip['mayManage'];
         $canPreview=$restriction==='' && $previewAllowed && !array_key_exists($id,$documents);
@@ -214,7 +218,7 @@ function workspace_ezz_project_grid(array $data,?array $trips=null,bool $inline=
         };
         $label=$readiness===null ? workspace_ezz_status_label($labelCode) : $readiness.'%';
         $color=$readiness===null
-            ? workspace_ezz_status_color($state??$labelCode,$archives[$id]??null)
+            ? workspace_ezz_status_color($syncedOwn[$id]??$state??$labelCode,$archives[$id]??null)
             : null;
         $cell=['recordId'=>$id,'ezzAction'=>$canPrepare || $canPreview || $state!==null,
             'ezzState'=>$state,'ezzStatusColor'=>$color,'ezzReadiness'=>$readiness];
@@ -328,6 +332,12 @@ function workspace_ezz_endpoint(string $method): never {
         }
         json_response($result);
     }
+    $parallel=[];
+    $archive=workspace_ezz_archived_trips([$id],$parallel)[$id]??null;
+    if ($archive!==null) {
+        if ($method==='POST') workspace_ezz_require_unissued($id);
+        json_response(workspace_ezz_archived_detail($trip,$archive));
+    }
     $lookupCarrierName=$method==='POST' && ($input['action']??null)==='resolveCarrierName';
     if ($lookupCarrierName) {
         workspace_role_matrix_require('trip.ezz');
@@ -357,9 +367,10 @@ function workspace_ezz_endpoint(string $method): never {
         } else {
             workspace_ezz_save($table,$trip,$input);
         }
-    }
-    if ($archive=workspace_ezz_archived_trips([$id])[$id]??null) {
-        json_response(workspace_ezz_archived_detail($trip,$archive));
+        $parallel=[];
+        if ($archive=workspace_ezz_archived_trips([$id],$parallel)[$id]??null) {
+            json_response(workspace_ezz_archived_detail($trip,$archive));
+        }
     }
     if ($method==='GET' && $trip['mayManage'] && workspace_ezz_fixture_enabled()) workspace_ezz_observe($table,$id);
     $document=workspace_ezz_document($id);
@@ -411,10 +422,24 @@ function workspace_ezz_endpoint(string $method): never {
     $providerUrl=$document && $state && !$pendingRemote && $reviewKind!=='rejected'
         && !$changes && ($state!=='draft' || !$errors) && $mayManage
         ? workspace_ezz_provider_url($document) : null;
-    $status=$pendingSend ? 'sending' : ($pendingRemote ? 'saving' : $state);
+    $observed=workspace_ezz_synced_own_statuses([$id])[$id]??null;
+    $status=$pendingSend ? 'sending' : ($pendingRemote ? 'saving' : ($observed??$state));
     $label=workspace_ezz_status_label($status??($canPreview ? 'preview' : 'preparing'));
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
     unset($draftSource['contractChoice']);
+    $sourceMessage=match ($reviewKind) {
+        'conflict'=>'Контур изменил черновик. В карточке показан сохранённый ввод для сверки.',
+        'rejected'=>in_array($state,['sent','accepted','rejected'],true)
+            ? 'Статус и история относятся к отправленному документу. Ниже показаны правки черновика для сверки.'
+                .($state==='accepted' && $reply ? ' '.$reply : '')
+            : 'Контур не принял правки черновика. Ввод сохранён для исправления.',
+        default=>$reply ?: '',
+    };
+    if ($state==='draft' && isset($parallel[$id])) {
+        $external=$parallel[$id];
+        $sourceMessage=trim($sourceMessage.' Найдена внешняя ЭЗЗ №'.$external['number'].' — '
+            .workspace_ezz_status_label(workspace_ezz_archive_status($external)).'.');
+    }
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
         'statusColor'=>workspace_ezz_status_color($status),
         'sendingLabel'=>workspace_ezz_status_label('sending_now'),
@@ -438,14 +463,7 @@ function workspace_ezz_endpoint(string $method): never {
         'sourceNotes'=>(object)$notes,
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
-        'sourceMessage'=>match ($reviewKind) {
-            'conflict'=>'Контур изменил черновик. В карточке показан сохранённый ввод для сверки.',
-            'rejected'=>in_array($state,['sent','accepted','rejected'],true)
-                ? 'Статус и история относятся к отправленному документу. Ниже показаны правки черновика для сверки.'
-                    .($state==='accepted' && $reply ? ' '.$reply : '')
-                : 'Контур не принял правки черновика. Ввод сохранён для исправления.',
-            default=>$reply ?: '',
-        },
+        'sourceMessage'=>$sourceMessage,
         'pendingRemote'=>$mayManage && $pendingRemote,
         'pendingSend'=>$mayManage && $pendingSend,
         'remoteReview'=>$reviewDraft!==null,
@@ -513,16 +531,16 @@ function workspace_ezz_statuses(array $table,mixed $raw,bool $live=false,bool $i
                 }
             }
         } else {
-            foreach (workspace_ezz_grid_documents($trips,$archives) as $recordId=>$state) {
-                $displayStatus=isset($archives[$recordId]) ? workspace_ezz_archive_status($archives[$recordId]) : $state;
+            $syncedOwn=[];
+            foreach (workspace_ezz_grid_documents($trips,$archives,$syncedOwn) as $recordId=>$state) {
+                $displayStatus=isset($archives[$recordId]) ? workspace_ezz_archive_status($archives[$recordId]) : ($syncedOwn[$recordId]??$state);
                 $statuses[$recordId]=workspace_ezz_status_label($displayStatus);
-                $colors[$recordId]=workspace_ezz_status_color($state,$archives[$recordId]??null);
+                $colors[$recordId]=workspace_ezz_status_color($syncedOwn[$recordId]??$state,$archives[$recordId]??null);
             }
         }
     }
     json_response(['statuses'=>(object)$statuses,'colors'=>(object)$colors,'rows'=>(object)$liveRows,
-        'sourceColumns'=>$inline ? [] : array_values(array_diff(WORKSPACE_EZZ_COLUMNS,['EZR','EZS'])),
-        'observe'=>!$inline && workspace_ezz_transport_enabled()]);
+        'sourceColumns'=>$inline ? [] : array_values(array_diff(WORKSPACE_EZZ_COLUMNS,['EZR','EZS']))]);
 }
 
 function workspace_ezz_save(array $table,array $trip,array $input): void {

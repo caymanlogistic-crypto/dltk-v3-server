@@ -1,0 +1,242 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/WorkspaceDiadocSync.php';
+require_once __DIR__.'/WorkspaceTripDates.php';
+
+const TRANSPORT_STATUS_EZZ_TYPE='LogisticsOrderRequest';
+const TRANSPORT_STATUS_EZZ_CATCHUP_BUDGET=25_000_000_000;
+
+function transport_status_ezz_container(string $number): ?string {
+    preg_match_all('/(?<![A-Z0-9])[A-Z]{4}[ \t]*[0-9]{7}(?![A-Z0-9])/D',strtoupper($number),$matches);
+    $keys=array_unique(array_map(static fn(string $value): string=>str_replace([" ","\t"],'',$value),$matches[0]));
+    return count($keys)===1 ? reset($keys) : null;
+}
+
+function transport_status_ezz_day(mixed $value): ?string {
+    if (!is_string($value) || $value==='') return null;
+    if (preg_match('/^(\d{4}-\d{2}-\d{2})(?:T.*)?$/D',$value,$date)) {
+        return workspace_trip_date_key($date[1]);
+    }
+    return workspace_trip_date_key($value);
+}
+
+function transport_status_ezz_state(array $event): ?array {
+    $document=$event['Document']??[];
+    $info=$document['DocumentInfo']??[];
+    if (!$info || !isset($info['FullVersion']['TypeNamedId'],$info['DocumentDirection'])) {
+        throw new RuntimeException('Diadoc event lacks the requested document state');
+    }
+    if (($info['FullVersion']['TypeNamedId']??null)!==TRANSPORT_STATUS_EZZ_TYPE
+        || ($info['DocumentDirection']??null)!=='Outbound' || !empty($info['LetterInfo']['IsTest'])) return null;
+    $ids=$document['DocumentId']??$event['DocumentId']??[];
+    $message=integration_diadoc_id($ids['MessageId']??null);
+    $entity=integration_diadoc_id($ids['EntityId']??null);
+    $ticks=filter_var($event['Timestamp']['Ticks']??null,FILTER_VALIDATE_INT);
+    if (!$message || !$entity || !$ticks || $ticks<621355968000000000) {
+        throw new RuntimeException('Invalid Diadoc event identity or timestamp');
+    }
+    $meta=array_column($info['Metadata']??[],'Value','Key');
+    $number=trim((string)($meta['DocumentNumber']??''));
+    $flow=$document['Docflow']??[];
+    $recipient=$flow['RecipientResponse']['ResponseStatus']??null;
+    $draft=($info['MessageType']??'')==='Draft';
+    $revocation=$flow['Revocation']['RevocationStatus']??null;
+    $state=match (true) {
+        !empty($info['IsDeleted']) || $draft && (!empty($info['DraftInfo']['IsRecycled'])
+            || !empty($info['DraftInfo']['TransformedToLetterIds'])) => 'removed',
+        $draft => 'draft',
+        $revocation==='RevocationAccepted' => 'annulled',
+        in_array($revocation,['RevocationIsRequestedByMe','RequestsMyRevocation'],true) => 'revocation_pending',
+        $recipient==='RecipientSignatureRequestRejected' => 'rejected',
+        $recipient==='WithRecipientSignature' => 'accepted',
+        $recipient==='WithRecipientPartiallySignature' => 'accepted_partial',
+        $recipient==='InvalidRecipientSignature' => 'signature_error',
+        !empty($flow['SenderTitle']['SentAt']) => 'sent',
+        default => 'observed',
+    };
+    $replyConfirmed=false;
+    foreach ($flow['OuterDocflowEntities']??[] as $outer) {
+        if (($outer['DocflowNamedId']??null)!=='KlMt') continue;
+        foreach ($outer['StatusEntities']??[] as $record) {
+            $status=$record['Status']??[];
+            if (($status['NamedId']??null)==='4000211050' && ($status['Type']??null)==='Success') $replyConfirmed=true;
+        }
+    }
+    return ['message'=>$message,'entity'=>$entity,'number'=>mb_substr($number,0,255),'replyConfirmed'=>$replyConfirmed,
+        'container'=>transport_status_ezz_container($number),'day'=>transport_status_ezz_day(
+            $meta['TransportationDate']??$meta['DocumentDate']??null),'state'=>$state,'ticks'=>$ticks,
+        'observed'=>gmdate('Y-m-d H:i:s',intdiv($ticks-621355968000000000,10000000))];
+}
+
+function transport_status_ezz_store(string $box,array $state): void {
+    wquery('INSERT INTO transport_ezz_documents
+        (box_id,message_id,entity_id,container_number,document_day,document_number,state,reply_confirmed,event_ticks,observed_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?) AS fresh ON DUPLICATE KEY UPDATE
+        container_number=IF(fresh.event_ticks>=transport_ezz_documents.event_ticks AND fresh.document_number<>\'\',
+            fresh.container_number,transport_ezz_documents.container_number),
+        document_day=IF(fresh.event_ticks>=transport_ezz_documents.event_ticks,
+            COALESCE(fresh.document_day,transport_ezz_documents.document_day),transport_ezz_documents.document_day),
+        document_number=IF(fresh.event_ticks>=transport_ezz_documents.event_ticks AND fresh.document_number<>\'\',
+            fresh.document_number,transport_ezz_documents.document_number),
+        state=IF(fresh.event_ticks>=transport_ezz_documents.event_ticks,fresh.state,transport_ezz_documents.state),
+        reply_confirmed=IF(fresh.event_ticks>=transport_ezz_documents.event_ticks,
+            fresh.reply_confirmed OR transport_ezz_documents.reply_confirmed,transport_ezz_documents.reply_confirmed),
+        observed_at=IF(fresh.event_ticks>=transport_ezz_documents.event_ticks,fresh.observed_at,transport_ezz_documents.observed_at),
+        event_ticks=GREATEST(fresh.event_ticks,transport_ezz_documents.event_ticks)',
+        [$box,$state['message'],$state['entity'],$state['container'],$state['day'],$state['number'],$state['state'],(int)($state['replyConfirmed']??false),$state['ticks'],$state['observed']]);
+}
+
+function transport_status_ezz_seed(string $box,string $begin): void {
+    $batch=wquery("SELECT message_id,entity_id,document_number,document_date,payload
+        FROM diadoc_documents WHERE box_id=? AND document_type=? AND document_direction='Outbound'
+        AND document_date>=? ORDER BY document_date,id",[$box,TRANSPORT_STATUS_EZZ_TYPE,$begin]);
+    foreach ($batch as $row) {
+        $container=transport_status_ezz_container($row['document_number']);
+        if ($container===null) continue;
+        $payload=json_decode($row['payload'],true,32,JSON_THROW_ON_ERROR);
+        if (!empty($payload['IsTest']) || !empty($payload['IsDeleted'])) continue;
+        $response=$payload['RecipientResponseStatus']??null;
+        $revocation=$payload['RevocationStatus']??null;
+        $code=match (true) {
+            $revocation==='RevocationAccepted' => 'annulled',
+            in_array($revocation,['RevocationIsRequestedByMe','RequestsMyRevocation'],true) => 'revocation_pending',
+            $response==='RecipientSignatureRequestRejected' => 'rejected',
+            $response==='WithRecipientSignature' => 'accepted',
+            $response==='WithRecipientPartiallySignature' => 'accepted_partial',
+            $response==='InvalidRecipientSignature' => 'signature_error',
+            ($payload['SenderSignatureStatus']??null)==='SenderSignatureCheckedAndValid' => 'sent',
+            default => 'observed',
+        };
+        transport_status_ezz_store($box,['message'=>$row['message_id'],'entity'=>$row['entity_id'],
+            'number'=>$row['document_number'],'day'=>$row['document_date'],'container'=>$container,
+            'state'=>$code,'ticks'=>0,'observed'=>$row['document_date'].' 00:00:00']);
+    }
+}
+
+function transport_status_ezz_events(string $box,DateTimeImmutable $begin,?callable $request=null): array {
+    $key=['diadoc',$box];
+    $cursor=wquery("SELECT event_cursor,synced_through FROM transport_status_cursors WHERE provider=? AND box_id=?",$key)->fetch();
+    if (!$cursor) {
+        transport_status_ezz_seed($box,$begin->format('Y-m-d'));
+        wquery('INSERT IGNORE INTO transport_status_cursors (provider,box_id,start_day) VALUES (?,?,?)',
+            [...$key,$begin->format('Y-m-d')]);
+    }
+    $after=$cursor['event_cursor']??null;
+    $catchingUp=empty($cursor['synced_through']);
+    $limit=$catchingUp ? 500 : 100;
+    $pages=$catchingUp ? 24 : 4;
+    $started=hrtime(true);
+    if ($request===null) {
+        $access=integration_diadoc_access(true);
+        $request=static fn(array $body): array=>integration_diadoc_request($access,'/V4/GetDocflowEvents',['boxId'=>$box],$body);
+    }
+    $count=0;
+    $current=false;
+    for ($page=0;$page<$pages;++$page) {
+        $response=$request(['Filter'=>['FromTimestamp'=>['Ticks'=>diadoc_sync_ticks($begin)],'SortDirectionValue'=>'Ascending'],
+            'AfterIndexKey'=>$after,'PopulateDocuments'=>true,'TypeNamedIds'=>[TRANSPORT_STATUS_EZZ_TYPE],
+            'DocumentDirections'=>['Outbound'],'MessageTypes'=>['Letter','Draft'],'Limit'=>$limit]);
+        $events=$response['Events']??null;
+        if (!is_array($events) || !array_is_list($events)) throw new RuntimeException('Invalid Diadoc status page');
+        if (!$events) {
+            $current=true;
+            break;
+        }
+        $next=$events[array_key_last($events)]['IndexKey']??null;
+        if (!is_string($next) || $next==='' || $after===$next) throw new RuntimeException('Invalid Diadoc status cursor');
+        // The enclosing provider worker locks the run. Only these private status tables participate in this transaction.
+        $db=workspace_db();
+        $db->beginTransaction();
+        try {
+            foreach ($events as $event) {
+                if ($state=transport_status_ezz_state($event)) {
+                    transport_status_ezz_store($box,$state);
+                    ++$count;
+                }
+            }
+            wquery('UPDATE transport_status_cursors SET event_cursor=? WHERE provider=? AND box_id=?',[$next,...$key]);
+            $db->commit();
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $error;
+        }
+        $after=$next;
+        if (count($events)<$limit) {
+            $current=true;
+            break;
+        }
+        if ($catchingUp && hrtime(true)-$started>=TRANSPORT_STATUS_EZZ_CATCHUP_BUDGET) break;
+    }
+    return ['count'=>$count,'current'=>$current];
+}
+
+function transport_status_ezz_matches(array $documents,array $trips): array {
+    $matches=[];
+    foreach ($documents as $doc) {
+        $container=$doc['container_number'];
+        if (!isset($trips[$container]) || !$doc['document_day'] || $doc['state']==='removed') continue;
+        $eligible=[];
+        foreach ($trips[$container] as $trip) {
+            if (abs(strtotime($trip['day'].' UTC')-strtotime($doc['document_day'].' UTC'))<=7*86400) $eligible[]=$trip;
+        }
+        foreach ($eligible as $trip) {
+            $matches[$trip['id']][]=$doc+['trip'=>$trip,'ambiguous'=>count($eligible)!==1];
+        }
+    }
+    $resolved=[];
+    foreach ($matches as $id=>$versions) {
+        $issued=array_values(array_filter($versions,static fn(array $doc): bool=>!in_array($doc['state'],['draft','annulled'],true)));
+        $drafts=array_values(array_filter($versions,static fn(array $doc): bool=>$doc['state']==='draft'));
+        $preferred=$issued ?: ($drafts ?: $versions);
+        $doc=$preferred[0];
+        $trip=$doc['trip'];
+        $conflict=count($preferred)!==1 || $doc['ambiguous'];
+        $resolved[$id]=['status'=>$conflict ? 'needs_review' : $doc['state'],'shipmentDate'=>$trip['day'],
+            'number'=>$conflict ? '' : $doc['document_number'],'date'=>$doc['document_day'],'container'=>$doc['container_number'],
+            'observedAt'=>gmdate(DATE_ATOM,strtotime($doc['observed_at'].' UTC')),
+            'documentId'=>$conflict ? 0 : (int)($doc['archive_id']??0),'externalSync'=>true,
+            'message'=>$conflict ? null : $doc['message_id'],'entity'=>$conflict ? null : ($doc['entity_id']??null),'box'=>$doc['box_id']];
+    }
+    return $resolved;
+}
+
+function transport_status_ezz_project(string $box): int {
+    return workspace_transaction(static function()use($box): int {
+        $table=wquery("SELECT id FROM table_definitions WHERE slug='vyvoz' AND is_demo=FALSE")->fetchColumn();
+        if (!$table) throw new RuntimeException('Live Avtovyvoz table unavailable');
+        $trips=[];
+        foreach (wquery("SELECT r.id,r.archived,r.values_json->>'$.F' AS day,r.values_json->>'$.H' AS container
+            FROM records r LEFT JOIN record_references s ON s.record_id=r.id AND s.field_key='S'
+            LEFT JOIN catalog_entries c ON c.id=s.entry_id WHERE r.table_id=? AND r.values_json->>'$.H' IS NOT NULL
+            AND LOWER(TRIM(COALESCE(c.name,r.values_json->>'$.S','')))<>'авто клиента'",[$table]) as $row) {
+            $container=transport_status_ezz_container((string)$row['container']);
+            $day=workspace_trip_date_key($row['day']);
+            if ($container && $day) $trips[$container][]=['id'=>(int)$row['id'],'day'=>$day,'archived'=>(bool)$row['archived']];
+        }
+        $docs=wquery("SELECT d.*, a.id AS archive_id FROM transport_ezz_documents d
+            LEFT JOIN diadoc_documents a ON a.box_id=d.box_id AND a.message_id=d.message_id AND a.entity_id=d.entity_id
+            WHERE d.box_id=? AND d.container_number IS NOT NULL AND d.state<>'removed'",[$box])->fetchAll();
+        $all=transport_status_ezz_matches($docs,$trips);
+        foreach ($trips as $records) foreach ($records as $trip) {
+            if ($trip['archived']) unset($all[$trip['id']]);
+        }
+        $current=array_column(wquery('SELECT record_id,evidence FROM trip_ezz_synced_status WHERE evidence IS NOT NULL')->fetchAll(),
+            'evidence','record_id');
+        $count=0;
+        foreach ($all as $id=>$evidence) {
+            $existing=json_decode($current[$id]??'null',true);
+            if ($existing==$evidence) continue;
+            wquery('INSERT INTO trip_ezz_synced_status (record_id,evidence) VALUES (?,?) AS fresh
+                ON DUPLICATE KEY UPDATE evidence=fresh.evidence',[$id,wjson($evidence)]);
+            ++$count;
+        }
+        foreach (array_chunk(array_keys(array_diff_key($current,$all)),250) as $ids) {
+            wquery('UPDATE trip_ezz_synced_status SET evidence=NULL WHERE record_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids);
+            $count+=count($ids);
+        }
+        wquery("UPDATE transport_status_cursors SET synced_through=UTC_TIMESTAMP(6)
+            WHERE provider='diadoc' AND box_id=?",[$box]);
+        return $count;
+    });
+}
