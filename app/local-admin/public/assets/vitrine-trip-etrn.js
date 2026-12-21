@@ -316,10 +316,14 @@
     if (draftReadiness.hidden) save.removeAttribute('aria-describedby');
     else {
       save.setAttribute('aria-describedby',draftReadiness.id);
+      const badAddress = ['origin','destination'].find(name=>
+        state.fieldErrors.has(name) && state.inputs.get(name)?.value().trim());
       draftReadiness.textContent = state.preparationValidation ? 'Проверяем заполнение…'
         : state.preparationFailed ? 'Не удалось проверить заполнение. Измените поле, чтобы повторить проверку.'
           : state.preparationRestricted ? 'Часть обязательных полей недоступна с вашей ролью.'
-          : 'Готовность '+(state.preparationReadiness ?? 0)+'%. Черновик доступен при 100%.';
+          : 'Готовность '+(state.preparationReadiness ?? 0)+'%. '+(badAddress
+            ? 'Укажите адрес '+(badAddress==='origin' ? 'погрузки' : 'выгрузки')+' одной строкой, без контактов.'
+            : 'Черновик доступен при 100%.');
     }
     if (!state.issuerPicker && !state.issuerOnly) {
       save.disabled = state.busy || (editable && (Boolean(state.preparationValidation) || state.preparationReadiness!==100));
@@ -588,7 +592,8 @@
           && (state.fieldErrors.has(name) || review);
         if (input) {
           if (name==='originAddressCode' || name==='destinationAddressCode') input.value = current;
-          input.toggleAttribute('data-etrn-missing',mandatory && !current);
+          const routeAddress = name==='origin' || name==='destination';
+          input.toggleAttribute('data-etrn-missing',mandatory && (!current || routeAddress && issue));
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
           if (mandatory && !current || issue) input.setAttribute('aria-invalid','true');
