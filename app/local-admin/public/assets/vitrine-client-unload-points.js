@@ -6,9 +6,6 @@
   const rows=dialog.querySelector('[data-client-unload-rows]');
   const add=dialog.querySelector('[data-client-unload-add]');
   const close=dialog.querySelector('[data-client-unload-close]');
-  const addressForm=dialog.querySelector('[data-client-unload-form]');
-  const address=addressForm.elements.address;
-  const contact=addressForm.elements.contact;
   const deleteForm=dialog.querySelector('[data-client-unload-delete]');
   const confirmLabel=deleteForm.querySelector('[data-client-unload-confirm]');
   const deleteReason=deleteForm.elements.reason;
@@ -45,7 +42,7 @@
     return result;
   }
   function showOnly(section) {
-    for (const part of [list,addressForm,deleteForm]) part.hidden=part!==section;
+    for (const part of [list,deleteForm]) part.hidden=part!==section;
     position();
   }
   function position() {
@@ -75,13 +72,13 @@
     menu.querySelector('button').focus({preventScroll:true});
   }
   function edit(point,button) {
-    selectedPoint=point;
-    returnFocus=button;
-    address.value=point?.address??'';
-    contact.value=point?.contact??'';
-    contact.required=!point || Boolean(point.contact);
-    showOnly(addressForm);
-    (button.dataset.unloadContact ? contact : address).focus({preventScroll:true});
+    window.VitrineDirectoryAddress.open({entryId:point?.id??0,clientId,fromClient:true,opener:button,
+      focusContact:Boolean(button.dataset.unloadContact),onSaved:async id=>{
+        data=await request();
+        render();
+        showOnly(list);
+        focusList(id);
+      }});
   }
   function askDelete(point,button) {
     selectedPoint=point;
@@ -163,16 +160,9 @@
     controls.forEach(control=>control.disabled=true);
     try {
       data=await request(payload);
-      if (form===deleteForm) {
-        showOnly(list);
-        await window.VitrineRows.animateRowRemoval(rows.querySelector('tr[data-relation-id="'+payload.entryId+'"]'));
-        dialog.close();
-      } else {
-        render();
-        const savedId=selectedPoint?.id??data.points.find(point=>point.address===payload.address.trim())?.id;
-        showOnly(list);
-        focusList(savedId);
-      }
+      showOnly(list);
+      await window.VitrineRows.animateRowRemoval(rows.querySelector('tr[data-relation-id="'+payload.entryId+'"]'));
+      dialog.close();
       notice(message,'success');
     } catch (error) {
       controls.forEach(control=>control.disabled=false);
@@ -181,11 +171,6 @@
     }
     finally { busy=false;controls.forEach(control=>control.disabled=false); }
   }
-  addressForm.addEventListener('submit',event=>{
-    event.preventDefault();
-    submit(addressForm,{action:'save_client_unload_point',address:address.value,
-      contact:contact.value,entryId:selectedPoint?.id,revision:selectedPoint?.revision},selectedPoint ? 'Точка сохранена.' : 'Точка добавлена.');
-  });
   deleteForm.addEventListener('submit',event=>{
     event.preventDefault();
     submit(deleteForm,{action:'delete_client_unload_point',entryId:selectedPoint.id,revision:selectedPoint.revision,reason:deleteReason.value},
@@ -207,24 +192,18 @@
       else dialog.close();
     },
   });
-  dialog.addEventListener('keydown',event=>{
-    if (event.key==='Enter' && event.target===address && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      addressForm.requestSubmit();
-    }
-  });
   dialog.addEventListener('close',()=>{
     closeMenu();
     const cell=window.VitrineRows?.resolveCell(opener)??opener;
     if (restoreFocus && cell?.isConnected) cell.focus({preventScroll:true});
   });
   document.addEventListener('click',event=>{
+    if (window.VitrineDirectoryAddress?.isOpen()) return;
     if (!dialog.open || dialog.contains(event.target)) {
       if (menuTrigger && !menu.contains(event.target) && !menuTrigger.contains(event.target)) closeMenu();
       return;
     }
-    const hasDraft=(!addressForm.hidden && (address.value!==(selectedPoint?.address??'') ||
-      contact.value!==(selectedPoint?.contact??''))) || (!deleteForm.hidden && Boolean(deleteReason.value.trim()));
+    const hasDraft=!deleteForm.hidden && Boolean(deleteReason.value.trim());
     if (hasDraft || busy) {
       event.preventDefault();
       event.stopImmediatePropagation();

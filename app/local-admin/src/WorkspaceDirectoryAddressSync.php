@@ -50,7 +50,14 @@ function workspace_directory_address_input_issue(string $address): ?string {
 function workspace_directory_address_result(string $address,array $suggestions): array {
     $parts=workspace_trip_etrn_address_details($address,$suggestions,$fiasId);
     if ($parts && workspace_directory_address_valid_for_t1($parts)) {
-        return ['source'=>$address,'state'=>'confirmed','parts'=>$parts,'fiasId'=>workspace_trip_etrn_gar_id($fiasId)];
+        $formatted=$address;
+        foreach ($suggestions as $suggestion) {
+            if (($suggestion['fias_id']??null)===$fiasId) {
+                $formatted=$suggestion['address'];
+                break;
+            }
+        }
+        return ['source'=>$address,'state'=>'confirmed','parts'=>$parts,'fiasId'=>workspace_trip_etrn_gar_id($fiasId),'formatted'=>$formatted];
     }
     $reason=$parts ? 'Разобранный адрес не укладывается в формат Т1' : match(count($suggestions)) {
         0=>'Адрес не найден в DaData',

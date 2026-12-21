@@ -8,6 +8,7 @@ $staffDirectory = ($currentTable['catalogKind'] ?? '') === 'managers';
 $systemDirectoryRoute=$isIntegrationDirectory || $isCroneDirectory || $isDatabaseDumpDirectory;
 $templateGrid=!empty($currentTable['carrierTemplate']);
 $visibilityLabel = $staffDirectory ? 'Все сотрудники' : ($directory === 'clients' ? 'Все клиенты' : null);
+$terminalAddressCard=$terminalView==='main' && workspace_catalog_shows_terminal_requisites('terminals-main');
 $visibilityAria = $staffDirectory ? 'Фильтр сотрудников' : ($directory === 'clients' ? 'Фильтр клиентов' : 'Фильтр записей');
 $searchPlaceholder = match ($directory) {
     'clients'=>'Клиент или менеджер',
@@ -74,6 +75,9 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     <?php if ($edoPartyCard && $catalogGrid['canEdit'] && !$archive): ?>
     <button class="btn btn-primary" type="button" data-edo-party-add disabled>Добавить</button>
     <?php endif; ?>
+    <?php if ($catalogGrid['canEdit'] && !$archive && (!empty($catalogGrid['unloadPoints']) || $terminalAddressCard)): ?>
+    <button class="btn btn-primary" type="button" data-directory-address-add>Добавить</button>
+    <?php endif; ?>
     <?php if ($canUploadExcel): ?>
     <button class="btn btn-secondary btn-icon vitrine-excel-button" type="button" data-directory-import
             aria-label="Загрузить Excel">
@@ -129,6 +133,9 @@ if ($terminalDiscountDirectory['canEdit']??false) {
 
 <?php if (!empty($catalogGrid['carrierFleet'])) require __DIR__.'/vitrine-carrier-fleet-dialog.php'; ?>
 <?php if (!empty($catalogGrid['clientUnloadCatalog'])) require __DIR__.'/vitrine-client-unload-dialog.php'; ?>
+<?php if (!empty($catalogGrid['clientUnloadCatalog']) || !empty($catalogGrid['unloadPoints']) || $terminalAddressCard) {
+    require __DIR__.'/vitrine-directory-address-card.php';
+} ?>
 <?php if (!empty($catalogGrid['clientManagers']) || !empty($catalogGrid['carrierFleet'])) require __DIR__.'/vitrine-client-managers-dialog.php'; ?>
 <?php if (!empty($catalogGrid['unloadPoints'])): ?>
 <dialog class="vitrine-catalog-dialog vitrine-unload-contacts-dialog" id="unload-contacts-dialog" data-catalog-id="<?= (int)$catalogGrid['id'] ?>" aria-labelledby="unload-contacts-title">

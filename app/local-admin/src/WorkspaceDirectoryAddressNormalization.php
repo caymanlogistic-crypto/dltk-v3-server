@@ -7,6 +7,21 @@ function workspace_directory_address_key(string $address): string {
     return WORKSPACE_DIRECTORY_ADDRESS_PREFIX.hash('sha256',trim($address));
 }
 
+function workspace_directory_address_entry_key(int $entryId): string {
+    return 'etrn_directory_address_entry_'.$entryId;
+}
+
+function workspace_directory_address_store_entry(int $entryId,array $record): bool {
+    $key=workspace_directory_address_entry_key($entryId);
+    $before=workspace_directory_address_records([$key])[$key]??null;
+    if ($before==$record) return false;
+    wquery('INSERT INTO workspace_meta(`key`,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=?',
+        [$key,wjson($record),wjson($record)]);
+    workspace_audit(['category'=>'catalog','label'=>'Адрес для ЭДО','action'=>'edit',
+        'before'=>$before===null ? null : ['id'=>$entryId]+$before,'after'=>['id'=>$entryId]+$record]);
+    return true;
+}
+
 function workspace_directory_address_records(array $keys): array {
     $records=[];
     foreach (array_chunk(array_values(array_unique($keys)),200) as $batch) {
@@ -20,13 +35,15 @@ function workspace_directory_address_records(array $keys): array {
 }
 
 function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabels,?array &$directoryCache=null,
-    ?array $pendingSources=null,bool $legacyPending=false): array {
+    ?array $pendingSources=null,bool $legacyPending=false,array $addressEntries=[],?array &$selectedAddresses=null): array {
     $keys=[];
     foreach (['origin','destination'] as $side) {
         if (trim($sources[$side]??'')!=='') $keys[$side]=workspace_directory_address_key($sources[$side]);
     }
     $records=$directoryCache['normalizedAddresses']??[];
-    $missing=$legacyPending || $pendingSources!==null ? [] : array_diff_key(array_fill_keys($keys,null),$records);
+    $entryKeys=array_map('workspace_directory_address_entry_key',$addressEntries);
+    $missing=$legacyPending || $pendingSources!==null ? [] :
+        array_diff_key(array_fill_keys([...array_values($keys),...array_values($entryKeys)],null),$records);
     if ($missing) {
         $records+=workspace_directory_address_records(array_keys($missing))+$missing;
         if ($directoryCache!==null) $directoryCache['normalizedAddresses']=$records;
@@ -34,6 +51,11 @@ function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabel
     foreach ($keys as $side=>$key) {
         $address=trim($sources[$side]);
         $record=$records[$key]??null;
+        $selected=$records[$entryKeys[$side]??'']??null;
+        if (($selected['source']??null)===$address && ($selected['state']??null)==='confirmed') {
+            $record=$selected;
+            $selectedAddresses[$side]=workspace_trip_etrn_gar_id($selected['konturFiasId']??null);
+        }
         $confirmed=($record['source']??null)===$address && ($record['state']??null)==='confirmed' ? $record['parts'] : [];
         if ($legacyPending) {
             if (mb_strlen($address)>300) continue;

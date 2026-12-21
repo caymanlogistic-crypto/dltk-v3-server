@@ -392,7 +392,7 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
         $abbr=$resolved[$name]['Abbreviation']??'';
         if (!is_string($value) || $value==='' || !is_string($abbr)) continue;
         $keys=[workspace_trip_etrn_gar_component_key($abbr.' '.$value)];
-        if (in_array($name,['City','Settlement','Street'],true)) $keys[]=workspace_trip_etrn_gar_component_key($value);
+        if (in_array($name,['City','Settlement','Street','PlanningStructure'],true)) $keys[]=workspace_trip_etrn_gar_component_key($value);
         if ($name==='MunicipalDistrict' && $region==='77' && preg_match('/^муниципальный\h+округ\h+(.+)$/ui',$value,$district)) {
             $keys[]=workspace_trip_etrn_gar_component_key($district[1].' район');
         }
@@ -418,26 +418,28 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
     return $code;
 }
 
+function workspace_trip_etrn_gar_read_address(string $address,?bool $administrative=null): array {
+    $params=['address'=>preg_replace('/^\s*\d{6}[\s,]+/u','',$address)];
+    if ($administrative!==null) $params['isAdministrativeDivision']=$administrative ? 'true' : 'false';
+    $query=http_build_query($params,'','&',PHP_QUERY_RFC3986);
+    $lookup=static function(string $access) use($query): array {
+        $body=integration_diadoc_http(INTEGRATION_DIADOC_API.'/V1/ParseGarAddress?'.$query,
+            ['Authorization: Bearer '.$access,'Accept: application/json'],null,1048576);
+        return trim($body)==='' ? [] : integration_diadoc_json($body);
+    };
+    try {
+        return $lookup(integration_diadoc_access(true));
+    } catch (IntegrationServiceError $error) {
+        if ($error->httpStatus!==401) throw $error;
+        return $lookup(integration_diadoc_access(true,refresh:true));
+    }
+}
+
 function workspace_trip_etrn_gar_lookup(string $address,bool $refresh): string {
     if ($address==='' || mb_strlen($address)>300) return '';
     return workspace_trip_etrn_party_lookup('diadoc',['gar-address-v1',$address],$refresh,
-        static function() use($address): string {
-            $requestAddress=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
-            $params=['address'=>$requestAddress];
-            $lookup=static function(string $access) use($params): array {
-                $query=http_build_query($params,'','&',PHP_QUERY_RFC3986);
-                $body=integration_diadoc_http(INTEGRATION_DIADOC_API.'/V1/ParseGarAddress?'.$query,
-                    ['Authorization: Bearer '.$access,'Accept: application/json'],null,1048576);
-                return trim($body)==='' ? [] : integration_diadoc_json($body);
-            };
-            try {
-                $result=$lookup(integration_diadoc_access(true));
-            } catch (IntegrationServiceError $error) {
-                if ($error->httpStatus!==401) throw $error;
-                $result=$lookup(integration_diadoc_access(true,refresh:true));
-            }
-            return workspace_trip_etrn_gar_response_code($address,$result);
-        },positiveTtl:7776000);
+        static fn(): string=>workspace_trip_etrn_gar_response_code($address,workspace_trip_etrn_gar_read_address($address)),
+        positiveTtl:7776000);
 }
 
 function workspace_trip_etrn_catalog_updates(string $role,array $card,array $sources,array $values,array $labels): array {
