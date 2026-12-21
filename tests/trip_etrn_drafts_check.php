@@ -42,9 +42,30 @@ expect_etrn(workspace_trip_etrn_readiness([
     'net'=>['required'=>false,'value'=>''],
 ],[])===50,'Readiness counts applicable required fields');
 expect_etrn(workspace_trip_etrn_readiness([
+    'cargoPlaces'=>['value'=>'3'],
+    'gross'=>['value'=>'1200'],
+    'net'=>['value'=>''],
+    'loadingArrival'=>['value'=>''],
+],['cargoPlaces'=>'3','gross'=>'1200'])===100,'A ready T1 may leave later driver events and optional net weight empty');
+expect_etrn(workspace_trip_etrn_readiness([
     'gross'=>['required'=>true,'value'=>'1000'],
     'net'=>['required'=>false,'value'=>'1200'],
 ],['gross'=>'1000','net'=>'1200'])===0,'Inconsistent weights do not count as complete');
+
+$draftFields=['cargoPlaces'=>['value'=>'3'],'gross'=>['value'=>'1200']];
+$draftValues=['cargoPlaces'=>'3','gross'=>''];
+expect_etrn(workspace_trip_etrn_draft_readiness($draftFields,$draftValues,[],'',$bad,$missing,$restricted)<100
+    && $bad===[] && $missing===['gross'] && $restricted,
+    'Draft validation checks effective values and restricts save without exposing hidden required fields');
+$tripParties=['consignor'=>'','carrier'=>'7700000001','consignee'=>'7700000002'];
+$mirrorParties=['consignor'=>['7700000003'],'carrier'=>['7700000001'],'consignee'=>['7700000002']];
+expect_etrn(workspace_trip_etrn_mirror_parties_match($tripParties,$mirrorParties,true)
+    && !workspace_trip_etrn_mirror_parties_match($tripParties,$mirrorParties,false),
+    'Only the scoped incoming lookup can proceed with an empty consignor on the trip');
+expect_etrn(!workspace_trip_etrn_mirror_parties_match($tripParties,array_replace($mirrorParties,['carrier'=>['7700000004']]),true)
+    && !workspace_trip_etrn_mirror_parties_match($tripParties,array_replace($mirrorParties,['consignor'=>['7700000003','7700000004']]),true)
+    && !workspace_trip_etrn_mirror_parties_match($tripParties,array_replace($mirrorParties,['consignor'=>[]]),true),
+    'Known conflicting parties and an absent or ambiguous consignor prevent a match');
 
 expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>['broken'],'expires'=>time()+600]])===null,
     'A legacy malformed OAuth value triggers a refresh rather than breaking the form');
@@ -67,18 +88,20 @@ $statuses=[];
 foreach (['СЭТ (сделать ЭТРН)'=>'#CFE9E4','Ждём водителя'=>'#F7F2D2','Завершена'=>'invalid'] as $name=>$color) {
     $statuses[vitrine_catalog_key($name)]=['name'=>$name,'color'=>$color];
 }
-expect_etrn(workspace_trip_etrn_cell_status('Выпустить ЭТрН',$statuses)===['label'=>'Выпустить ЭТрН','fill'=>'#CFE9E4'],
-    'Keep the release action label and reuse the configured preparation color');
+expect_etrn(workspace_trip_etrn_cell_status('Выбрать оформителя',$statuses)===['label'=>'Выбрать оформителя','fill'=>''],
+    'Choosing the issuer is preparation and does not receive a document status fill');
 $firstTitle=['label'=>''];
 foreach (['dltk'=>'Оформляет ДЛТК','client'=>'Оформляет клиент','unknown'=>'Оформитель не определён'] as $owner=>$formLabel) {
     expect_etrn(workspace_trip_etrn_form_label($owner,$firstTitle,$owner==='dltk',false)===$formLabel,
         'The first-title form explains '.$owner);
 }
-expect_etrn(workspace_trip_etrn_cell_label($firstTitle,true,false)==='Выпустить ЭТрН'
-    && workspace_trip_etrn_cell_label($firstTitle,false,false)==='Т1 не создан'
-    && workspace_trip_etrn_cell_label($firstTitle,true,true)==='Рейс отменён',
-    'Offer a common opening action for active trips and preserve inaccessible and cancelled states');
-expect_etrn(workspace_trip_etrn_cell_label(['label'=>'Ждём получателя · Т3'],true,false)==='Ждём получателя · Т3',
+expect_etrn(workspace_trip_etrn_cell_label($firstTitle,true,false,'unknown',true)==='Выбрать оформителя'
+    && workspace_trip_etrn_cell_label($firstTitle,true,false,'unknown',false)==='Оформитель не определён'
+    && workspace_trip_etrn_cell_label($firstTitle,true,false,'client',true)==='Оформляет клиент'
+    && workspace_trip_etrn_cell_label($firstTitle,false,false,'unknown',true)==='Т1 не создан'
+    && workspace_trip_etrn_cell_label($firstTitle,true,true,'unknown',true)==='Рейс отменён',
+    'Show the applicable preparation step and preserve inaccessible and cancelled states');
+expect_etrn(workspace_trip_etrn_cell_label(['label'=>'Ждём получателя · Т3'],true,false,'unknown',true)==='Ждём получателя · Т3',
     'An existing title keeps its status in the grid');
 expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses)===['label'=>'Ждём водителя · Т4','fill'=>'#F7F2D2'],
     'A matching base status uses the configured fill and retains its title');

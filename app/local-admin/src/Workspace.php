@@ -604,9 +604,16 @@ function workspace_manifest_payload(array $table,bool $archive,?bool $groupTrips
     $ids=workspace_manifest($table,$archive,fullPeriod:(bool)$filters);
     if ($table['slug']==='vyvoz' && ($_GET['tripView']??null)==='etrn') {
         require_once __DIR__.'/WorkspaceTripEtrn.php';
-        workspace_role_matrix_require('trip.etrn');
+        workspace_trip_etrn_require($table);
+        $state=['columnFilters'=>(object)$filters];
+        if ($archive) return ['rowIds'=>[]]+$state;
         if ($filters) $ids=workspace_filter_table_rows($table,$ids,$archive,$filters);
-        return ['rowIds'=>$archive ? [] : workspace_trip_etrn_manifest($table,$ids),'columnFilters'=>(object)$filters];
+        $ids=workspace_trip_etrn_manifest($table,$ids);
+        $grid=workspace_trip_view_layout($table,'etrn');
+        $groupTripsByDate??=workspace_preferences($grid)['settings']['groupTripsByDate'];
+        require_once __DIR__.'/WorkspaceTripDates.php';
+        return workspace_trip_manifest_order($table,$ids,$groupTripsByDate,(bool)$filters,
+            includeEmptyDays:false,preferLoadingDate:true)+$state;
     }
     if ($terminalPickupFilter==='depot') {
         $matching=[];
