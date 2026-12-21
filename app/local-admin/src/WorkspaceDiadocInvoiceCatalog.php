@@ -474,18 +474,20 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                     'nextStep'=>DIADOC_RATE_CONFLICTING_ORIGINAL];
             }
             $verifyRecovery=($recoveryKinds[$id]??null)==='unsent';
-            $input=diadoc_rate_input($document,$row,$evidence,$terminal,$forDiscrepancies || $allowTransfer || $verifyRecovery);
+            $verifyInbox=$showWorkflow && $newRules && (empty($workflows[$id]) || $workflows[$id]['state']==='senior_review');
+            $verifyAmounts=$forDiscrepancies || $allowTransfer || $verifyRecovery || $verifyInbox;
+            $input=diadoc_rate_input($document,$row,$evidence,$terminal,$verifyAmounts);
             // A total-only register needs the same duplicate check as the card before any amounts can be compared.
             if (!$allowTransfer && $bucket==='carriers' && array_filter($input['registryTripTotals'],static fn(array $total): bool=>
                 !empty($total['totalOnly']) && $total['trip']!==null)
                 && diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories)) {
                 $input=diadoc_rate_input($document,['rate_currency'=>true,'rate_duplicate'=>true]+$row,
-                    $evidence,$terminal,$forDiscrepancies || $verifyRecovery);
+                    $evidence,$terminal,$verifyAmounts);
             }
             $inputs[$id]=$input;
             if ($verifyTransfer) $verifiedOriginals[$id]=diadoc_invoice_catalog_original_verified($evidence,$input,$terminal);
             if ($verifyRecovery) $recoveryOriginals[$id]=diadoc_invoice_catalog_original_verified($evidence,$input,$terminal);
-            if ($showWorkflow && $newRules && (empty($workflows[$id]) || $workflows[$id]['state']==='senior_review')) {
+            if ($verifyInbox) {
                 $inboxOriginals[$id]=diadoc_invoice_catalog_original_verified($evidence,$input,$terminal);
             }
         }
