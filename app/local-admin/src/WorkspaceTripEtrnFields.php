@@ -9,6 +9,8 @@ const WORKSPACE_ETRN_TRANSPORT_DEFAULTS=[
     'trailerOwnership'=>'1','trailerMaxWeight'=>'30','trailerCapacity'=>'67.7',
 ];
 
+const WORKSPACE_ETRN_FIXED_TRACTOR=['vehicleType'=>'Седельный тягач','vehicleCapacity'=>'0'];
+
 const WORKSPACE_TRIP_ETRN_FIELDS=[
     'number'=>['Номер ЭТрН','H',true], 'deliveryDate'=>['Дата доставки','F',true],
     'orderNumber'=>['Номер заказа','H',true], 'orderDate'=>['Дата заказа','F',true],
@@ -87,7 +89,7 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record,array $
 }
 
 function workspace_trip_etrn_effective_fields(array $sources,array $manualSources,array $saved,array $input,array $edits=[],
-    bool $useTransportDefaults=true): array {
+    bool $useTransportDefaults=true,bool $fixTractor=true): array {
     $previous=[];
     foreach ($saved as $field=>$value) {
         $stamp=$input['manualSources'][$field]??null;
@@ -181,6 +183,11 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
         }
     }
     $defaults=$useTransportDefaults ? workspace_trip_etrn_default_transport($values,$edits+array_diff_key($saved,$previous)) : [];
+    if ($useTransportDefaults && $fixTractor) {
+        $values=array_replace($values,WORKSPACE_ETRN_FIXED_TRACTOR);
+        $previous=array_diff_key($previous,WORKSPACE_ETRN_FIXED_TRACTOR);
+        $defaults=array_diff_key($defaults,WORKSPACE_ETRN_FIXED_TRACTOR);
+    }
     return [array_replace($values,$defaults),$previous,$identities,$requiredConfirmation,$defaults];
 }
 

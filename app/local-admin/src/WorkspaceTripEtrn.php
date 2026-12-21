@@ -792,8 +792,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $editable=$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true);
     // The provider confirms the same source revision while a prepared draft is pending.
     $useTransportDefaults=$editable || $canDraft && ($doc['phase']??null)==='pending';
+    $fixTractor=$editable || ($useTransportDefaults && ($documentInput['fixedTractor']??false)===true);
     [$values,$previous,,$requiredConfirmation,$transportDefaults]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,
-        $documentInput??[],useTransportDefaults:$useTransportDefaults);
+        $documentInput??[],useTransportDefaults:$useTransportDefaults,fixTractor:$fixTractor);
     foreach (array_keys($transportDefaults) as $name) {
         $sourceLabels[$name]=match ($name) {
             'vehicleCapacity'=>'Вместимость тягача по умолчанию',
@@ -811,11 +812,15 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         if ($column!==null && !workspace_can('field',$column,'view',$table['id'])) continue;
         if ($column==='R' && !workspace_fleet_trip_documents_can_view((int)$table['id'])) continue;
         $stale=array_key_exists($name,$previous);
-        $fields[$name]=['label'=>$label,'source'=>$sourceLabels[$name]??$columnLabels[$column??'']??null,'required'=>$required,
-            'sourceStamp'=>hash('sha256',wjson([$transportDefaults[$name]??$sources[$name]??null,$manualSources[$name]??null,
+        $fixedTractor=$fixTractor && isset(WORKSPACE_ETRN_FIXED_TRACTOR[$name]);
+        $source=$fixedTractor ? 'Фиксированное значение для ЭТрН' : ($sourceLabels[$name]??$columnLabels[$column??'']??null);
+        $sourceValue=$fixedTractor ? WORKSPACE_ETRN_FIXED_TRACTOR[$name] : ($transportDefaults[$name]??$sources[$name]??null);
+        $fields[$name]=['label'=>$label,'source'=>$source,'required'=>$required,
+            'sourceStamp'=>hash('sha256',wjson([$sourceValue,$manualSources[$name]??null,
                 $name==='destination' ? $routeDetails['deliveries'] : null])),'value'=>$values[$name]??'',
-            'manual'=>array_key_exists($name,$saved) && !$stale,'readOnly'=>in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)
-                && (!$diadoc || !in_array($name,['number','orderNumber','orderDate'],true))];
+            'manual'=>array_key_exists($name,$saved) && !$stale && !$fixedTractor,
+            'readOnly'=>$fixedTractor || (in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)
+                && (!$diadoc || !in_array($name,['number','orderNumber','orderDate'],true)))];
         if ($stale) $fields[$name]['previousManual']=$previous[$name];
         if ($editable && in_array($name,WORKSPACE_ETRN_PHONE_FIELDS,true)) {
             $fields[$name]['emptyValue']=WORKSPACE_ETRN_PHONE_NOT_SPECIFIED;
@@ -860,6 +865,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     // Saving a manual value changes the draft, without changing its trip sources.
     $tripTransportDefaults=workspace_trip_etrn_default_transport($sources,[]);
     if ($tripTransportDefaults) $sourceInputs[]=$tripTransportDefaults;
+    if ($fixTractor) $sourceInputs[]=WORKSPACE_ETRN_FIXED_TRACTOR;
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson($sourceInputs)),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
@@ -1092,7 +1098,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $savedIdentities=array_replace($previousInput['partyIdentities']??[],array_intersect_key($identities,$manual));
         $documentInput=['sourceRevision'=>$form['sourceRevision'],'manualSources'=>array_intersect_key($savedSources,$stored),
             'partyIdentities'=>array_intersect_key($savedIdentities,$stored),'pairConfirmation'=>$pairConfirmation,
-            'fields'=>($konturReady || !$missing) ? $effective : null,'observerParties'=>$observerDetails];
+            'fields'=>($konturReady || !$missing) ? $effective : null,'observerParties'=>$observerDetails,'fixedTractor'=>true];
         if ($konturReady) {
             $documentInput['diadocPartial']=(bool)$missing;
             $documentInput['diadocXml']=$diadocXml;
