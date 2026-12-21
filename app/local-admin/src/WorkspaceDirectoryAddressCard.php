@@ -76,8 +76,9 @@ function workspace_directory_address_card_endpoint(?callable $dadata=null,?calla
     $choice=$body['choice']??'';
     if (!is_string($choice)) throw new ApiError('address_choice','Выберите адрес для ЭДО.');
     $normalized=$choice==='' ? null : workspace_directory_address_card_selection($choice,$scope,$newAddress);
-    if ($normalized!==null && workspace_trip_etrn_gar_id($normalized['konturFiasId']??null)==='') {
-        throw new ApiError('address_choice','Сначала проверьте выбранный адрес в Контуре.',422);
+    $confirmation=$normalized ?? ($entry && $newAddress===$address ? workspace_directory_address_card_result($address,$entryId) : null);
+    if (workspace_trip_etrn_gar_id($confirmation['konturFiasId']??null)==='') {
+        throw new ApiError('address_unconfirmed','Сначала получите подтверждение адреса в Контуре.',422);
     }
     $clientLocked=$fromClient || (!$entry && $clientId>0);
     $result=workspace_transaction(static function() use($body,$terminal,$catalogId,$entryId,$revision,$clientId,$clientLocked,$fromClient,$entry,$contact,$newAddress,$normalized): array {
@@ -216,7 +217,7 @@ function workspace_directory_address_card_verify(mixed $token,array $scope,strin
             break;
         }
     } catch (ApiError | IntegrationServiceError) {
-        throw new ApiError('address_kontur','Контур недоступен. Исходный адрес можно сохранить и проверить позже.',503);
+        throw new ApiError('address_kontur','Контур недоступен. Повторите проверку позже.',503);
     }
     if ($code==='') {
         return ['confirmed'=>false,'message'=>'Контур не подтвердил точный адрес. Проверьте город, дом и строение.'];
@@ -230,7 +231,7 @@ function workspace_directory_address_card_verify(mixed $token,array $scope,strin
     } finally {
         if ($reopened) session_write_close();
     }
-    return ['confirmed'=>true,'konturFiasId'=>$code,'parts'=>$parts,'message'=>'Контур подтвердил адрес по ГАР.'];
+    return ['confirmed'=>true,'konturFiasId'=>$code,'parts'=>$parts,'message'=>'Контур подтвердил формат адреса.'];
 }
 
 function workspace_directory_address_card_selection(string $token,array $scope,string $address): array {

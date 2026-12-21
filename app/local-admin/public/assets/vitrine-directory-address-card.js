@@ -8,7 +8,9 @@
   const contact = form.elements.contact;
   const checkButton = card.querySelector('[data-address-check]');
   const saveButton = form.querySelector('[type=submit]');
+  const message = card.querySelector('[data-address-message]');
   const status = card.querySelector('[data-address-status]');
+  const confirmed = card.querySelector('[data-address-confirmed]');
   const details = card.querySelector('[data-address-result]');
   const choicesBox = card.querySelector('[data-address-choices]');
   const indexAction = card.querySelector('[data-address-index-action]');
@@ -16,13 +18,20 @@
   const actions = card.querySelector('[data-address-actions]');
   const leave = card.querySelector('[data-address-leave]');
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
-  const confirmedNotice = 'Контур подтвердил точный адрес по ГАР.';
-  let context, initial, clientPicker, choicePicker, candidates, selection, checked, focusBeforeLeave, indexConflict;
+  let context, initial, clientPicker, choicePicker, candidates, selection, focusBeforeLeave, indexConflict;
   let storedConfirmation = false;
   let busy = false;
 
   function notice(message, tone = 'danger') {
     window.PlanexNotifications?.show({message, tone});
+  }
+
+  function showStatus(text = '', tone = '') {
+    status.textContent = text;
+    status.hidden = tone === 'success';
+    confirmed.hidden = tone !== 'success';
+    message.classList.toggle('is-error',tone === 'error');
+    message.classList.toggle('is-success',tone === 'success');
   }
 
   async function request(context, body = null) {
@@ -38,7 +47,11 @@
     }
     const response = await fetch(url,options);
     const result = await response.json();
-    if (!response.ok || result.error) throw new Error(result.error?.message || 'Не удалось обработать адрес.');
+    if (!response.ok || result.error) {
+      const error = new Error(result.error?.message || 'Не удалось обработать адрес.');
+      error.code = result.error?.code;
+      throw error;
+    }
     return result;
   }
 
@@ -53,8 +66,7 @@
   }
 
   function buttons() {
-    saveButton.disabled = busy;
-    saveButton.textContent = checked && !selection ? 'Сохранить без подтверждения адреса' : 'Сохранить';
+    saveButton.disabled = busy || !(storedConfirmation || selection);
     checkButton.disabled = busy || !source.value.trim();
     card.toggleAttribute('aria-busy',busy);
   }
@@ -65,14 +77,13 @@
   }
 
   function clearCheck() {
-    checked = null;
     storedConfirmation = false;
     selection = '';
     choicesBox.hidden = true;
     indexAction.hidden = true;
     indexConflict = null;
     renderDetails(null);
-    status.textContent = 'При сохранении адрес будет проверен по ГАР через Контур.';
+    showStatus('Проверьте адрес в Контуре, чтобы сохранить карточку.');
     buttons();
   }
 
@@ -96,7 +107,6 @@
       card.querySelector('[data-address-contact-label]').textContent = contact.required ? 'Контакты *' : 'Контакты';
       contact.value = result.contact;
       source.value = result.address;
-      source.required = !terminal;
       source.maxLength = terminal ? 1024 : 6000;
       const clientSlot = card.querySelector('[data-address-client-select]');
       clientPicker = null;
@@ -111,7 +121,7 @@
       if (result.normalized) {
         renderDetails(result.normalized);
         storedConfirmation = Boolean(result.normalized.konturFiasId);
-        if (storedConfirmation) status.textContent = confirmedNotice;
+        if (storedConfirmation) showStatus('', 'success');
       }
       initial = JSON.stringify(current());
       if (firstCharacter!==null) {
@@ -137,44 +147,46 @@
     renderDetails(candidate);
     if (candidate.konturFiasId) {
       selection = candidate.token;
-      status.textContent = confirmedNotice;
+      showStatus('', 'success');
       return;
     }
-    status.textContent = 'Сверяем выбранный адрес с Контуром…';
+    showStatus('Сверяем выбранный адрес с Контуром…');
     choicesBox.inert = true;
     try {
       const result = await request(context,{action:'verify',choice:candidate.token,acceptedZip,...values});
       if (JSON.stringify([current().address,current().clientId]) !== fingerprint) return;
-      status.textContent = result.message;
       if (result.confirmed) {
         selection = candidate.token;
+        showStatus('', 'success');
         renderDetails({...candidate,parts:result.parts,konturFiasId:result.konturFiasId});
-      } else if (result.officialZip) {
-        indexConflict = {candidate,values,fingerprint,zip:result.officialZip};
-        indexAction.hidden = false;
-        indexButton.focus();
+      } else {
+        showStatus(result.message,'error');
+        if (result.officialZip) {
+          indexConflict = {candidate,values,fingerprint,zip:result.officialZip};
+          indexAction.hidden = false;
+          indexButton.focus();
+        }
       }
     } catch (error) {
-      if (JSON.stringify([current().address,current().clientId]) === fingerprint) status.textContent = error.message;
+      if (JSON.stringify([current().address,current().clientId]) === fingerprint) showStatus(error.message,'error');
     } finally {
       choicesBox.inert = false;
     }
   }
 
-  async function check(values, trigger) {
+  async function check(values) {
     const fingerprint = JSON.stringify([values.address,values.clientId]);
     busy = true;
-    checked = null;
+    storedConfirmation = false;
     selection = '';
     choicesBox.hidden = true;
     indexAction.hidden = true;
     indexConflict = null;
-    status.textContent = 'Проверяем адрес…';
+    showStatus('Проверяем адрес…');
     buttons();
     try {
       const result = await request(context,{action:'check',...values});
       if (JSON.stringify([current().address,current().clientId]) !== fingerprint) return;
-      checked = fingerprint;
       candidates = new Map(result.choices.map(option=>[option.token,option]));
       if (result.automatic) {
         await verify(result.choices[0],values,fingerprint);
@@ -189,7 +201,7 @@
               indexConflict = null;
               indexAction.hidden = true;
               renderDetails(null);
-              status.textContent = 'Выберите точный адрес для проверки в Контуре.';
+              showStatus('Выберите точный адрес для проверки в Контуре.');
               buttons();
               return;
             }
@@ -206,25 +218,23 @@
         card.querySelector('[data-address-choice-select]').replaceChildren(choicePicker.element);
         choicesBox.hidden = false;
         renderDetails(null);
-        status.textContent = 'Проверьте дом и строение в предложенных вариантах.';
+        showStatus('Проверьте дом и строение в предложенных вариантах.');
         choicePicker.field.focus();
       } else {
         renderDetails(null);
-        status.textContent = `${result.notice}. Чтобы сохранить исходную строку, нажмите «Сохранить без подтверждения адреса».`;
+        showStatus(result.notice,'error');
       }
     } catch (error) {
       if (JSON.stringify([current().address,current().clientId]) !== fingerprint) return;
-      checked = fingerprint;
-      status.textContent = error.message;
-      notice(error.message,'warning');
+      showStatus(error.message,'error');
     } finally {
       busy = false;
       buttons();
-      if (!card.contains(document.activeElement)) (trigger.disabled ? source : trigger).focus();
+      if (!card.contains(document.activeElement)) (checkButton.disabled ? source : checkButton).focus();
     }
   }
 
-  checkButton.addEventListener('click',()=>check(current(),checkButton));
+  checkButton.addEventListener('click',()=>check(current()));
   indexButton.addEventListener('click',async()=>{
     if (busy || !indexConflict) return;
     const {candidate,values,fingerprint,zip}=indexConflict;
@@ -241,18 +251,12 @@
   source.addEventListener('input',clearCheck);
   form.addEventListener('submit',async event=>{
     event.preventDefault();
-    if (busy || !leave.hidden) return;
-    let values = current();
+    if (saveButton.disabled || !leave.hidden) return;
+    const values = current();
     if (clientPicker && !values.clientId) {
       notice('Выберите клиента.');
       clientPicker.field.focus();
       return;
-    }
-    const fingerprint = JSON.stringify([values.address,values.clientId]);
-    if (values.address && checked !== fingerprint && !storedConfirmation) {
-      await check(values,saveButton);
-      if (!selection || checked !== fingerprint || !form.reportValidity()) return;
-      values = current();
     }
     const returnTarget = document.activeElement;
     let recoverFocus = false;
@@ -272,12 +276,20 @@
       }
     } catch (error) {
       recoverFocus = true;
-      notice(error.message);
+      if (['address_choice','address_unconfirmed'].includes(error.code)) {
+        clearCheck();
+        showStatus(error.message,'error');
+      } else {
+        notice(error.message);
+      }
     } finally {
       busy = false;
       body.inert = false;
       buttons();
-      if (recoverFocus) (card.contains(returnTarget) ? returnTarget : saveButton).focus();
+      if (recoverFocus) {
+        const target = card.contains(returnTarget) ? returnTarget : saveButton;
+        (target.disabled ? checkButton : target).focus();
+      }
     }
   });
 
