@@ -331,6 +331,11 @@ function workspace_trip_etrn_form_label(string $owner,array $stage,bool $canPrep
     return $canPrepare ? 'Оформляет ДЛТК' : 'Оформляет ДЛТК · Нет права на подготовку Т1';
 }
 
+function workspace_trip_etrn_can_choose_issuer(array $table): bool {
+    return workspace_role_matrix_can('trip.etrn.prepare') && workspace_can('field','AA','view',$table['id'])
+        && workspace_can('field','DX','view',$table['id']) && workspace_can('field','DX','edit',$table['id']);
+}
+
 function workspace_trip_etrn_status_entries(array $table): array {
     static $byTable=[];
     $tableId=$table['id'];
@@ -357,6 +362,7 @@ function workspace_trip_etrn_rows(array $data): array {
     $candidates=workspace_trip_etrn_mirror_candidates(array_filter($records,static fn(array $record): bool=>
         in_array($docs[$record['id']]['phase']??null,[null,'local','discarded'],true)));
     $statuses=workspace_trip_etrn_status_entries($table);
+    $canChooseIssuer=workspace_trip_etrn_can_choose_issuer($table);
     $directoryCache=[];
     $clientNames=workspace_trip_etrn_client_names($table,array_column($records,'id'));
     foreach ($data['rows'] as $key=>&$row) {
@@ -378,7 +384,7 @@ function workspace_trip_etrn_rows(array $data): array {
         $action=!$foreign && ($stage['label']!=='' || !$cancelled && !$incomingOnly);
         $row['values']['DW']=(string)$id;
         $label=$incomingOnly && !$cancelled && $doc===null ? WORKSPACE_ETRN_INCOMING_ONLY
-            : workspace_trip_etrn_cell_label($stage,$action,$cancelled);
+            : workspace_trip_etrn_cell_label($stage,$action,$cancelled,$owner,$canChooseIssuer);
         $status=workspace_trip_etrn_cell_status($label,$statuses,($doc['phase']??null)==='external');
         $row['etrnReadiness']=null;
         if ($action && !$cancelled && !$incomingOnly && $owner==='dltk' && in_array($doc['phase']??null,[null,'discarded'],true)
@@ -582,7 +588,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $issuer=$trip['tripEtrnIssuer']??'';
     $issuer=$issuerVisible && is_string($issuer) && isset(WORKSPACE_ETRN_ISSUERS[$issuer]) ? $issuer : '';
     $issuerEditable=!$incomingOnly && !$cancelled && in_array($doc['phase']??null,[null,'discarded'],true)
-        && workspace_role_matrix_can('trip.etrn.prepare') && $issuerVisible && workspace_can('field','DX','edit',$table['id']);
+        && workspace_trip_etrn_can_choose_issuer($table);
     $canDraft=!$incomingOnly && $owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && !$cancelled;
     $kontur=workspace_trip_etrn_kontur_enabled();
     $diadoc=$kontur || workspace_trip_etrn_diadoc_enabled();
@@ -663,7 +669,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $draftSources[]=$contractIdentities;
     $stage=workspace_trip_etrn_stage($doc,$owner);
     $label=$incomingOnly && !$cancelled && $doc===null ? WORKSPACE_ETRN_INCOMING_ONLY
-        : workspace_trip_etrn_cell_label($stage,true,$cancelled);
+        : workspace_trip_etrn_cell_label($stage,true,$cancelled,$owner,$issuerEditable);
     $cell=workspace_trip_etrn_cell_status($label,$projection['statuses']??workspace_trip_etrn_status_entries($table),
         ($doc['phase']??null)==='external');
     $invalidFields=[];

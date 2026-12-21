@@ -370,8 +370,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     $height=filter_var($_GET['viewport']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>16384]]) ?: 1024;
     $viewportHint=$initialGrid ? workspace_trip_viewport_hint($initialGrid) : null;
+    $documentView=$isAvtovyvoz && in_array($_GET['tripView']??null,['ezz','etrn'],true);
     $firstTodayRow=null;
-    if ($initialGrid && $viewportHint===null && workspace_ezz_requested($t) && !empty($manifest['tripDateGroups'])) {
+    if ($initialGrid && $documentView && $viewportHint===null && !empty($manifest['tripDateGroups'])) {
         foreach ($manifest['tripDateGroups'] as $marker) {
             if (!workspace_trip_move_date_valid($marker['key']) || $marker['rowId']===null) continue;
             $firstTodayRow=$marker['rowId'];
@@ -387,7 +388,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $firstTodayRow=reset($todayRows) ?: null;
     }
     $initialWindow=$initialGrid ? workspace_trip_initial_window($manifest,
-        $canManageRows && !workspace_ezz_requested($t) && isset($compactInputs['F']) && workspace_can('field','F','edit',$t['id']),
+        $canManageRows && !$documentView && isset($compactInputs['F']) && workspace_can('field','F','edit',$t['id']),
         count($manifest['tripGeneralDrafts']??[]),$viewportHint,$height,$firstTodayRow) : null;
     if ($requestedRows===null && $t['slug']===WORKSPACE_INTERNATIONAL_TABLE && !$archive) {
         $saved=workspace_trip_viewport_hint(['tripView'=>WORKSPACE_INTERNATIONAL_TABLE]);
@@ -576,7 +577,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             WHERE entry_id IN ($driverNameSlots)",array_values($driverIds))->fetchAll(),null,'entry_id');
     }
     $tripDraft=null;
-    if ($filterColumns===null && ($isAvtovyvoz || !empty($manifest['tripGeneralDrafts'])) && !$archive && $canManageRows &&
+    if ($filterColumns===null && !$documentView && ($isAvtovyvoz || !empty($manifest['tripGeneralDrafts'])) && !$archive && $canManageRows &&
         ($requestedRows===null || min($requestedRows ?: [0])<0)) {
         $empty=wjson(array_fill_keys(array_column($t['columns'],'letter'),''));
         $records[]=['id'=>0,'row_num'=>-1,'values_json'=>$empty,'baseline_json'=>$empty,'metadata_zlib'=>null];
