@@ -163,6 +163,17 @@ try {
         || !str_contains(diadoc_incoming_invoice_hub_review_status($missingProof)['nextStep'],$missingProof)) {
         throw new RuntimeException('Only a blocked invoice without a saved decision can return for hub review');
     }
+    $returned=['recall_generation'=>'"revision"','approved_at'=>null,'revoked'=>false,'review_revoked'=>false];
+    if (!diadoc_invoice_recalled_for_review($returned)
+        || diadoc_invoice_recalled_for_review(array_replace($returned,['approved_at'=>'2026-12-19']))
+        || diadoc_invoice_recalled_for_review(array_replace($returned,['revoked'=>true]))
+        || diadoc_invoice_recalled_for_review(array_replace($returned,['recall_generation'=>null]))
+        || (diadoc_invoice_recalled_review_status($matched,false)['nextStep']??null)!==$missingProof
+        || (diadoc_invoice_recalled_review_status($totalsOnly,false)['nextStep']??null)!==$needsBreakdown
+        || diadoc_invoice_recalled_review_status($matched,true)!==null
+        || diadoc_invoice_recalled_review_status($matched+['messages'=>[DIADOC_RATE_CONFLICTING_ORIGINAL]],false)!==null) {
+        throw new RuntimeException('The recalled hub row exposes the current evidence gap until resolved, with conflict taking priority');
+    }
     $failedApproval=['state'=>'operation_failed','last_action'=>'approve','decided_by'=>8,'decided_at'=>'2026-12-19','approved_at'=>'2026-12-19'];
     if (!diadoc_incoming_invoice_agreed_before_signature_failure($failedApproval)
         || !diadoc_incoming_invoice_agreed_before_signature_failure(array_replace($failedApproval,
