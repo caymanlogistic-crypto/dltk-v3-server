@@ -417,6 +417,73 @@ $confirmedPossession=workspace_directory_address_kontur_result($possession,$garP
 expect_etrn(($confirmedPossession['konturFiasId']??'')===$garCode && $confirmedPossession['parts']['Street']===''
     && workspace_directory_address_kontur_result(str_replace('стр 1','стр 2',$possession),$garPossession)===null,
     'An exact GAR possession can lack a street while a different building is refused');
+$geoFeature=static fn(string $accuracy,string $label,?string $zip): array=>['GeoObject'=>['metaDataProperty'=>[
+    'GeocoderMetaData'=>['kind'=>'house','precision'=>$accuracy,'Address'=>[
+        'country_code'=>'RU','formatted'=>$label,'postal_code'=>$zip]]]]];
+$addresses=integration_yandex_geocoder_houses('protected_fixture_key',$municipalAddress,
+    static function(string $url) use($geoFeature): array {
+        parse_str(parse_url($url,PHP_URL_QUERY),$query);
+        expect_etrn(!str_starts_with($query['geocode'],'142450') && $query['lang']==='ru_RU',
+            'Yandex search does not use a possibly incorrect postcode as input');
+        return ['response'=>['GeoObjectCollection'=>['featureMember'=>[
+            $geoFeature('number','Россия, Старая Купавна, Дорожная улица, 15с2','142450'),
+            $geoFeature('exact','Россия, Старая Купавна, Дорожная улица, 15','142450'),
+            $geoFeature('exact','Россия, Старая Купавна, Дорожная улица, 18',null),
+        ]]]];
+    });
+expect_etrn($addresses===['142450, Старая Купавна, Дорожная улица, 15','Старая Купавна, Дорожная улица, 18'],
+    'Yandex accepts exact houses, preserves reported postcode and leaves an unknown postcode blank');
+$verifyFlow=[];
+$foundThroughBoth=workspace_directory_address_card_yandex_result($municipalAddress,
+    static function(string $candidate) use(&$verifyFlow,$garMunicipal): array {
+        $verifyFlow[]='kontur';
+        expect_etrn(str_contains($candidate,'ул Дорожная'),'Kontur receives the DaData address');
+        return $garMunicipal;
+    },static function(string $candidate) use(&$verifyFlow,$garCode): array {
+        $verifyFlow[]='dadata';
+        expect_etrn($candidate==='Старая Купавна, Дорожная улица, 15','DaData receives the Yandex address, including when postcode is missing');
+        return [['address'=>'142450, Московская обл, г Старая Купавна, ул Дорожная, д 15',
+            'house'=>'15','fias_id'=>$garCode,'fias_level'=>'8']];
+    },static function(string $address) use(&$verifyFlow,$municipalAddress): array {
+        $verifyFlow[]='yandex';
+        expect_etrn($address===$municipalAddress,'Yandex receives the original input');
+        return ['Старая Купавна, Дорожная улица, 15'];
+    });
+expect_etrn($verifyFlow===['yandex','dadata','kontur'] && ($foundThroughBoth['konturFiasId']??'')===$garCode
+    && $foundThroughBoth['parts']['Zip']==='142450','Use one matching GAR house and its postcode');
+$returnedOtherHouse=['Garhouse'=>['Abbreviation'=>'д','Number'=>'15','AddAbbreviation1'=>'стр','AddNumber1'=>'2']]+$garMunicipal;
+$notOurHouse=workspace_directory_address_card_yandex_result($municipalAddress,static fn()=> $returnedOtherHouse,
+    static fn()=> [['address'=>'Старая Купавна, Дорожная улица, д 15 стр 2','house'=>'15','fias_id'=>$garCode,'fias_level'=>'8']],
+    static fn()=> ['Старая Купавна, Дорожная улица, 15с2']);
+expect_etrn($notOurHouse===null && str_contains(workspace_directory_address_card_gar_notice($municipalAddress,$returnedOtherHouse)??'','15 стр 2'),
+    'An official result for a different structure is refused with its specific difference');
+expect_etrn(workspace_directory_address_card_gar_notice($municipalAddress,[])===null,
+    'An empty GAR response cannot provide a field-specific reason');
+expect_etrn(workspace_directory_address_kontur_result($municipalAddress,['ZipCode'=>'']+$garMunicipal)===null
+    && str_contains(workspace_directory_address_card_gar_notice($municipalAddress,['ZipCode'=>'']+$garMunicipal)??'','без почтового индекса'),
+    'Empty postcodes never enter the confirmed record');
+$wrongDistrict=str_replace('Богородский','Другой',$municipalAddress);
+$_SESSION['directoryAddressChoices']['qa-district']=['scope'=>$directoryScope,
+    'record'=>['source'=>$wrongDistrict,'fiasId'=>$garCode,'parts'=>['Zip'=>'142450','Region'=>'50',
+        'City'=>'г Старая Купавна','Street'=>'ул Дорожная','Building'=>'15']],'until'=>time()+60];
+$districtConflict=workspace_directory_address_card_verify('qa-district',$directoryScope,$wrongDistrict,static fn()=> $garMunicipal,
+    yandex:static fn()=>[]);
+expect_etrn(!$districtConflict['confirmed'] && str_contains($districtConflict['message'],'Богородский'),
+    'An explicit wrong district cannot be overridden by a matching DaData candidate');
+$officialHouseInsteadOfPossession=['Garhouse'=>['Abbreviation'=>'д','Number'=>'4','AddAbbreviation1'=>'стр','AddNumber1'=>'2']]+$garTerritory;
+$possessionWithTerritory='142999, д. Учебная, тер. промышленного парка Тестовый, влд 4 стр 2';
+$typeNotice=workspace_directory_address_card_gar_notice($possessionWithTerritory,$officialHouseInsteadOfPossession);
+expect_etrn(str_contains($typeNotice??'','влд 4 стр 2') && str_contains($typeNotice??'','д 4 стр 2'),
+    'Show a mismatch in the type of the house even when the number matches');
+$garWithDistrict=['District'=>['Abbreviation'=>'р-н','Name'=>'Богородский']]+$garMunicipal;
+foreach (['район Другой','Другой район'] as $label) {
+    $wrongDistrictArea=str_replace('Богородский городской округ',$label,$municipalAddress);
+    $_SESSION['directoryAddressChoices']['qa-district']['record']['source']=$wrongDistrictArea;
+    $districtConflict=workspace_directory_address_card_verify('qa-district',$directoryScope,$wrongDistrictArea,static fn()=> $garWithDistrict,
+        yandex:static fn()=>[]);
+    expect_etrn(!$districtConflict['confirmed'] && str_contains($districtConflict['message'],'район «Другой»'),
+        'Reject an explicit district mismatch in either word order');
+}
 $pendingKontur=$parsedKontur;
 unset($pendingKontur['konturFiasId']);
 $_SESSION['directoryAddressChoices']['qa']=['scope'=>$directoryScope,'record'=>$pendingKontur,'until'=>time()+60];

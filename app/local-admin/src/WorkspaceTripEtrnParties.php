@@ -360,6 +360,18 @@ function workspace_trip_etrn_gar_component_key(string $value): string {
     return workspace_trip_etrn_address_key($value);
 }
 
+function workspace_trip_etrn_gar_building_key(string $value): string {
+    $value=preg_replace('/\bк\.?\h*(?=\d)/ui','корп ',$value);
+    $value=preg_replace('/^(?:домовладение|владение|влд?)\.?\h*(?=\d)/ui','вл ',$value);
+    return workspace_trip_etrn_address_key($value);
+}
+
+function workspace_trip_etrn_gar_building_matches(string $input,string $type,string $number): bool {
+    $key=workspace_trip_etrn_gar_building_key($input);
+    return $key===workspace_trip_etrn_gar_building_key($type.' '.$number)
+        || (in_array($type,['д','дом'],true) && $key===workspace_trip_etrn_gar_building_key($number));
+}
+
 function workspace_trip_etrn_gar_response_code(string $address,array $resolved): string {
     $code=workspace_trip_etrn_gar_id($resolved['FiasId']??null);
     $house=$resolved['Garhouse']['Number']??'';
@@ -378,19 +390,13 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
         $building=array_pop($components).' '.$building;
     }
     // A house, a structure and a plot with the same number are different objects.
-    $buildingKey=static function(string $value): string {
-        $value=preg_replace('/\bк\.?\h*(?=\d)/ui','корп ',$value);
-        $value=preg_replace('/^(?:домовладение|владение|влд?)\.?\h*(?=\d)/ui','вл ',$value);
-        return workspace_trip_etrn_address_key($value);
-    };
     for ($index=1;$index<=2;$index++) {
         $number=$resolved['Garhouse']['AddNumber'.$index]??'';
         $abbreviation=$resolved['Garhouse']['AddAbbreviation'.$index]??'';
         if (!is_string($number) || !is_string($abbreviation)) return '';
         if ($number!=='') $house.=' '.$abbreviation.' '.$number;
     }
-    if ($buildingKey($building)!==$buildingKey($houseType.' '.$house)
-        && !(in_array($houseType,['д','дом'],true) && $buildingKey($building)===$buildingKey($house))) return '';
+    if (!workspace_trip_etrn_gar_building_matches($building,$houseType,$house)) return '';
     $parts=[];
     foreach (['MunicipalDistrict','UrbanSettlement','District','City','Settlement','PlanningStructure','Street'] as $name) {
         $value=$resolved[$name]['Name']??null;

@@ -6,7 +6,7 @@ require_once __DIR__.'/WorkspaceDirectoryAddressSync.php';
 
 const WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED='Контур не подтвердил точный адрес для ЭДО.';
 
-function workspace_directory_address_card_endpoint(?callable $dadata=null,?callable $kontur=null): never {
+function workspace_directory_address_card_endpoint(?callable $dadata=null,?callable $kontur=null,?callable $yandex=null): never {
     $method=$_SERVER['REQUEST_METHOD'];
     if (!in_array($method,['GET','POST'],true)) throw new ApiError('method','Метод не поддерживается.',405);
     $body=$method==='POST' ? wbody() : $_GET;
@@ -55,9 +55,9 @@ function workspace_directory_address_card_endpoint(?callable $dadata=null,?calla
     }
     $newAddress=trim($terminal ? workspace_terminal_address_input($body['address']??null) : workspace_unload_text($body['address']??null,6000,true));
     $action=$body['action']??'';
-    if ($action==='check') json_response(workspace_directory_address_card_check($scope,$newAddress,$entryId,$dadata,$kontur));
+    if ($action==='check') json_response(workspace_directory_address_card_check($scope,$newAddress,$entryId,$dadata,$kontur,$yandex));
     if ($action==='verify') json_response(workspace_directory_address_card_verify($body['choice']??'',$scope,$newAddress,$kontur,
-        acceptedZip:is_string($body['acceptedZip']??null) ? $body['acceptedZip'] : ''));
+        acceptedZip:is_string($body['acceptedZip']??null) ? $body['acceptedZip'] : '',dadata:$dadata,yandex:$yandex));
     if ($action!=='save') throw new ApiError('invalid_action','Проверьте действие.');
     $revision=$body['revision']??null;
     if (!is_int($revision) || $revision!==(int)$entry['revision']) workspace_directory_conflict();
@@ -98,7 +98,7 @@ function workspace_directory_address_card_result(string $address,int $entryId): 
 }
 
 function workspace_directory_address_card_check(array $scope,string $address,int $entryId,?callable $lookup=null,
-    ?callable $kontur=null): array {
+    ?callable $kontur=null,?callable $yandex=null): array {
     if (($issue=workspace_directory_address_input_issue($address))!==null) {
         $advice=match($issue) {
             'В строке адреса содержатся контакты'=>'Уберите телефон и почту, затем повторите проверку.',
@@ -124,10 +124,16 @@ function workspace_directory_address_card_check(array $scope,string $address,int
             $choices[]=$record;
         } else {
             try {
-                $resolved=$kontur ? $kontur($address) : workspace_trip_etrn_gar_read_address($address,false);
-                $confirmed=workspace_directory_address_kontur_result($address,$resolved);
+                $read=$kontur ?? static fn(string $query): array=>workspace_trip_etrn_gar_read_address($query,false);
+                $resolved=$read($address);
+                $fallbackResponse=[];
+                $fallbackError='';
+                $confirmed=workspace_directory_address_kontur_result($address,$resolved)
+                    ?? workspace_directory_address_card_yandex_result($address,$read,$lookup,$yandex,$fallbackResponse,$fallbackError);
                 if ($confirmed) $choices[]=$record=$confirmed;
-                else $record['reason']=workspace_directory_address_card_unconfirmed($address,$suggestions,$kontur);
+                else $record['reason']=workspace_directory_address_card_gar_notice($address,$resolved)
+                    ?? workspace_directory_address_card_gar_notice($address,$fallbackResponse)
+                    ?? ($fallbackError ?: workspace_directory_address_card_unconfirmed($address,$suggestions,$kontur));
             } catch (ApiError | IntegrationServiceError) {
                 $record['reason']=($dadataUnavailable ? 'ДаДата и Контур недоступны.' : 'Контур недоступен.')
                     .' Повторите проверку позже.';
@@ -152,6 +158,7 @@ function workspace_directory_address_card_check(array $scope,string $address,int
 
 function workspace_directory_address_kontur_result(string $address,array $resolved): ?array {
     $officialZip=(string)($resolved['ZipCode']??'');
+    if (!preg_match('/^[0-9]{6}$/D',$officialZip)) return null;
     preg_match('/^\s*(\d{6})[\s,]+/u',$address,$inputZip);
     $sourceZip=$inputZip[1]??$officialZip;
     $comparison=$inputZip ? preg_replace('/^\s*\d{6}/u',$officialZip,$address) : $address;
@@ -168,11 +175,85 @@ function workspace_directory_address_kontur_result(string $address,array $resolv
         'Building'=>$building];
     return workspace_directory_address_valid_for_t1($parts,verifiedGar:true) ?
         ['source'=>$address,'state'=>'confirmed','parts'=>$parts,'fiasId'=>$code,
-            'konturFiasId'=>$sourceZip===$officialZip ? $code : ''] : null;
+            'konturFiasId'=>$sourceZip===$officialZip ? $code : '','officialZip'=>$officialZip] : null;
+}
+
+function workspace_directory_address_card_yandex_result(string $address,callable $kontur,?callable $dadata=null,?callable $yandex=null,
+    ?array &$konturResponse=null,?string &$fallbackError=null): ?array {
+    $key=$yandex===null ? trim(runtime_config()['DIRECTORY_ADDRESS_YANDEX_API_KEY']??'') : '';
+    if ($yandex===null && $key==='') return null;
+    $service='Геокодер Яндекса';
+    try {
+        $houses=$yandex ? $yandex($address) : integration_yandex_geocoder_houses($key,$address);
+        $service='ДаДата';
+        $candidates=[];
+        foreach (array_unique($houses) as $house) {
+            $suggestions=$dadata ? $dadata($house) : integration_dadata_suggest_addresses(integrations_enabled_keys('dadata')['apiKey'],$house);
+            $first=$suggestions[0]??[];
+            $id=workspace_trip_etrn_gar_id($first['fias_id']??null);
+            if ($id!=='' && (string)($first['fias_level']??'')==='8' && !empty($first['house']) && !empty($first['address'])) {
+                $candidates[$id]=$first['address'];
+            }
+        }
+    } catch (ApiError | IntegrationServiceError) {
+        $fallbackError='Повторная проверка не завершилась. Не удалось получить ответ от сервиса «'.$service.'». Повторите проверку позже.';
+        return null;
+    }
+    if (count($candidates)!==1) return null;
+    $konturResponse=$kontur(reset($candidates));
+    $result=workspace_directory_address_kontur_result($address,$konturResponse);
+    return ($result['fiasId']??'')===key($candidates) ? $result : null;
+}
+
+function workspace_directory_address_card_gar_notice(string $address,array $resolved): ?string {
+    if (!$resolved) return null;
+    $explicit=workspace_trip_etrn_explicit_address_parts(rtrim($address,". ,"));
+    $house=$resolved['Garhouse']['Number']??'';
+    if ($house==='') return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Контур не нашёл дом или сооружение. Проверьте номер дома и строения.';
+    if (!preg_match('/^[0-9]{6}$/D',(string)($resolved['ZipCode']??''))) {
+        return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Контур вернул дом без почтового индекса.';
+    }
+    foreach ([
+        ['округ','(?:городской\h+округ|муниципальный\h+округ|г\.\h*о\.?|м\.\h*о\.?)',$resolved['MunicipalDistrict']['Name']??''],
+        ['район','(?:район|р-н)\.?',$resolved['District']['Name']??''],
+    ] as [$label,$division,$district]) {
+        if ($district==='' || !preg_match('~(?:^|,)\h*(?:'.$division.'\h+(?<prefix>[^,]+)|(?<suffix>[^,]+?)\h+'.$division.')\h*(?=,|$)~ui',$address,$inputDistrict)) continue;
+        $inputDistrictName=trim($inputDistrict['suffix']??$inputDistrict['prefix']);
+        if (workspace_trip_etrn_gar_component_key($inputDistrictName)!==workspace_trip_etrn_gar_component_key($district)) {
+            return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' В адресе указан '.$label.' «'.$inputDistrictName.
+                '», в ответе Контура — «'.$district.'». Проверьте '.$label.'.';
+        }
+    }
+    $locality=$resolved['Settlement']['Name']??$resolved['City']['Name']??'';
+    $localityKey=static fn(string $value): string=>workspace_trip_etrn_gar_component_key(
+        preg_replace('/^(?:гор(?:од)?|г|пгт|рп|пос[её]лок|пос|п|село|с|деревня|дер|д)\.?\h+/ui','',$value));
+    if ($locality!=='' && isset($explicit['City']) && $localityKey($explicit['City'])!==$localityKey($locality)) {
+        return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' В ответе Контура другой населённый пункт — «'.$locality.'». Проверьте населённый пункт в исходном адресе.';
+    }
+    if (isset($explicit['Building'])) {
+        $parts=$resolved['Garhouse'];
+        $type=(string)($parts['Abbreviation']??'');
+        $officialHouse=trim($house.' '.($parts['AddAbbreviation1']??'').' '.($parts['AddNumber1']??'').' '.
+            ($parts['AddAbbreviation2']??'').' '.($parts['AddNumber2']??''));
+        if ($type!=='' && !workspace_trip_etrn_gar_building_matches($explicit['Building'],$type,$officialHouse)) {
+            return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' В адресе указано «'.$explicit['Building'].
+                '», в ответе Контура — «'.$type.' '.$officialHouse.'». Проверьте дом, корпус и строение.';
+        }
+    }
+    $street=$resolved['Street']['Name']??'';
+    $streetKey=static fn(string $value): string=>workspace_trip_etrn_gar_component_key(
+        preg_replace('/^(?:ул(?:ица)?|пер(?:еулок)?|проспект|пр-т|ш(?:оссе)?)\.?\h+/ui','',$value));
+    if ($street!=='' && isset($explicit['Street']) && $streetKey($explicit['Street'])!==$streetKey($street)) {
+        return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' В ответе Контура другая улица — «'.$street.'». Проверьте улицу в исходном адресе.';
+    }
+    return null;
 }
 
 function workspace_directory_address_card_unconfirmed(string $address,array $suggestions=[],?callable $lookup=null): string {
-    $fallback=WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Сверьте официальный адрес, номер дома и строения с владельцем точки, затем повторите проверку.';
+    $fallback=WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Контур не указал причину.';
+    if ($suggestions && !array_filter(array_column($suggestions,'house'))) {
+        return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' ДаДата не подтвердила номер дома или сооружения. Проверьте дом и строение.';
+    }
     // A house and a possession with identical numbers are distinct. A corrected type is a hint, never a confirmation.
     $key=static fn(string $text): string=>workspace_trip_etrn_address_key(
         preg_replace('/,\h*(?:влд?|владение|домовладение|д(?:ом)?)\.?\h*(?=\d[^,]*$)/ui',', ',$text));
@@ -201,10 +282,11 @@ function workspace_directory_address_card_unconfirmed(string $address,array $sug
         $component($resolved['MunicipalDistrict']??[]),$component($resolved['Settlement']??[]) ?: $component($resolved['City']??[]),
         $component($resolved['Street']??[]) ?: $component($resolved['PlanningStructure']??[]),$building]));
     if (!workspace_directory_address_kontur_result($corrected,$resolved)) return $fallback;
-    return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Если это ваш объект, укажите адрес так: '.$corrected.'.';
+    return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Контур нашёл объект с другим типом здания: '.$corrected.'.';
 }
 
-function workspace_directory_address_card_verify(mixed $token,array $scope,string $address,?callable $lookup=null,string $acceptedZip=''): array {
+function workspace_directory_address_card_verify(mixed $token,array $scope,string $address,?callable $lookup=null,
+    string $acceptedZip='',?callable $dadata=null,?callable $yandex=null): array {
     if (!is_string($token)) throw new ApiError('address_choice','Выберите адрес для ЭДО.');
     $record=workspace_directory_address_card_selection($token,$scope,$address);
     $parts=$record['parts'];
@@ -215,32 +297,57 @@ function workspace_directory_address_card_verify(mixed $token,array $scope,strin
         $queries[]='Московская область, '.$source;
     }
     $code='';
+    $konturZip='';
+    $sourceResponse=$fallbackResponse=[];
+    $fallbackError='';
     try {
+        $read=$lookup ?? static fn(string $query): array=>workspace_trip_etrn_gar_read_address($query,false);
+        $responses=[];
         foreach (array_unique($queries) as $query) {
-            $resolved=$lookup ? $lookup($query) : workspace_trip_etrn_gar_read_address($query,false);
-            $konturZip=(string)($resolved['ZipCode']??'');
-            if (!preg_match('/^[0-9]{6}$/D',$konturZip)) continue;
-            $matchedCode=workspace_trip_etrn_gar_response_code($konturZip.', '.$object,$resolved);
+            $resolved=$responses[$query]=$read($query);
+            $zip=(string)($resolved['ZipCode']??'');
+            if (!preg_match('/^[0-9]{6}$/D',$zip)) continue;
+            $matchedCode=workspace_trip_etrn_gar_response_code($zip.', '.$object,$resolved);
             if ($matchedCode==='' || ($resolved['RegionCode']??'')!==$parts['Region']
-                || ($record['fiasId']!=='' && $record['fiasId']!==$matchedCode)) continue;
-            if ($konturZip!==$parts['Zip'] && $acceptedZip!==$konturZip) {
-                return ['confirmed'=>false,'officialZip'=>$konturZip,
-                    'message'=>'Контур нашёл тот же дом, но указал индекс '.$konturZip.' вместо '.$parts['Zip'].'.'];
-            }
-            $parts['Zip']=$konturZip;
+                || ($record['fiasId']!=='' && $record['fiasId']!==$matchedCode)
+                || workspace_directory_address_card_gar_notice($address,$resolved)!==null) continue;
+            $konturZip=$zip;
             $code=$matchedCode;
             break;
+        }
+        if ($code==='') {
+            $raw=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
+            $sourceResponse=$responses[$raw]??$read($raw);
+            $alternative=workspace_directory_address_kontur_result($address,$sourceResponse)
+                ?? workspace_directory_address_card_yandex_result($address,$read,$dadata,$yandex,$fallbackResponse,$fallbackError);
+            if ($alternative!==null) {
+                $parts=$alternative['parts'];
+                $code=$alternative['fiasId'];
+                $konturZip=$alternative['officialZip'];
+            }
         }
     } catch (ApiError | IntegrationServiceError) {
         throw new ApiError('address_kontur','Контур недоступен. Повторите проверку позже.',503);
     }
     if ($code==='') {
-        return ['confirmed'=>false,'message'=>workspace_directory_address_card_unconfirmed($address)];
+        $reason=workspace_directory_address_card_gar_notice($address,$sourceResponse)
+            ?? workspace_directory_address_card_gar_notice($address,$fallbackResponse);
+        foreach (array_filter($responses) as $response) {
+            $reason??=workspace_directory_address_card_gar_notice($address,$response);
+        }
+        $reason??=$fallbackError ?: workspace_directory_address_card_unconfirmed($address);
+        return ['confirmed'=>false,'message'=>$reason];
     }
+    if ($konturZip!==$parts['Zip'] && $acceptedZip!==$konturZip) {
+        return ['confirmed'=>false,'officialZip'=>$konturZip,
+            'message'=>'Контур нашёл тот же дом, но указал индекс '.$konturZip.' вместо '.$parts['Zip'].'.'];
+    }
+    $parts['Zip']=$konturZip;
     $reopened=session_status()===PHP_SESSION_NONE && session_id()!=='';
     if ($reopened && !session_start()) throw new ApiError('address_choice','Не удалось сохранить результат проверки.',503);
     try {
         workspace_directory_address_card_selection($token,$scope,$address);
+        $_SESSION['directoryAddressChoices'][$token]['record']['fiasId']=$code;
         $_SESSION['directoryAddressChoices'][$token]['record']['konturFiasId']=$code;
         $_SESSION['directoryAddressChoices'][$token]['record']['parts']=$parts;
     } finally {
