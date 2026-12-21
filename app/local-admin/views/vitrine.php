@@ -398,7 +398,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-catalog-search.js?v=analytics-margin-popup&terminal-pickup-filter=1&terminal-invoices=1&carrier-registers=1&trip-billing-search=1&incoming-filter=2&manual-origin=1')) ?>"></script>
   <?php if (isset($diadocInvoiceTab)): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=59&idle-comparison=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-preview.js?v=62&idle-comparison=1&invoice-recovery=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($carrierRegisterView && workspace_carrier_register_tab()==='incoming'): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-carrier-received-inbox.js?v=45&incoming-filter=1&manual-origin=1')) ?>"></script>

@@ -13,6 +13,7 @@ require_once __DIR__.'/WorkspaceDiadocServiceReviews.php';
 require_once __DIR__.'/WorkspaceDiadocRatePosting.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceApproval.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflow.php';
+require_once __DIR__.'/WorkspaceDiadocInvoiceMonitor.php';
 
 function diadoc_invoice_summary_manage_allowed(string $bucket): bool {
     return $bucket!=='unclassified' && (diadoc_rate_full_archive_allowed() || diadoc_rate_override_allowed($bucket));
@@ -369,7 +370,7 @@ function diadoc_invoice_carrier_trip_review_reason(array $reading): ?string {
 }
 
 function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,array $directories,bool $allowTransfer,
-    bool $forDiscrepancies=false,bool $forPersonalFilter=false,bool $workingInbox=false): array {
+    bool $forDiscrepancies=false,bool $forPersonalFilter=false,bool $workingInbox=false,bool $monitor=false): array {
     $lookups=[];
     foreach ($selected as [$row,$inn]) {
         if (((int)$row['register_flags'] & DIADOC_REGISTER_PACKAGE_CHECKED)===0) {
@@ -529,6 +530,10 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             $document['rateState']=$comparison['state'];
             $document['rateDifference']=$comparison['hasDifference'];
             $document['rateFullyMatched']=$fullyMatched;
+            if ($monitor) {
+                $document['monitor']=diadoc_invoice_monitor_hub($document,$comparison,
+                    $saved!==null || !empty($verifiedOriginals[$id]),$originals[$id]['approved_at']??null);
+            }
             if ($bucket==='carriers' && !$document['newServiceCount']) {
                 $comparedTotals=array_filter($comparison['registryTripTotals']??[],static fn(array $total): bool=>
                     !empty($total['totalOnly']) && $total['trip']!==null && is_int($total['differenceMinor']));
@@ -577,6 +582,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
     $overview=in_array($bucket,DIADOC_INVOICE_OVERVIEW_TABS,true);
     $sent=$bucket==='sent';
     $registry=diadoc_invoice_catalog_uses_registry($workingInbox);
+    $monitor=diadoc_invoice_monitor_enabled($registry,$query);
     $filter=!$registry && diadoc_incoming_invoice_updated_rules()
         && in_array($query['filter']??null,['all','mine','different'],true) ? $query['filter'] : 'all';
     $scope=$byCarrier ? ($filter==='mine' ? diadoc_rate_my_carriers(workspace_table('vyvoz'))
@@ -659,7 +665,8 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
         $ids=array_column(array_column($selected,0),'id');
         $receipts=$allowRecall ? diadoc_rate_receipts($ids) : [];
         $workflows=$sent ? diadoc_invoice_workflow_records($ids) : [];
-        $documents=array_map(static function(array $entry) use ($allowRecall,$receipts,$workflows): array {
+        $operations=$sent && $monitor ? diadoc_invoice_monitor_operations($workflows) : [];
+        $documents=array_map(static function(array $entry) use ($allowRecall,$receipts,$workflows,$sent,$monitor,$operations): array {
             [$row,$inn,$name,,$category,$hidden]=$entry;
             $item=diadoc_invoice_catalog_item($row,$inn,$name)
                 +['bucket'=>$category,'bucketLabel'=>DIADOC_INVOICE_CONNECTION_TABS[$category],'hidden'=>$hidden];
@@ -667,15 +674,22 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
                 && !diadoc_invoice_workflow_locks_transfer($workflows[$item['id']]??null)) {
                 $item['recallRevision']=diadoc_invoice_recall_revision($row);
             }
+            if ($sent && $monitor) {
+                $workflow=$workflows[$item['id']]??null;
+                $operation=isset($workflow['id']) ? ($operations[$workflow['id']]??null) : null;
+                $item['monitor']=diadoc_invoice_monitor_sent($row,$workflow,$operation);
+            }
             return $item;
         },$selected);
     } else {
         $documents=$filterComparisons ? array_map(static fn(array $entry): array=>$filteredDocuments[(int)$entry[0]['id']],$selected)
             : diadoc_invoice_catalog_list_documents($selected,$bucket,$directories,
-                $registry && !$showHidden && $bucket!=='unclassified',workingInbox:$workingInbox);
+                $registry && !$showHidden && $bucket!=='unclassified',workingInbox:$workingInbox,
+                monitor:$monitor && !$showHidden && $bucket!=='unclassified');
     }
     $result=['documents'=>$documents,
         'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'sentCount'=>$sentCount,'hasHidden'=>$hasHidden];
+    if ($monitor) $result['monitorVersion']=1;
     if ($bucket==='unclassified' && in_array(true,array_column($documents,'canAssignCarrier'),true)) {
         $result['carrierChoices']=[];
         foreach ($directories[0][0] as $id=>$carrier) {
@@ -812,7 +826,8 @@ function diadoc_invoice_catalog_original_verified(array $reading,array $input,bo
     $complete=$terminal ? ($reading['state']??null)==='recognized'
         : (!empty($reading['originalComplete']) || (!empty($reading['registerTotalChecked'])
             && is_int($reading['serviceInvoiceTotal']??null)
-            && (diadoc_invoice_trip_complete_register_positions($reading) || diadoc_rate_registry_transport_rows_verified($reading))));
+            && (diadoc_invoice_trip_complete_register_positions($reading) || diadoc_rate_registry_transport_rows_verified($reading)))
+            || diadoc_rate_registry_distance_rows_verified($reading,$input));
     return $complete
         && ($terminal || diadoc_invoice_workflow_carrier_supplements_identified($input['groups']))
         && !array_filter($reading['services']??[],static fn(array $line): bool=>$line['amountMinor']<0);
@@ -982,6 +997,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     }
     $ratesOnly=$bucket!=='unclassified' && ($_GET['rates']??null)==='1';
     [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,!$ratesOnly);
+    if ($workingInbox) unset($item['bundleUrl'],$item['bundleLabel'],$item['rawArchive']);
     $registerDifference=null;
     if ($bucket!=='unclassified' && ($ratesOnly || ($_GET['comparison']??null)==='1')) {
         $saved=diadoc_rate_receipts([$id])[$id]??null;

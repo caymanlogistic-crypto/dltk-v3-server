@@ -130,8 +130,10 @@ check_invoice_connection(!diadoc_invoice_summary_workflow_blocks_archive(['state
     'A completed external revocation can be archived without bypassing a pending workflow');
 check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-12-09',null,false)===['state'=>'found','row'=>188],
     'Exact date and container show a current flight');
-check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-11-30',null,true)===['state'=>'old_period'],
-    'An estimated range entirely before the cutoff is old');
+check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-11-30',null,true)===['state'=>'date_missing']
+    && diadoc_invoice_trip_result([], '2026-11-25',null,true)===['state'=>'date_missing']
+    && diadoc_invoice_trip_result([$trip],'2026-12-08',null,false)===['state'=>'old_period'],
+    'Only an explicit service date proves the historical period. An early invoice date is only a search hint');
 check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-12-04',null,true)===['state'=>'found','row'=>188],
     'A unique flight within the approved tolerance matches the invoice date');
 check_invoice_connection(diadoc_invoice_trip_result([$trip],'2026-12-08','2026-12-10',false)===['state'=>'found','row'=>188],
@@ -533,8 +535,8 @@ check_invoice_connection(diadoc_invoice_service_display($invoice,[['archive_vers
     'A replaced register hides previous manual mappings');
 check_invoice_connection(diadoc_invoice_service_display($invoice,[['archive_member'=>6]+$register],[],$serviceReview)===[],
     'Another register file in the same archive hides previous manual mappings');
-$verifiedSource=['register_scope'=>'verified_pdf']+$register;
-$verifiedReview=['evidence'=>wjson(['registerDocumentId'=>12,'status'=>'recognized','note'=>'Проверен PDF','totalMinor'=>150000,
+$verifiedSource=['id'=>12,'register_scope'=>'verified_pdf']+$register;
+$verifiedReview=['evidence'=>wjson(['registerDocumentId'=>$verifiedSource['id'],'status'=>'recognized','note'=>'Проверен PDF','totalMinor'=>150000,
     'lines'=>[['label'=>'Ставка за рейс','container'=>'ABCD1234567','date'=>'2026-12-10','amountMinor'=>150000,'fields'=>['Y','CW','CX']]]])]
     +$serviceReview;
 $ocrReading=['state'=>'partial','pairs'=>[],'undated'=>['ABCD1234567'],'missing'=>1,'carrierRates'=>[['amountMinor'=>1]]];

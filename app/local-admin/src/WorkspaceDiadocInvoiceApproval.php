@@ -40,10 +40,14 @@ function diadoc_invoice_recall_revision(array $row): string {
 
 function diadoc_invoice_transferable_comparison(array $comparison): bool {
     if (!in_array($comparison['state'],['matched','different'],true) || empty($comparison['lines'])) return false;
-    foreach ($comparison['lines'] as $line) {
+    $periods=diadoc_rate_invoice_periods($comparison['lines']);
+    if (!$periods || !$periods['current']) return false;
+    foreach ($periods['current'] as $line) {
         if (empty($line['trip']) || !is_int($line['baseMinor']??null) || !empty($line['issue'])) return false;
     }
-    return true;
+    return !$periods['historical'] || (is_int($comparison['total']??null)
+        && !array_filter($periods['current'],static fn(array $line): bool=>!is_int($line['incomingMinor']??null) || $line['incomingMinor']<0)
+        && array_sum(diadoc_rate_invoice_period_totals($periods))===$comparison['total']);
 }
 
 function diadoc_invoice_approval_can_transfer(array $row,?string $inn,bool $archive,?array $saved,bool $approved): bool {
