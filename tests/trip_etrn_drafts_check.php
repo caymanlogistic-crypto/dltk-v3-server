@@ -241,6 +241,32 @@ expect_etrn(workspace_trip_etrn_address_details($address,[['address'=>str_replac
     'A different house is not an address match');
 expect_etrn(workspace_trip_etrn_address_details($address,[$building,['fias_id'=>'qa-other-house']+$building])===[],
     'Different building identities are ambiguous');
+$terminalAddress='143999, Россия, Московская обл., Учебный р-н. пгт. Учебный, ул. Складская, стр. 2А';
+expect_etrn(workspace_trip_etrn_explicit_address_parts($terminalAddress)===['City'=>'пгт. Учебный','Street'=>'ул. Складская',
+    'Building'=>'стр. 2А','Region'=>'50'],'Directory address includes explicitly named settlement, street and structure');
+$unloadAddress='143999, МО, Учебный, п. Учебный, ул. Складская, д 30';
+$unloadBuilding=['address'=>'143999, Московская обл, г Другой, поселок Учебный, ул Складская, д 30',
+    'postal_code'=>'143999','region_kladr_id'=>'5000000000000','house'=>'30','block'=>null,'city'=>'г Другой',
+    'settlement'=>'поселок Учебный','street'=>'ул Складская']+$building;
+$otherHouse=['address'=>str_replace('д 30','д 30Б',$unloadBuilding['address']),'house'=>'30Б']+$unloadBuilding;
+expect_etrn(workspace_trip_etrn_address_details($unloadAddress,[$otherHouse,$unloadBuilding])['Building']==='30',
+    'The normalized suggestion must match settlement, street and complete house number');
+expect_etrn(workspace_trip_etrn_address_details($unloadAddress,[$unloadBuilding,['fias_id'=>'qa-other-house']+$unloadBuilding])===[],
+    'A directory address cannot disambiguate equal house parts with different FIAS identifiers');
+$differentDistrict=['area'=>'Другой район','address'=>str_replace('г Другой','Другой район, г Другой',$unloadBuilding['address'])]+$unloadBuilding;
+expect_etrn(workspace_trip_etrn_address_details(str_replace('МО, Учебный,','МО, Учебный район,',$unloadAddress),[$differentDistrict])===[],
+    'Spelling normalization does not accept a conflicting explicitly named district');
+$profile=['fullId'=>['IssuerInn'=>'7700000010','RepresentativeInn'=>'770000001011'],'position'=>'Диспетчер'];
+$proof=['FullId'=>$profile['fullId'],'StartAt'=>['Ticks'=>10],'ExpireAt'=>['Ticks'=>30],
+    'Confidant'=>['Inn'=>'770000001011','PersonName'=>['LastName'=>'Иванов','FirstName'=>'Иван']],
+    'PermissionsInfo'=>['JointPermissions'=>'personal','Permissions'=>[['MachineReadablePermission'=>[
+        ['Code'=>'KLASS_2.0_SIGN_ELECTRONIC_DOCUMENTS','Restrictions'=>[['Code'=>'LIM_01','ValueCode'=>'LIM_01_10']]],
+    ]]]]];
+expect_etrn(workspace_trip_etrn_mchd_signer($proof,$profile,20)===['signer'=>'Иванов Иван','signerPosition'=>'Диспетчер'],
+    'The dedicated T1 profile uses the representative of the confirmed power of attorney');
+expect_etrn(workspace_trip_etrn_mchd_signer($proof,$profile,30)===[], 'An expired power of attorney does not propose a signer');
+$proof['PermissionsInfo']['Permissions'][0]['MachineReadablePermission'][0]['Restrictions'][0]['Code']='LIM_02';
+expect_etrn(workspace_trip_etrn_mchd_signer($proof,$profile,20)===[], 'An unrecognized authority restriction does not propose a signer');
 $tripRow=['values_json'=>wjson(['F'=>'12.12.26','H'=>'TSTU0000001','E'=>'Учебный терминал','K'=>'Учебная выгрузка'])];
 $route=['deliveries'=>['Учебная выгрузка']];
 $earlier=['number'=>'TSTU0000001','orderNumber'=>'','orderDate'=>'','origin'=>$address,'destination'=>'Учебная выгрузка','waybillDate'=>'',
