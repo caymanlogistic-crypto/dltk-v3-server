@@ -82,7 +82,28 @@ function diadoc_incoming_invoice_prepare_package(array $row,array $package,?stri
     return [$package,$transport,$original,$status];
 }
 
-function diadoc_incoming_invoice_prepare_wait_reason(array $operation,array $payload): ?string {
+function diadoc_incoming_invoice_required_signatures(array $closings): array {
+    $upd=array_filter($closings,static fn(array $document): bool=>($document['kind']??null)==='upd');
+    return $upd ?: $closings;
+}
+
+function diadoc_incoming_invoice_signature_scope(array $documents,?array $closings=null): ?array {
+    if ($closings===null) {
+        // Legacy operations have no checked closing manifest. Do not infer UPD from a filename.
+        $upd=array_filter($documents,static fn(array $document): bool=>
+            ($document['document_type']??null)==='UniversalTransferDocument');
+        return ['documents'=>$upd ?: $documents,'primaryRequired'=>(bool)$upd];
+    }
+    $required=diadoc_incoming_invoice_required_signatures($closings);
+    $keys=array_fill_keys(array_map(static fn(array $document)=>diadoc_incoming_invoice_transport_key(
+        $document['transport']??[]),$required),true);
+    $signing=array_filter($documents,static fn(array $document): bool=>
+        isset($keys[diadoc_incoming_invoice_transport_key($document)]));
+    if (!$required || count($signing)!==count($required) || count($keys)!==count($required) || isset($keys[''])) return null;
+    return ['documents'=>$signing,'primaryRequired'=>in_array('upd',array_column($required,'kind'),true)];
+}
+
+function diadoc_incoming_invoice_prepare_wait_reason(array $operation,array $payload,?array &$signatureScope=null): ?string {
     $row=wquery(diadoc_invoice_catalog_query(point:true,approval:true).' AND d.id=?',[$operation['document_id']])->fetch();
     if (!$row) {
         return diadoc_incoming_invoice_original_pending($operation)
@@ -95,7 +116,11 @@ function diadoc_incoming_invoice_prepare_wait_reason(array $operation,array $pay
     [$package,$transport,,$status]=diadoc_incoming_invoice_prepare_package($row,$stored,$row['approved_inn']);
     if ($status==='changed') return 'Оригиналы комплекта изменились. Счёт требует повторной проверки.';
     if ($package['waitReason']===null && !diadoc_incoming_invoice_prepare_transport_covers($transport,$payload['documents'])) {
-        $package['waitReason']='Состав комплекта обновился. Ожидается постановка всех закрывающих документов на подписание.';
+        $package['waitReason']='Состав комплекта обновился. Ожидается обновление поручения на подписание.';
+    }
+    if ($package['waitReason']===null) {
+        $signatureScope=diadoc_incoming_invoice_signature_scope($payload['documents'],$package['closings']);
+        if ($signatureScope===null) $package['waitReason']='Проверьте оригиналы закрывающих документов перед подписанием.';
     }
     if ($package['waitReason']!==null) {
         wquery('UPDATE diadoc_invoice_workflow w JOIN diadoc_invoice_workflow_operations o ON o.workflow_id=w.id
@@ -114,10 +139,12 @@ function diadoc_incoming_invoice_original_pending(array $operation): bool {
         [$operation['document_id'],$operation['approval_at'],$operation['source_revision']])->fetchColumn();
 }
 
-function diadoc_incoming_invoice_display_state(?array $record): ?string {
+function diadoc_incoming_invoice_display_state(?array $record,?array &$package=null): ?string {
+    $package=null;
     $state=$record['state']??null;
     if (!in_array($state,['prepare_pending','approved','accepted'],true)) return $state;
-    $package=json_decode($record['decision_package']??'null',true);
+    $stored=json_decode($record['decision_package']??'null',true);
+    $package=is_array($stored) ? $stored : null;
     return empty($package['waitReason']) ? $state : 'waiting_support';
 }
 
@@ -202,7 +229,7 @@ function diadoc_incoming_invoice_accounting_package_ready(array $row,array $work
             'message_id'=>$doc['messageId']??null,'entity_id'=>$doc['entityId']??null]);
         if ($key!==null) $confirmed[$key]=true;
     }
-    foreach ($package['closings'] as $closing) {
+    foreach (diadoc_incoming_invoice_required_signatures($package['closings']) as $closing) {
         if (!isset($confirmed[diadoc_incoming_invoice_transport_key($closing['transport']??[])])) return false;
     }
     if (!diadoc_incoming_invoice_links_ready() || !diadoc_invoice_workflow_package_matches($payload['documents']??[])

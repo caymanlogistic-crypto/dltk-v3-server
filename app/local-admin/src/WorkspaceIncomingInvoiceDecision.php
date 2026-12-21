@@ -91,6 +91,9 @@ function diadoc_incoming_invoice_view(
         'revoke_pending'=>'В Диадоке требуется подписать предложения об аннулировании. ЛК проверяет отправку.',
     ];
     $reason=$messages[$state]??$reason;
+    if ($state==='approved' && !empty($decisionPackage['primarySignaturePending'])) {
+        $reason='В Диадоке требуется передать УПД на основную подпись настроенному подписанту.';
+    }
     $urls=[];
     if (in_array($state,['revoke_pending','revoked','operation_failed'],true)) {
         $operation=wquery("SELECT payload,last_error,state FROM diadoc_invoice_workflow_operations
@@ -104,7 +107,7 @@ function diadoc_incoming_invoice_view(
         }
     }
     $source=diadoc_incoming_invoice_source($row);
-    $signature=diadoc_incoming_invoice_signature_label($source,$state);
+    $signature=diadoc_incoming_invoice_signature_label($source,$state,$decisionPackage);
     $view=['state'=>$state,'workflowVersion'=>2,'source'=>$source,'signatureLabel'=>$signature,'revision'=>hash('sha256',wjson([$row['approved_at'],$row['approved_revision'],
         $comparison['revision']??null,$state,$record['updated_at']??null])),'actions'=>$actions,
         'hasDifference'=>$comparison['hasDifference'],'assignedRole'=>$record['assigned_role']??null,'comment'=>$record['comment']??null,
