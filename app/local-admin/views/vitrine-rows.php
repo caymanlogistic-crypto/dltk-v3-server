@@ -105,11 +105,13 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             </td>
             <?php continue; endif;
               if (($data['table']['tripView']??null)==='etrn'):
+              $value=$row['values'][$letter]??'';
               $etrnColor=$letter==='DY' && !$exportTripValues ? ($row['catalogFills']['DY']??'') : '';
               $cellStyle=$etrnColor!=='' ? '--status-fill: '.$etrnColor : '';
             ?>
             <td data-edit-cell data-row="<?= (int)$row['rowIndex'] ?>" data-column="<?= $escape($letter) ?>"
                 data-kind="text" data-label="<?= $escape($column['label']) ?>" aria-readonly="true" data-readonly-cell=""
+                <?php if ($letter===WORKSPACE_TRIP_UNLOAD_EDO_COLUMN && $value!==''): ?>title="<?= $escape($value) ?>"<?php endif; ?>
                 class="<?= trim($columnClass($column)) ?><?= $etrnColor!=='' ? ' has-status-color' : '' ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>
                 <?php if ($etrnColor!==''): ?>data-status-color="<?= $escape($etrnColor) ?>"<?php endif; ?><?= $cellStyle!=='' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
               <?php if ($letter==='DY' && !empty($row['tripEtrnAction']) && !$exportTripValues): ?>
@@ -118,7 +120,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                       data-etrn-readiness aria-label="<?= $escape($row['etrnReadiness']===100 ? 'ЭТрН готова к выпуску, 100%, открыть карточку' : 'Готовность ЭТрН '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['etrnReadiness']===100 ? ' data-etrn-complete title="Готово к выпуску ЭТрН"' : '' ?>
                       <?php endif; ?>
                       aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><span data-etrn-status-label<?= isset($row['etrnReadiness']) ? ' class="vitrine-tariff-back"' : '' ?>><?= $escape($row['values']['DY']) ?></span></button>
-              <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>
+              <?php else: ?><?= $escape($value) ?><?php endif; ?>
             </td>
             <?php continue; endif;
               if ((($data['table']['tripView']??null)==='ezz' || $letter==='EZS') && !$exportTripValues): ?>

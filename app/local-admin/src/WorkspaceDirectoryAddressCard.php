@@ -108,38 +108,11 @@ function workspace_directory_address_card_check(array $scope,string $address,int
         return ['choices'=>[],'notice'=>$issue.'. '.$advice,'automatic'=>false];
     }
     $record=workspace_directory_address_card_result($address,$entryId);
-    $choices=[];
-    if ($record) {
-        $choices[]=$record;
-    } else {
-        $dadataUnavailable=false;
-        try {
-            $suggestions=$lookup===null ? integration_dadata_suggest_addresses(integrations_enabled_keys('dadata')['apiKey'],$address) : $lookup($address);
-        } catch (ApiError | IntegrationServiceError) {
-            $dadataUnavailable=true;
-            $suggestions=[];
-        }
-        $record=workspace_directory_address_result($address,$suggestions);
-        if ($record['state']==='confirmed') {
-            $choices[]=$record;
-        } else {
-            try {
-                $read=$kontur ?? static fn(string $query): array=>workspace_trip_etrn_gar_read_address($query,false);
-                $resolved=$read($address);
-                $fallbackResponse=[];
-                $fallbackError='';
-                $confirmed=workspace_directory_address_kontur_result($address,$resolved)
-                    ?? workspace_directory_address_card_yandex_result($address,$read,$lookup,$yandex,$fallbackResponse,$fallbackError);
-                if ($confirmed) $choices[]=$record=$confirmed;
-                else $record['reason']=workspace_directory_address_card_gar_notice($address,$resolved)
-                    ?? workspace_directory_address_card_gar_notice($address,$fallbackResponse)
-                    ?? ($fallbackError ?: workspace_directory_address_card_unconfirmed($address,$suggestions,$kontur));
-            } catch (ApiError | IntegrationServiceError) {
-                $record['reason']=($dadataUnavailable ? 'ДаДата и Контур недоступны.' : 'Контур недоступен.')
-                    .' Повторите проверку позже.';
-            }
-        }
+    if (workspace_trip_etrn_gar_id($record['konturFiasId']??null)==='') {
+        $read=$kontur ?? static fn(string $query): array=>workspace_trip_etrn_gar_read_address($query,false,includePostalCode:true);
+        $record=workspace_directory_address_card_resolve($address,$read,$lookup,$yandex);
     }
+    $choices=$record['state']==='confirmed' ? [$record] : [];
     $result=[];
     $now=time();
     $reopened=session_status()===PHP_SESSION_NONE && session_id()!=='';
@@ -154,6 +127,52 @@ function workspace_directory_address_card_check(array $scope,string $address,int
     $_SESSION['directoryAddressChoices']=array_slice($stored,-30,null,true);
     if ($reopened) session_write_close();
     return ['choices'=>$result,'notice'=>$record['reason']??'','automatic'=>$record['state']==='confirmed'];
+}
+
+function workspace_directory_address_card_resolve(string $address,callable $read,?callable $lookup=null,?callable $yandex=null): array {
+    $asReview=static fn(string $reason): array=>['source'=>$address,'state'=>'review','reason'=>$reason];
+    try {
+        try {
+            $resolved=$read($address);
+        } catch (IntegrationServiceError $error) {
+            if ($error->httpStatus!==400) throw $error;
+            $resolved=[];
+        }
+        $exact=workspace_directory_address_kontur_result($address,$resolved);
+        if ($exact!==null) return $exact;
+
+        $withoutZip=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
+        if (empty($resolved['Garhouse']['Number']) && $withoutZip!==$address) {
+            $resolved=$read($withoutZip);
+            $exact=workspace_directory_address_kontur_result($address,$resolved);
+            if ($exact!==null) return $exact;
+        }
+    } catch (ApiError | IntegrationServiceError) {
+        return $asReview('Контур недоступен. Повторите проверку позже.');
+    }
+
+    $specificIssue=workspace_directory_address_card_gar_notice($address,$resolved);
+    if ($specificIssue!==null && !empty($resolved['Garhouse']['Number'])) return $asReview($specificIssue);
+
+    try {
+        $suggestions=$lookup ? $lookup($address)
+            : integration_dadata_suggest_addresses(integrations_enabled_keys('dadata')['apiKey'],$address);
+    } catch (ApiError | IntegrationServiceError) {
+        $suggestions=[];
+    }
+    $candidate=workspace_directory_address_result($address,$suggestions);
+    if ($candidate['state']==='confirmed') return $candidate;
+    try {
+        $fallbackResponse=[];
+        $fallbackError='';
+        $readCandidate=static fn(string $query): array=>$read(preg_replace('/^\s*\d{6}[\s,]+/u','',$query));
+        $match=workspace_directory_address_card_yandex_result($address,$readCandidate,$lookup,$yandex,$fallbackResponse,$fallbackError);
+        if ($match!==null) return $match;
+        return $asReview(workspace_directory_address_card_gar_notice($address,$fallbackResponse)
+            ?? $specificIssue ?? ($fallbackError ?: workspace_directory_address_card_unconfirmed($address,$suggestions,$readCandidate)));
+    } catch (ApiError | IntegrationServiceError) {
+        return $asReview('Контур недоступен. Повторите проверку позже.');
+    }
 }
 
 function workspace_directory_address_kontur_result(string $address,array $resolved): ?array {

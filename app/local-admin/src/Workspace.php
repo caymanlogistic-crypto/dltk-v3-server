@@ -405,11 +405,11 @@ function workspace_table(?string $slug=null): array {
         }
         unset($column);
         $unloadPosition=array_search('K',array_column($t['columns'],'letter'),true);
-        if ($unloadPosition!==false && in_array($_GET['tripView']??'',['','main','etrn'],true)) {
+        if ($unloadPosition!==false && ($_GET['tripView']??'')==='etrn') {
             require_once __DIR__.'/WorkspaceUnloadPoints.php';
             if ($catalog=workspace_unload_catalog_id()) {
                 array_splice($t['columns'],$unloadPosition+1,0,[['letter'=>WORKSPACE_TRIP_UNLOAD_EDO_COLUMN,
-                    'label'=>'Адрес для ЭДО','tripUnloadEdoCatalog'=>$catalog,'multiline'=>true,
+                    'label'=>'Адрес для ЭДО','tripUnloadEdoCatalog'=>$catalog,
                     'readOnly'=>'Подтверждённый адрес точки выгрузки','filter'=>false,'export'=>false]]);
             }
         }

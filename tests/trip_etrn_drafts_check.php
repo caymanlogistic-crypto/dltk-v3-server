@@ -476,6 +476,61 @@ foreach (['район Другой','Другой район'] as $label) {
     expect_etrn(!$districtConflict['confirmed'] && str_contains($districtConflict['message'],'район «Другой»'),
         'Reject an explicit district mismatch in either word order');
 }
+$requests=[];
+$unexpectedGeocoder=static function(): never {
+    throw new RuntimeException('An exact Kontur response must not call geocoders.');
+};
+$direct=workspace_directory_address_card_resolve($quarterAddress,static function(string $address) use(&$requests,$garQuarter): array {
+    $requests[]=$address;
+    return $garQuarter;
+},$unexpectedGeocoder,$unexpectedGeocoder);
+expect_etrn($requests===[$quarterAddress] && $direct['konturFiasId']===$garCode && $direct['source']===$quarterAddress,
+    'Send the full original string to Kontur first and stop after an exact result');
+$requests=[];
+$withoutZip=preg_replace('/^\d{6}, /u','',$quarterAddress);
+$direct=workspace_directory_address_card_resolve($quarterAddress,static function(string $address) use(&$requests,$withoutZip,$garQuarter): array {
+    $requests[]=$address;
+    return $address===$withoutZip ? $garQuarter : [];
+},$unexpectedGeocoder,$unexpectedGeocoder);
+expect_etrn($requests===[$quarterAddress,$withoutZip] && $direct['parts']['Zip']==='108999',
+    'Retry without the initial postcode and compare the official result to the original');
+$conflict=workspace_directory_address_card_resolve($quarterAddress,
+    static fn(): array=>['ZipCode'=>'108998']+$garQuarter,$unexpectedGeocoder,$unexpectedGeocoder);
+expect_etrn($conflict['konturFiasId']==='' && $conflict['officialZip']==='108998',
+    'Conflicting postcode must be explicitly confirmed before saving');
+$fallbackCalls=[];
+$fallback=workspace_directory_address_card_resolve($quarterAddress,static function() use(&$fallbackCalls): array {
+    $fallbackCalls[]='kontur';
+    return [];
+},static function(string $address) use(&$fallbackCalls,$garCode): array {
+    $fallbackCalls[]='dadata';
+    return [['address'=>$address,'fias_id'=>$garCode,'fias_level'=>'8','postal_code'=>'108999',
+        'region_kladr_id'=>'7700000000000','city_with_type'=>'г Москва','house'=>'1А','block_type'=>'стр','block'=>'2',
+        'stead'=>'','street_with_type'=>'','planning_structure_with_type'=>'кв-л 63']];
+},static function() use(&$fallbackCalls): array {
+    $fallbackCalls[]='yandex';
+    return [];
+});
+expect_etrn(array_slice($fallbackCalls,0,3)===['kontur','kontur','dadata'] && !isset($fallback['konturFiasId']),
+    'Try the previous address lookup only after Kontur returns no house, without granting confirmation');
+$fallbackCalls=[];
+$retried=workspace_directory_address_card_resolve($municipalAddress,
+    static function(string $query) use(&$fallbackCalls,$garMunicipal): array {
+        $fallbackCalls[]=$query;
+        if ($query==='Московская обл, г Старая Купавна, ул Дорожная, д 15') return $garMunicipal;
+        return array_diff_key($garMunicipal,['Garhouse'=>true]);
+    },static fn(string $address): array=>str_starts_with($address,'Старая Купавна') ?
+        [['address'=>'142450, Московская обл, г Старая Купавна, ул Дорожная, д 15',
+            'house'=>'15','fias_id'=>$garCode,'fias_level'=>'8']] : [],
+    static fn(): array=>['Старая Купавна, Дорожная улица, 15']);
+expect_etrn(($retried['konturFiasId']??'')===$garCode && end($fallbackCalls)==='Московская обл, г Старая Купавна, ул Дорожная, д 15',
+    'Incomplete GAR hits still use the combined geocoder fallback and probe the resulting candidate without its zip');
+
+$unavailable=workspace_directory_address_card_resolve($quarterAddress,
+    static fn()=>throw new IntegrationServiceError('unavailable','Fixture error',503),$unexpectedGeocoder,$unexpectedGeocoder);
+expect_etrn($unavailable['state']==='review' && str_contains($unavailable['reason'],'Контур недоступен'),
+    'Keep a connection failure distinct from an unrecognized address');
+
 $pendingKontur=$parsedKontur;
 unset($pendingKontur['konturFiasId']);
 $_SESSION['directoryAddressChoices']['qa']=['scope'=>$directoryScope,'record'=>$pendingKontur,'until'=>time()+60];

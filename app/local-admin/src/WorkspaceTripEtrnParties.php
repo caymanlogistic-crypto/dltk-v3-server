@@ -431,8 +431,8 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
     return $code;
 }
 
-function workspace_trip_etrn_gar_read_address(string $address,?bool $administrative=null): array {
-    $params=['address'=>preg_replace('/^\s*\d{6}[\s,]+/u','',$address)];
+function workspace_trip_etrn_gar_read_address(string $address,?bool $administrative=null,bool $includePostalCode=false): array {
+    $params=['address'=>$includePostalCode ? $address : preg_replace('/^\s*\d{6}[\s,]+/u','',$address)];
     if ($administrative!==null) $params['isAdministrativeDivision']=$administrative ? 'true' : 'false';
     $query=http_build_query($params,'','&',PHP_QUERY_RFC3986);
     $lookup=static function(string $access) use($query): array {
