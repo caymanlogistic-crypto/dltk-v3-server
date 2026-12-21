@@ -572,6 +572,7 @@ function workspace_trip_etrn_validate_draft_field(string $name,string $value): v
 function workspace_trip_etrn_readiness(array $fields,array $values,string $ownInn='',?array &$invalidFields=null,
     ?array &$missingFields=null): int {
     $rules=workspace_trip_etrn_preparation_rules($fields);
+    $addressModes=workspace_trip_etrn_address_modes($values);
     $invalid=[];
     $gross=workspace_trip_etrn_weight_number($values['gross']??'');
     $net=workspace_trip_etrn_weight_number($values['net']??'');
@@ -582,7 +583,7 @@ function workspace_trip_etrn_readiness(array $fields,array $values,string $ownIn
     foreach ($fields as $name=>$field) {
         if (in_array($name,WORKSPACE_ETRN_FIELDS_FOR_LATER,true)) continue;
         $side=workspace_trip_etrn_address_part_side($name);
-        if ($side!=='' && workspace_trip_etrn_gar_id($values[$side.'AddressCode']??null)!=='') {
+        if ($side!=='' && $addressModes[$side]!=='structured') {
             $total++;
             $filled++;
             continue;
@@ -702,6 +703,7 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     $capacities=array_intersect_key($transportValues,['vehicleCapacity'=>true,'trailerCapacity'=>true]);
     $phones=array_intersect_key($effective,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,true));
     return ['readiness'=>$readiness,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,'preparationRestricted'=>$restricted,
+        'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($effective,$fields)),
         'transportCapacities'=>(object)$capacities,'transportValues'=>(object)$transportValues,'phoneValues'=>(object)$phones];
 }
 
@@ -925,7 +927,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             : workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
         'statusCell'=>$cell,
         'fields'=>(object)$fields,'requiredRules'=>(object)$rules,'invalidFields'=>$invalidFields,'preparationReadiness'=>$readiness,
-        'preparationRestricted'=>$restricted,
+        'preparationRestricted'=>$restricted,'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($values,$fields)),
         'observers'=>array_map(static fn(array $observer): array=>
             array_intersect_key($observer,$publicObserverFields),$observerDetails),
         'route'=>$routeDetails,'mirroredCargo'=>(object)$mirroredCargo,
@@ -1119,13 +1121,10 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         }
         $missing=[];
         $requiredDiadoc=$diadoc ? workspace_trip_etrn_diadoc_required($effective) : [];
-        $coveredAddressParts=[];
-        foreach (['origin','destination'] as $side) {
-            if (workspace_trip_etrn_gar_id($effective[$side.'AddressCode']??null)==='') continue;
-            foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) $coveredAddressParts[$side.$part]=true;
-        }
+        $addressModes=workspace_trip_etrn_address_modes($effective);
         foreach ($definitions as $name=>[$label,,$required]) {
-            if (isset($coveredAddressParts[$name])) continue;
+            $side=workspace_trip_etrn_address_part_side($name);
+            if ($side!=='' && $addressModes[$side]!=='structured') continue;
             if (($required || in_array($name,$requiredDiadoc,true)
                 || isset($pairConfirmation[$name]) && workspace_trip_etrn_pair_active($name,$effective)
                 || ($effective['forwarder']??'')==='Да' && in_array($name,['customer','customerInn','customerContract'],true))

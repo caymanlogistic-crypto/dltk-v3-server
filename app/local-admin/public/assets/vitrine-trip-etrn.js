@@ -224,8 +224,9 @@
     state.preparationReadiness = result.preparationReadiness;
     state.preparationRestricted = result.preparationRestricted;
     state.preparationFailed = false;
+    state.addressModes = result.addressModes ?? {};
     state.inputs = new Map();
-    state.activeAddressCodes = new Map(['origin','destination'].map(side=>[side,Boolean(result.fields[side+'AddressCode']?.value)]));
+    state.editedRouteAddresses = new Set();
     state.fieldErrors = new Set(result.invalidFields ?? []);
     state.contractSelection = state.contractPicker = null;
     state.progress = [];
@@ -522,26 +523,27 @@
 
   function updateProgress(state) {
     const rawValue = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
+    const addressEdited = side => rawValue(side)!==(state.result.fields[side]?.value ?? '').trim();
     const value = name => {
       if (name==='originAddressCode' || name==='destinationAddressCode') {
-        const address = name.slice(0,-'AddressCode'.length);
-        if (rawValue(address)!==state.result.fields[address]?.value?.trim()) return '';
+        const side = name.slice(0,-'AddressCode'.length);
+        if (addressEdited(side)) return '';
       }
       return rawValue(name);
     };
-    for (const [side,previous] of state.activeAddressCodes) {
-      const current = Boolean(value(side+'AddressCode'));
+    for (const side of ['origin','destination']) {
+      const current = addressEdited(side);
+      const hasCode = Boolean(value(side+'AddressCode'));
       const partRow = fields.querySelector('[data-etrn-address-parts="'+side+'"]');
-      if (partRow) partRow.hidden = current && !partRow.contains(document.activeElement);
-      if (current===previous) continue;
-      state.activeAddressCodes.set(side,current);
+      if (partRow) partRow.hidden = hasCode && !partRow.contains(document.activeElement);
+      if (current===state.editedRouteAddresses.has(side)) continue;
+      if (current) state.editedRouteAddresses.add(side);
+      else state.editedRouteAddresses.delete(side);
       for (const [name,control] of state.inputs) {
         if (name.match(addressPart)?.[1]!==side) continue;
-        if (current) {
-          control.set(control.initial);
-          control.explicitEdit = false;
-        } else if (!control.explicitEdit) {
-          control.set('');
+        if (!control.explicitEdit || hasCode) {
+          control.set(current ? '' : control.initial);
+          if (hasCode) control.explicitEdit = false;
         }
       }
     }
@@ -579,10 +581,11 @@
         const field = state.result.fields[name];
         const current = value(name);
         const side = name.match(addressPart)?.[1];
-        const covered = Boolean(side && value(side+'AddressCode'));
+        const covered = Boolean(side && (value(side+'AddressCode') || state.addressModes[side]==='text'));
         const mandatory = !covered && !inactive.has(name) && required(name);
         const review = Boolean(field.confirmPartyIdentity) && (current===field.value || !current);
-        const issue = !covered && !inactive.has(name) && (state.fieldErrors.has(name) || review);
+        const issue = (!covered || state.inputs.get(name)?.explicitEdit) && !inactive.has(name)
+          && (state.fieldErrors.has(name) || review);
         if (input) {
           if (name==='originAddressCode' || name==='destinationAddressCode') input.value = current;
           input.toggleAttribute('data-etrn-missing',mandatory && !current);
@@ -593,7 +596,7 @@
           const label = input.closest('.vitrine-invoice-field').querySelector('label');
           label.textContent = label.dataset.etrnLabel+(mandatory && !field.readOnly ? ' *' : '');
         }
-        if (covered) {
+        if (covered && !issue) {
           total++;
           filled++;
         } else if (mandatory || review) {
@@ -819,7 +822,7 @@
     const updates = {};
     for (const [name,input] of state.inputs) {
       const value = input.value();
-      if (!input.input.disabled && (input.explicitEdit || input.initial!==value)) updates[name] = value;
+      if (!input.input.disabled && (input.explicitEdit || !addressPart.test(name) && input.initial!==value)) updates[name] = value;
     }
     if (state.contractSelection) updates.customerContract = state.inputs.get('customerContract').value();
     return updates;
@@ -851,6 +854,7 @@
             control.initial = value;
           }
           state.preparationReadiness = result.readiness;
+          state.addressModes = result.addressModes ?? {};
           state.preparationRestricted = result.preparationRestricted;
           state.fieldErrors = new Set([...result.invalidFields,...result.missingFields]);
         }

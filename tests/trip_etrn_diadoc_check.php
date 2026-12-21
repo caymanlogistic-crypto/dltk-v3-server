@@ -66,6 +66,48 @@ expect_draft($mixedXpath->evaluate('string(//DeliveryAddres/AddressLogisticsWayb
     && in_array('originZip',workspace_trip_etrn_diadoc_required($mixedAddress),true),
     'The code replaces only the matching side of the address');
 if ($schema) expect_draft($mixedDocument->schemaValidate($schema),'Published UserDataXsd allows mixed GAR and structured addresses');
+
+$textAddress=$f;
+$routeText=[
+    'origin'=>'Московская область, д. Валищево, тер. промпарка «Валищево», д. 4 стр. 2',
+    'destination'=>'г. Ногинск, склад «Учебный & Партнёры», д. 15',
+];
+foreach ($routeText as $side=>$address) {
+    $textAddress[$side]=$address;
+    foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) $textAddress[$side.$part]='';
+}
+$textAddress['originZip']='ошибочный индекс из неполного разбора';
+$textDocument=new DOMDocument();
+expect_draft($textDocument->loadXML(workspace_trip_etrn_diadoc_xml($textAddress)),'Text address XML');
+$textXpath=new DOMXPath($textDocument);
+foreach (['origin'=>'ActualLoadingAddress','destination'=>'DeliveryAddres'] as $side=>$tag) {
+    $addressNode='//'.$tag.'/AddressLogisticsWaybill/ForeignAddress';
+    expect_draft($textXpath->evaluate('string('.$addressNode.'/@Country)')==='643'
+        && $textXpath->evaluate('string('.$addressNode.'/@Address)')===$routeText[$side],
+        'The whole '.$side.' address is encoded once, including quotes and ampersands');
+    expect_draft(!in_array($side.'Zip',workspace_trip_etrn_diadoc_required($textAddress),true)
+        && $textXpath->evaluate('count(//'.$tag.'/@Comment)')===0.0,'Text parts are neither sent nor required');
+}
+if ($schema) expect_draft($textDocument->schemaValidate($schema),'Published UserDataXsd allows Russian free-text addresses');
+$withTextAndCode=array_replace($textAddress,['destinationAddressCode'=>$garCode]);
+expect_draft(workspace_trip_etrn_address_modes($withTextAndCode)===['origin'=>'text','destination'=>'code'],
+    'The text address can be used alongside a GAR code');
+$routeOnlyFields=array_fill_keys(array_keys(array_intersect_key($textAddress,array_flip([
+    'origin','destination','originZip','originRegion','originCity','originStreet','originBuilding',
+    'destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding',
+]))),[]);
+$routeReadiness=static fn(array $values): int=>workspace_trip_etrn_readiness(
+    array_map(static fn(string $value): array=>['value'=>$value],array_intersect_key($values,$routeOnlyFields)),$values
+);
+expect_draft($routeReadiness($textAddress)===100,
+    'Both full address lines cover their structured parts and count towards draft availability');
+foreach (['','порожний','г. Тест, ул. Складская, д. 1 +79990000001',"г. Тест, д. 1\nг. Тест, д. 2"] as $invalidLine) {
+    $invalidAddress=array_replace($textAddress,['destination'=>$invalidLine]);
+    expect_draft(workspace_trip_etrn_address_mode($invalidAddress,'destination')==='structured'
+        && $routeReadiness($invalidAddress)<100,
+        'A blank address, transport note, contact or multiple lines do not count as one textual delivery address');
+}
+
 $phoneDocument=new DOMDocument();
 expect_draft($phoneDocument->loadXML(workspace_trip_etrn_diadoc_xml($withoutPhones)),'Valid XML with phone defaults');
 $phoneXpath=new DOMXPath($phoneDocument);

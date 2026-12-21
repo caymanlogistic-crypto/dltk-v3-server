@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceUnloadPoints.php';
+
 const WORKSPACE_ETRN_PHONE_NOT_SPECIFIED='Не указан';
 const WORKSPACE_ETRN_PHONE_FIELDS=['consignorPhone','carrierPhone','consigneePhone','customerPhone',
     'driverPhone','loaderPhone','loadingOwnerPhone','redirectPhone'];
@@ -47,7 +49,7 @@ function workspace_trip_etrn_diadoc_required(array $fields): array {
             || $name==='customerPhone' && ($fields['forwarder']??'')==='Да') $required[]=$name;
     }
     foreach (['origin','destination'] as $side) {
-        if (workspace_trip_etrn_gar_id($fields[$side.'AddressCode']??null)==='') continue;
+        if (workspace_trip_etrn_address_mode($fields,$side)==='structured') continue;
         $parts=array_map(static fn(string $suffix): string=>$side.$suffix,WORKSPACE_ETRN_ADDRESS_PARTS);
         $required=array_values(array_diff($required,$parts));
     }
@@ -66,6 +68,7 @@ function workspace_trip_etrn_diadoc_validate(string $name,string $value): void {
         'originAddressCode','destinationAddressCode'=>workspace_trip_etrn_gar_id($value)!=='',
         'originZip','destinationZip'=>preg_match('/^[0-9]{6}$/D',$value)===1,
         'originRegion','destinationRegion'=>preg_match('/^[0-9]{2}$/D',$value)===1,
+        'origin','destination'=>workspace_trip_etrn_address_line_valid($value),
         'containerCode'=>preg_match('/^[0-9A-Z]{2}$/D',$value)===1,
         'vehicleOwnership','trailerOwnership'=>preg_match('/^[1-5]$/D',$value)===1,
         'loaderMode'=>in_array($value,['1','2'],true),
@@ -98,6 +101,40 @@ function workspace_trip_etrn_address_part_side(string $name): string {
     return '';
 }
 
+function workspace_trip_etrn_address_line_valid(string $address): bool {
+    return mb_strlen($address)<=1000 && preg_match('/\p{L}/u',$address)===1
+        && preg_match('/[\p{Cc}\x{2028}\x{2029}\x{FFFE}\x{FFFF}]/u',$address)===0
+        && preg_match('/^порожн\p{L}*(?:\h+контейнер\p{L}*)?[.!]?$/iuD',trim($address))===0
+        && preg_match('/[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu',$address)===0
+        && preg_match(workspace_unload_full_phone_pattern(),$address)===0;
+}
+
+function workspace_trip_etrn_address_mode(array $values,string $side): string {
+    if (workspace_trip_etrn_gar_id($values[$side.'AddressCode']??null)!=='') return 'code';
+    $parts=[];
+    foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) $parts[$part]=$values[$side.$part]??'';
+    if (!workspace_trip_etrn_structured_address_valid($parts)
+        && workspace_trip_etrn_address_line_valid($values[$side]??'')) return 'text';
+    return 'structured';
+}
+
+function workspace_trip_etrn_address_modes(array $values): array {
+    return ['origin'=>workspace_trip_etrn_address_mode($values,'origin'),
+        'destination'=>workspace_trip_etrn_address_mode($values,'destination')];
+}
+
+function workspace_trip_etrn_structured_address_valid(array $parts,bool $verifiedGar=false): bool {
+    if (array_diff(WORKSPACE_ETRN_ADDRESS_PARTS,array_keys($parts))
+        || !preg_match('/^[0-9]{6}$/D',$parts['Zip']) || !preg_match('/^[0-9]{2}$/D',$parts['Region'])) return false;
+    // Lengths of City, Street and Building in RussianAddressLogisticsWaybill (UserDataXsd 5.01).
+    foreach (['City'=>50,'Street'=>50,'Building'=>20] as $field=>$limit) {
+        if ($field==='Street' && $verifiedGar && $parts[$field]==='') continue;
+        if (trim($parts[$field])==='' || mb_strlen($parts[$field])>$limit
+            || preg_match('/[\x00-\x1F\x7F]/u',$parts[$field])) return false;
+    }
+    return true;
+}
+
 function workspace_trip_etrn_xml_node(DOMNode $parent,string $name,array $attributes=[],?string $text=null): DOMElement {
     $document=$parent instanceof DOMDocument ? $parent : $parent->ownerDocument;
     $node=$document->createElement($name);
@@ -120,10 +157,16 @@ function workspace_trip_etrn_xml_party(DOMElement $parent,string $tag,array $fie
 }
 
 function workspace_trip_etrn_xml_address(DOMElement $parent,string $tag,array $fields,string $name): void {
-    $node=workspace_trip_etrn_xml_node($parent,$tag,['Comment'=>$fields[$name]]);
+    $mode=workspace_trip_etrn_address_mode($fields,$name);
+    $node=workspace_trip_etrn_xml_node($parent,$tag,$mode==='text' ? [] : ['Comment'=>$fields[$name]]);
     $node=workspace_trip_etrn_xml_node($node,'AddressLogisticsWaybill');
-    if (($code=workspace_trip_etrn_gar_id($fields[$name.'AddressCode']??null))!=='') {
-        workspace_trip_etrn_xml_node($node,'AddressCode',[],$code);
+    if ($mode==='code') {
+        workspace_trip_etrn_xml_node($node,'AddressCode',[],workspace_trip_etrn_gar_id($fields[$name.'AddressCode']));
+        return;
+    }
+    if ($mode==='text') {
+        // The UserData name maps to АдресИнф with КодСтр and АдрТекст in the generated title.
+        workspace_trip_etrn_xml_node($node,'ForeignAddress',['Country'=>'643','Address'=>$fields[$name]]);
         return;
     }
     workspace_trip_etrn_xml_node($node,'RussianAddress',['ZipCode'=>$fields[$name.'Zip'],'Region'=>$fields[$name.'Region'],
@@ -145,7 +188,7 @@ function workspace_trip_etrn_diadoc_xml(array $f): string {
     $f+=array_fill_keys(array_keys(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS),'')+['container'=>''];
     $values=$f;
     foreach (['origin','destination'] as $side) {
-        if (workspace_trip_etrn_gar_id($f[$side.'AddressCode'])==='') continue;
+        if (workspace_trip_etrn_address_mode($f,$side)==='structured') continue;
         foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) unset($values[$side.$part]);
     }
     foreach ($values as $name=>$value) workspace_trip_etrn_diadoc_validate($name,$value);

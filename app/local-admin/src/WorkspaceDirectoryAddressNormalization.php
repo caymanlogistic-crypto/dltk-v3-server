@@ -128,13 +128,5 @@ function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabel
 }
 
 function workspace_directory_address_valid_for_t1(array $parts,bool $verifiedGar=false): bool {
-    if (array_diff(WORKSPACE_ETRN_ADDRESS_PARTS,array_keys($parts))
-        || !preg_match('/^[0-9]{6}$/D',$parts['Zip']) || !preg_match('/^[0-9]{2}$/D',$parts['Region'])) return false;
-    // Lengths of City, Street and Building in RussianAddressLogisticsWaybill (UserDataXsd 5.01).
-    foreach (['City'=>50,'Street'=>50,'Building'=>20] as $field=>$limit) {
-        if ($field==='Street' && $verifiedGar && $parts[$field]==='') continue;
-        if (trim($parts[$field])==='' || mb_strlen($parts[$field])>$limit
-            || preg_match('/[\x00-\x1F\x7F]/u',$parts[$field])) return false;
-    }
-    return true;
+    return workspace_trip_etrn_structured_address_valid($parts,$verifiedGar);
 }
