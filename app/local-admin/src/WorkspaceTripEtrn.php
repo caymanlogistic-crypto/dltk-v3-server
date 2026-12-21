@@ -111,6 +111,12 @@ function workspace_trip_etrn_document_containers(string ...$numbers): array {
     return array_keys($keys);
 }
 
+function workspace_trip_etrn_mirror_lookup_indexed(): bool {
+    static $indexed=null;
+    return $indexed??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+        AND TABLE_NAME='kontur_logistics_transportations' AND INDEX_NAME='kontur_etrn_lookup_uid' LIMIT 1")->fetchColumn();
+}
+
 function workspace_trip_etrn_mirror_candidates(array $records,bool $forCargo=false): array {
     $identity=workspace_trip_etrn_identity();
     if (!$records || ($identity['demo'] && !$forCargo)) return [];
@@ -130,24 +136,36 @@ function workspace_trip_etrn_mirror_candidates(array $records,bool $forCargo=fal
     if (!$numbers) return [];
     $keys=array_keys($numbers);
     $marks=implode(',',array_fill(0,count($numbers),'?'));
-    $rows=wquery("SELECT id,transportation_id,source_modified,detail,summary->>'$.waybillDocument.number' AS number,
+    $select="SELECT id,transportation_id,source_modified,detail,summary->>'$.waybillDocument.number' AS number,
             detail->>'$.transportationInfo.orderDocument.number' AS order_number,
-            LOWER(detail->>'$.transportationInfo.mintransStatus.id') AS etrn_uid
-        FROM kontur_logistics_transportations WHERE box_id=? AND detail IS NOT NULL
-            AND COALESCE(LOWER(summary->>'$.status'),'')<>'draftdeleted'
+            LOWER(detail->>'$.transportationInfo.mintransStatus.id') AS etrn_uid";
+    $active="detail IS NOT NULL AND COALESCE(LOWER(summary->>'$.status'),'')<>'draftdeleted'";
+    $indexed=workspace_trip_etrn_mirror_lookup_indexed();
+    $longKeys=array_filter($keys,static fn($key): bool=>mb_strlen((string)$key)>191);
+    if ($indexed && !$longKeys) {
+        $rows=wquery("$select FROM kontur_logistics_transportations
+            JOIN (
+                SELECT id AS mirror_id FROM kontur_logistics_transportations WHERE box_id=? AND etrn_lookup_number IN ($marks)
+                UNION
+                SELECT id FROM kontur_logistics_transportations WHERE box_id=? AND etrn_lookup_waybill_container IN ($marks)
+                UNION
+                SELECT id FROM kontur_logistics_transportations WHERE box_id=? AND etrn_lookup_order_container IN ($marks)
+            ) candidates ON candidates.mirror_id=id WHERE $active",[$box,...$keys,$box,...$keys,$box,...$keys])->fetchAll();
+    } else {
+        $rows=wquery("$select FROM kontur_logistics_transportations WHERE box_id=? AND $active
             AND (summary->>'$.waybillDocument.number' IN ($marks)
                 OR REGEXP_REPLACE(REGEXP_SUBSTR(UPPER(summary->>'$.waybillDocument.number'),?),'[[:blank:]]+','') IN ($marks)
                 OR REGEXP_REPLACE(REGEXP_SUBSTR(UPPER(detail->>'$.transportationInfo.orderDocument.number'),?),'[[:blank:]]+','') IN ($marks))",
-        [$box,...$keys,WORKSPACE_ETRN_CONTAINER_PATTERN,...$keys,WORKSPACE_ETRN_CONTAINER_PATTERN,...$keys])->fetchAll();
+            [$box,...$keys,WORKSPACE_ETRN_CONTAINER_PATTERN,...$keys,WORKSPACE_ETRN_CONTAINER_PATTERN,...$keys])->fetchAll();
+    }
     $uids=array_values(array_unique(array_filter(array_column($rows,'etrn_uid'),'workspace_trip_etrn_uuid')));
     $duplicateUids=[];
     if ($uids) {
         $uidMarks=implode(',',array_fill(0,count($uids),'?'));
-        $duplicateUids=array_fill_keys(wquery("SELECT LOWER(detail->>'$.transportationInfo.mintransStatus.id') AS etrn_uid
-            FROM kontur_logistics_transportations WHERE box_id=? AND detail IS NOT NULL
-            AND COALESCE(LOWER(summary->>'$.status'),'')<>'draftdeleted'
-            AND LOWER(detail->>'$.transportationInfo.mintransStatus.id') IN ($uidMarks)
-            GROUP BY etrn_uid HAVING COUNT(*)>1",[$box,...$uids])->fetchAll(PDO::FETCH_COLUMN),true);
+        $uid=$indexed ? 'etrn_lookup_uid' : "RTRIM(LOWER(detail->>'$.transportationInfo.mintransStatus.id'))";
+        $duplicateUids=array_fill_keys(wquery("SELECT $uid FROM kontur_logistics_transportations
+            WHERE box_id=? AND $active AND $uid IN ($uidMarks)
+            GROUP BY $uid HAVING COUNT(*)>1",[$box,...$uids])->fetchAll(PDO::FETCH_COLUMN),true);
     }
     $candidates=[];
     foreach ($rows as $row) {
