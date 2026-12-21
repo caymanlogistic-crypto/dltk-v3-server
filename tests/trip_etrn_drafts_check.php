@@ -289,6 +289,27 @@ expect_etrn(workspace_trip_etrn_address_details($unloadAddress,[$unloadBuilding,
 $differentDistrict=['area'=>'Другой район','address'=>str_replace('г Другой','Другой район, г Другой',$unloadBuilding['address'])]+$unloadBuilding;
 expect_etrn(workspace_trip_etrn_address_details(str_replace('МО, Учебный,','МО, Учебный район,',$unloadAddress),[$differentDistrict])===[],
     'Spelling normalization does not accept a conflicting explicitly named district');
+$siteAddress='249999, Учебная область, Тестовый район, с. Учебное, Северная промышленная зона, вл. 6';
+$siteBuilding=['address'=>'249999, Учебная обл, Тестовый р-н, село Учебное, тер Северная промышленная зона, влд 6',
+    'postal_code'=>'249999','region_kladr_id'=>'4000000000000','fias_level'=>'65','house'=>'6','block'=>null,
+    'city'=>null,'settlement'=>'тер Северная промышленная зона (село Учебное)','street'=>null]+$building;
+$nearbyBuilding=['address'=>$siteBuilding['address'].' стр 1','fias_level'=>'8','block'=>'1']+$siteBuilding;
+expect_etrn(workspace_trip_etrn_address_details($siteAddress,[$siteBuilding,$nearbyBuilding])===['Zip'=>'249999',
+    'Region'=>'40','City'=>'с. Учебное','Street'=>'Северная промышленная зона','Building'=>'6'],
+    'An exact territory estate is accepted while a neighboring structure is ignored');
+expect_etrn(workspace_trip_etrn_address_details(str_replace('Тестовый район','Другой район',$siteAddress),[$siteBuilding])===[],
+    'A territorial lookup requires the exact source district');
+expect_etrn(workspace_trip_etrn_address_details($siteAddress,[['house'=>'19']+$siteBuilding])===[],
+    'The provider house number must agree with the text of the estate');
+$quarterAddress='108999, г Москва, Тестовый р-н, кв-л 63, д 1А стр 2';
+$quarterBuilding=['address'=>$quarterAddress,'postal_code'=>'108999','house'=>'1А','street'=>null,
+    'settlement'=>'кв-л 63']+$building;
+expect_etrn(workspace_trip_etrn_address_details($quarterAddress,[$quarterBuilding])===['Zip'=>'108999','Region'=>'77',
+    'City'=>'г Москва','Street'=>'кв-л 63','Building'=>'1А стр 2'],'Use the quarter when the confirmed house has no street');
+expect_etrn(workspace_trip_etrn_address_details(str_replace('д 1А ','',$quarterAddress),[$quarterBuilding])===[],
+    'A free-standing structure cannot confirm a quarter house');
+expect_etrn(workspace_trip_etrn_address_details($quarterAddress,[['block'=>'3']+$quarterBuilding])===[],
+    'The provider structure number must agree with the text of the quarter address');
 $profile=['fullId'=>['IssuerInn'=>'7700000010','RepresentativeInn'=>'770000001011'],'position'=>'Диспетчер'];
 $proof=['FullId'=>$profile['fullId'],'StartAt'=>['Ticks'=>10],'ExpireAt'=>['Ticks'=>30],
     'Confidant'=>['Inn'=>'770000001011','PersonName'=>['LastName'=>'Иванов','FirstName'=>'Иван']],
@@ -367,6 +388,19 @@ expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$request,static fn
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'2SB',$request,static fn()=>['box1','box2'])==='','Ambiguous own box');
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'',$request,static fn()=>['training-box'])==='','A second operator across both searches is ambiguous');
 expect_etrn(workspace_trip_etrn_diadoc_search($inn,'','2BM',$request,static fn()=>[])==='','A company requires an exact branch before lookup');
+$readyParty=['FullName'=>'Общество с ограниченной ответственностью «Учебное»','ReadyForEpdStatus'=>'Ready']+$party;
+$otherParty=['FnsParticipantId'=>'2SB-EXAMPLE','ReadyForEpdStatus'=>'UndefinedEpdStatus']+$readyParty;
+$multiple=static fn(string $path): array=>$path==='/GetOrganizationsByInnKpp'
+    ? ['Organizations'=>[$readyParty,$otherParty]]
+    : ['Status'=>'OkFnsParticipantSearchStatus','Participants'=>[$otherParty]];
+expect_etrn(workspace_trip_etrn_diadoc_search($inn,$kpp,'',$multiple,static fn()=>['training-box'],'Учебное, ООО')==='2BM-EXAMPLE',
+    'Select the only transport-ready mailbox of the named legal entity');
+expect_etrn(workspace_trip_etrn_choose_participant([$readyParty,$otherParty],$inn,$kpp,'','Другой контрагент')==='',
+    'An unrelated name cannot disambiguate eligible mailboxes');
+expect_etrn(workspace_trip_etrn_choose_participant([$readyParty,$otherParty],$inn,$kpp,'2SB','Учебное, ООО')==='2SB-EXAMPLE',
+    'Transport readiness does not override the explicitly selected operator');
+expect_etrn(workspace_trip_etrn_choose_participant([$readyParty,['ReadyForEpdStatus'=>'Ready']+$otherParty],$inn,$kpp,'','Учебное, ООО')==='',
+    'Two transport-ready boxes remain ambiguous');
 $sameParticipant=static fn(string $path): array=>$path==='/GetOrganizationsByInnKpp'
     ? ['Organizations'=>[['FnsParticipantId'=>'2SB-example']+$party]]
     : ['Status'=>'OkFnsParticipantSearchStatus','Participants'=>[['FnsParticipantId'=>'2SB-EXAMPLE']+$party]];

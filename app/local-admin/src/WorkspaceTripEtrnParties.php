@@ -31,26 +31,47 @@ function workspace_trip_etrn_participant_ids(array $participants,string $inn,str
     return array_values($ids);
 }
 
-function workspace_trip_etrn_diadoc_search(string $inn,string $kpp,string $operator,callable $request,callable $findBoxes): string {
+function workspace_trip_etrn_organization_name_key(string $name): string {
+    $name=str_replace('ё','е',mb_strtolower($name));
+    $form='(?:общество с ограниченной ответственностью|публичное акционерное общество|акционерное общество|индивидуальный предприниматель|ооо|пао|ао|зао|оао|ип)';
+    $name=trim(preg_replace('/[«»"„“”]/u','',$name),' ,');
+    $name=preg_replace('/^(?:'.$form.')\h+|(?:[,\h]+)'.$form.'$/u','',$name);
+    return preg_replace('/[^\pL\d]+/u','',$name);
+}
+
+function workspace_trip_etrn_choose_participant(array $participants,string $inn,string $kpp,string $operator,string $name): string {
+    $ids=workspace_trip_etrn_participant_ids($participants,$inn,$kpp,$operator);
+    if (count($ids)<2) return $ids[0]??'';
+    $nameKey=workspace_trip_etrn_organization_name_key($name);
+    $ready=array_filter($participants,static function(array $party) use ($nameKey): bool {
+        return $nameKey!=='' && ($party['ReadyForEpdStatus']??null)==='Ready'
+            && in_array($nameKey,array_map('workspace_trip_etrn_organization_name_key',
+                [(string)($party['FullName']??''),(string)($party['ShortName']??'')]),true);
+    });
+    $ids=workspace_trip_etrn_participant_ids($ready,$inn,$kpp,$operator);
+    return count($ids)===1 ? $ids[0] : '';
+}
+
+function workspace_trip_etrn_diadoc_search(string $inn,string $kpp,string $operator,callable $request,callable $findBoxes,
+    string $name=''): string {
     if (strlen($inn)===10 && !preg_match('/^[0-9]{9}$/D',$kpp)) return '';
     $organizations=$request('/GetOrganizationsByInnKpp',['inn'=>$inn]+($kpp==='' ? [] : ['kpp'=>$kpp]));
-    $ids=workspace_trip_etrn_participant_ids($organizations['Organizations']??[],$inn,$kpp,$operator);
-    if (count($ids)>1 || $operator==='2BM') return count($ids)===1 ? $ids[0] : '';
+    $parties=$organizations['Organizations']??[];
+    if ($operator==='2BM') return workspace_trip_etrn_choose_participant($parties,$inn,$kpp,$operator,$name);
     $boxes=$findBoxes();
     if (count($boxes)!==1) return '';
     $response=$request('/SearchFnsParticipants',['myBoxId'=>$boxes[0]],['Inn'=>$inn]+($kpp==='' ? [] : ['Kpp'=>$kpp]));
     $status=$response['Status']??null;
-    if ($status==='NotFoundFnsParticipantSearchStatus') return $ids[0]??'';
+    if ($status==='NotFoundFnsParticipantSearchStatus') return workspace_trip_etrn_choose_participant($parties,$inn,$kpp,$operator,$name);
     if ($status!=='OkFnsParticipantSearchStatus' || empty($response['Participants'])) return '';
-    return count($ids=workspace_trip_etrn_participant_ids(
-        [...($organizations['Organizations']??[]),...$response['Participants']],$inn,$kpp,$operator))===1 ? $ids[0] : '';
+    return workspace_trip_etrn_choose_participant([...$parties,...$response['Participants']],$inn,$kpp,$operator,$name);
 }
 
-function workspace_trip_etrn_diadoc_participant(string $inn,string $kpp,string $operator,bool $observer=false): string {
-    $lookup=static function(string $access) use($inn,$kpp,$operator,$observer): string {
+function workspace_trip_etrn_diadoc_participant(string $inn,string $kpp,string $operator,bool $observer=false,string $name=''): string {
+    $lookup=static function(string $access) use($inn,$kpp,$operator,$observer,$name): string {
         $request=static fn(string $path,array $params,?array $body=null): array=>integration_diadoc_request($access,$path,$params,$body);
         if (!$observer) return workspace_trip_etrn_diadoc_search($inn,$kpp,$operator,$request,
-            static fn(): array=>integration_diadoc_boxes($access));
+            static fn(): array=>integration_diadoc_boxes($access),$name);
         $response=$request('/GetOrganizationsByInnKpp',['inn'=>$inn]+($kpp==='' ? [] : ['kpp'=>$kpp]));
         return workspace_trip_etrn_diadoc_observer_id($response['Organizations']??[],$inn,$kpp,$operator);
     };
@@ -114,7 +135,7 @@ function workspace_trip_etrn_enrich_parties(array $sources,array $operators,bool
         }
         if (!array_key_exists($role,$operators) || $storedId!=='' || strlen($inn)===10 && $kpp===''
             || $observers && $operator==='') continue;
-        $id=workspace_trip_etrn_lookup_edo($inn,$kpp,$operator,$refresh,$diadocUnavailable,$observers);
+        $id=workspace_trip_etrn_lookup_edo($inn,$kpp,$operator,$refresh,$diadocUnavailable,$observers,$sources[$role]??'');
         if ($id!=='') {
             $sources[$role.'Edo']=$id;
             $sourceLabels[$role.'Edo']='Контур.Диадок';
@@ -123,10 +144,17 @@ function workspace_trip_etrn_enrich_parties(array $sources,array $operators,bool
     return $sources;
 }
 
-function workspace_trip_etrn_lookup_edo(string $inn,string $kpp,string $operator,bool $refresh,?bool &$unavailable,bool $observer): string {
-    $rule=$observer ? 'unique-observer-box-v1' : 'unique-participant-v2';
-    return workspace_trip_etrn_party_lookup('diadoc',[$rule,$inn,$kpp,$operator],$refresh,
-        static fn(): string=>workspace_trip_etrn_diadoc_participant($inn,$kpp,$operator,$observer),$unavailable);
+function workspace_trip_etrn_lookup_edo(string $inn,string $kpp,string $operator,bool $refresh,?bool &$unavailable,bool $observer,
+    string $name=''): string {
+    if (!$observer) {
+        $known=workspace_trip_etrn_party_lookup('diadoc',['unique-participant-v2',$inn,$kpp,$operator],false,
+            static fn(): string=>'');
+        if ($known!=='') return $known;
+    }
+    $criteria=$observer ? ['unique-observer-box-v1',$inn,$kpp,$operator]
+        : ['unique-participant-v3',$inn,$kpp,$operator,workspace_trip_etrn_organization_name_key($name)];
+    return workspace_trip_etrn_party_lookup('diadoc',$criteria,$refresh,
+        static fn(): string=>workspace_trip_etrn_diadoc_participant($inn,$kpp,$operator,$observer,$name),$unavailable);
 }
 
 function workspace_trip_etrn_enrich_observers(array &$observers,array $cards,bool $refresh,array &$sourceLabels,?bool &$unavailable): array {
@@ -166,11 +194,30 @@ function workspace_trip_etrn_address_details(string $address,array $suggestions)
     preg_match('/^\s*(\d{6})(?:\D|$)/u',$address,$zip);
     preg_match('/(?:^|,)\h*([^,]+?)\h+(?:район|р-н)\b/ui',$address,$district);
     $explicit=workspace_trip_etrn_explicit_address_parts($address);
+    $site=workspace_trip_etrn_site_address_parts($address);
     $matches=$structuredMatches=[];
     foreach ($suggestions as $item) {
-        if ((string)$item['fias_level']!=='8'
+        $level=(string)$item['fias_level'];
+        if (!in_array($level,['8','65'],true)
             || empty($item['fias_id']) || empty($item['house']) || (isset($zip[1]) && $zip[1]!==$item['postal_code'])
             || !preg_match('/^([0-9]{2})[0-9]+$/D',(string)$item['region_kladr_id'],$region)) continue;
+        if ($level==='65' || $site) {
+            $block=empty($item['block']) ? '' : ' '.trim(($item['block_type']??'').' '.$item['block']);
+            $house=$item['house'].$block;
+            if (isset($zip[1],$site['City'],$site['Street'],$site['Building'])
+                && empty($item['street'])
+                && ($level!=='65' || empty($item['block']))
+                && ($site['Region']??$region[1])===$region[1]
+                && workspace_trip_etrn_address_key(preg_replace(
+                    '/^(?:домовладение|владение|влд?|д(?:ом)?|зд(?:ание)?)\.?\h*(?=\d)/ui','',$site['Building']))
+                    ===workspace_trip_etrn_address_key($house)
+                && workspace_trip_etrn_site_address_key($address)===workspace_trip_etrn_site_address_key($item['address'])) {
+                $parts=['Zip'=>(string)$item['postal_code'],'Region'=>$region[1],'City'=>$site['City'],
+                    'Street'=>$site['Street'],'Building'=>$house];
+                $matches[wjson([$item['fias_id'],$parts])]=$parts;
+            }
+            continue;
+        }
         $extra=[];
         foreach (['area','city_area','city_district'] as $field) {
             $part=workspace_trip_etrn_address_key($item[$field]??'');
@@ -207,14 +254,59 @@ function workspace_trip_etrn_explicit_address_parts(string $address): array {
         '[\pL\d][\pL\d\h.-]*),\h*(?<Street>(?:ул(?:ица)?|пер(?:еулок)?|проспект|пр-т|ш(?:оссе)?)\.?\h+'.
         '[\pL\d][\pL\d\h.-]*),\h*(?<Building>(?:д(?:ом)?|стр(?:оение)?|зд(?:ание)?)\.?\h*'.
         '\d+[\pL\d]*(?:[/\-]\d+[\pL\d]*)?(?:\h+[\pL])?(?:[,\h]+(?:корп(?:ус)?|стр(?:оение)?)\.?\h*\d+[\pL\d]*)?)$~uiD';
-    if (!preg_match($pattern,trim($address),$matches)) return [];
+    if (!preg_match($pattern,trim($address),$matches)) return workspace_trip_etrn_site_address_parts($address);
     $parts=array_intersect_key($matches,array_flip(['City','Street','Building']));
     if (preg_match('/(?:^|,)\h*(?:московская\h+обл(?:асть)?\.?|МО)\h*(?=,|$)/ui',$address)) $parts['Region']='50';
     return $parts;
 }
 
+function workspace_trip_etrn_site_address_parts(string $address): array {
+    $city=$streets=$buildings=$blocks=[];
+    $region='';
+    foreach (array_map('trim',explode(',',$address)) as $part) {
+        if (preg_match('/^(?:г(?:ород)?\.?\h+Москва|Москва(?:\h+г\.?)?)$/uiD',$part)) {
+            $region='77';
+            $city['москва']='г Москва';
+        } elseif (preg_match('/^(?:московская\h+обл(?:асть)?\.?|МО)$/uiD',$part)) {
+            $region='50';
+        } elseif (preg_match('/^(?:ул(?:ица)?|пер(?:еулок)?|проспект|пр-т|ш(?:оссе)?)\.?\h+/ui',$part)) {
+            return [];
+        } elseif (preg_match('/^(?:тер(?:ритория)?\.?\h+[\pL\d].*|[\pL\d].*\h+промышленная\h+зона|(?:квартал|кв-л)\.?\h+[\pL\d-]+)$/uiD',$part)) {
+            $territory=preg_replace('/^тер(?:ритория)?\.?\h+/ui','',$part);
+            $streets[workspace_trip_etrn_address_key($territory)]=$territory;
+        } elseif (preg_match('~^(?<base>(?:влд?|владение|домовладение|д(?:ом)?|зд(?:ание)?)\.?\h*\d+[\pL\d]*(?:[/\-]\d+[\pL\d]*)?)'.
+            '(?:\h+(?<block>(?:стр(?:оение)?|корп(?:ус)?)\.?\h*\d+[\pL\d]*))?$~uiD',$part,$number)) {
+            $buildings[workspace_trip_etrn_address_key($number['base'])]=$number['base'];
+            if (isset($number['block'])) $blocks[workspace_trip_etrn_address_key($number['block'])]=$number['block'];
+        } elseif (preg_match('/^(?:стр(?:оение)?|корп(?:ус)?)\.?\h*\d+[\pL\d]*$/uiD',$part)) {
+            $blocks[workspace_trip_etrn_address_key($part)]=$part;
+        } elseif (preg_match('/^(?:вн\.тер\.г\.\h*)?(?:г(?:ород)?|с(?:ело)?|пос(?:еление|[её]лок)?|пгт|дер(?:евня)?|д)\.?\h+[\pL\d][\pL\d\h.-]*$/uiD',$part)) {
+            $locality=preg_replace('/^вн\.тер\.г\.\h*/ui','',$part);
+            $city[workspace_trip_etrn_address_key($locality)]=$locality;
+        }
+    }
+    if (count($streets)!==1) return [];
+    $parts=['Street'=>reset($streets)];
+    if ($region!=='') $parts['Region']=$region;
+    if (count($city)===1 || $region==='77' && isset($city['москва']) && count($city)===2) {
+        $parts['City']=implode(', ',$city);
+    }
+    if (count($buildings)===1 && count($blocks)<=1) {
+        $parts['Building']=trim(reset($buildings).' '.(reset($blocks) ?: ''));
+    }
+    return $parts;
+}
+
+function workspace_trip_etrn_site_address_key(string $address): string {
+    $address=preg_replace('/,\h*тер(?:ритория)?\.?\h+/ui',', ',$address);
+    $address=preg_replace('/,\h*(?:домовладение|владение|влд?)\.?\h*(?=\d)/ui',', вл ',$address);
+    $address=preg_replace('/,\h*квартал\.?\h+/ui',', кв-л ',$address);
+    return workspace_trip_etrn_address_key($address);
+}
+
 function workspace_trip_etrn_explicit_address_matches(array $explicit,array $parts,string $locality): bool {
-    if (!isset($explicit['Region']) || $explicit['Region']!==$parts['Region'] || empty($parts['Street'])) return false;
+    if (!isset($explicit['Region'],$explicit['City'],$explicit['Street'],$explicit['Building'])
+        || $explicit['Region']!==$parts['Region'] || empty($parts['Street'])) return false;
     $localityKey=static fn(string $name): string=>workspace_trip_etrn_address_key(
         preg_replace('/^(?:п|пос|пос[её]лок)\.?\h+/ui','п ',$name));
     // A standalone structure in a directory address is not a house number from a suggestion.
@@ -228,7 +320,8 @@ function workspace_trip_etrn_enrich_addresses(array $sources,bool $refresh,array
     foreach (['origin','destination'] as $name) {
         $address=$sources[$name]??'';
         if ($address==='' || mb_strlen($address)>300) continue;
-        $cached=workspace_trip_etrn_party_lookup('dadata',['address-v2',$address],$refresh,
+        $rule=workspace_trip_etrn_site_address_parts($address) ? 'address-v3' : 'address-v2';
+        $cached=workspace_trip_etrn_party_lookup('dadata',[$rule,$address],$refresh,
             static function(array $keys) use($address): string {
                 $fields=workspace_trip_etrn_address_details($address,integration_dadata_suggest_addresses($keys['apiKey'],$address));
                 return $fields ? wjson($fields) : '';
