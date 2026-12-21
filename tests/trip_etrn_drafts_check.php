@@ -72,6 +72,9 @@ expect_etrn(!workspace_trip_etrn_mirror_parties_match($tripParties,array_replace
     'Known conflicting parties and an absent or ambiguous consignor prevent a match');
 expect_etrn(workspace_trip_etrn_known_party_conflict(['carrierInn'=>'7700000004'],$mirrorParties)
     && !workspace_trip_etrn_known_party_conflict(['carrierInn'=>'7700000001'],$mirrorParties)
+    && !workspace_trip_etrn_known_party_conflict(['carrierInn'=>'не указан'],$mirrorParties)
+    && !workspace_trip_etrn_known_party_conflict(['carrierInn'=>'770000000'],$mirrorParties)
+    && !workspace_trip_etrn_known_party_conflict(['carrierInn'=>'7700000001'],['carrier'=>['—']])
     && !workspace_trip_etrn_known_party_conflict([],$mirrorParties),
     'Only a known conflicting party eliminates another trip from the window');
 
