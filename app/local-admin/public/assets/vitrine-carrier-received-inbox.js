@@ -49,6 +49,7 @@
     for (const [column,value] of values.entries()) {
       const cell=node('td');
       if (!detail) cell.dataset.column=String.fromCharCode(65+column);
+      if (value instanceof HTMLElement && value.hasAttribute('data-diadoc-invoice-actionable')) cell.dataset.multiline='';
       cell.append(value instanceof Node ? value : String(value??'—'));
       tr.append(cell);
     }

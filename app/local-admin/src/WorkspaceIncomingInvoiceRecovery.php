@@ -101,6 +101,60 @@ function diadoc_incoming_invoice_observed_signature_results(array $scope,array $
     return $matched;
 }
 
+function diadoc_incoming_invoice_recovery_list_kind(?array $workflow,?array $operation): ?string {
+    if (($workflow['state']??null)!=='operation_failed' || ($operation['operation']??null)!=='prepare'
+        || ($operation['state']??null)!=='failed') return null;
+    $payload=json_decode($operation['payload']??'null',true);
+    if (!is_array($payload)) return null;
+    if (diadoc_incoming_invoice_initial_preparation_failed($workflow,$operation)) return 'unsent';
+
+    $saved=diadoc_incoming_invoice_saved_preparation($operation,$payload);
+    if ($saved===null) return null;
+    $observed=$payload['recoveryObservation']??[];
+    if (diadoc_incoming_invoice_agreed_before_signature_failure($workflow)
+        && is_array($observed) && !array_diff_key($saved['documents'],$observed)
+        && !array_diff(array_column($observed,'outcome'),['requested','signed'])
+        && count(array_column($observed,'outcome'))===count($saved['documents'])) return 'agreed_previous';
+
+    $previous=json_decode($operation['result']??'[]',true)??[];
+    foreach ($previous as $attempt) {
+        if (($attempt['outcome']??null)!=='request_inactive') continue;
+        $evidence=$attempt['evidence']??[];
+        $key=diadoc_invoice_workflow_remote_key($evidence['matchedDocument']??[]);
+        if (!isset($saved['documents'][$key])) continue;
+        if (empty($payload['incomingInvoiceV2'])
+            && in_array($saved['documents'][$key]['document_type']??null,['XmlProformaInvoice','ProformaInvoice'],true)
+            && ($saved['proved'][$key]['completionKind']??null)==='receipt_signature'
+            && ($evidence['resolutionStatus']??null)==='ApprovementRequested') return 'previous_receipt';
+        return 'check_previous';
+    }
+    return null;
+}
+
+function diadoc_incoming_invoice_recovery_list_status(string $kind,?string $packageState): array {
+    return match ($kind) {
+        'unsent'=>$packageState==='complete'
+            ? ['stage'=>'ready_for_approval','status'=>'Можно согласовать','nextStep'=>'Откройте счёт и согласуйте комплект.']
+            : ['stage'=>'employee_review','status'=>'Требуется сверка','nextStep'=>'Проверьте комплект счёта.'],
+        'agreed_previous'=>$packageState==='waiting_closing'
+            ? ['stage'=>'waiting_closing','status'=>'Согласован · Ожидает УПД или акт','nextStep'=>'После поступления сверьте комплект.']
+            : ['stage'=>'diadoc_attention','status'=>'Согласован · Прежнее поручение','nextStep'=>'Сверьте прежнее поручение с комплектом.'],
+        'previous_receipt'=>['stage'=>$packageState==='waiting_closing' ? 'waiting_closing' : 'diadoc_attention',
+            'status'=>'Прежнее поручение по счёту','nextStep'=>$packageState==='waiting_closing'
+                ? 'Дождитесь УПД или акта.' : 'Проверьте комплект и адресата в Диадоке.'],
+        'check_previous'=>['stage'=>'diadoc_attention','status'=>'Поручение требует проверки','nextStep'=>'Проверьте адресата в Диадоке.'],
+    };
+}
+
+function diadoc_incoming_invoice_recovery_package_state(array $row,array $item,array $documents): ?string {
+    if (!$documents) return null;
+    [$package,,,$originalStatus]=diadoc_incoming_invoice_prepare_package($row,[
+        'invoice'=>$documents,'registerRequired'=>!empty($item['needsRegister']),
+    ],$item['sellerInn']);
+    if ($package['waitReason']===null) return 'complete';
+    return $originalStatus==='current' && $package['waitingForClosing'] ? 'waiting_closing' : null;
+}
+
 function diadoc_incoming_invoice_unchanged_after_posting(array $row,array $record,array $payload): bool {
     $receipt=diadoc_rate_receipts([(int)$row['id']])[(int)$row['id']]??null;
     $snapshot=json_decode($record['comparison']??'null',true);

@@ -3,12 +3,12 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceMonitor.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocRateAccess.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceIncomingInvoiceDecision.php';
 
 function workspace_current_role_codes(): array { return [$GLOBALS['role']]; }
 function diadoc_invoice_transferable_comparison(array $comparison): bool {
     return in_array($comparison['state']??null,['matched','different'],true);
 }
-function diadoc_incoming_invoice_display_state(?array $workflow): ?string { return $workflow['state']??null; }
 function monitor_expect(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
@@ -48,5 +48,25 @@ monitor_expect($sent['stage']==='diadoc_attention' && $sent['agreed'] && $sent['
 monitor_expect(diadoc_invoice_monitor_sent([],
     ['state'=>'approved','has_difference'=>false,'decision_package'=>'{"primarySignaturePending":true}'],null)['stage']
     ==='waiting_primary_signature','Receipt-only waiting must not appear as a confirmed signature request');
+$actionable=['stage'=>'waiting_closing','status'=>'Согласован · Ожидает УПД или акт','nextStep'=>'Дождитесь УПД или акта.'];
+$withAdvice=diadoc_invoice_monitor_sent([],$decision,$operation+['payload'=>'private-payload','result'=>'private-result'],$actionable);
+monitor_expect($withAdvice['stage']==='waiting_closing' && $withAdvice['status']===$actionable['status']
+    && $withAdvice['reason']===$actionable['nextStep'] && $withAdvice['agreed']
+    && !isset($withAdvice['payload'],$withAdvice['result']),
+    'The report receives the actionable evidence but no operation payload or result');
+
+$agreedWithoutApprovedAt=array_replace($decision,[
+    'approved_at'=>null,'last_action'=>'approve','decided_by'=>7,'decided_at'=>'2026-12-10 11:00:00',
+    'decision_package'=>'{"waitingForClosingAtDecision":true}',
+]);
+$waiting=diadoc_incoming_invoice_recovery_list_status('agreed_previous','waiting_closing');
+$withSavedDecision=diadoc_invoice_monitor_sent([],$agreedWithoutApprovedAt,$operation,$waiting);
+monitor_expect($withSavedDecision['agreed'] && $withSavedDecision['stage']==='waiting_closing',
+    'A saved agreement must reach the monitor even when the failed operation never set approved_at');
+$previous=diadoc_incoming_invoice_recovery_list_status('previous_receipt','waiting_closing');
+$withoutSavedDecision=diadoc_invoice_monitor_sent([],
+    array_replace($agreedWithoutApprovedAt,['decision_package'=>null]),$operation,$previous);
+monitor_expect(!$withoutSavedDecision['agreed'] && $withoutSavedDecision['status']===$previous['status'],
+    'An earlier request on its own does not establish a saved agreement');
 
 echo "Invoice monitor read-only projection: OK\n";
