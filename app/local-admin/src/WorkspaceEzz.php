@@ -488,6 +488,7 @@ function workspace_ezz_remember_sole_contracts(array $table,mixed $recordIds): n
 }
 
 function workspace_ezz_statuses(array $table,mixed $raw,bool $live=false,bool $inline=false): never {
+    if ($inline) workspace_require('field','EZS','view',$table['id']);
     if (!is_string($raw) || strlen($raw)>3500 || !preg_match('/^\d+(?:,\d+){0,159}$/D',$raw)) {
         throw new ApiError('ezz_trip','Укажите рейсы.');
     }
