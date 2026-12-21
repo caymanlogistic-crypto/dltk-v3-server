@@ -174,7 +174,25 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
             }
         }
     }
-    return [$values,$previous,$identities,$requiredConfirmation];
+    $capacities=workspace_trip_etrn_default_capacities($values,$edits+array_diff_key($saved,$previous));
+    return [array_replace($values,$capacities),$previous,$identities,$requiredConfirmation,$capacities];
+}
+
+function workspace_trip_etrn_default_capacities(array $fields,array $manual): array {
+    $capacities=[];
+    $vehicleType=vitrine_catalog_key($fields['vehicleType']??'');
+    if (($fields['vehicleCapacity']??'')==='' && !array_key_exists('vehicleCapacity',$manual)
+        && workspace_fleet_plate_format($fields['vehicle']??'')!==null
+        && in_array($vehicleType,['тягач','седельный тягач'],true)) {
+        $capacities['vehicleCapacity']='0';
+    }
+    $trailerType=vitrine_catalog_key($fields['trailerType']??'');
+    if (($fields['trailerCapacity']??'')==='' && !array_key_exists('trailerCapacity',$manual)
+        && workspace_fleet_plate_format($fields['trailer']??'',true)!==null
+        && ($trailerType==='' || preg_match('/(?<!\pL)полуприцеп(?!\pL)/u',$trailerType))) {
+        $capacities['trailerCapacity']='67.7';
+    }
+    return $capacities;
 }
 
 function workspace_trip_etrn_pair_active(string $field,array $values): bool {

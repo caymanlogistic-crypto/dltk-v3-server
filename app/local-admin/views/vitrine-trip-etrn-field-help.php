@@ -99,10 +99,10 @@ return [
     'vehicleType'=>[$signedTruck,'До ответа перевозчика ЛК берёт тип из карточки тягача или отправленного Т1 ЭЗЗ.'],
     'vehicleOwnership'=>[$signedTruck,''],
     'vehicleMaxWeight'=>[$signedTruck,''],
-    'vehicleCapacity'=>[$signedTruck,''],
+    'vehicleCapacity'=>[$signedTruck,'Если для назначенного тягача вместимость не указана, ЛК предлагает 0 м³.'],
     'trailerModel'=>[$signedTruck,'Если марки нет в Т2, ЛК берёт её из карточки полуприцепа.'],
     'trailerType'=>[$signedTruck,'Если типа нет в Т2, ЛК уточняет его по госномеру у перевозчика.'],
     'trailerOwnership'=>[$signedTruck,''],
     'trailerMaxWeight'=>[$signedTruck,''],
-    'trailerCapacity'=>[$signedTruck,''],
+    'trailerCapacity'=>[$signedTruck,'Если для назначенного полуприцепа вместимость не указана, ЛК предлагает 67,7 м³.'],
 ];
