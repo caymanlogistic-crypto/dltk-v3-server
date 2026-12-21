@@ -581,9 +581,9 @@
       showSourceReview(dialog, control.sourceChanges, model.draftSourceStamp
         ? 'Рейс изменился после сохранения этой версии.' : 'У этой версии нет сохранённой сверки с рейсом.');
     }
-    if (model.carrierNameLookup && !control.lookupCarrierName) {
-      control.lookupCarrierName = true;
-      void resolveCarrierName(dialog, control, model);
+    if ((model.carrierNameLookup || model.carrierBoxLookup) && !control.lookupCarrierFields) {
+      control.lookupCarrierFields = true;
+      void resolveCarrierFields(dialog, control, model);
     }
   }
 
@@ -1281,6 +1281,7 @@
     if (!control?.model || !canChangeForm(control.model) || !item) return;
     if (control.reviewToken) control.verifiedFields.add(key);
     if (key==='carrierName') control.carrierNameEdited=true;
+    if (key==='carrierBox') control.carrierBoxEdited=true;
     const input = String(item.read() ?? '').trim();
     for (const [name,selection] of Object.entries(control.selectedSources)) {
       if (!Object.hasOwn(selection.values,key) || selection.values[key] === input) continue;
@@ -1369,31 +1370,48 @@
   window.addEventListener('vitrine-rows-updated',scheduleContractDefaults);
   scheduleContractDefaults();
 
-  async function resolveCarrierName(dialog, control, model) {
+  async function resolveCarrierFields(dialog, control, model) {
+    if (model.carrierBoxLookup) {
+      await resolveCarrierField(dialog, control, model, 'carrierBox', {
+        action:'resolveCarrierBox', edoId:model.sourceData.recipientParticipant
+      });
+    }
+    if (model.carrierNameLookup && dialog.open && controls.get(dialog)===control && control.model===model) {
+      await resolveCarrierField(dialog, control, model, 'carrierName', {
+        action:'resolveCarrierName', inn:model.sourceData.carrierInn
+      });
+    }
+  }
+
+  async function resolveCarrierField(dialog, control, model, key, lookup) {
     try {
-      const latest = await request(detailUrl(dialog, control.id), {action:'resolveCarrierName', recordId:Number(control.id),
-        carrierId:model.sourceCarrier, inn:model.sourceData.carrierInn});
+      const latest = await request(detailUrl(dialog, control.id), {...lookup, recordId:Number(control.id),
+        carrierId:model.sourceCarrier});
       if (!dialog.open || controls.get(dialog)!==control || control.model!==model || control.saving
           || latest.revision!==model.revision || latest.preview!==model.preview || latest.editable!==model.editable
           || latest.sourceCarrier!==model.sourceCarrier) return;
-      const name = latest.sourceData?.carrierName;
-      if (!name || latest.sourceData.carrierInn!==model.sourceData?.carrierInn
+      const value = latest.sourceData?.[key];
+      if (!value || latest.sourceData.carrierInn!==model.sourceData?.carrierInn
           || control.fields.get('carrierInn')?.read()!==latest.sourceData.carrierInn) return;
+      if (key==='carrierBox' && (latest.sourceData.recipientParticipant!==lookup.edoId
+          || control.fields.get('recipientParticipant')?.read()!==lookup.edoId)) return;
+      if (key==='carrierBox') showGridState(latest);
       const previous = control.sourceStamp, current = latest.sourceStamp;
       if (previous && (!current || previous.carrier!==current.carrier
           || Object.keys(previous.contractParties).some(key=>previous.contractParties[key]!==current.contractParties[key])
-          || Object.keys(previous.carrierFields).some(key=>key!=='carrierName' && previous.carrierFields[key]!==current.carrierFields[key]))) return;
+          || Object.keys(previous.carrierFields).some(field=>field!==key && previous.carrierFields[field]!==current.carrierFields[field]))) return;
       if (previous) {
         previous.revision.carrier = current.revision.carrier;
-        previous.carrierFields.carrierName = current.carrierFields.carrierName;
+        if (model.sourceRevision) model.sourceRevision.carrier = current.revision.carrier;
+        previous.carrierFields[key] = current.carrierFields[key];
         previous.nativeCarrierRevision = current.nativeCarrierRevision;
         previous.archiveCarrierFields = current.archiveCarrierFields;
       }
-      const item = control.fields.get('carrierName');
-      if (!item || control.carrierNameEdited || item.read()!==model.data.carrierName || item.read()===name) return;
-      item.field.value = name;
-      item.field.title = name.length>35 ? name : '';
-      model.data.carrierName = model.sourceData.carrierName = name;
+      const item = control.fields.get(key);
+      if (!item || control[`${key}Edited`] || item.read()!==model.data[key] || item.read()===value) return;
+      item.field.value = value;
+      if (key==='carrierName') item.field.title = value.length>35 ? value : '';
+      model.data[key] = model.sourceData[key] = value;
       setFieldError(item, '');
       schedulePreviewValidation(dialog, control, item.group, false);
       updateProgress(dialog);

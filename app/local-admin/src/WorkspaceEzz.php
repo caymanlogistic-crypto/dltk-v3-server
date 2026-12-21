@@ -334,10 +334,15 @@ function workspace_ezz_endpoint(string $method): never {
         json_response($result);
     }
     $lookupCarrierName=$method==='POST' && ($input['action']??null)==='resolveCarrierName';
-    if ($lookupCarrierName) {
+    $lookupCarrierBox=$method==='POST' && ($input['action']??null)==='resolveCarrierBox';
+    if ($lookupCarrierName || $lookupCarrierBox) {
         workspace_role_matrix_require('trip.ezz');
         workspace_ezz_require_manageable($trip);
-        workspace_ezz_resolve_carrier_name($table,$trip,$input['carrierId']??null,$input['inn']??null);
+        if ($lookupCarrierName) {
+            workspace_ezz_resolve_carrier_name($table,$trip,$input['carrierId']??null,$input['inn']??null);
+        } elseif (workspace_ezz_diadoc_enabled()) {
+            workspace_ezz_resolve_carrier_box($table,$trip,$input['carrierId']??null,$input['edoId']??null);
+        }
         $trip=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true)[$id]??null);
     } elseif ($method==='POST') {
         workspace_role_matrix_require('trip.ezz');
@@ -428,6 +433,8 @@ function workspace_ezz_endpoint(string $method): never {
         'loadingOwnerLookup'=>$mayManage && $showSources && $document===null,
         'sourceCarrier'=>$showSources ? (int)$trip['carrier_id'] : null,
         'carrierNameLookup'=>$method==='GET' && $mayManage && $showSources && $document===null && $sources['carrierNameLookup'],
+        'carrierBoxLookup'=>$method==='GET' && $canEdit && $document===null && workspace_ezz_diadoc_enabled()
+            && $sources['carrierBoxLookup'],
         'duplicate'=>$showSources && $state===null
             ? workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']]) : null,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
@@ -585,6 +592,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             if (($input['sourceReview']??null)!==$review) workspace_ezz_check_source_revision($changes);
         }
         $errors=workspace_ezz_validate($payload);
+        if (($issue=workspace_ezz_verified_box_error($payload,$sources))!==null) $errors['carrierBox']=$issue;
         if (isset($sources['notes']['carrierBox']) && workspace_ezz_archive_guid($payload['carrierBox'])===$initial['carrierBox']
             && $payload['carrierInn']!==$initial['carrierInn']) {
             $errors['carrierBox']='Ящик из архива принадлежит другому ИНН. Укажите ящик перевозчика.';
