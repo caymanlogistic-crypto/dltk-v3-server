@@ -511,7 +511,9 @@
     for (const name of ['loaderName','loaderInn','loaderPhone','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
       'loadingOwnerReason','trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity']) {
       const wrapper = state.inputs.get(name)?.input.closest('.vitrine-invoice-field');
-      if (wrapper) wrapper.hidden = inactive.has(name) && !value(name) && !wrapper.contains(document.activeElement);
+      const current = value(name);
+      if (wrapper) wrapper.hidden = inactive.has(name) && (!current || current===state.result.fields[name].emptyValue)
+        && !wrapper.contains(document.activeElement);
     }
     for (const {names,element} of state.progress) {
       let total = 0, filled = 0, invalidOptional = false;
@@ -599,6 +601,10 @@
       control = input;
       value = () => input.value;
       set = next => { input.value = next; };
+      if (field.emptyValue) {
+        value = () => input.value.trim() ? input.value : field.emptyValue;
+        input.addEventListener('change',()=>{ input.value = value(); });
+      }
     }
     input.id = 'trip-etrn-'+name;
     input.setAttribute('aria-label',field.label);
@@ -765,7 +771,7 @@
         const edits = preparationEdits(state);
         const result = await getResult(state,{intent:'validatePreparation',fields:edits},validation.controller.signal);
         if (current()) {
-          for (const [name,value] of Object.entries(result.transportCapacities ?? {})) {
+          for (const [name,value] of Object.entries({...result.transportCapacities,...result.phoneValues})) {
             const control = state.inputs.get(name);
             if (!control || Object.hasOwn(edits,name) || control.initial!==control.value()) continue;
             control.set(value);

@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+const WORKSPACE_ETRN_PHONE_NOT_SPECIFIED='Не указан';
+const WORKSPACE_ETRN_PHONE_FIELDS=['consignorPhone','carrierPhone','consigneePhone','customerPhone',
+    'driverPhone','loaderPhone','loadingOwnerPhone','redirectPhone'];
+
 const WORKSPACE_ETRN_DIADOC_FIELDS=[
     'waybillDate'=>['Дата накладной','F',true],
     'originZip'=>['Индекс погрузки','E',true], 'originRegion'=>['Код региона погрузки','E',true],
@@ -48,7 +52,9 @@ function workspace_trip_etrn_diadoc_required(array $fields): array {
 
 function workspace_trip_etrn_diadoc_validate(string $name,string $value): void {
     if ($value==='') return;
-    $ok=match ($name) {
+    $ok=in_array($name,WORKSPACE_ETRN_PHONE_FIELDS,true)
+        ? $value===WORKSPACE_ETRN_PHONE_NOT_SPECIFIED || preg_match('/^\+?[0-9 ()-]{7,20}$/D',$value)===1
+        : match ($name) {
         'originZip','destinationZip'=>preg_match('/^[0-9]{6}$/D',$value)===1,
         'originRegion','destinationRegion'=>preg_match('/^[0-9]{2}$/D',$value)===1,
         'containerCode'=>preg_match('/^[0-9A-Z]{2}$/D',$value)===1,
@@ -61,8 +67,6 @@ function workspace_trip_etrn_diadoc_validate(string $name,string $value): void {
         'driverLicenseSeries','driverLicenseNumber'=>preg_match('/^[\p{L}0-9][\p{L}0-9 -]{0,19}$/uD',$value)===1,
         'vehicleMaxWeight','vehicleCapacity','trailerMaxWeight','trailerCapacity'=>preg_match('/^[0-9]{1,3}(?:[.,][0-9]{1,2})?$/D',$value)===1,
         'loadingPlaces','cargoPlaces'=>preg_match('/^[1-9][0-9]{0,3}$/D',$value)===1,
-        'driverPhone','redirectPhone','consignorPhone','carrierPhone','consigneePhone','customerPhone','loaderPhone','loadingOwnerPhone'
-            =>preg_match('/^\+?[0-9 ()-]{7,20}$/D',$value)===1,
         'signer','driver'=>preg_match('/^\S{1,60}\h+\S{1,60}(?:\h+\S{1,60})?$/uD',$value)===1,
         'consignorEdo','carrierEdo','consigneeEdo','customerEdo'=>preg_match('/^2[A-Z0-9]{2}-?[A-Z0-9][A-Z0-9@.\-]{0,155}$/iD',$value)===1,
         default=>true,
