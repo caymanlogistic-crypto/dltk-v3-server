@@ -180,7 +180,7 @@ function workspace_ezz_carrier_legal_address(int $carrierId,array $data,array $o
     if (!workspace_ezz_contract_cache_available()) return [];
     $inn=$identity['inn'];
     $rows=workspace_contract_party_records('counterparties',[$inn],live:true)[$inn]??[];
-    $parties=workspace_contract_parties('counterparties',$inn,$identity['kpp'],$rows);
+    $parties=workspace_contract_parties('counterparties',$inn,$identity['kpp'],$rows,allowBlockedFallback:true);
     $address=workspace_ezz_onec_carrier_address_fields($parties,$identity,$region);
     if ($address) $source='1С';
     return $address;
