@@ -697,9 +697,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $definitions=WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS;
     $diadocUnavailable=false;
     $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
-    $observerSources=$sentEzzFields=[];
+    $observerSources=$sentEzzFields=$draftDefaults=[];
     $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,true,
-        $sourceLabels,$partyCards,$diadoc && ($doc['phase']??null)==='pending',$directoryCache,$sentEzzFields) : [];
+        $sourceLabels,$partyCards,$diadoc && ($doc['phase']??null)==='pending',$directoryCache,$sentEzzFields,$draftDefaults) : [];
     if ($canDraft) {
         $sources['waybillDate']=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
         $sourceLabels['waybillDate']='Дата подготовки Т1';
@@ -762,6 +762,17 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             $sentAddresses[$name.'Zip']=$postal[1]??'';
         }
         $sources=array_replace($sources,workspace_trip_etrn_enrich_addresses($sentAddresses,$refresh??false,$sourceLabels));
+    }
+    if ($canDraft && isset($refresh)) {
+        $inn=$sources['consignorInn']??'';
+        $signer=$directoryCache===null ? workspace_trip_etrn_signer_defaults($inn,$refresh)
+            : ($directoryCache['signer'][$inn][(int)$refresh]??=workspace_trip_etrn_signer_defaults($inn,$refresh));
+        foreach ($signer as $name=>$value) $draftDefaults[$name]=[$value,'Подтверждённая МЧД ДЛТК для Т1'];
+    }
+    foreach ($draftDefaults as $name=>[$value,$label]) {
+        if (($sources[$name]??'')!=='') continue;
+        $sources[$name]=$value;
+        $sourceLabels[$name]=$label;
     }
     $columnLabels=array_column($table['columns'],'label','letter');
     [$values,$previous,,$requiredConfirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);

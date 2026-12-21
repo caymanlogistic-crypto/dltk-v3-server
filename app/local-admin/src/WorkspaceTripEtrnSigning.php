@@ -10,6 +10,68 @@ const WORKSPACE_ETRN_SIGNING_TITLES=[
     'Т4'=>[['carrier'],['d-wait-carrier-sign'],'d-carrier-signed',['Т1','Т2','Т3']],
 ];
 
+function workspace_trip_etrn_mchd_signer(array $authority,array $profile,int $now): array {
+    $confidant=$authority['Confidant']??[];
+    if (($authority['FullId']??[])!=$profile['fullId'] || ($confidant['Inn']??null)!==$profile['fullId']['RepresentativeInn']
+        || !empty($confidant['Organization']) || ($authority['PermissionsInfo']['JointPermissions']??null)!=='personal'
+        || (int)($authority['StartAt']['Ticks']??PHP_INT_MAX)>$now
+        || (int)($authority['ExpireAt']['Ticks']??0)<=$now) return [];
+    foreach ($authority['PermissionsInfo']['Permissions']??[] as $permission) {
+        foreach ($permission['MachineReadablePermission']??[] as $grant) {
+            if (($grant['Code']??null)!=='KLASS_2.0_SIGN_ELECTRONIC_DOCUMENTS' || !is_array($grant['Restrictions']??null)) continue;
+            $waybill=false;
+            foreach ($grant['Restrictions'] as $restriction) {
+                if (($restriction['Code']??null)!=='LIM_01') continue 2;
+                if (($restriction['ValueCode']??null)==='LIM_01_10') $waybill=true;
+            }
+            if (!$waybill) continue;
+            $person=$confidant['PersonName']??[];
+            $parts=array_map(static fn(string $field): string=>trim((string)($person[$field]??'')),['LastName','FirstName','MiddleName']);
+            $name=implode(' ',array_filter($parts,'strlen'));
+            if ($parts[0]==='' || $parts[1]==='' || preg_match('/[\x00-\x1f]/',$name.$profile['position'])) return [];
+            return ['signer'=>$name,'signerPosition'=>$profile['position']];
+        }
+    }
+    return [];
+}
+
+function workspace_trip_etrn_signer_defaults(string $inn,bool $refresh): array {
+    $identity=workspace_trip_etrn_identity();
+    $runtime=runtime_config();
+    $message=workspace_ezz_archive_guid($runtime['TRIP_ETRN_MCHD_MESSAGE_ID']??null);
+    $entity=workspace_ezz_archive_guid($runtime['TRIP_ETRN_MCHD_ENTITY_ID']??null);
+    if ($identity['demo'] || $inn==='' || $inn!==$identity['inn'] || !$message || !$entity) return [];
+    $sender=workspace_ezz_sender();
+    $box=workspace_ezz_archive_guid($sender['boxId']??null);
+    if (!$box || ($sender['inn']??null)!==$inn) return [];
+    try { $profile=workspace_ezz_diadoc_mchd_config($runtime,$inn); }
+    catch (IntegrationServiceError) { return []; }
+    if (!$profile) return [];
+    $cached=workspace_trip_etrn_party_lookup(INTEGRATION_DIADOC_PROVIDER,['etrn-t1-mchd',$profile,$box,$message,$entity],$refresh,
+        static function() use($profile,$box,$message,$entity): string {
+            $access=integration_diadoc_access(true);
+            $now=(time()+62135596800)*10000000;
+            $authority=integration_diadoc_request($access,'/GetPowerOfAttorneyInfo',['boxId'=>$box,'messageId'=>$message,'entityId'=>$entity]);
+            $signer=workspace_trip_etrn_mchd_signer($authority,$profile,$now);
+            if (!$signer) return '';
+            $certificate=integration_diadoc_request($access,'/GetMyCertificates',['boxId'=>$box]);
+            $certificates=$certificate['Certificates']??[];
+            $thumbprint=workspace_ezz_diadoc_mchd_certificate($certificates,$profile,$now);
+            $validUntil=(int)$authority['ExpireAt']['Ticks'];
+            foreach ($certificates as $certificate) {
+                if (strtoupper((string)($certificate['Thumbprint']??''))!==$thumbprint) continue;
+                $validUntil=min($validUntil,(int)($certificate['ValidTo']??0));
+                if (isset($certificate['PrivateKeyValidTo'])) $validUntil=min($validUntil,(int)$certificate['PrivateKeyValidTo']);
+            }
+            $prevalidation=integration_diadoc_request($access,'/V2/PrevalidatePowerOfAttorney',['boxId'=>$box],[
+                'FullId'=>$profile['fullId'],'ConfidantCertificate'=>['Thumbprint'=>$profile['thumbprint']],
+            ]);
+            return workspace_ezz_diadoc_mchd_valid($prevalidation) ? wjson(['fields'=>$signer,'validUntil'=>$validUntil]) : '';
+        });
+    $result=json_decode($cached,true);
+    return ($result['validUntil']??0)>(time()+62135596800)*10000000 ? $result['fields'] : [];
+}
+
 function workspace_trip_etrn_signing_action(array $response,array $identity,bool $incomingOnly,string $phase): ?array {
     $action=$response['signing']??null;
     $title=$action['title']??null;
