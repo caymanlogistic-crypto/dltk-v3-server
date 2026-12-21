@@ -51,6 +51,18 @@ foreach (['Нет','Да'] as $forwarder) {
     if ($schema) expect_draft($document->schemaValidate($schema),'Published UserDataXsd validates the result');
 }
 
+$withoutPhones=array_replace($f,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,WORKSPACE_ETRN_PHONE_NOT_SPECIFIED),[
+    'loaderMode'=>'2','loaderName'=>'Учебный исполнитель','loaderInn'=>'7707083893',
+    'loadingOwnerMode'=>'2','loadingOwnerName'=>'Учебный владелец','loadingOwnerInn'=>'7721581040',
+]);
+$phoneDocument=new DOMDocument();
+expect_draft($phoneDocument->loadXML(workspace_trip_etrn_diadoc_xml($withoutPhones)),'Valid XML with phone defaults');
+$phoneXpath=new DOMXPath($phoneDocument);
+expect_draft($phoneXpath->evaluate('count(//Phone[text()="Не указан"])')===8.0
+    && $phoneXpath->evaluate('string(//ReaddressDetails/Phones/Phone)')===WORKSPACE_ETRN_PHONE_NOT_SPECIFIED,
+    'UserDataXml keeps the mandatory readdressing contact without a number');
+if ($schema) expect_draft($phoneDocument->schemaValidate($schema),'Published UserDataXsd allows the phone defaults');
+
 $box='00000000-0000-4000-8000-000000000001';
 $draft='00000000-0000-4000-8000-000000000002';
 $entity='00000000-0000-4000-8000-000000000003';

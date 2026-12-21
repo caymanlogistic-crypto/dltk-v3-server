@@ -90,6 +90,18 @@
     trailerModel:'Марка прицепа', trailerOwnership:'Владение прицепом', trailerMaxWeight:'Грузоподъёмн. прицепа, т',
   };
   const issuerOptions = [{value:'dltk',label:'ДЛТК'},{value:'client',label:'Клиент'}];
+  const ownershipOptions = [
+    {value:'',label:'Выберите'},
+    {value:'1',label:'Собственность'},
+    {value:'2',label:'Совместная собственность супругов'},
+    {value:'3',label:'Аренда'},
+    {value:'4',label:'Лизинг'},
+    {value:'5',label:'Безвозмездное пользование'},
+  ];
+
+  const transportDefaultFields = new Set([
+    'vehicleOwnership','vehicleMaxWeight','vehicleCapacity','trailerOwnership','trailerMaxWeight','trailerCapacity',
+  ]);
 
   function node(tag, content, className) {
     const element = document.createElement(tag);
@@ -511,7 +523,9 @@
     for (const name of ['loaderName','loaderInn','loaderPhone','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
       'loadingOwnerReason','trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity']) {
       const wrapper = state.inputs.get(name)?.input.closest('.vitrine-invoice-field');
-      if (wrapper) wrapper.hidden = inactive.has(name) && !value(name) && !wrapper.contains(document.activeElement);
+      const current = value(name);
+      if (wrapper) wrapper.hidden = inactive.has(name) && (!current || current===state.result.fields[name].emptyValue)
+        && !wrapper.contains(document.activeElement);
     }
     for (const {names,element} of state.progress) {
       let total = 0, filled = 0, invalidOptional = false;
@@ -560,7 +574,8 @@
     }
     if (field.confirmPartyIdentity) note.append(field.confirmPartyIdentity);
     let input, control, value, set;
-    const options = {forwarder:forwarderOptions,loaderMode:loaderOptions,loadingOwnerMode:ownerOptions}[name];
+    const options = {forwarder:forwarderOptions,loaderMode:loaderOptions,loadingOwnerMode:ownerOptions,
+      vehicleOwnership:ownershipOptions,trailerOwnership:ownershipOptions}[name];
     if (options && !field.readOnly) {
       const picker = window.VitrineSelect.create(options,field.value,{searchable:false,showLabels:true,floating:true});
       input = picker.field;
@@ -599,6 +614,10 @@
       control = input;
       value = () => input.value;
       set = next => { input.value = next; };
+      if (field.emptyValue) {
+        value = () => input.value.trim() ? input.value : field.emptyValue;
+        input.addEventListener('change',()=>{ input.value = value(); });
+      }
     }
     input.id = 'trip-etrn-'+name;
     input.setAttribute('aria-label',field.label);
@@ -613,7 +632,8 @@
       ? window.VitrineCalendar?.attach(dialog,input,{required:field.required,canOpen:()=>!fields.inert && !input.readOnly})
       : null;
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
-    if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar});
+    if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
+      trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name)});
     return wrap;
   }
 
@@ -673,7 +693,12 @@
         state.inputs.get(name)?.set(value);
         state.contractSelection = previousContract;
         state.contractPicker.manual = false;
-      } else state.inputs.get(name)?.set(value);
+      } else {
+        const control = state.inputs.get(name);
+        if (!control) continue;
+        control.set(value);
+        if (control.trackExplicitEdit) control.explicitEdit = true;
+      }
     }
     if (Object.keys(preparationEdits(state)).length) {
       state.preparationReadiness = null;
@@ -741,7 +766,7 @@
     const updates = {};
     for (const [name,input] of state.inputs) {
       const value = input.value();
-      if (!input.input.readOnly && !input.input.disabled && input.initial!==value) updates[name] = value;
+      if (!input.input.disabled && (input.explicitEdit || input.initial!==value)) updates[name] = value;
     }
     if (state.contractSelection) updates.customerContract = state.inputs.get('customerContract').value();
     return updates;
@@ -765,10 +790,11 @@
         const edits = preparationEdits(state);
         const result = await getResult(state,{intent:'validatePreparation',fields:edits},validation.controller.signal);
         if (current()) {
-          for (const [name,value] of Object.entries(result.transportCapacities ?? {})) {
+          const defaults = {...(result.transportValues ?? result.transportCapacities ?? {}),...result.phoneValues};
+          for (const [name,value] of Object.entries(defaults)) {
             const control = state.inputs.get(name);
-            if (!control || Object.hasOwn(edits,name) || control.initial!==control.value()) continue;
-            control.set(value);
+            if (!control || control.explicitEdit || Object.hasOwn(edits,name) || control.initial!==control.value()) continue;
+            if (control.initial!==value) control.set(value);
             control.initial = value;
           }
           state.preparationReadiness = result.readiness;
@@ -795,6 +821,7 @@
     const name = event.target.id?.replace(/^trip-etrn-/,'');
     const control = active.inputs?.get(name);
     if (control) {
+      if (control.trackExplicitEdit) control.explicitEdit = true;
       const current = control.value().trim();
       active.fieldErrors.delete(name);
       if (['cargoPlaces','loadingPlaces'].includes(name) && current && !/^[1-9]\d{0,3}$/.test(current)) {
@@ -1056,7 +1083,7 @@
             const updates = {};
             for (const [name,input] of state.inputs) {
               const value = input.value();
-              if (value!==input.initial) updates[name]=value;
+              if (input.explicitEdit || value!==input.initial) updates[name]=value;
             }
             confirmDiscard(state,false);
             reviewSources(state,current,updates);

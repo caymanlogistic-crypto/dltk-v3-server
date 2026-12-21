@@ -616,7 +616,14 @@ function workspace_trip_etrn_draft_values(array $fields,array $sources,array $ma
         }
     }
     [$effective,,$identities,$confirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$stored,$input,$edits);
-    return [array_intersect_key($effective,$fields),$identities,$confirmation];
+    return [array_intersect_key(workspace_trip_etrn_phone_values($effective,$fields),$fields),$identities,$confirmation];
+}
+
+function workspace_trip_etrn_phone_values(array $values,array $fields): array {
+    foreach (WORKSPACE_ETRN_PHONE_FIELDS as $name) {
+        if (isset($fields[$name]) && ($values[$name]??'')==='') $values[$name]=WORKSPACE_ETRN_PHONE_NOT_SPECIFIED;
+    }
+    return $values;
 }
 
 function workspace_trip_etrn_draft_readiness(array $fields,array $effective,array $confirmation,string $ownInn,
@@ -649,8 +656,9 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
         }
         if ($fields[$name]['readOnly']) continue;
         $value=trim($value);
-        // A capacity edit can match the original value after the type changes.
-        if ($value===$fields[$name]['value'] && !in_array($name,['vehicleCapacity','trailerCapacity'],true)) continue;
+        // An explicitly re-entered phone or transport value can match the original value.
+        if ($value===$fields[$name]['value'] && !isset(WORKSPACE_ETRN_TRANSPORT_DEFAULTS[$name])
+            && !in_array($name,WORKSPACE_ETRN_PHONE_FIELDS,true)) continue;
         $edits[$name]=$value;
         try {
             workspace_trip_etrn_validate_draft_field($name,$value);
@@ -668,10 +676,12 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
         $readiness=min($readiness,99);
         $invalidFields=array_values(array_unique([...$invalidFields,...$invalidEdits]));
     }
-    $capacities=array_intersect_key($effective+['vehicleCapacity'=>'','trailerCapacity'=>''],
-        array_intersect_key($fields,['vehicleCapacity'=>true,'trailerCapacity'=>true]));
+    $transportKeys=array_intersect_key(WORKSPACE_ETRN_TRANSPORT_DEFAULTS,$fields);
+    $transportValues=array_intersect_key($effective,$transportKeys)+array_fill_keys(array_keys($transportKeys),'');
+    $capacities=array_intersect_key($transportValues,['vehicleCapacity'=>true,'trailerCapacity'=>true]);
+    $phones=array_intersect_key($effective,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,true));
     return ['readiness'=>$readiness,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,'preparationRestricted'=>$restricted,
-        'transportCapacities'=>(object)$capacities];
+        'transportCapacities'=>(object)$capacities,'transportValues'=>(object)$transportValues,'phoneValues'=>(object)$phones];
 }
 
 function workspace_trip_etrn_view(array $table,array $record,?array &$draftSources=null,bool $refreshParties=false,?array $projection=null,
@@ -779,11 +789,19 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         $sourceLabels[$name]=$label;
     }
     $columnLabels=array_column($table['columns'],'label','letter');
-    [$values,$previous,,$requiredConfirmation,$defaultCapacities]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
-    foreach ($defaultCapacities as $name=>$value) {
-        $sourceLabels[$name]=$name==='vehicleCapacity' ? 'Вместимость тягача по умолчанию' : 'Вместимость полуприцепа по умолчанию';
-    }
     $editable=$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true);
+    // The provider confirms the same source revision while a prepared draft is pending.
+    $useTransportDefaults=$editable || $canDraft && ($doc['phase']??null)==='pending';
+    [$values,$previous,,$requiredConfirmation,$transportDefaults]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,
+        $documentInput??[],useTransportDefaults:$useTransportDefaults);
+    foreach (array_keys($transportDefaults) as $name) {
+        $sourceLabels[$name]=match ($name) {
+            'vehicleCapacity'=>'Вместимость тягача по умолчанию',
+            'trailerCapacity'=>'Вместимость полуприцепа по умолчанию',
+            default=>'Значение по умолчанию',
+        };
+    }
+    if ($editable) $values=workspace_trip_etrn_phone_values($values,$definitions);
     $partyUpdates=$editable && $projection===null ? workspace_trip_etrn_catalog_candidates($partyCards,$sources+$observerSources,
         $values+$observerSources,$sourceLabels) : [];
     $draftSources=[$sources,$manualSources,$observerDetails,$partyUpdates];
@@ -794,11 +812,14 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         if ($column==='R' && !workspace_fleet_trip_documents_can_view((int)$table['id'])) continue;
         $stale=array_key_exists($name,$previous);
         $fields[$name]=['label'=>$label,'source'=>$sourceLabels[$name]??$columnLabels[$column??'']??null,'required'=>$required,
-            'sourceStamp'=>hash('sha256',wjson([$defaultCapacities[$name]??$sources[$name]??null,$manualSources[$name]??null,
+            'sourceStamp'=>hash('sha256',wjson([$transportDefaults[$name]??$sources[$name]??null,$manualSources[$name]??null,
                 $name==='destination' ? $routeDetails['deliveries'] : null])),'value'=>$values[$name]??'',
             'manual'=>array_key_exists($name,$saved) && !$stale,'readOnly'=>in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)
                 && (!$diadoc || !in_array($name,['number','orderNumber','orderDate'],true))];
         if ($stale) $fields[$name]['previousManual']=$previous[$name];
+        if ($editable && in_array($name,WORKSPACE_ETRN_PHONE_FIELDS,true)) {
+            $fields[$name]['emptyValue']=WORKSPACE_ETRN_PHONE_NOT_SPECIFIED;
+        }
         if (isset($requiredConfirmation[$name]) && workspace_trip_etrn_pair_active($name,$values)) {
             $fields[$name]['confirmPartyIdentity']=str_ends_with($name,'Inn')
                 ? 'Проверьте и укажите ИНН для нового наименования.' : 'Проверьте и укажите наименование для нового ИНН.';
@@ -836,7 +857,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         && workspace_carrier_fleet_can_edit($carrierCard['catalogId'])
         ? ['id'=>$carrierCard['id'],'inn'=>$carrierCard['inn']] : null;
     $sourceInputs=[$sources,$manualSources,$observerDetails,$routeDetails];
-    if ($defaultCapacities) $sourceInputs[]=$defaultCapacities;
+    // Saving a manual value changes the draft, without changing its trip sources.
+    $tripTransportDefaults=workspace_trip_etrn_default_transport($sources,[]);
+    if ($tripTransportDefaults) $sourceInputs[]=$tripTransportDefaults;
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson($sourceInputs)),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
