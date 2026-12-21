@@ -310,6 +310,20 @@ expect_etrn(workspace_trip_etrn_address_details(str_replace('д 1А ','',$quarte
     'A free-standing structure cannot confirm a quarter house');
 expect_etrn(workspace_trip_etrn_address_details($quarterAddress,[['block'=>'3']+$quarterBuilding])===[],
     'The provider structure number must agree with the text of the quarter address');
+foreach (['проезд Складской','б-р Учебный','наб. Тестовая','Учебная набережная'] as $street) {
+    $mixedAddress='108999, г Москва, тер Тестовая, '.$street.', д 23';
+    $mixedBuilding=['address'=>$mixedAddress,'postal_code'=>'108999','house'=>'23',
+        'block'=>null,'street'=>$street]+$building;
+    expect_etrn(workspace_trip_etrn_address_details($mixedAddress,[$mixedBuilding])===['Zip'=>'108999','Region'=>'77',
+        'City'=>'г Москва','Street'=>$street,'Building'=>'23'],'Keep a verified street inside a territory: '.$street);
+    expect_etrn(workspace_trip_etrn_site_address_parts($mixedAddress)===[],
+        'Do not substitute the territory for an explicit street: '.$street);
+}
+$siteRoad='Подход к терминалу';
+$mixedAddress='108999, г Москва, тер Тестовая, '.$siteRoad.', д 23';
+$mixedBuilding=['address'=>$mixedAddress,'postal_code'=>'108999','house'=>'23','block'=>null,'street'=>$siteRoad]+$building;
+expect_etrn(workspace_trip_etrn_address_details($mixedAddress,[$mixedBuilding])['Street']===$siteRoad,
+    'An exact FIAS house with a street still uses the normal matching path');
 $profile=['fullId'=>['IssuerInn'=>'7700000010','RepresentativeInn'=>'770000001011'],'position'=>'Диспетчер'];
 $proof=['FullId'=>$profile['fullId'],'StartAt'=>['Ticks'=>10],'ExpireAt'=>['Ticks'=>30],
     'Confidant'=>['Inn'=>'770000001011','PersonName'=>['LastName'=>'Иванов','FirstName'=>'Иван']],
