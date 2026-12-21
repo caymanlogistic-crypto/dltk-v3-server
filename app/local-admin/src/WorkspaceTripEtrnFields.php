@@ -36,7 +36,7 @@ const WORKSPACE_TRIP_ETRN_FIELDS=[
     'observers'=>['Наблюдатели · ИНН','AG',false],
 ];
 
-const WORKSPACE_TRIP_ETRN_FIXED_FIELDS=['number','deliveryDate','orderNumber','orderDate','loadingParty','cargoCondition','package','seal','weightMethod','observers','loadingTimezone','containerType'];
+const WORKSPACE_TRIP_ETRN_FIXED_FIELDS=['number','deliveryDate','orderNumber','orderDate','loadingParty','cargoCondition','package','seal','weightMethod','observers','loadingTimezone','containerType','originAddressCode','destinationAddressCode'];
 
 function workspace_trip_etrn_manual_sources(array $sources,array $record,array $route): array {
     $raw=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
@@ -162,10 +162,10 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
         }
     }
     foreach ([
-        'origin'=>['originZip','originRegion','originCity','originStreet','originBuilding','loadingTimezone','loaderMode',
+        'origin'=>['originAddressCode','originZip','originRegion','originCity','originStreet','originBuilding','loadingTimezone','loaderMode',
             'loaderName','loaderInn','loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerReason',
             'loadingArrival','loadingDeparture'],
-        'destination'=>['destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding'],
+        'destination'=>['destinationAddressCode','destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding'],
         'driver'=>['driverPhone','driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate'],
         'vehicle'=>['vehicleModel','vehicleType','vehicleOwnership','vehicleMaxWeight','vehicleCapacity'],
         'trailer'=>['trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity'],
