@@ -6,9 +6,9 @@
   const rows=dialog.querySelector('[data-client-unload-rows]');
   const add=dialog.querySelector('[data-client-unload-add]');
   const close=dialog.querySelector('[data-client-unload-close]');
-  const addressForm=dialog.querySelector('[data-client-unload-form]');
-  const address=addressForm.elements.address;
-  const contact=addressForm.elements.contact;
+  const pointForm=dialog.querySelector('[data-client-unload-form]');
+  const address=pointForm.elements.address;
+  const contact=pointForm.elements.contact;
   const deleteForm=dialog.querySelector('[data-client-unload-delete]');
   const confirmLabel=deleteForm.querySelector('[data-client-unload-confirm]');
   const deleteReason=deleteForm.elements.reason;
@@ -32,20 +32,20 @@
     else button.addEventListener('click',activate);
     return button;
   }
-  async function request(body=null) {
-    const query=body ? '' : '?clientUnloadPoints='+clientId;
+  async function request(body=null,targetClientId=clientId) {
+    const query=body ? '' : '?clientUnloadPoints='+targetClientId;
     const path='/api/workspace/catalogs'+query;
     const options={credentials:'same-origin'};
     if (body) Object.assign(options,{method:'POST',
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-      body:JSON.stringify({clientId,...body})});
+      body:JSON.stringify({clientId:targetClientId,...body})});
     const response=await fetch(window.DltkPaths?.path(path)??path,options);
     const result=await response.json();
     if (!response.ok || result.error) throw new Error(result.error?.message||'Не удалось обновить точки выгрузки.');
     return result;
   }
   function showOnly(section) {
-    for (const part of [list,addressForm,deleteForm]) part.hidden=part!==section;
+    for (const part of [list,pointForm,deleteForm]) part.hidden=part!==section;
     position();
   }
   function position() {
@@ -59,6 +59,7 @@
     menuTrigger=null;
   }
   function rowMenu(point,button,event) {
+    if (busy) return;
     if (menuTrigger===button) { closeMenu(true);return; }
     closeMenu();
     menuTrigger=button;
@@ -74,14 +75,39 @@
     menu.style.setProperty('--vitrine-menu-top',Math.max(8,Math.min(y,innerHeight-menu.offsetHeight-8))+'px');
     menu.querySelector('button').focus({preventScroll:true});
   }
-  function edit(point,button) {
+  async function editAddress(point,button) {
+    if (busy) return;
+    const pointClientId=clientId;
+    const parentCell=opener;
+    const sameList=()=>dialog.open && clientId===pointClientId && opener===parentCell;
+    returnFocus=button;
+    busy=true;
+    try {
+      await window.VitrineDirectoryAddress.open({entryId:point.id,clientId:pointClientId,fromClient:true,opener:button,
+        onSaved:async id=>{
+          if (!sameList()) return;
+          busy=true;
+          try {
+            const updated=await request(null,pointClientId);
+            if (!sameList()) return;
+            data=updated;
+            render();
+            focusList(id);
+          } finally { busy=false; }
+        }});
+    } finally { busy=false; }
+  }
+  function openPointForm(point,button) {
+    if (busy) return;
     selectedPoint=point;
     returnFocus=button;
-    address.value=point?.address??'';
+    address.value='';
+    address.required=!point;
+    pointForm.querySelector('[data-client-unload-new-address]').hidden=Boolean(point);
     contact.value=point?.contact??'';
     contact.required=!point || Boolean(point.contact);
-    showOnly(addressForm);
-    (button.dataset.unloadContact ? contact : address).focus({preventScroll:true});
+    showOnly(pointForm);
+    (point ? contact : address).focus({preventScroll:true});
   }
   function askDelete(point,button) {
     selectedPoint=point;
@@ -112,15 +138,12 @@
         actions.append(more);
       }
       const location=node('td');
-      const addressCell=data.canEdit ? action(point.address,button=>edit(point,button))
+      const addressCell=data.canEdit ? action(point.address,button=>editAddress(point,button))
         : node('span',point.address,'vitrine-client-relations-cell');
       location.append(addressCell);
       const contactCell=node('td');
-      const contacts=data.canEdit ? action(point.contact||'—',button=>edit(point,button))
+      const contacts=data.canEdit ? action(point.contact||'—',button=>openPointForm(point,button))
         : node('span',point.contact||'—','vitrine-client-relations-cell');
-      if (data.canEdit) {
-        contacts.dataset.unloadContact='true';
-      }
       contactCell.append(contacts);
       row.append(actions,location,contactCell);
       rows.append(row);
@@ -181,18 +204,19 @@
     }
     finally { busy=false;controls.forEach(control=>control.disabled=false); }
   }
-  addressForm.addEventListener('submit',event=>{
+  pointForm.addEventListener('submit',event=>{
     event.preventDefault();
-    submit(addressForm,{action:'save_client_unload_point',address:address.value,
-      contact:contact.value,entryId:selectedPoint?.id,revision:selectedPoint?.revision},selectedPoint ? 'Точка сохранена.' : 'Точка добавлена.');
+    const fields=selectedPoint ? {entryId:selectedPoint.id,revision:selectedPoint.revision} : {address:address.value};
+    submit(pointForm,{action:'save_client_unload_point',contact:contact.value,...fields},
+      selectedPoint ? 'Контакты сохранены.' : 'Точка добавлена.');
   });
   deleteForm.addEventListener('submit',event=>{
     event.preventDefault();
     submit(deleteForm,{action:'delete_client_unload_point',entryId:selectedPoint.id,revision:selectedPoint.revision,reason:deleteReason.value},
       'Точка удалена.');
   });
-  add.addEventListener('click',()=>edit(null,add));
-  close.addEventListener('click',()=>dialog.close());
+  add.addEventListener('click',()=>openPointForm(null,add));
+  close.addEventListener('click',()=>{if (!busy) dialog.close();});
   menu.querySelector('[data-client-unload-remove]').addEventListener('click',()=>{
     const button=menuReturnFocus??menuTrigger;
     closeMenu();
@@ -210,7 +234,7 @@
   dialog.addEventListener('keydown',event=>{
     if (event.key==='Enter' && event.target===address && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      addressForm.requestSubmit();
+      pointForm.requestSubmit();
     }
   });
   dialog.addEventListener('close',()=>{
@@ -219,12 +243,13 @@
     if (restoreFocus && cell?.isConnected) cell.focus({preventScroll:true});
   });
   document.addEventListener('click',event=>{
+    if (window.VitrineDirectoryAddress?.isOpen()) return;
     if (!dialog.open || dialog.contains(event.target)) {
       if (menuTrigger && !menu.contains(event.target) && !menuTrigger.contains(event.target)) closeMenu();
       return;
     }
-    const hasDraft=(!addressForm.hidden && (address.value!==(selectedPoint?.address??'') ||
-      contact.value!==(selectedPoint?.contact??''))) || (!deleteForm.hidden && Boolean(deleteReason.value.trim()));
+    const hasDraft=(!pointForm.hidden && (address.value!=='' || contact.value!==(selectedPoint?.contact??''))) ||
+      (!deleteForm.hidden && Boolean(deleteReason.value.trim()));
     if (hasDraft || busy) {
       event.preventDefault();
       event.stopImmediatePropagation();

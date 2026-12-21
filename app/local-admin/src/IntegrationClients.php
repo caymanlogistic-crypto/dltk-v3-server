@@ -240,3 +240,31 @@ function integration_dadata_suggest_addresses(string $apiKey, string $address, i
     }
     return $addresses;
 }
+
+function integration_yandex_geocoder_houses(string $apiKey,string $address,?callable $transport=null): array {
+    if (!integration_key_valid('apiKey',$apiKey)) {
+        throw new IntegrationServiceError('credentials','Проверьте ключ Геокодера Яндекса.');
+    }
+    // The postcode from the directory is checked against GAR, not used to steer the geocoder.
+    $query=preg_replace('/^\s*\d{6}(?=[\s,])[\s,]+/u','',$address);
+    if ($query==='' || mb_strlen($query)>300) return [];
+    $url='https://geocode-maps.yandex.ru/v1/?'.http_build_query([
+        'apikey'=>$apiKey,'geocode'=>$query,'lang'=>'ru_RU','format'=>'json','results'=>3,
+    ],'','&',PHP_QUERY_RFC3986);
+    $response=$transport ? $transport($url) : integration_http_json('Геокодер Яндекса',$url,null,[],timeout:5);
+    $found=$response['response']['GeoObjectCollection']['featureMember']??null;
+    if (!is_array($found)) throw new IntegrationServiceError('response','Геокодер Яндекса вернул неожиданный ответ.');
+    $houses=[];
+    foreach (array_slice($found,0,3) as $result) {
+        $object=$result['GeoObject']['metaDataProperty']['GeocoderMetaData']??[];
+        $parts=$object['Address']??[];
+        if (($object['kind']??'')!=='house' || ($object['precision']??'')!=='exact'
+            || ($parts['country_code']??'')!=='RU' || !is_string($parts['formatted']??null)) continue;
+        $formatted=preg_replace('/^Россия,\h*/u','',trim($parts['formatted']));
+        if ($formatted==='') continue;
+        $zip=$parts['postal_code']??'';
+        $houses[$formatted]=is_string($zip) && preg_match('/^[0-9]{6}$/D',$zip)
+            ? $zip.', '.$formatted : $formatted;
+    }
+    return array_values($houses);
+}
