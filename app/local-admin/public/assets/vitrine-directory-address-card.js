@@ -161,7 +161,7 @@
     }
   }
 
-  async function check(values) {
+  async function check(values, trigger) {
     const fingerprint = JSON.stringify([values.address,values.clientId]);
     busy = true;
     checked = null;
@@ -196,7 +196,11 @@
             busy = true;
             buttons();
             try { await verify(candidate,values,fingerprint); }
-            finally { busy = false; buttons(); }
+            finally {
+              busy = false;
+              buttons();
+              if (!card.contains(document.activeElement)) choicePicker.field.focus();
+            }
           }});
         choicePicker.field.setAttribute('aria-labelledby','directory-address-choices-label');
         card.querySelector('[data-address-choice-select]').replaceChildren(choicePicker.element);
@@ -216,10 +220,11 @@
     } finally {
       busy = false;
       buttons();
+      if (!card.contains(document.activeElement)) (trigger.disabled ? source : trigger).focus();
     }
   }
 
-  checkButton.addEventListener('click',()=>check(current()));
+  checkButton.addEventListener('click',()=>check(current(),checkButton));
   indexButton.addEventListener('click',async()=>{
     if (busy || !indexConflict) return;
     const {candidate,values,fingerprint,zip}=indexConflict;
@@ -230,6 +235,7 @@
       busy = false;
       buttons();
       if (selection) saveButton.focus();
+      else if (!card.contains(document.activeElement)) (indexAction.hidden ? checkButton : indexButton).focus();
     }
   });
   source.addEventListener('input',clearCheck);
@@ -244,13 +250,14 @@
     }
     const fingerprint = JSON.stringify([values.address,values.clientId]);
     if (values.address && checked !== fingerprint && !storedConfirmation) {
-      await check(values);
+      await check(values,saveButton);
       if (!selection || checked !== fingerprint || !form.reportValidity()) return;
       values = current();
     }
+    const returnTarget = document.activeElement;
+    let recoverFocus = false;
     busy = true;
     buttons();
-    const returnTarget = document.activeElement;
     const body = card.querySelector('.modal-body');
     body.inert = true;
     try {
@@ -264,13 +271,13 @@
         notice('Карточка сохранена. Обновите список.','info');
       }
     } catch (error) {
-      body.inert = false;
+      recoverFocus = true;
       notice(error.message);
-      returnTarget?.focus();
     } finally {
       busy = false;
       body.inert = false;
       buttons();
+      if (recoverFocus) (card.contains(returnTarget) ? returnTarget : saveButton).focus();
     }
   });
 
