@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceTripEtrnParties.php';
 
+const WORKSPACE_EZZ_VERIFIED_CARRIER_BOXES='ezz_verified_carrier_boxes_v1';
+
 function workspace_ezz_dadata_full_name(array $companies): string {
     $names=[];
     foreach ($companies as $company) {
@@ -46,7 +48,7 @@ function workspace_ezz_dadata_carrier_name(string $inn,bool $refresh,bool $verif
     }
 }
 
-function workspace_ezz_carrier_name_candidate(array $table,array $trip,bool $lock=false): ?array {
+function workspace_ezz_new_trip_carrier_candidate(array $table,array $trip,bool $lock=false): ?array {
     if (!$trip['mayManage'] || workspace_ezz_restriction_code($trip)!=='') return null;
     $recordId=(int)$trip['id'];
     $id=(int)$trip['carrier_id'];
@@ -67,11 +69,11 @@ function workspace_trip_carrier_name_candidate(array $table,int $id,bool $lock=f
     $inn=$details['B'];
     if (!preg_match('/^(?:\d{10}|\d{12})$/D',$inn)) return null;
     $fleet=workspace_client_catalog_metadata('carrier_fleet_'.$id,$lock);
-    return compact('id','catalog','inn','fleet')+['name'=>workspace_carrier_official_name($details,$fleet)];
+    return compact('id','catalog','inn','fleet','details')+['name'=>workspace_carrier_official_name($details,$fleet)];
 }
 
 function workspace_ezz_resolve_carrier_name(array $table,array $trip,mixed $id,mixed $inn,?callable $lookup=null): void {
-    $candidate=workspace_ezz_carrier_name_candidate($table,$trip);
+    $candidate=workspace_ezz_new_trip_carrier_candidate($table,$trip);
     if ($candidate===null || $candidate['id']!==$id || $candidate['inn']!==$inn) {
         throw new ApiError('ezz_changed','Перевозчик изменился. Откройте актуальные данные рейса.',409);
     }
@@ -86,7 +88,7 @@ function workspace_ezz_resolve_carrier_name(array $table,array $trip,mixed $id,m
         workspace_role_matrix_require('trip.ezz');
         $recordId=(int)$trip['id'];
         $freshTrip=workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null;
-        $fresh=$freshTrip===null ? null : workspace_ezz_carrier_name_candidate($table,$freshTrip,true);
+        $fresh=$freshTrip===null ? null : workspace_ezz_new_trip_carrier_candidate($table,$freshTrip,true);
         if ($fresh===null || $fresh['id']!==$candidate['id'] || $fresh['catalog']!==$candidate['catalog']
             || $fresh['inn']!==$candidate['inn'] || $fresh['name']!==''
             || !workspace_carrier_fleet_can_edit($fresh['catalog'])) return;
@@ -106,6 +108,97 @@ function workspace_trip_remember_carrier_name(array $candidate,string $name): vo
     workspace_audit(['category'=>'catalog','action'=>'edit','column'=>'G','label'=>'Официальное наименование перевозчика',
         'before'=>['carrierId'=>$id,'legalName'=>$previous],
         'after'=>['carrierId'=>$id,'legalName'=>$name,'inn'=>$candidate['inn'],'source'=>'DaData']]);
+}
+
+function workspace_ezz_configured_carrier_box(mixed $configured,mixed $entry,array $details): string {
+    if (is_string($configured) && $configured!=='') return $configured;
+    if (!is_array($entry) || ($entry['inn']??null)!==$details['B'] || ($entry['kpp']??null)!==$details['kpp']
+        || ($entry['edoId']??null)!==strtolower($details['edoId'])) return '';
+    return workspace_ezz_archive_guid($entry['boxId']??null)??'';
+}
+
+function workspace_ezz_carrier_box_lookup_available(array $data,array $details): bool {
+    $edoId=$details['edoId']??'';
+    return $data['carrierBox']==='' && $data['carrierInn']!==''
+        && $edoId!=='' && strlen($edoId)<=46 && $data['recipientParticipant']===$edoId
+        && workspace_ezz_archive_guid($data['shipperBox'])!==null;
+}
+
+function workspace_ezz_carrier_box_candidate(array $table,array $trip,bool $lock=false): ?array {
+    $carrier=workspace_ezz_new_trip_carrier_candidate($table,$trip,$lock);
+    if ($carrier===null) return null;
+    $snapshot=workspace_ezz_source_snapshot($table,$trip);
+    $data=$snapshot['data'];
+    if (!workspace_ezz_carrier_box_lookup_available($data,$carrier['details'])) return null;
+    return ['carrier'=>$carrier['id'],'inn'=>$carrier['inn'],'kpp'=>$carrier['details']['kpp'],
+        'edoId'=>$carrier['details']['edoId'],'sender'=>$data['shipperBox']];
+}
+
+function workspace_ezz_find_carrier_box(array $candidate,callable $request): string {
+    try {
+        $organization=$request('/GetOrganization',['fnsParticipantId'=>$candidate['edoId']]);
+    } catch (IntegrationServiceError $error) {
+        if ($error->httpStatus===404) return '';
+        throw $error;
+    }
+    if (!is_string($organization['FnsParticipantId']??null)
+        || strcasecmp($organization['FnsParticipantId'],$candidate['edoId'])!==0
+        || ($organization['Inn']??null)!==$candidate['inn']
+        || ($candidate['kpp']!=='' && ($organization['Kpp']??null)!==$candidate['kpp'])
+        || !empty($organization['IsTest']) || ($organization['JoinedDiadocTreaty']??true)===false
+        || !empty($organization['DisconnectionFromOperatorDate']) || !empty($organization['LiquidationDate'])) return '';
+    $boxes=$organization['Boxes']??null;
+    if (!is_array($boxes) || count($boxes)!==1 || !is_array(reset($boxes))) return '';
+    $box=workspace_ezz_archive_guid(reset($boxes)['BoxId']??null);
+    $sender=workspace_ezz_archive_guid($candidate['sender']);
+    if ($box===null || $sender===null || $box===$sender) return '';
+    if (($organization['Sociability']??null)==='CounteragentsOnly') {
+        $partner=$request('/V3/GetCounteragent',['myBoxId'=>integration_diadoc_id($sender),
+            'counteragentBoxId'=>integration_diadoc_id($box)]);
+        if (($partner['CurrentStatus']??$partner['Status']??null)!=='IsMyCounteragent') return '';
+    }
+    return $box;
+}
+
+function workspace_ezz_lookup_carrier_box(array $candidate): string {
+    return workspace_trip_etrn_party_lookup(INTEGRATION_DIADOC_PROVIDER,['ezz-box-v1',...$candidate],true,
+        static function() use ($candidate): string {
+            $find=static fn(string $access): string=>workspace_ezz_find_carrier_box($candidate,
+                static fn(string $method,array $params): array=>integration_diadoc_request($access,$method,$params));
+            try {
+                return $find(integration_diadoc_access(true));
+            } catch (IntegrationServiceError $error) {
+                if ($error->httpStatus!==401) throw $error;
+                return $find(integration_diadoc_access(true,refresh:true));
+            }
+        });
+}
+
+function workspace_ezz_resolve_carrier_box(array $table,array $trip,mixed $id,mixed $edoId,?callable $lookup=null): void {
+    $candidate=workspace_ezz_carrier_box_candidate($table,$trip);
+    if ($candidate===null || $candidate['carrier']!==$id || $candidate['edoId']!==$edoId) return;
+    $lookup??='workspace_ezz_lookup_carrier_box';
+    $box=workspace_ezz_archive_guid($lookup($candidate));
+    if ($box===null) return;
+    workspace_transaction(static function () use ($table,$trip,$candidate,$box): void {
+        workspace_current_role_codes(true);
+        workspace_role_matrix_state(true);
+        workspace_ezz_require($table);
+        $recordId=(int)$trip['id'];
+        $freshTrip=workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null;
+        if ($freshTrip===null || workspace_ezz_carrier_box_candidate($table,$freshTrip,true)!==$candidate) return;
+        $key=WORKSPACE_EZZ_VERIFIED_CARRIER_BOXES;
+        $raw=wquery('SELECT value FROM workspace_meta WHERE `key`=? FOR UPDATE',[$key])->fetchColumn();
+        $boxes=$raw===false ? [] : json_decode($raw,true,32,JSON_THROW_ON_ERROR);
+        $id=$candidate['carrier'];
+        $previous=$boxes[$id]??null;
+        $boxes[$id]=['boxId'=>$box,'inn'=>$candidate['inn'],'kpp'=>$candidate['kpp'],'edoId'=>strtolower($candidate['edoId'])];
+        wquery('INSERT INTO workspace_meta VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',[$key,wjson((object)$boxes)]);
+        workspace_audit(['tableId'=>(int)$table['id'],'recordId'=>$recordId,'row'=>(int)$freshTrip['row_num'],
+            'category'=>'catalog','column'=>'S','label'=>'Ящик перевозчика ЭЗЗ',
+            'before'=>['carrierId'=>$id,'box'=>$previous],
+            'after'=>['carrierId'=>$id,'box'=>$boxes[$id],'source'=>'exact_edo_id']]);
+    },stableAccess:true);
 }
 
 require_once __DIR__.'/WorkspaceFleetPhones.php';

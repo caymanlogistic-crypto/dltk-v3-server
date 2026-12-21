@@ -33,7 +33,7 @@ function workspace_ezz_grid_carrier_sources(array $table,array $trips): array {
     $links=vitrine_catalog_links($table);
     if (!$trips || !isset($links['S']) || !workspace_can('catalog',(string)$links['S']['id'],'view',$table['id'])) return [];
     $carrierIds=array_values(array_unique(array_map('intval',array_column($trips,'carrier_id'))));
-    $keys=['ezz_carrier_boxes'];
+    $keys=['ezz_carrier_boxes',WORKSPACE_EZZ_VERIFIED_CARRIER_BOXES];
     foreach ($carrierIds as $id) array_push($keys,'carrier_details_'.$id,'carrier_fleet_'.$id);
     $marks=implode(',',array_fill(0,count($keys),'?'));
     $metadata=[];
@@ -41,7 +41,8 @@ function workspace_ezz_grid_carrier_sources(array $table,array $trips): array {
         $values=json_decode((string)$row['value'],true);
         if (is_array($values)) $metadata[$row['key']]=$values;
     }
-    $cache=['boxes'=>$metadata['ezz_carrier_boxes']??[]];
+    $cache=['boxes'=>$metadata['ezz_carrier_boxes']??[],
+        'verifiedBoxes'=>$metadata[WORKSPACE_EZZ_VERIFIED_CARRIER_BOXES]??[]];
     foreach ($carrierIds as $id) {
         $cache['carrier'][$id]=workspace_carrier_details($metadata['carrier_details_'.$id]??[]);
         $cache['fleet'][$id]=$metadata['carrier_fleet_'.$id]??[];
@@ -66,7 +67,8 @@ function workspace_ezz_grid_sources_cache(array $table,array $trips,array $docum
     $participants=[];
     $senderParticipant=(string)($sender['participantId']??'');
     foreach ($cache['carrier']??[] as $id=>$carrier) {
-        if ($carrier['edoId']!=='' && ($senderParticipant==='' || (string)($cache['boxes'][$id]??'')==='')) {
+        $box=workspace_ezz_configured_carrier_box($cache['boxes'][$id]??null,$cache['verifiedBoxes'][$id]??null,$carrier);
+        if ($carrier['edoId']!=='' && ($senderParticipant==='' || $box==='')) {
             $participants[strtolower($carrier['edoId'])]=true;
         }
     }
@@ -121,7 +123,10 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     $data=array_replace($data,$placeDefaults);
     $carrierIdentity=[$trip['carrier_id'],$values['S']??null];
     $carrierId=(int)$trip['carrier_id'];
-    $carrierKpp=$data['carrierInn']==='' ? '' : $sourcesCache['carrier'][$carrierId]['kpp'];
+    $carrierDetails=$sourcesCache['carrier'][$carrierId]??[];
+    $carrierKpp=$data['carrierInn']==='' ? '' : $carrierDetails['kpp'];
+    $configuredBox=$sourcesCache['boxes'][$carrierId]??null;
+    $carrierBoxVerified=$data['carrierBox']!=='' && (!is_string($configuredBox) || $configuredBox==='');
     $contractParties=['carrier'=>(int)$trip['carrier_id'],'carrierInn'=>$data['carrierInn'],
         'carrierKpp'=>$carrierKpp,'shipperInn'=>$data['shipperInn'],'shipperKpp'=>$shipperKpp];
     $nativeCarrier=[...$carrierIdentity,array_intersect_key($data,array_fill_keys(WORKSPACE_EZZ_CARRIER_FIELDS,true))];
@@ -179,8 +184,21 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
         'containerPlaces'=>$containerPlaces,'notes'=>$notes,
         'carrierNameLookup'=>isset($visible['S']) && $data['carrierInn']!=='' && workspace_carrier_official_name(
             $sourcesCache['carrier'][$carrierId]??[],$sourcesCache['fleet'][$carrierId]??[])==='',
+        'carrierBoxLookup'=>isset($visible['S']) && workspace_ezz_carrier_box_lookup_available(
+            $data,$carrierDetails),
+        'carrierBoxVerified'=>$carrierBoxVerified,
         'context'=>['slot'=>(string)($values['C']??''),'time'=>(string)($values['G']??''),
             'containerType'=>(string)($values['I']??'')]];
+}
+
+function workspace_ezz_verified_box_error(array $data,array $sources): ?string {
+    if (!$sources['carrierBoxVerified']) return null;
+    $initial=$sources['data'];
+    $differentParticipant=$data['recipientParticipant']!==''
+        && strcasecmp($data['recipientParticipant'],$initial['recipientParticipant'])!==0;
+    return workspace_ezz_archive_guid($data['carrierBox'])===$initial['carrierBox']
+        && ($data['carrierInn']!==$initial['carrierInn'] || $differentParticipant)
+        ? 'Этот ящик найден по другим реквизитам. Проверьте ящик перевозчика.' : null;
 }
 
 function workspace_ezz_party_defaults(int $carrierId,array $data,array &$sourcesCache): array {
@@ -412,6 +430,7 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
     $carrier=$carrierVisible ? ($sourcesCache['carrier'][$carrierId]??=workspace_carrier_entry_details($carrierId)) : [];
     $fleet=$carrierVisible ? ($sourcesCache['fleet'][$carrierId]??=workspace_client_catalog_metadata('carrier_fleet_'.$carrierId)) : [];
     $boxes=$carrierVisible ? ($sourcesCache['boxes']??=workspace_client_catalog_metadata('ezz_carrier_boxes')) : [];
+    $verifiedBoxes=$carrierVisible ? ($sourcesCache['verifiedBoxes']??=workspace_client_catalog_metadata(WORKSPACE_EZZ_VERIFIED_CARRIER_BOXES)) : [];
     $carrierInn=(string)($carrier['B']??'');
     $carrierName=workspace_carrier_official_name($carrier,$fleet);
     if ($carrierVisible && $carrierName==='') {
@@ -431,7 +450,8 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
         'creator'=>(string)($settings['legalName']??''),
         'shipperName'=>(string)($settings['legalName']??''),'shipperInn'=>(string)($settings['inn']??''),
         'shipperBox'=>(string)($settings['boxId']??''),'carrierName'=>$carrierName,
-        'carrierInn'=>$carrierInn,'carrierBox'=>(string)($boxes[$carrierId]??''),
+        'carrierInn'=>$carrierInn,
+        'carrierBox'=>workspace_ezz_configured_carrier_box($boxes[$carrierId]??null,$verifiedBoxes[$carrierId]??null,$carrier),
         'shipperPhone'=>trim((string)($settings['phone']??'')),
         'carrierPhone'=>WORKSPACE_EZZ_CARRIER_PHONE_NOT_SPECIFIED,
         'senderParticipant'=>(string)($settings['participantId']??''),

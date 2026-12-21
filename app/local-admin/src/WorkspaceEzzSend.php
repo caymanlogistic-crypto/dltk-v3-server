@@ -38,6 +38,7 @@ function workspace_ezz_sendable_document(array $table,int $id,mixed $revision,bo
         $sourceErrors[$key]='Справочник временно недоступен. Повторите проверку выбранного значения.';
     }
     $errors=$sourceErrors+workspace_ezz_validate($saved['data']);
+    if (($issue=workspace_ezz_verified_box_error($saved['data'],$source))!==null) $errors['carrierBox']=$issue;
     if ($errors) throw new ApiError('ezz_validation','Исправьте поля черновика перед отправкой.',422,['fields'=>$errors]);
     if (workspace_ezz_diadoc_live_draft_enabled()
         && workspace_ezz_duplicate($trip,$saved['data']['number'],['boxId'=>$document['box_id']])==='number') {
