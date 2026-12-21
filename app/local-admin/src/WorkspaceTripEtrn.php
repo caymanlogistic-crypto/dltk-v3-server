@@ -15,6 +15,7 @@ const WORKSPACE_ETRN_ISSUERS=['dltk'=>'ДЛТК','client'=>'Клиент'];
 const WORKSPACE_ETRN_INCOMING_ONLY='Ожидаем входящую ЭТрН';
 const WORKSPACE_ETRN_INCOMING_CLIENTS=['хар'=>true,'хаир'=>true,'горенье бт'=>true];
 const WORKSPACE_ETRN_MATCH_DAYS=7;
+const WORKSPACE_ETRN_MATCH_PARTIES=['consignor'=>'consignorInn','carrier'=>'carrierInn','consignee'=>'consigneeInn'];
 
 function workspace_trip_etrn_incoming_only_client(?string $canonical,string $saved): bool {
     return isset(WORKSPACE_ETRN_INCOMING_CLIENTS[vitrine_catalog_key($canonical??$saved)]);
@@ -206,6 +207,14 @@ function workspace_trip_etrn_match_day(?string $tripDay,string $documentDay): bo
     return (new DateTimeImmutable($tripDay,$moscow))->diff(new DateTimeImmutable($documentDay,$moscow))->days<=WORKSPACE_ETRN_MATCH_DAYS;
 }
 
+function workspace_trip_etrn_known_party_conflict(array $sources,array $documentParties): bool {
+    foreach (WORKSPACE_ETRN_MATCH_PARTIES as $role=>$field) {
+        $inn=$sources[$field]??'';
+        if ($inn!=='' && $inn!==$documentParties[$role][0]) return true;
+    }
+    return false;
+}
+
 function workspace_trip_etrn_existing(array $table,array $record,array $candidates,?array $sources=null,?array &$directoryCache=null,
     ?array $clientNames=null): ?array {
     if (!$candidates) return null;
@@ -215,7 +224,7 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
     $sources??=workspace_trip_etrn_source_values($table,$record,directoryCache:$directoryCache);
     $date=$sources['deliveryDate']??'';
     if ($date==='' || ($sources['number']??'')==='') return null;
-    $parties=['consignor'=>$sources['consignorInn'],'carrier'=>$sources['carrierInn'],'consignee'=>$sources['consigneeInn']];
+    $parties=array_map(static fn(string $field): string=>$sources[$field],WORKSPACE_ETRN_MATCH_PARTIES);
     if ($parties['carrier']==='' || $parties['consignee']==='') return null;
     $allowMissingConsignor=false;
     if ($parties['consignor']==='') {
@@ -264,22 +273,24 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
                 'updated_at'=>$candidate['source_modified'],
                 'cargo'=>$signed ? workspace_trip_etrn_kontur_cargo($info) : []];
             if ($snapshot=workspace_trip_etrn_from_kontur($detail,$doc,$candidate)) {
-                $matches[]=['doc'=>$doc+['mirror'=>$snapshot],'documentDay'=>$documentDay];
+                $matches[]=['doc'=>$doc+['mirror'=>$snapshot],'documentDay'=>$documentDay,'parties'=>$mirrored];
             }
             break;
         }
     }
     if (count($matches)!==1) return null;
-    ['doc'=>$match,'documentDay'=>$documentDay]=$matches[0];
+    ['doc'=>$match,'documentDay'=>$documentDay,'parties'=>$documentParties]=$matches[0];
     if (wquery('SELECT 1 FROM trip_etrn_drafts WHERE box_id=? AND record_id<>?
         AND (transportation_id=? OR LOWER(etrn_uid)=?) LIMIT 1',
         [$match['box_id'],$record['id'],$match['transportation_id'],$match['etrn_uid']])->fetchColumn()) return null;
     // Both trips may be within seven days of the document even if the trips are 14 days apart.
-    foreach (wquery("SELECT values_json FROM records WHERE table_id=? AND id<>?
+    foreach (wquery("SELECT id,values_json FROM records WHERE table_id=? AND id<>?
         AND REGEXP_REPLACE(UPPER(values_json->>'$.H'),'[[:space:]]+','')=?",
-        [$table['id'],$record['id'],$number])->fetchAll(PDO::FETCH_COLUMN) as $otherValues) {
-        $other=json_decode($otherValues,true,512,JSON_THROW_ON_ERROR);
-        if (workspace_trip_etrn_match_day(workspace_trip_date_key($other['F']??''),$documentDay)) return null;
+        [$table['id'],$record['id'],$number])->fetchAll() as $otherTrip) {
+        $other=json_decode($otherTrip['values_json'],true,512,JSON_THROW_ON_ERROR);
+        if (!workspace_trip_etrn_match_day(workspace_trip_date_key($other['F']??''),$documentDay)) continue;
+        $otherSources=workspace_trip_etrn_source_values($table,$otherTrip,directoryCache:$directoryCache);
+        if (!workspace_trip_etrn_known_party_conflict($otherSources,$documentParties)) return null;
     }
     return $match;
 }
