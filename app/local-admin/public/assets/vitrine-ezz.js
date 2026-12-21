@@ -183,10 +183,14 @@
     dialog.querySelector('[data-ezz-history]').hidden = rows.length===0;
   }
 
-  function setStatus(dialog, message) {
+  function setStatus(dialog, message, detail = '') {
     const status = dialog.querySelector('[data-ezz-status]');
+    const text = status.querySelector('[data-ezz-status-text]');
+    const tail = status.querySelector('[data-ezz-status-detail]');
     status.hidden = !message;
-    if (status.textContent !== message) status.textContent = message;
+    if (text.textContent !== message) text.textContent = message;
+    const suffix = detail ? ' · ' + detail : '';
+    if (tail.textContent !== suffix) tail.textContent = suffix;
   }
 
   function showGridState(model) {
@@ -199,22 +203,27 @@
   function showState(dialog, model, opening = false) {
     const control = controls.get(dialog);
     const label = model.state || model.pendingRemote ? model.label : '';
-    if (opening || !controls.get(dialog).sourceChanges || !model.editable) {
-      const duplicate = duplicateLabels[model.duplicate] ?? '';
-      const message = model.preview ? duplicate
-        : [label, model.reason, model.sourceMessage, duplicate].filter(Boolean).join(' · ');
-      setStatus(dialog, message);
-    }
     const link = dialog.querySelector('[data-ezz-provider]');
-    link.hidden = !model.providerUrl || Boolean(controls.get(dialog).sourceChanges);
+    const opensLogistics = model.providerUrl === 'https://logist.kontur.ru/';
+    link.hidden = !model.providerUrl || Boolean(control.sourceChanges);
+    const inline = !link.hidden && model.state === 'accepted' && opensLogistics;
+    const inlineSlot = dialog.querySelector('[data-ezz-provider-inline]');
+    if (inline && link.parentElement !== inlineSlot) inlineSlot.append(link);
+    if (!inline && link.parentElement === inlineSlot) dialog.querySelector('[data-ezz-error]').after(link);
     if (model.providerUrl) {
       link.href = model.providerUrl;
       link.textContent = model.state === 'archived' ? 'Скачать оригинал из архива'
         : model.providerUrl === 'https://diadoc.kontur.ru/' ? 'Открыть Диадок'
-        : model.providerUrl === 'https://logist.kontur.ru/' ? 'Открыть Контур.Логистику'
+        : opensLogistics ? 'Открыть Контур.Логистику'
         : model.state === 'draft' ? 'Открыть учебный черновик' : 'Открыть учебный документ';
     }
     else link.removeAttribute('href');
+    if (opening || !control.sourceChanges || !model.editable) {
+      const duplicate = duplicateLabels[model.duplicate] ?? '';
+      const detail = [model.reason, model.sourceMessage, duplicate].filter(Boolean).join(' · ');
+      const message = model.preview ? duplicate : [label, inline ? '' : detail].filter(Boolean).join(' · ');
+      setStatus(dialog, message, inline ? detail : '');
+    }
     showGridState(model);
     const rollback = dialog.querySelector('[data-ezz-rollback]');
     rollback.hidden = !model.canRollback || Boolean(control.confirmSend);
@@ -278,7 +287,7 @@
       save.title='';
       send.title=model.sendEnabled ? '' : 'Подписание и отправка ЭЗЗ ещё не подключены';
     }
-    const status=dialog.querySelector('[data-ezz-status]');
+    const status=dialog.querySelector('[data-ezz-status-text]');
     const readinessHint='Заполните обязательные поля до 100%';
     if (model.editable && !model.state && !control.sourceChanges && !control.saving && !control.confirmSend && !control.confirmRollback) {
       if (!allReady && !status.textContent) setStatus(dialog,readinessHint);
