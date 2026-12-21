@@ -182,11 +182,12 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
             }
         }
     }
+    $defaults=$useTransportDefaults ? workspace_trip_etrn_default_transport($values,$edits+array_diff_key($saved,$previous)) : [];
     if ($useTransportDefaults && $fixTractor) {
         $values=array_replace($values,WORKSPACE_ETRN_FIXED_TRACTOR);
         $previous=array_diff_key($previous,WORKSPACE_ETRN_FIXED_TRACTOR);
+        $defaults=array_diff_key($defaults,WORKSPACE_ETRN_FIXED_TRACTOR);
     }
-    $defaults=$useTransportDefaults ? workspace_trip_etrn_default_transport($values,$edits+array_diff_key($saved,$previous)) : [];
     return [array_replace($values,$defaults),$previous,$identities,$requiredConfirmation,$defaults];
 }
 

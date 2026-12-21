@@ -1050,7 +1050,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $previousInput=json_decode($current['document_input']??'null',true,32,JSON_THROW_ON_ERROR)??[];
         [$effective,$identities,$pairConfirmation]=workspace_trip_etrn_draft_values($visible,$sources,$manualSources,$stored,$previousInput,$manual);
         $choice=workspace_trip_etrn_contract_selection($form,$effective,$body['contractSelection']??null,$draftSources[4]);
-        $stored=array_replace(array_diff_key($stored,WORKSPACE_ETRN_FIXED_TRACTOR),$manual);
+        $stored=array_replace($stored,$manual);
         if (($effective['consignorInn']??'')!=='' && $effective['consignorInn']!==$identity['inn']) {
             throw new ApiError('etrn_field','ИНН грузоотправителя должен соответствовать ящику ДЛТК.',422,['field'=>'consignorInn']);
         }
