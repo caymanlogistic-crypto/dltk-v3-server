@@ -86,6 +86,22 @@ expect_etrn(workspace_trip_etrn_readiness([
     'net'=>['required'=>false,'value'=>'1200'],
 ],['gross'=>'1000','net'=>'1200'])===0,'Inconsistent weights do not count as complete');
 
+$phoneFields=array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,[]);
+$phoneValues=workspace_trip_etrn_phone_values(['carrierPhone'=>'+79990000001','driverPhone'=>''], $phoneFields);
+foreach ($phoneFields as $name=>$_) {
+    $value=$name==='carrierPhone' ? '+79990000001' : WORKSPACE_ETRN_PHONE_NOT_SPECIFIED;
+    expect_etrn($phoneValues[$name]===$value,'Keep a source phone and fill a missing phone: '.$name);
+    workspace_trip_etrn_validate_draft_field($name,$value);
+}
+expect_etrn(workspace_trip_etrn_phone_values([],[])===[],'Phone defaults do not add inaccessible fields');
+$edits=['carrierPhone'=>'+79990000002','customerPhone'=>''];
+[$phones]=workspace_trip_etrn_draft_values($phoneFields,['carrierPhone'=>'+79990000001'],[],[],[],$edits);
+expect_etrn($phones['carrierPhone']==='+79990000002' && $phones['customerPhone']===WORKSPACE_ETRN_PHONE_NOT_SPECIFIED,
+    'Draft validation uses the typed phone and fills a cleared phone');
+$phoneFields=array_map(static fn(string $value): array=>['value'=>$value],$phones);
+expect_etrn(workspace_trip_etrn_readiness($phoneFields,$phones+['forwarder'=>'Да','loaderMode'=>'2'])===100,
+    'Phone defaults satisfy every applicable phone requirement');
+
 $draftFields=['cargoPlaces'=>['value'=>'3'],'gross'=>['value'=>'1200']];
 $draftValues=['cargoPlaces'=>'3','gross'=>''];
 expect_etrn(workspace_trip_etrn_draft_readiness($draftFields,$draftValues,[],'',$bad,$missing,$restricted)<100
