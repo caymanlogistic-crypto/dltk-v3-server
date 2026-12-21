@@ -52,6 +52,21 @@ expect_etrn(workspace_trip_etrn_readiness([
     'net'=>['required'=>false,'value'=>'1200'],
 ],['gross'=>'1000','net'=>'1200'])===0,'Inconsistent weights do not count as complete');
 
+$draftFields=['cargoPlaces'=>['value'=>'3'],'gross'=>['value'=>'1200']];
+$draftValues=['cargoPlaces'=>'3','gross'=>''];
+expect_etrn(workspace_trip_etrn_draft_readiness($draftFields,$draftValues,[],'',$bad,$missing,$restricted)<100
+    && $bad===[] && $missing===['gross'] && $restricted,
+    'Draft validation checks effective values and restricts save without exposing hidden required fields');
+$tripParties=['consignor'=>'','carrier'=>'7700000001','consignee'=>'7700000002'];
+$mirrorParties=['consignor'=>['7700000003'],'carrier'=>['7700000001'],'consignee'=>['7700000002']];
+expect_etrn(workspace_trip_etrn_mirror_parties_match($tripParties,$mirrorParties,true)
+    && !workspace_trip_etrn_mirror_parties_match($tripParties,$mirrorParties,false),
+    'Only the scoped incoming lookup can proceed with an empty consignor on the trip');
+expect_etrn(!workspace_trip_etrn_mirror_parties_match($tripParties,array_replace($mirrorParties,['carrier'=>['7700000004']]),true)
+    && !workspace_trip_etrn_mirror_parties_match($tripParties,array_replace($mirrorParties,['consignor'=>['7700000003','7700000004']]),true)
+    && !workspace_trip_etrn_mirror_parties_match($tripParties,array_replace($mirrorParties,['consignor'=>[]]),true),
+    'Known conflicting parties and an absent or ambiguous consignor prevent a match');
+
 expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>['broken'],'expires'=>time()+600]])===null,
     'A legacy malformed OAuth value triggers a refresh rather than breaking the form');
 expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>'demo.access-token','expires'=>time()+600]])==='demo.access-token',

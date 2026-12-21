@@ -22,6 +22,7 @@
       </section>
     </div>
     <footer class="modal-foot">
+      <small id="trip-etrn-draft-readiness" class="cell-muted" data-etrn-draft-readiness role="status" hidden></small>
       <button type="button" class="btn btn-secondary" data-etrn-back hidden>К истории</button>
       <button type="button" class="btn btn-secondary" data-cell-history-close autofocus>Закрыть</button>
       <button type="button" class="btn btn-danger" data-etrn-discard hidden>Откатить черновик</button>
