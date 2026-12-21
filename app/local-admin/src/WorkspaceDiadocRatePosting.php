@@ -29,7 +29,7 @@ function diadoc_rate_fully_matched(array $comparison): bool {
     return true;
 }
 
-function diadoc_rate_reference(array $row): ?array {
+function diadoc_rate_reference(array $row,bool $checkTerminalSeries=true): ?array {
     $row['invoice_title']=preg_replace('/(\bот\h+\d{1,2}\.\d{1,2}\.)(\d{2})(?!\d)/iu','${1}20${2}',$row['invoice_title']??'');
     $printed=diadoc_invoice_printed_references($row['invoice_title']??'');
     if (count($printed)>1) return null;
@@ -40,7 +40,7 @@ function diadoc_rate_reference(array $row): ?array {
         $row['document_date']=$structured??reset($printed)['date'];
     }
     $reference=diadoc_invoice_document_reference($row);
-    return $reference ?? diadoc_rate_terminal_series_reference($row,$printed);
+    return $reference ?? ($checkTerminalSeries ? diadoc_rate_terminal_series_reference($row,$printed) : null);
 }
 
 function diadoc_rate_trip_status(array $result,bool $dateConflict=false): ?string {
@@ -273,7 +273,7 @@ function diadoc_rate_input(array $item,array $row,array $reading,bool $terminal,
     $currency=array_key_exists('rate_currency',$row) ? $row['rate_currency'] : diadoc_rate_currency_metadata($row);
     if ($currency===false) $messages['currency']='Счёт в другой валюте или валюты в источниках расходятся.';
     elseif (array_key_exists('rate_currency',$row) && $currency!==true) $messages['currency']='Валюта исходного счёта не подтверждена.';
-    if (!empty($row['rate_duplicate'])) $messages['duplicate']='Есть разные оригиналы счёта с теми же реквизитами. Проверьте покупателя.';
+    if (!empty($row['rate_duplicate'])) $messages['duplicate']=DIADOC_RATE_CONFLICTING_ORIGINAL;
     $services=$reading['services']??[];
     $combined=[];
     foreach ($reading['carrierRates']??[] as $rate) {

@@ -168,10 +168,15 @@ function diadoc_invoice_approval_write(string $bucket,int $id,string $revision,a
         [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
         [$comparison,,$verified]=diadoc_invoice_catalog_rate_comparison(
             $row,$item,$reading,$bucket,$directories,workspace_table('vyvoz'));
+        if (in_array(DIADOC_RATE_CONFLICTING_ORIGINAL,$comparison['messages'],true)) {
+            throw new ApiError('invoice_approval_conflicting_original',DIADOC_RATE_CONFLICTING_ORIGINAL,409);
+        }
         if (!$verified || !diadoc_invoice_transferable_comparison($comparison)) {
             throw new ApiError('invoice_approval_unrecognized',
                 'Сначала проверьте распознавание всех услуг, рейсы и ставки по счёту.',409);
         }
+    } elseif (diadoc_rate_conflicting_original($row,$inn,$directories)) {
+        throw new ApiError('invoice_approval_conflicting_original',DIADOC_RATE_CONFLICTING_ORIGINAL,409);
     }
     wquery('INSERT INTO diadoc_invoice_approvals (document_id,bucket,seller_inn,source_revision,actor_id,notify_recipient)
         VALUES (?,?,?,?,?,TRUE) AS proposed ON DUPLICATE KEY UPDATE bucket=proposed.bucket,seller_inn=proposed.seller_inn,

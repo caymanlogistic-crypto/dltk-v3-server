@@ -185,7 +185,8 @@
           original.dataset.diadocInvoiceTrips=title;
           original.setAttribute('aria-haspopup','dialog');
         }
-        const entry=row(index+1,[date(item.date),window.VitrineDiadocWorkflowDocument(source,item.workflow),item.partyName,item.sellerInn,documentType,
+        const workflow=item.transferBlockedStatus ? {actionableStatus:item.transferBlockedStatus} : item.workflow;
+        const entry=row(index+1,[date(item.date),window.VitrineDiadocWorkflowDocument(source,workflow),item.partyName,item.sellerInn,documentType,
           status,matches,matched,original],[],['A','B','C','D','E','F','H','I','G']);
         return item.transferRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }
