@@ -579,7 +579,7 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
         $current=workspace_ezz_document($id,true);
         if (empty($trip['mayManage']) || !$current || $current['revision']!==$document['revision'] || $current['pending_json']!==null) return;
         if ($backfill) {
-            if (empty($trip['ezzExcluded']) && $current['state']==='accepted'
+            if ($current['state']==='accepted'
                 && $current['title_id']===$document['title_id'] && ($reply['state']??null)==='accepted') {
                 wquery("UPDATE trip_ezz_carrier_replies SET transport_details=? WHERE record_id=? AND title_id=?
                     AND application_status='applied' AND transport_details IS NULL",

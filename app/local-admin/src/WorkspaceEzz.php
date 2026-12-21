@@ -12,12 +12,6 @@ const WORKSPACE_EZZ_DEFAULT_COLUMNS=['EZR','EZS','H','I','S','E','K','C','F','G'
     WORKSPACE_TRIP_CALCULATED_NET_COLUMN,'B','A'];
 const WORKSPACE_EZZ_COLUMNS=[...WORKSPACE_EZZ_DEFAULT_COLUMNS,'O'];
 const WORKSPACE_EZZ_PREVIEW_LABEL='Предпросмотр ЭЗЗ';
-const WORKSPACE_EZZ_EXCLUDED_CLIENTS=['хар'=>true,'хаир'=>true,'горенье бт'=>true];
-
-function workspace_trip_external_epd_client(?string $canonical,string $saved): bool {
-    return isset(WORKSPACE_EZZ_EXCLUDED_CLIENTS[vitrine_catalog_key($canonical??$saved)]);
-}
-const WORKSPACE_EZZ_NOT_REQUIRED='—';
 const WORKSPACE_EZZ_STATUS=[
     'saving'=>'Сохраняем черновик',
     'draft'=>'Черновик в Диадоке',
@@ -115,7 +109,6 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
             }
             if (!$readAll && $logist!==$actor) continue;
             $record['mayManage']=true;
-            $record['ezzExcluded']=workspace_trip_external_epd_client($record['client_name'],workspace_string($values['B']??''));
             $record['values']=$values;
             unset($record['values_json']);
             $trips[(int)$record[$key]]=$record;
@@ -127,7 +120,6 @@ function workspace_ezz_trips(array $table,array $keys,bool $byRecord=false,bool 
 function workspace_ezz_require_manageable(?array $trip): array {
     if ($trip===null) throw new ApiError('ezz_trip','Рейс недоступен.',404);
     if (!$trip['mayManage']) throw new ApiError('forbidden','ЭЗЗ этого рейса доступна только для просмотра.',403);
-    workspace_ezz_require_client($trip);
     return $trip;
 }
 
@@ -149,14 +141,7 @@ function workspace_ezz_allowed_rows(array $table,bool $ignoreToolbar=false): arr
     return array_values(array_intersect($ids,array_keys(workspace_ezz_trips($table,$ids))));
 }
 
-function workspace_ezz_require_client(array $trip): void {
-    if (!empty($trip['ezzExcluded'])) {
-        throw new ApiError('ezz_client_excluded','Для этого клиента ЭЗЗ не оформляется.',409);
-    }
-}
-
 function workspace_ezz_restriction(array $trip): string {
-    if (!empty($trip['ezzExcluded'])) return WORKSPACE_EZZ_NOT_REQUIRED;
     if (($trip['values']['tripManualGrey']??null)===true || workspace_trip_cancelled_name($trip['status_name']??'')) {
         return 'Рейс отменён';
     }
@@ -172,7 +157,6 @@ function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {
 
 function workspace_ezz_grid_documents(array $trips,?array &$archives=null): array {
     $archives=[];
-    $trips=array_filter($trips,static fn(array $trip): bool=>empty($trip['ezzExcluded']));
     if (!$trips) return [];
     $recordIds=array_column($trips,'id');
     $documents=array_column(wquery("SELECT record_id,CASE WHEN send_pending_json IS NOT NULL THEN 'sending' WHEN pending_json IS NOT NULL THEN 'saving' ELSE state END AS state FROM trip_ezz_documents WHERE (state IS NOT NULL OR pending_json IS NOT NULL) AND record_id IN ("
@@ -317,7 +301,6 @@ function workspace_ezz_endpoint(string $method): never {
     if (!$id) throw new ApiError('ezz_trip','Укажите рейс.');
     $trip=workspace_ezz_trips($table,[$id],true)[$id]??null;
     if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
-    workspace_ezz_require_client($trip);
     $canPrepare=workspace_role_matrix_can('trip.ezz');
     $mayManage=$canPrepare && $trip['mayManage'];
     if ($method==='POST' && ($input['action']??null)==='validatePreview') {
@@ -506,11 +489,6 @@ function workspace_ezz_statuses(array $table,mixed $raw,bool $live=false): never
     $statuses=[];
     $colors=[];
     $liveRows=[];
-    foreach ($trips as $id=>$trip) {
-        if (empty($trip['ezzExcluded'])) continue;
-        $statuses[$id]=WORKSPACE_EZZ_NOT_REQUIRED;
-        $colors[$id]=null;
-    }
     if ($trips) {
         if ($live) {
             $byRow=array_column($trips,null,'row_num');
