@@ -649,7 +649,8 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
         }
         if ($fields[$name]['readOnly']) continue;
         $value=trim($value);
-        if ($value===$fields[$name]['value']) continue;
+        // A capacity edit can match the original value after the type changes.
+        if ($value===$fields[$name]['value'] && !in_array($name,['vehicleCapacity','trailerCapacity'],true)) continue;
         $edits[$name]=$value;
         try {
             workspace_trip_etrn_validate_draft_field($name,$value);
@@ -667,7 +668,10 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
         $readiness=min($readiness,99);
         $invalidFields=array_values(array_unique([...$invalidFields,...$invalidEdits]));
     }
-    return ['readiness'=>$readiness,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,'preparationRestricted'=>$restricted];
+    $capacities=array_intersect_key($effective+['vehicleCapacity'=>'','trailerCapacity'=>''],
+        array_intersect_key($fields,['vehicleCapacity'=>true,'trailerCapacity'=>true]));
+    return ['readiness'=>$readiness,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,'preparationRestricted'=>$restricted,
+        'transportCapacities'=>(object)$capacities];
 }
 
 function workspace_trip_etrn_view(array $table,array $record,?array &$draftSources=null,bool $refreshParties=false,?array $projection=null,
@@ -775,7 +779,10 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         $sourceLabels[$name]=$label;
     }
     $columnLabels=array_column($table['columns'],'label','letter');
-    [$values,$previous,,$requiredConfirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
+    [$values,$previous,,$requiredConfirmation,$defaultCapacities]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
+    foreach ($defaultCapacities as $name=>$value) {
+        $sourceLabels[$name]=$name==='vehicleCapacity' ? 'Вместимость тягача по умолчанию' : 'Вместимость полуприцепа по умолчанию';
+    }
     $editable=$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true);
     $partyUpdates=$editable && $projection===null ? workspace_trip_etrn_catalog_candidates($partyCards,$sources+$observerSources,
         $values+$observerSources,$sourceLabels) : [];
@@ -787,7 +794,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         if ($column==='R' && !workspace_fleet_trip_documents_can_view((int)$table['id'])) continue;
         $stale=array_key_exists($name,$previous);
         $fields[$name]=['label'=>$label,'source'=>$sourceLabels[$name]??$columnLabels[$column??'']??null,'required'=>$required,
-            'sourceStamp'=>hash('sha256',wjson([$sources[$name]??null,$manualSources[$name]??null,
+            'sourceStamp'=>hash('sha256',wjson([$defaultCapacities[$name]??$sources[$name]??null,$manualSources[$name]??null,
                 $name==='destination' ? $routeDetails['deliveries'] : null])),'value'=>$values[$name]??'',
             'manual'=>array_key_exists($name,$saved) && !$stale,'readOnly'=>in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)
                 && (!$diadoc || !in_array($name,['number','orderNumber','orderDate'],true))];
@@ -828,7 +835,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $carrierNameLookup=$editable && $projection===null && $carrierCard && $carrierCard['official']===''
         && workspace_carrier_fleet_can_edit($carrierCard['catalogId'])
         ? ['id'=>$carrierCard['id'],'inn'=>$carrierCard['inn']] : null;
-    return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson([$sources,$manualSources,$observerDetails,$routeDetails])),
+    $sourceInputs=[$sources,$manualSources,$observerDetails,$routeDetails];
+    if ($defaultCapacities) $sourceInputs[]=$defaultCapacities;
+    return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson($sourceInputs)),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
         'stage'=>$stage,'statusLabel'=>$incomingOnly && $doc===null && !$cancelled ? WORKSPACE_ETRN_INCOMING_ONLY
