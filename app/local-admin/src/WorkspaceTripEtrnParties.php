@@ -201,7 +201,7 @@ function workspace_trip_etrn_address_details(string $address,array $suggestions)
         if (!in_array($level,['8','65'],true)
             || empty($item['fias_id']) || empty($item['house']) || (isset($zip[1]) && $zip[1]!==$item['postal_code'])
             || !preg_match('/^([0-9]{2})[0-9]+$/D',(string)$item['region_kladr_id'],$region)) continue;
-        if ($level==='65' || $site) {
+        if ($level==='65' || ($site && empty($item['street']))) {
             $block=empty($item['block']) ? '' : ' '.trim(($item['block_type']??'').' '.$item['block']);
             $house=$item['house'].$block;
             if (isset($zip[1],$site['City'],$site['Street'],$site['Building'])
@@ -263,17 +263,19 @@ function workspace_trip_etrn_explicit_address_parts(string $address): array {
 function workspace_trip_etrn_site_address_parts(string $address): array {
     $city=$streets=$buildings=$blocks=[];
     $region='';
+    $streetType='(?:улица|ул|переулок|пер|проспект|пр-т|шоссе|ш|проезд|пр-д|прд|бульвар|б-р|'
+        .'набережная|наб|аллея|площадь|пл|тупик|туп|дорога|дор|линия|лин|тракт|съезд|въезд|спуск)';
     foreach (array_map('trim',explode(',',$address)) as $part) {
         if (preg_match('/^(?:г(?:ород)?\.?\h+Москва|Москва(?:\h+г\.?)?)$/uiD',$part)) {
             $region='77';
             $city['москва']='г Москва';
         } elseif (preg_match('/^(?:московская\h+обл(?:асть)?\.?|МО)$/uiD',$part)) {
             $region='50';
-        } elseif (preg_match('/^(?:ул(?:ица)?|пер(?:еулок)?|проспект|пр-т|ш(?:оссе)?)\.?\h+/ui',$part)) {
-            return [];
         } elseif (preg_match('/^(?:тер(?:ритория)?\.?\h+[\pL\d].*|[\pL\d].*\h+промышленная\h+зона|(?:квартал|кв-л)\.?\h+[\pL\d-]+)$/uiD',$part)) {
             $territory=preg_replace('/^тер(?:ритория)?\.?\h+/ui','',$part);
             $streets[workspace_trip_etrn_address_key($territory)]=$territory;
+        } elseif (preg_match('/(?:^'.$streetType.'\.?\h+|\h+'.$streetType.'\.?$)/ui',$part)) {
+            return [];
         } elseif (preg_match('~^(?<base>(?:влд?|владение|домовладение|д(?:ом)?|зд(?:ание)?)\.?\h*\d+[\pL\d]*(?:[/\-]\d+[\pL\d]*)?)'.
             '(?:\h+(?<block>(?:стр(?:оение)?|корп(?:ус)?)\.?\h*\d+[\pL\d]*))?$~uiD',$part,$number)) {
             $buildings[workspace_trip_etrn_address_key($number['base'])]=$number['base'];
