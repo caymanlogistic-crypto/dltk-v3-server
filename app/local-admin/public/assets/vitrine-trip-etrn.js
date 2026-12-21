@@ -213,7 +213,7 @@
   }
 
   function eventKey(event) {
-    return event.id ?? [event.title,event.actor,event.at].join('|');
+    return [event.id ?? event.entity ?? [event.title,event.actor,event.at].join('|'),event.status].join('|');
   }
 
   function render(state, result) {
@@ -233,7 +233,9 @@
     const date = result.date?.split('-').reverse().join('.');
     summary.textContent = ['Рейс '+result.row,result.container,date,result.trial ? 'Учебный контур' : ''].filter(Boolean).join(' · ');
     summary.hidden = false;
-    status.textContent = result.statusLabel;
+    const statusLabel = node('span',result.statusLabel);
+    status.replaceChildren(statusLabel);
+    if (result.stage.code && result.statusCell.fill) window.VitrineDisplay?.paint(statusLabel,result.statusCell.fill);
     state.issuerPicker = null;
     if (result.stage.updatedAt) status.append(node('small',' · '+eventDate(result.stage.updatedAt),'cell-muted'));
     if (result.stage.unconfirmed) status.append(node('small',' · новое состояние уточняется','cell-muted'));
@@ -937,13 +939,38 @@
     (event.shiftKey ? stops.at(-1) : stops[0]).focus();
   });
 
+  let statusRevision;
+  let checkingStatusRevision = false;
+  async function refreshStatusRows() {
+    const cells = [...document.querySelectorAll('td[data-column="DY"][data-row]:not([hidden])')];
+    if (!cells.length || document.hidden || checkingStatusRevision) return;
+    checkingStatusRevision = true;
+    try {
+      const url = new URL(dialog.dataset.etrnUrl,location.href);
+      url.searchParams.set('statusRevision','1');
+      const response = await request(url,{cache:'no-store'});
+      if (!response.ok) return;
+      const {revision} = await response.json();
+      if (revision!==statusRevision && (statusRevision!==undefined || revision)) {
+        const rowIds = cells.map(cell=>Number(cell.dataset.row)).filter(row=>row>0);
+        if (rowIds.length) await window.VitrineRows?.refreshManifest({rowIds,keepViewport:true,keepVisible:true});
+      }
+      statusRevision = revision;
+    } catch { /* Retry without clearing the current rows. */ }
+    finally { checkingStatusRevision = false; }
+  }
+
   scope?.repeat(async () => {
     const state = active;
-    if (!state?.result || state.busy || state.issuerOnly || state.issuerPicker || state.confirmDiscard || state.confirmSign || state.result.editable || state.result.canRetry) return;
+    if (!state) return refreshStatusRows();
+    if (!state.result || state.busy || state.issuerOnly || state.issuerPicker || state.confirmDiscard || state.confirmSign || state.result.editable || state.result.canRetry) return;
+    const previous = state.result;
     try {
       const current = await getResult(state);
-      if (active!==state || state.busy || state.confirmDiscard || state.confirmSign
-          || JSON.stringify(current.stage)===JSON.stringify(state.result.stage) && current.canDiscard===state.result.canDiscard) return;
+      if (active!==state || state.result!==previous || state.busy || state.confirmDiscard || state.confirmSign
+          || JSON.stringify(current.stage)===JSON.stringify(previous.stage)
+          && current.statusCell.label===previous.statusCell.label && current.statusCell.fill===previous.statusCell.fill
+          && current.canDiscard===previous.canDiscard) return;
       const focusedTitle = document.activeElement?.dataset.etrnTitleKey;
       const focusedDetail = detail.contains(document.activeElement) || document.activeElement===back;
       render(state,current);

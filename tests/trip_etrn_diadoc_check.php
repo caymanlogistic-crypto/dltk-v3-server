@@ -79,16 +79,16 @@ $draft='00000000-0000-4000-8000-000000000002';
 $entity='00000000-0000-4000-8000-000000000003';
 $stored=['phase'=>'linked','diadoc_box_id'=>$box,'diadoc_message_id'=>$draft,'diadoc_entity_id'=>$entity,
     'updated_at'=>'2026-12-13 12:00:00'];
-expect_draft(workspace_trip_etrn_stage($stored,'dltk')['label']==='Создан черновик в Диадоке',
-    'A confirmed Diadoc draft retains its distinct status after reopening');
+expect_draft(workspace_trip_etrn_stage($stored)['label']==='Черновик · Т1',
+    'A confirmed Diadoc draft retains its draft status after reopening');
 $konturStored=['phase'=>'linked','document_id'=>$box,'title_id'=>$draft,'transportation_id'=>$box,
     'provider_snapshot'=>null,'document_input'=>wjson(['draftProvider'=>'kontur']),'updated_at'=>'2026-12-13 12:00:00',
     'mirror'=>['state'=>'new','titles'=>[],'updatedAt'=>'2026-12-13T12:00:00Z']];
 expect_draft(workspace_trip_etrn_kontur_saved($konturStored)
-    && workspace_trip_etrn_stage($konturStored,'dltk')['label']==='Создан черновик в Контур.Логистике',
-    'An active draft retains its Logistics label with synced data');
+    && workspace_trip_etrn_stage($konturStored)['label']==='Черновик · Т1',
+    'An active draft retains its draft status with synced data');
 $signedKontur=['mirror'=>['state'=>'on-the-way','titles'=>[],'updatedAt'=>'2026-12-13T12:05:00Z']]+$konturStored;
-expect_draft(workspace_trip_etrn_stage($signedKontur,'dltk')['label']==='Ждём получателя · Т3',
+expect_draft(workspace_trip_etrn_stage($signedKontur)['label']==='Ждём получателя · Т3',
     'A signed Logistics draft follows the synced stage');
 $fileId='ON_TRNACLGROT_0_'.$f['consignorEdo'].'_0_20261213_'.$draft;
 $generated='<Файл ИдФайл="'.$fileId.'" ВерсФорм="5.01"><Документ КНД="1110339"><СодИнфГО><СвГО>'

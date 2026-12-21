@@ -177,10 +177,7 @@ expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'
 expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'new','titles'=>[['title'=>'Т1','status'=>'sent'],$draftTitle]]),'Sent title with a later draft cannot be discarded');
 expect_etrn(!workspace_trip_etrn_trial_is_initial_draft(['state'=>'on-the-way','titles'=>[$draftTitle]]),'Transport in progress cannot be discarded');
 
-$statuses=[];
-foreach (['СЭТ (сделать ЭТРН)'=>'#CFE9E4','Ждём водителя'=>'#F7F2D2','Завершена'=>'invalid'] as $name=>$color) {
-    $statuses[vitrine_catalog_key($name)]=['name'=>$name,'color'=>$color];
-}
+$statuses=['waiting-driver'=>['name'=>'Ожидаем водителя','color'=>'#D8E6F4']];
 expect_etrn(workspace_trip_etrn_cell_status('Выбрать оформителя',$statuses)===['label'=>'Выбрать оформителя','fill'=>''],
     'Choosing the issuer is preparation and does not receive a document status fill');
 $firstTitle=['label'=>''];
@@ -196,19 +193,14 @@ expect_etrn(workspace_trip_etrn_cell_label($firstTitle,true,false,'unknown',true
     'Show the applicable preparation step and preserve inaccessible and cancelled states');
 expect_etrn(workspace_trip_etrn_cell_label(['label'=>'Ждём получателя · Т3'],true,false,'unknown',true)==='Ждём получателя · Т3',
     'An existing title keeps its status in the grid');
-expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses)===['label'=>'Ждём водителя · Т4','fill'=>'#F7F2D2'],
-    'A matching base status uses the configured fill and retains its title');
-expect_etrn(workspace_trip_etrn_cell_status('На проверке · Т1',$statuses)===['label'=>'На проверке · Т1','fill'=>''],
-    'An unmatched provider status stays neutral');
-expect_etrn(workspace_trip_etrn_cell_status('Завершена',$statuses)['fill']===workspace_directory_color('Зелёный'),
-    'Completed waybill uses the system green palette');
-expect_etrn(workspace_trip_etrn_cell_status('Ждём перевозчика · Т2',$statuses)['fill']===workspace_directory_color('Синий'),
-    'The waiting carrier stage uses the system blue palette');
-expect_etrn(workspace_trip_etrn_cell_status('Частичная приёмка · Т3',$statuses)['fill']==='',
-    'Waybill-only stages do not receive a color without a directory match');
-expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses,true)
-    ===['label'=>'Ждём водителя · Т4','fill'=>workspace_directory_color('Серый')],
-    'Use the system grey status fill for an external document and preserve the title.');
+expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses,
+    ['code'=>'waiting-driver','displayTitle'=>'Т4'])===['label'=>'Ожидаем водителя · Т4','fill'=>'#D8E6F4'],
+    'An edited automatic dictionary label retains its title and palette group');
+foreach (['draft'=>'Жёлтый','checking'=>'Оранжевый','waiting-carrier'=>'Синий','completed'=>'Зелёный',
+    'revoked'=>'Красный','signature-error'=>'Красный','delivery-rejected'=>'Красный'] as $code=>$color) {
+    expect_etrn(workspace_trip_etrn_status_display($code,'')['fill']===workspace_directory_color($color),
+        'Automatic palette group for '.$code);
+}
 
 $date='2026-12-15';
 $destination='г. Новосибирск, ул. Учебная, д. 2';
@@ -694,7 +686,7 @@ expect_etrn(isset($confirmation['customerInn']),'Empty taxpayer ID cannot confir
 expect_etrn($confirmation===[],'The optional party can be cleared as a whole');
 
 foreach ([
-    'new'=>'Черновик ДЛТК · Т1','r-consignor-signed'=>'На проверке · Т1',
+    'new'=>'Черновик · Т1','r-consignor-signed'=>'На проверке · Т1',
     'r-wait-driver-approve'=>'Ждём водителя · Т2','r-wait-carrier-sign'=>'Ждём перевозчика · Т2',
     'd-wait-storekeeper'=>'Ждём получателя · Т3','d-wait-carrier-sign'=>'Ждём перевозчика · Т4',
     'completed'=>'Завершена','pd-wait-carrier-readdress-sign'=>'Переадресовка · Т7',
@@ -709,4 +701,24 @@ expect_etrn(workspace_trip_etrn_status(['state'=>'pd-carrier-signed','acceptance
 expect_etrn(workspace_trip_etrn_status(['state'=>'pd-carrier-signed'])['label']==='На проверке · Т4','Cannot infer partial acceptance from a tag');
 $rejected=['title'=>'Т2','actor'=>'Перевозчик','status'=>'signature-error'];
 expect_etrn(workspace_trip_etrn_status(['state'=>'completed','titles'=>[$initial,$rejected]])['label']==='Ошибка подписи · Т2','Signature failure');
+$transportation='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+$t1='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+$t3='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+$draft=['transportationId'=>$transportation,'initialTitleId'=>$t1,'state'=>'new',
+    'updatedAt'=>'2026-12-12T11:00:00.001Z','titles'=>[array_replace($initial,['id'=>$t1,'status'=>'draft'])]];
+$checking=['transportationId'=>$transportation,'initialTitleId'=>$t1,'state'=>'r-consignor-signed',
+    'updatedAt'=>'2026-12-12T12:00:00.002Z','titles'=>[$initial+['id'=>$t1]]];
+$checking=workspace_trip_etrn_confirmed_snapshot($checking,$draft);
+expect_etrn(workspace_trip_etrn_confirmed_snapshot($checking,$checking)===$checking
+    && count($checking['titles'])===2,'Replaying a T1 status keeps one history row per event');
+expect_etrn(workspace_trip_etrn_confirmed_snapshot($draft,$checking)===$checking,'Late draft does not roll back T1');
+$unknown=array_replace($checking,['updatedAt'=>'2026-12-12T13:00:00Z','state'=>'','titles'=>[],'currentTitles'=>[]]);
+expect_etrn(workspace_trip_etrn_status(workspace_trip_etrn_confirmed_snapshot($unknown,$checking))['code']==='checking',
+    'Unknown provider state does not erase the confirmed state');
+$wrongTitle=array_replace($checking,['initialTitleId'=>$t3,'state'=>'completed','updatedAt'=>'2026-12-12T14:00:00Z']);
+expect_etrn(workspace_trip_etrn_confirmed_snapshot($wrongTitle,$checking)===$checking,
+    'Reject a different initial title for the same confirmed waybill');
+$verifying=array_replace($recipient,['id'=>$t3,'status'=>'verifying']);
+expect_etrn(workspace_trip_etrn_status(['state'=>'d-wait-consignee-sign','titles'=>[$initial,$verifying]])['label']==='На проверке · Т3',
+    'Use the actual title receiving provider validation');
 echo "ЭТрН · календарь, массы, валидация и состояния Т1–Т7 проверены.\n";

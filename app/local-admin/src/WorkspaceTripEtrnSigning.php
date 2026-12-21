@@ -175,6 +175,7 @@ function workspace_trip_etrn_trial_sign(array $table,array $record,array $input,
         }
         $title=$action['title'];
         $at=gmdate(DATE_ATOM);
+        $previous=$response['snapshot'];
         $response['snapshot']['state']=WORKSPACE_ETRN_SIGNING_TITLES[$title][2];
         $response['snapshot']['updatedAt']=$at;
         $response['snapshot']['titles']=array_values(array_filter($response['snapshot']['titles']??[],
@@ -184,7 +185,7 @@ function workspace_trip_etrn_trial_sign(array $table,array $record,array $input,
         wquery('UPDATE trip_etrn_trial_responses SET response=? WHERE operation_id=? AND box_id=?',
             [wjson($response),$doc['operation_id'],$doc['box_id']]);
         wquery('UPDATE trip_etrn_drafts SET revision=revision+1,provider_snapshot=? WHERE record_id=?',
-            [wjson($response['snapshot']),$doc['record_id']]);
+            [wjson(workspace_trip_etrn_confirmed_snapshot($response['snapshot'],$previous)),$doc['record_id']]);
         workspace_audit(['tableId'=>$table['id'],'recordId'=>$doc['record_id'],'row'=>$fresh['row_num'],'column'=>'DY',
             'label'=>'Учебная подпись ЭТрН','category'=>'trip_etrn','action'=>'trial_sign','after'=>$title]);
         return $fresh;

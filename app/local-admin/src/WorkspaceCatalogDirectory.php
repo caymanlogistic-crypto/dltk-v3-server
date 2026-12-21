@@ -114,7 +114,7 @@ function workspace_catalog_directory_model(): array {
         'margin-rules'=>WORKSPACE_MARGIN_RULE_LABELS,
         'carrier-register-template'=>['A'=>'Заголовок столбца'],
         'status'=>['A'=>'Статус','B'=>'Цвет'],
-        'assignment-statuses','etrn-statuses','etrn-signing-statuses','ezz-statuses'=>['A'=>'Статус','B'=>'Цвет'],
+        'assignment-statuses','etrn-statuses','etrn-signing-statuses',WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG=>['A'=>'Статус','B'=>'Цвет'],
         'terminals-main'=>['A'=>'Терминал','B'=>'Цвет','C'=>'Тарифы','D'=>'Скидки']+
             (workspace_catalog_shows_terminal_requisites($catalog['kind']) ? WORKSPACE_TERMINAL_REQUISITE_LABELS : []),
         'container-types'=>['A'=>'Тип контейнера','B'=>'Цвет типа','C'=>'Порог веса, кг','D'=>'Цвет превышения']+WORKSPACE_CONTAINER_DIMENSION_LABELS,
@@ -287,7 +287,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         }
         $rowIds[] = $entryId;
         if (!$complete && ($requested === null ? count($rows)>=100 : !isset($requested[$entryId]))) continue;
-        $row = ['rowIndex'=>$entryId,'rowLabel'=>count($rowIds),'values'=>$values,'rowActions'=>$canEdit && $kind!=='ezz-statuses',
+        $row = ['rowIndex'=>$entryId,'rowLabel'=>count($rowIds),'values'=>$values,'rowActions'=>$canEdit && !in_array($kind,[WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG],true),
             'singleLine'=>array_fill_keys(array_keys($values),true),'baseHash'=>workspace_catalog_directory_hash($id,$entryId),
             'edits'=>array_fill_keys(array_keys($values),['revision'=>(int)$entry['revision']])];
         if (isset($terminalPrices)) unset($row['singleLine']['D'],$row['edits']['D']);
@@ -404,7 +404,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             FROM workspace_meta WHERE `key`=?",['catalog_details_'.$id])->fetch());
     return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>workspace_palette(),
         'catalogGrid'=>['id'=>$id,'archive'=>$archive,'showAll'=>$showAll,'search'=>$search,'canEdit'=>$canEdit,
-            'canAdd'=>$canEdit && $kind!=='ezz-statuses',
+            'canAdd'=>$canEdit && !in_array($kind,[WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG],true),
             'syncLabel'=>$canEdit && function_exists('workspace_catalog_source_label') ? workspace_catalog_source_label($id) : null,
             'carrierFleet'=>$kind==='carriers','clientManagers'=>$clientManagerCard,
             'hasDetails'=>(bool)$details,'unkeyedCount'=>(int)($details['unkeyedCount'] ?? 0),
