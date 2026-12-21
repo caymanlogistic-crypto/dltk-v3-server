@@ -352,6 +352,11 @@ function workspace_trip_etrn_gar_component_key(string $value): string {
     $value=preg_replace('/^(?:р-н|район)\.?\h+(.+)$/ui','$1 район',trim($value));
     $value=preg_replace('/^(?:квартал)(?=\h)/ui','кв-л',$value);
     $value=preg_replace('/^Москва\h+г\.?$/ui','Москва',$value);
+    foreach (['городской округ'=>'(?:г\.?\h*о\.?|городской\h+округ)',
+        'муниципальный округ'=>'(?:м\.?\h*о\.?|муниципальный\h+округ)'] as $label=>$spelling) {
+        $value=preg_replace('/^'.$spelling.'\h+(.+)$/ui',$label.' $1',$value);
+        $value=preg_replace('/^(.+?)\h+'.$spelling.'$/ui',$label.' $1',$value);
+    }
     return workspace_trip_etrn_address_key($value);
 }
 
@@ -414,7 +419,9 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
         $matched[$matches[0]]=true;
     }
     if (!$foundZip && !isset($matched['Region']) && !isset($matched['City'])) return '';
-    if (!isset($matched[isset($parts['Settlement']) ? 'Settlement' : 'City'],$matched[isset($parts['Street']) ? 'Street' : 'PlanningStructure'])) return '';
+    $street=isset($parts['Street']) ? 'Street' : 'PlanningStructure';
+    if (!isset($matched[isset($parts['Settlement']) ? 'Settlement' : 'City'])
+        || (isset($parts[$street]) && !isset($matched[$street]))) return '';
     return $code;
 }
 

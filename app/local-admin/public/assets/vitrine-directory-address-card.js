@@ -9,7 +9,6 @@
   const message = card.querySelector('[data-address-message]');
   const status = card.querySelector('[data-address-status]');
   const confirmed = card.querySelector('[data-address-confirmed]');
-  const choicesBox = card.querySelector('[data-address-choices]');
   const indexAction = card.querySelector('[data-address-index-action]');
   const indexButton = card.querySelector('[data-address-index]');
   const actions = card.querySelector('[data-address-actions]');
@@ -63,7 +62,6 @@
   function clearCheck() {
     storedConfirmation = false;
     selection = '';
-    choicesBox.hidden = true;
     indexAction.hidden = true;
     indexConflict = null;
     showStatus('Проверьте адрес в Контуре, чтобы сохранить карточку.');
@@ -111,7 +109,6 @@
       return;
     }
     showStatus('Сверяем выбранный адрес с Контуром…');
-    choicesBox.inert = true;
     try {
       const result = await request(context,{action:'verify',choice:candidate.token,acceptedZip,address});
       if (currentAddress() !== address) return;
@@ -128,8 +125,6 @@
       }
     } catch (error) {
       if (currentAddress() === address) showStatus(error.message,'error');
-    } finally {
-      choicesBox.inert = false;
     }
   }
 
@@ -137,7 +132,6 @@
     busy = true;
     storedConfirmation = false;
     selection = '';
-    choicesBox.hidden = true;
     indexAction.hidden = true;
     indexConflict = null;
     showStatus('Проверяем адрес…');
@@ -145,37 +139,8 @@
     try {
       const result = await request(context,{action:'check',address});
       if (currentAddress() !== address) return;
-      if (result.automatic) {
+      if (result.choices.length===1) {
         await verify(result.choices[0],address);
-      } else if (result.choices.length) {
-        const candidates = new Map(result.choices.map(option=>[option.token,option]));
-        const options = result.choices.map(option=>({value:option.token,label:
-          [option.parts.Zip, option.parts.City, option.parts.Street, option.parts.Building].filter(Boolean).join(', ')}));
-        const choicePicker = window.VitrineSelect.create([{value:'',label:'Выберите нужный адрес'},...options],'',
-          {showLabels:true,onSelect:async()=>{
-            const candidate=candidates.get(choicePicker.resolveValue());
-            if (!candidate) {
-              selection = '';
-              indexConflict = null;
-              indexAction.hidden = true;
-              showStatus('Выберите точный адрес для проверки в Контуре.');
-              buttons();
-              return;
-            }
-            busy = true;
-            buttons();
-            try { await verify(candidate,address); }
-            finally {
-              busy = false;
-              buttons();
-              if (!card.contains(document.activeElement)) choicePicker.field.focus();
-            }
-          }});
-        choicePicker.field.setAttribute('aria-labelledby','directory-address-choices-label');
-        card.querySelector('[data-address-choice-select]').replaceChildren(choicePicker.element);
-        choicesBox.hidden = false;
-        showStatus('Проверьте дом и строение в предложенных вариантах.');
-        choicePicker.field.focus();
       } else {
         showStatus(result.notice,'error');
       }

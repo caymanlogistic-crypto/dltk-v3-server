@@ -24,7 +24,6 @@
           </p>
         </div>
         <div data-address-index-action hidden><button class="btn btn-secondary" type="button" data-address-index>Использовать индекс Контура</button></div>
-        <div class="field" data-address-choices hidden><span class="field-label" id="directory-address-choices-label">Варианты адреса</span><div data-address-choice-select></div></div>
       </section>
     </div>
     <footer class="modal-foot">

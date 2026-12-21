@@ -399,6 +399,24 @@ expect_etrn(workspace_directory_address_kontur_result($namedTerritory,$garTerrit
     workspace_directory_address_kontur_result(str_replace('4 стр 2','2 стр 4',$namedTerritory),$garTerritory)===null,
     'Match a planning structure by its name while rejecting a swapped house and structure');
 $directoryScope=[18,1461,229,true];
+$municipalAddress='142450, Московская область, Богородский городской округ, город Старая Купавна, улица Дорожная, дом 15';
+$garMunicipal=['FiasId'=>$garCode,'ZipCode'=>'142450','RegionCode'=>'50',
+    'MunicipalDistrict'=>['Abbreviation'=>'г.о.','Name'=>'Богородский'],
+    'City'=>['Abbreviation'=>'г.','Name'=>'Старая Купавна'],'Street'=>['Abbreviation'=>'ул.','Name'=>'Дорожная'],
+    'Garhouse'=>['Abbreviation'=>'д','Number'=>'15']];
+expect_etrn(workspace_directory_address_kontur_result($municipalAddress,$garMunicipal)['konturFiasId']===$garCode
+    && workspace_directory_address_kontur_result(str_replace('Богородский','Другой',$municipalAddress),$garMunicipal)===null
+    && workspace_directory_address_kontur_result(str_replace('улица Дорожная, ','',$municipalAddress),$garMunicipal)===null,
+    'Match the full name of the municipal district and keep the street and district checks');
+$possession='141870, Московская обл, м.о. Дмитровский, с. Белый Раст, влд 112 стр 1';
+$garPossession=['FiasId'=>$garCode,'ZipCode'=>'141870','RegionCode'=>'50',
+    'MunicipalDistrict'=>['Abbreviation'=>'м.о.','Name'=>'Дмитровский'],
+    'Settlement'=>['Abbreviation'=>'с.','Name'=>'Белый Раст'],
+    'Garhouse'=>['Abbreviation'=>'влд','Number'=>'112','AddAbbreviation1'=>'стр','AddNumber1'=>'1']];
+$confirmedPossession=workspace_directory_address_kontur_result($possession,$garPossession);
+expect_etrn(($confirmedPossession['konturFiasId']??'')===$garCode && $confirmedPossession['parts']['Street']===''
+    && workspace_directory_address_kontur_result(str_replace('стр 1','стр 2',$possession),$garPossession)===null,
+    'An exact GAR possession can lack a street while a different building is refused');
 $pendingKontur=$parsedKontur;
 unset($pendingKontur['konturFiasId']);
 $_SESSION['directoryAddressChoices']['qa']=['scope'=>$directoryScope,'record'=>$pendingKontur,'until'=>time()+60];
