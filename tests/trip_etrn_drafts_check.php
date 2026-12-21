@@ -44,6 +44,32 @@ expect_etrn(workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А187АА
     'vehicleOwnership'=>'1','vehicleMaxWeight'=>'20.00',
 ],'A T2 without a trailer only supplies the tractor.');
 
+$sentEzz=[
+    'cargoName'=>'Груз из заявки','cargoPlaces'=>'42','cargoGross'=>'24918','cargoNet'=>'22000',
+    'supplyTime'=>'2026-12-22T18:00','vehicleType'=>'Седельный автопоезд','vehicleWeight'=>'21','vehicleVolume'=>'90',
+    'shipperInn'=>'7700000001','shipperPhone'=>'+7 900 000 00 04','senderParticipant'=>'2BM-EXAMPLE',
+    'carrierInn'=>'770000000002','carrierPhone'=>'Не указан','recipientParticipant'=>'2BM-CARRIER',
+    'points'=>[['address'=>'Учебная погрузка'],['address'=>'Учебная выгрузка']],
+];
+$sentStamp=['contractParties'=>['shipperKpp'=>'770001001'],'planDefaults'=>['supplyTime'=>'2026-12-22T18:00']];
+$tripFields=['cargoName'=>'Название из рейса','gross'=>'24000','consignorInn'=>'7700000001',
+    'consignorKpp'=>'770001001','carrierInn'=>'770000000002'];
+$route=['deliveries'=>[]];
+$defaults=workspace_trip_etrn_sent_ezz_fields($sentEzz,$sentStamp,$tripFields,$route,['C'=>'с 18 до 20 - 22.12.26']);
+expect_etrn($defaults===['origin'=>'Учебная погрузка','destination'=>'Учебная выгрузка','loadingPlan'=>'2026-12-22T18:00',
+    'cargoPlaces'=>'42','net'=>'22000','vehicleType'=>'Седельный автопоезд','consignorPhone'=>'+7 (900) 000 00 04',
+    'consignorEdo'=>'2BM-EXAMPLE','carrierEdo'=>'2BM-CARRIER'],
+    'Sent T1 supplies missing equivalents without waiting for a carrier reply or inventing assigned equipment');
+$changed=workspace_trip_etrn_sent_ezz_fields($sentEzz,$sentStamp,
+    array_replace($tripFields,['gross'=>'21000','consignorKpp'=>'770002001']),['deliveries'=>['A','B']],
+    ['C'=>'с 10 до 12 - 23.12.26','E'=>'Другой терминал','K'=>'Несколько точек']);
+expect_etrn($changed===['cargoPlaces'=>'42','vehicleType'=>'Седельный автопоезд','carrierEdo'=>'2BM-CARRIER'],
+    'Changed sources and an incompatible gross preserve the current trip and do not mix the old values');
+$fromContainer=$sentStamp+['selections'=>['cargoLength'=>['keys'=>['cargoPlaces','cargoLength']]]];
+$defaults=workspace_trip_etrn_sent_ezz_fields($sentEzz,$fromContainer,$tripFields,$route,[],['carrier'=>'2BE']);
+expect_etrn(!isset($defaults['cargoPlaces']) && !isset($defaults['carrierEdo']),
+    'One selected container is not a cargo count and a different operator does not supply an EDO ID');
+
 expect_etrn(workspace_trip_etrn_readiness([
     'cargoPlaces'=>['required'=>true,'value'=>'3'],
     'gross'=>['required'=>true,'value'=>''],

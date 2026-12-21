@@ -697,9 +697,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $definitions=WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS;
     $diadocUnavailable=false;
     $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
-    $observerSources=[];
+    $observerSources=$sentEzzFields=[];
     $sources=$canDraft ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,true,
-        $sourceLabels,$partyCards,$diadoc && ($doc['phase']??null)==='pending',$directoryCache) : [];
+        $sourceLabels,$partyCards,$diadoc && ($doc['phase']??null)==='pending',$directoryCache,$sentEzzFields) : [];
     if ($canDraft) {
         $sources['waybillDate']=(new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow')))->format('Y-m-d');
         $sourceLabels['waybillDate']='Дата подготовки Т1';
@@ -738,6 +738,31 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     unset($saved['observers'],$saved['loadingTimezone']);
     $manualSources=$canDraft ? workspace_trip_etrn_manual_sources($sources,$record,$routeDetails) : [];
     $documentInput=$canDraft ? json_decode($doc['document_input']??'null',true,32,JSON_THROW_ON_ERROR) : null;
+    // A later T1 fill does not invalidate a manual entry tied to unchanged trip sources.
+    if ((isset($sentEzzFields['gross']) || isset($sentEzzFields['net'])) && (isset($saved['gross']) || isset($saved['net']))) {
+        [$beforeEzz]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
+        $gross=workspace_trip_etrn_weight_number(($beforeEzz['gross']??'') ?: ($sentEzzFields['gross']??''));
+        $net=workspace_trip_etrn_weight_number(($beforeEzz['net']??'') ?: ($sentEzzFields['net']??''));
+        if ($gross!==null && $net!==null && $net>$gross) unset($sentEzzFields['gross'],$sentEzzFields['net']);
+    }
+    $sentAddresses=[];
+    foreach ($sentEzzFields as $name=>$value) {
+        if (($sources[$name]??'')!=='') continue;
+        $sources[$name]=$value;
+        $sourceLabels[$name]='Отправленный Т1 ЭЗЗ';
+        if ($name==='origin') $routeDetails['origin']=$sentAddresses[$name]=$value;
+        if ($name==='destination') {
+            $routeDetails['deliveries']=[$value];
+            $sentAddresses[$name]=$value;
+        }
+    }
+    if ($sentAddresses) {
+        foreach ($sentAddresses as $name=>$address) {
+            preg_match('/^\s*(\d{6})(?:\D|$)/u',$address,$postal);
+            $sentAddresses[$name.'Zip']=$postal[1]??'';
+        }
+        $sources=array_replace($sources,workspace_trip_etrn_enrich_addresses($sentAddresses,$refresh??false,$sourceLabels));
+    }
     $columnLabels=array_column($table['columns'],'label','letter');
     [$values,$previous,,$requiredConfirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
     $editable=$canDraft && in_array($doc['phase']??null,[null,'local','discarded'],true);
