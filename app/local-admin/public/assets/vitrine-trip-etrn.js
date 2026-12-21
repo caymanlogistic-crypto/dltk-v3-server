@@ -45,6 +45,7 @@
     role+'Inn', role+'Kpp', role+'Edo', role+'Phone',
     ...(role==='customer' ? ['customerContract'] : []),
   ]);
+  const addressPart = /^(origin|destination)(?:Zip|Region|City|Street|Building)$/;
   const groups = [
     ['Стороны',['consignor','carrier','consignee','customer','forwarder']],
     ['Маршрут',['origin','destination']],
@@ -53,8 +54,8 @@
     ['Реквизиты сторон',partyRequisites],
     ['Дополнительные реквизиты',['number','waybillDate','deliveryDate','orderNumber','orderDate','loadingParty',
       'cargoCondition','package','seal','weightMethod']],
-    ['Адреса для Диадока',['originZip','originRegion','originCity','originStreet','originBuilding',
-      'destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding']],
+    ['Реквизиты адресов',['originAddressCode','originZip','originRegion','originCity','originStreet','originBuilding',
+      'destinationAddressCode','destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding']],
     ['Погрузка и реквизиты Т1',['driverPhone','driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate',
       'mark','containerCode','loadingArrival','loadingDeparture','loadingPlaces','loadingTimezone',
       'loaderMode','loaderName','loaderInn','loaderPhone','loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
@@ -224,6 +225,7 @@
     state.preparationRestricted = result.preparationRestricted;
     state.preparationFailed = false;
     state.inputs = new Map();
+    state.activeAddressCodes = new Map(['origin','destination'].map(side=>[side,Boolean(result.fields[side+'AddressCode']?.value)]));
     state.fieldErrors = new Set(result.invalidFields ?? []);
     state.contractSelection = state.contractPicker = null;
     state.progress = [];
@@ -410,10 +412,28 @@
       heading.append(' ',progress);
       const partyDetails = names===partyRequisites;
       const block = node('div',null,partyDetails ? null : 'vitrine-invoice-party-fields');
-      section.append(heading,block);
+      section.append(heading);
       const visible = names.filter(name=>result.fields[name]);
-      if (partyDetails) renderPartyRequisites(state,block,visible,result.fields);
-      else for (const name of visible) block.append(renderField(state,name,result.fields[name]));
+      if (names.includes('originAddressCode')) {
+        for (const side of ['origin','destination']) {
+          const code = side+'AddressCode';
+          if (result.fields[code]) {
+            const codeRow = node('div',null,'vitrine-invoice-party-fields');
+            codeRow.append(renderField(state,code,result.fields[code]));
+            section.append(codeRow);
+          }
+          const parts = visible.filter(name=>name.match(addressPart)?.[1]===side);
+          if (!parts.length) continue;
+          const partRow = node('div',null,'vitrine-invoice-party-fields');
+          partRow.dataset.etrnAddressParts = side;
+          for (const name of parts) partRow.append(renderField(state,name,result.fields[name]));
+          section.append(partRow);
+        }
+      } else {
+        section.append(block);
+        if (partyDetails) renderPartyRequisites(state,block,visible,result.fields);
+        else for (const name of visible) block.append(renderField(state,name,result.fields[name]));
+      }
       if (names.includes('forwarder') && result.fields.observers) {
         const rows = result.observers.map(({label,inn,kpp,operator,participantId})=>[label,
           inn && !label.includes(inn) ? 'ИНН '+inn : '',kpp && !label.includes(kpp) ? 'КПП '+kpp : '',operator,participantId]);
@@ -499,7 +519,30 @@
   }
 
   function updateProgress(state) {
-    const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
+    const rawValue = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
+    const value = name => {
+      if (name==='originAddressCode' || name==='destinationAddressCode') {
+        const address = name.slice(0,-'AddressCode'.length);
+        if (rawValue(address)!==state.result.fields[address]?.value?.trim()) return '';
+      }
+      return rawValue(name);
+    };
+    for (const [side,previous] of state.activeAddressCodes) {
+      const current = Boolean(value(side+'AddressCode'));
+      const partRow = fields.querySelector('[data-etrn-address-parts="'+side+'"]');
+      if (partRow) partRow.hidden = current && !partRow.contains(document.activeElement);
+      if (current===previous) continue;
+      state.activeAddressCodes.set(side,current);
+      for (const [name,control] of state.inputs) {
+        if (name.match(addressPart)?.[1]!==side) continue;
+        if (current) {
+          control.set(control.initial);
+          control.explicitEdit = false;
+        } else if (!control.explicitEdit) {
+          control.set('');
+        }
+      }
+    }
     if (state.contractPicker) refreshContracts(state,value);
     for (const [role,element] of state.partyNames) element.title = element.textContent = value(role);
     const rules = state.result.requiredRules ?? {};
@@ -533,10 +576,13 @@
         const input = document.getElementById('trip-etrn-'+name);
         const field = state.result.fields[name];
         const current = value(name);
-        const mandatory = !inactive.has(name) && required(name);
+        const side = name.match(addressPart)?.[1];
+        const covered = Boolean(side && value(side+'AddressCode'));
+        const mandatory = !covered && !inactive.has(name) && required(name);
         const review = Boolean(field.confirmPartyIdentity) && (current===field.value || !current);
-        const issue = !inactive.has(name) && (state.fieldErrors.has(name) || review);
+        const issue = !covered && !inactive.has(name) && (state.fieldErrors.has(name) || review);
         if (input) {
+          if (name==='originAddressCode' || name==='destinationAddressCode') input.value = current;
           input.toggleAttribute('data-etrn-missing',mandatory && !current);
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
@@ -545,7 +591,10 @@
           const label = input.closest('.vitrine-invoice-field').querySelector('label');
           label.textContent = label.dataset.etrnLabel+(mandatory && !field.readOnly ? ' *' : '');
         }
-        if (mandatory || review) {
+        if (covered) {
+          total++;
+          filled++;
+        } else if (mandatory || review) {
           total++;
           if (current && !issue) filled++;
         } else if (issue) invalidOptional = true;
@@ -562,6 +611,7 @@
 
   function renderField(state,name,field,displayLabel=fieldLabels[name] ?? field.label) {
     const wrap = node('div',null,'vitrine-invoice-field');
+    const addressCode = name==='originAddressCode' || name==='destinationAddressCode';
     const label = node('label',displayLabel,'field-label');
     label.dataset.etrnLabel = displayLabel;
     label.title = field.label;
@@ -608,6 +658,7 @@
         : ['deliveryDate','orderDate','waybillDate','driverLicenseDate'].includes(name) ? 'date' : 'text';
       input.value = field.value;
       if (name==='trailer') input.placeholder = 'Не назначен';
+      if (addressCode) input.placeholder = 'Не определён';
       if (options) input.value = options.find(option=>option.value===field.value)?.label ?? field.value;
       input.maxLength = 1000;
       input.readOnly = field.readOnly;
@@ -621,7 +672,7 @@
     }
     input.id = 'trip-etrn-'+name;
     input.setAttribute('aria-label',field.label);
-    if (input.value.length>35) input.title = input.value;
+    if (!addressCode && input.value.length>35) input.title = input.value;
     note.hidden = !note.textContent;
     note.id = input.id+'-hint';
     if (!note.hidden) input.setAttribute('aria-describedby',note.id);
@@ -633,7 +684,7 @@
       : null;
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
     if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
-      trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name)});
+      trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name) || addressPart.test(name)});
     return wrap;
   }
 

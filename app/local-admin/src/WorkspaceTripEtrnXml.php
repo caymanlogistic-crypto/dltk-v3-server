@@ -4,9 +4,12 @@ declare(strict_types=1);
 const WORKSPACE_ETRN_PHONE_NOT_SPECIFIED='Не указан';
 const WORKSPACE_ETRN_PHONE_FIELDS=['consignorPhone','carrierPhone','consigneePhone','customerPhone',
     'driverPhone','loaderPhone','loadingOwnerPhone','redirectPhone'];
+const WORKSPACE_ETRN_ADDRESS_PARTS=['Zip','Region','City','Street','Building'];
 
 const WORKSPACE_ETRN_DIADOC_FIELDS=[
     'waybillDate'=>['Дата накладной','F',true],
+    'originAddressCode'=>['Код ФИАС погрузки','E',false],
+    'destinationAddressCode'=>['Код ФИАС выгрузки','K',false],
     'originZip'=>['Индекс погрузки','E',true], 'originRegion'=>['Код региона погрузки','E',true],
     'originCity'=>['Населённый пункт погрузки','E',true], 'originStreet'=>['Улица или территория погрузки','E',true],
     'originBuilding'=>['Дом или строение погрузки','E',true],
@@ -43,6 +46,11 @@ function workspace_trip_etrn_diadoc_required(array $fields): array {
         if ($always || str_starts_with($name,'trailer') && ($fields['trailer']??'')!==''
             || $name==='customerPhone' && ($fields['forwarder']??'')==='Да') $required[]=$name;
     }
+    foreach (['origin','destination'] as $side) {
+        if (workspace_trip_etrn_gar_id($fields[$side.'AddressCode']??null)==='') continue;
+        $parts=array_map(static fn(string $suffix): string=>$side.$suffix,WORKSPACE_ETRN_ADDRESS_PARTS);
+        $required=array_values(array_diff($required,$parts));
+    }
     if (($fields['loaderMode']??'')==='2') $required=[...$required,'loaderName','loaderInn','loaderPhone'];
     if (($fields['loadingOwnerMode']??'')==='2') $required=[...$required,'loadingOwnerName','loadingOwnerInn','loadingOwnerPhone'];
     if (($fields['loadingOwnerMode']??'')==='3') $required[]='loadingOwnerReason';
@@ -55,6 +63,7 @@ function workspace_trip_etrn_diadoc_validate(string $name,string $value): void {
     $ok=in_array($name,WORKSPACE_ETRN_PHONE_FIELDS,true)
         ? $value===WORKSPACE_ETRN_PHONE_NOT_SPECIFIED || preg_match('/^\+?[0-9 ()-]{7,20}$/D',$value)===1
         : match ($name) {
+        'originAddressCode','destinationAddressCode'=>workspace_trip_etrn_gar_id($value)!=='',
         'originZip','destinationZip'=>preg_match('/^[0-9]{6}$/D',$value)===1,
         'originRegion','destinationRegion'=>preg_match('/^[0-9]{2}$/D',$value)===1,
         'containerCode'=>preg_match('/^[0-9A-Z]{2}$/D',$value)===1,
@@ -75,6 +84,18 @@ function workspace_trip_etrn_diadoc_validate(string $name,string $value): void {
         $label=(WORKSPACE_ETRN_DIADOC_FIELDS+WORKSPACE_TRIP_ETRN_FIELDS)[$name][0];
         throw new ApiError('etrn_field','Проверьте поле «'.$label.'».',422,['field'=>$name]);
     }
+}
+
+function workspace_trip_etrn_gar_id(mixed $value): string {
+    return is_string($value) && preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD',$value)
+        && $value!=='00000000-0000-0000-0000-000000000000' ? strtolower($value) : '';
+}
+
+function workspace_trip_etrn_address_part_side(string $name): string {
+    foreach (['origin','destination'] as $side) {
+        if (str_starts_with($name,$side) && in_array(substr($name,strlen($side)),WORKSPACE_ETRN_ADDRESS_PARTS,true)) return $side;
+    }
+    return '';
 }
 
 function workspace_trip_etrn_xml_node(DOMNode $parent,string $name,array $attributes=[],?string $text=null): DOMElement {
@@ -101,6 +122,10 @@ function workspace_trip_etrn_xml_party(DOMElement $parent,string $tag,array $fie
 function workspace_trip_etrn_xml_address(DOMElement $parent,string $tag,array $fields,string $name): void {
     $node=workspace_trip_etrn_xml_node($parent,$tag,['Comment'=>$fields[$name]]);
     $node=workspace_trip_etrn_xml_node($node,'AddressLogisticsWaybill');
+    if (($code=workspace_trip_etrn_gar_id($fields[$name.'AddressCode']??null))!=='') {
+        workspace_trip_etrn_xml_node($node,'AddressCode',[],$code);
+        return;
+    }
     workspace_trip_etrn_xml_node($node,'RussianAddress',['ZipCode'=>$fields[$name.'Zip'],'Region'=>$fields[$name.'Region'],
         'City'=>$fields[$name.'City'],'Street'=>$fields[$name.'Street'],'Building'=>$fields[$name.'Building']]);
 }
@@ -118,7 +143,12 @@ function workspace_trip_etrn_xml_name(string $text): array {
 
 function workspace_trip_etrn_diadoc_xml(array $f): string {
     $f+=array_fill_keys(array_keys(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS),'')+['container'=>''];
-    foreach ($f as $name=>$value) workspace_trip_etrn_diadoc_validate($name,$value);
+    $values=$f;
+    foreach (['origin','destination'] as $side) {
+        if (workspace_trip_etrn_gar_id($f[$side.'AddressCode'])==='') continue;
+        foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) unset($values[$side.$part]);
+    }
+    foreach ($values as $name=>$value) workspace_trip_etrn_diadoc_validate($name,$value);
     if ($f['loadingArrival']!=='' && $f['loadingDeparture']!=='' && $f['loadingDeparture']<$f['loadingArrival']) {
         throw new ApiError('etrn_field','Убытие с погрузки раньше прибытия.',422,['field'=>'loadingDeparture']);
     }

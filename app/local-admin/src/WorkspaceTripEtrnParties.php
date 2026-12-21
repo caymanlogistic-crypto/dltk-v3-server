@@ -83,7 +83,8 @@ function workspace_trip_etrn_diadoc_participant(string $inn,string $kpp,string $
     }
 }
 
-function workspace_trip_etrn_party_lookup(string $provider,array $criteria,bool $refresh,callable $query,?bool &$unavailable=null): string {
+function workspace_trip_etrn_party_lookup(string $provider,array $criteria,bool $refresh,callable $query,?bool &$unavailable=null,
+    int $positiveTtl=3600): string {
     try {
         $entry=integrations_read()[$provider];
         if (!$entry['enabled'] || !integrations_has_keys($provider,$entry['keys'])) return '';
@@ -97,7 +98,7 @@ function workspace_trip_etrn_party_lookup(string $provider,array $criteria,bool 
         if (!$refresh) return '';
         try {
             $value=$query($entry['keys']);
-            $ttl=$value==='' ? 300 : 3600;
+            $ttl=$value==='' ? 300 : $positiveTtl;
         } catch (IntegrationServiceError $error) {
             $value='';
             $ttl=60;
@@ -336,6 +337,98 @@ function workspace_trip_etrn_enrich_addresses(array $sources,bool $refresh,array
         }
     }
     return $sources;
+}
+
+function workspace_trip_etrn_gar_component_key(string $value): string {
+    $value=preg_replace('/^(?:р-н|район)\.?\h+(.+)$/ui','$1 район',trim($value));
+    $value=preg_replace('/^(?:квартал)(?=\h)/ui','кв-л',$value);
+    $value=preg_replace('/^Москва\h+г\.?$/ui','Москва',$value);
+    return workspace_trip_etrn_address_key($value);
+}
+
+function workspace_trip_etrn_gar_response_code(string $address,array $resolved): string {
+    $code=workspace_trip_etrn_gar_id($resolved['FiasId']??null);
+    $house=$resolved['Garhouse']['Number']??'';
+    $region=$resolved['RegionCode']??null;
+    if ($code==='' || !is_string($house) || $house==='' || isset($resolved['RoomWithinBuilding']['Number'])
+        || isset($resolved['RoomWithinApartment']['Number']) || !is_string($resolved['Garhouse']['Abbreviation']??null)
+        || !is_string($region) || !preg_match('/^\d{2}$/D',$region)) return '';
+    $houseType=$resolved['Garhouse']['Abbreviation'];
+    $foundZip=preg_match('/^\s*(\d{6})(?:\D|$)/u',$address,$zip)===1;
+    if ($foundZip && $zip[1]!==($resolved['ZipCode']??null)) return '';
+    $address=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
+    $components=array_values(array_filter(array_map('trim',explode(',',$address)),'strlen'));
+    $building=array_pop($components)??'';
+    while ($components && preg_match('/^(?:корп(?:ус)?|к|стр(?:оение)?)\.?\h*\d/ui',$building)
+        && preg_match('/^(?:(?:д(?:ом)?|влд?|владение|корп(?:ус)?|к|стр(?:оение)?)\.?\h*)?\d/ui',end($components))) {
+        $building=array_pop($components).' '.$building;
+    }
+    // A house, a structure and a plot with the same number are different objects.
+    $buildingKey=static function(string $value): string {
+        $value=preg_replace('/\bк\.?\h*(?=\d)/ui','корп ',$value);
+        $value=preg_replace('/^(?:домовладение|владение|влд?)\.?\h*(?=\d)/ui','вл ',$value);
+        return workspace_trip_etrn_address_key($value);
+    };
+    for ($index=1;$index<=2;$index++) {
+        $number=$resolved['Garhouse']['AddNumber'.$index]??'';
+        $abbreviation=$resolved['Garhouse']['AddAbbreviation'.$index]??'';
+        if (!is_string($number) || !is_string($abbreviation)) return '';
+        if ($number!=='') $house.=' '.$abbreviation.' '.$number;
+    }
+    if ($buildingKey($building)!==$buildingKey($houseType.' '.$house)
+        && !(in_array($houseType,['д','дом'],true) && $buildingKey($building)===$buildingKey($house))) return '';
+    $parts=[];
+    foreach (['MunicipalDistrict','UrbanSettlement','District','City','Settlement','PlanningStructure','Street'] as $name) {
+        $value=$resolved[$name]['Name']??null;
+        $abbr=$resolved[$name]['Abbreviation']??'';
+        if (!is_string($value) || $value==='' || !is_string($abbr)) continue;
+        $keys=[workspace_trip_etrn_gar_component_key($abbr.' '.$value)];
+        if (in_array($name,['City','Settlement','Street'],true)) $keys[]=workspace_trip_etrn_gar_component_key($value);
+        if ($name==='MunicipalDistrict' && $region==='77' && preg_match('/^муниципальный\h+округ\h+(.+)$/ui',$value,$district)) {
+            $keys[]=workspace_trip_etrn_gar_component_key($district[1].' район');
+        }
+        $parts[$name]=array_unique($keys);
+    }
+    if ($region==='77') $parts['City']??=['москва'];
+    $matched=[];
+    foreach ($components as $component) {
+        $key=workspace_trip_etrn_gar_component_key($component);
+        if (in_array($key,['россия','рф'],true)) continue;
+        if ($key==='москва' && $region!=='77') return '';
+        if (in_array($key,['московскаяобл','мо'],true)) {
+            if ($region!=='50') return '';
+            $matched['Region']=true;
+            continue;
+        }
+        $matches=array_keys(array_filter($parts,static fn(array $keys): bool=>in_array($key,$keys,true)));
+        if (count($matches)!==1) return '';
+        $matched[$matches[0]]=true;
+    }
+    if (!$foundZip && !isset($matched['Region']) && !isset($matched['City'])) return '';
+    if (!isset($matched[isset($parts['Settlement']) ? 'Settlement' : 'City'],$matched[isset($parts['Street']) ? 'Street' : 'PlanningStructure'])) return '';
+    return $code;
+}
+
+function workspace_trip_etrn_gar_lookup(string $address,bool $refresh): string {
+    if ($address==='' || mb_strlen($address)>300) return '';
+    return workspace_trip_etrn_party_lookup('diadoc',['gar-address-v1',$address],$refresh,
+        static function() use($address): string {
+            $requestAddress=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
+            $params=['address'=>$requestAddress];
+            $lookup=static function(string $access) use($params): array {
+                $query=http_build_query($params,'','&',PHP_QUERY_RFC3986);
+                $body=integration_diadoc_http(INTEGRATION_DIADOC_API.'/V1/ParseGarAddress?'.$query,
+                    ['Authorization: Bearer '.$access,'Accept: application/json'],null,1048576);
+                return trim($body)==='' ? [] : integration_diadoc_json($body);
+            };
+            try {
+                $result=$lookup(integration_diadoc_access(true));
+            } catch (IntegrationServiceError $error) {
+                if ($error->httpStatus!==401) throw $error;
+                $result=$lookup(integration_diadoc_access(true,refresh:true));
+            }
+            return workspace_trip_etrn_gar_response_code($address,$result);
+        },positiveTtl:7776000);
 }
 
 function workspace_trip_etrn_catalog_updates(string $role,array $card,array $sources,array $values,array $labels): array {
