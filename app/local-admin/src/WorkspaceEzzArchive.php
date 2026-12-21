@@ -209,13 +209,14 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
     $local=workspace_ezz_document((int)$trip['id']);
     $history=workspace_ezz_history((int)$trip['id'],(int)($local['revision']??0));
     $status=workspace_ezz_archive_status($archive);
-    if (!empty($archive['externalSync'])) {
+    if (!empty($archive['externalSync']) && empty($archive['statusObservedAt'])) {
         $history[]=['title'=>'Т1','label'=>workspace_ezz_status_label($status),'reason'=>'Контур.Диадок','observedAt'=>$archive['observedAt']];
-        if (in_array($status,['accepted','rejected'],true) && !empty($archive['statusObservedAt'])) {
-            $history[]=['title'=>'Т2','label'=>workspace_ezz_status_label($status),'reason'=>'','observedAt'=>$archive['statusObservedAt']];
-        }
     } else {
         $history[]=['title'=>'Т1','label'=>'Отправленный титул сохранён в архиве','reason'=>'','observedAt'=>$archive['observedAt']];
+        if (!empty($archive['externalSync']) && !empty($archive['statusObservedAt'])) {
+            $title=in_array($status,['accepted','rejected','accepted_partial'],true) ? 'Т2' : 'Т1';
+            $history[]=['title'=>$title,'label'=>workspace_ezz_status_label($status),'reason'=>'Контур.Диадок','observedAt'=>$archive['statusObservedAt']];
+        }
     }
     usort($history,static fn(array $a,array $b): int=>strtotime($a['observedAt'])<=>strtotime($b['observedAt']));
     foreach ($history as $index=>&$event) $event['revision']=$index+1;
