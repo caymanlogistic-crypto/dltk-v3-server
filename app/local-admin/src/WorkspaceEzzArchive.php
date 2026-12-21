@@ -5,22 +5,30 @@ function workspace_ezz_archive_sources(): array {
     return workspace_client_catalog_metadata('ezz_verified_archive_v1');
 }
 
-function workspace_ezz_archived_trips(array $ids): array {
+function workspace_ezz_archived_trips(array $ids,?array &$parallel=null): array {
     $historical=array_intersect_key(workspace_ezz_archive_sources()['trips']??[],array_fill_keys($ids,true));
     if (!$ids || !workspace_ezz_synced_status_available()) return $historical;
     $synced=[];
     foreach (array_chunk($ids,500) as $batch) {
         $marks=implode(',',array_fill(0,count($batch),'?'));
-        foreach (wquery("SELECT s.record_id,s.evidence,d.state,
+        foreach (wquery("SELECT s.record_id,s.evidence,d.state,d.box_id,d.message_id,d.entity_id,
             d.pending_json IS NOT NULL OR d.send_pending_json IS NOT NULL AS pending,
             r.values_json->>'$.F' AS trip_day,r.values_json->>'$.H' AS trip_container
             FROM trip_ezz_synced_status s JOIN records r ON r.id=s.record_id AND r.archived=FALSE
             LEFT JOIN trip_ezz_documents d ON d.record_id=s.record_id
             WHERE s.evidence IS NOT NULL AND s.record_id IN ($marks)",$batch) as $row) {
-            if ($row['pending'] || $row['state']!==null) continue;
+            if ($row['pending'] || ($row['state']!==null && ($row['state']!=='draft' || $parallel===null))) continue;
             $evidence=json_decode($row['evidence'],true,flags:JSON_THROW_ON_ERROR);
             if (workspace_trip_date_key($row['trip_day'])!==$evidence['shipmentDate']
                 || strtoupper(preg_replace('/\s+/','',(string)$row['trip_container']))!==$evidence['container']) continue;
+            if ($row['state']==='draft') {
+                $external=array_map('workspace_ezz_archive_guid',[$evidence['box']??null,$evidence['message']??null,$evidence['entity']??null]);
+                $own=array_map('workspace_ezz_archive_guid',[$row['box_id'],$row['message_id'],$row['entity_id']]);
+                if (!in_array(null,$external,true) && $external!==$own && !in_array($evidence['status'],['draft','needs_review','observed'],true)) {
+                    $parallel[(int)$row['record_id']]=$evidence;
+                }
+                continue;
+            }
 
             $old=$historical[$row['record_id']]??null;
             if ($old!==null) {

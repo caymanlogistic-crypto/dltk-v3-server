@@ -308,7 +308,8 @@ function workspace_ezz_endpoint(string $method): never {
     if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
     $canPrepare=workspace_role_matrix_can('trip.ezz');
     $mayManage=$canPrepare && $trip['mayManage'];
-    $archive=workspace_ezz_archived_trips([$id])[$id]??null;
+    $parallel=[];
+    $archive=workspace_ezz_archived_trips([$id],$parallel)[$id]??null;
     if ($archive!==null) {
         if ($method==='POST') workspace_ezz_require_unissued($id);
         json_response(workspace_ezz_archived_detail($trip,$archive));
@@ -427,6 +428,19 @@ function workspace_ezz_endpoint(string $method): never {
     $label=workspace_ezz_status_label($status??($canPreview ? 'preview' : 'preparing'));
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
     unset($draftSource['contractChoice']);
+    $sourceMessage=match ($reviewKind) {
+        'conflict'=>'Контур изменил черновик. В карточке показан сохранённый ввод для сверки.',
+        'rejected'=>in_array($state,['sent','accepted','rejected'],true)
+            ? 'Статус и история относятся к отправленному документу. Ниже показаны правки черновика для сверки.'
+                .($state==='accepted' && $reply ? ' '.$reply : '')
+            : 'Контур не принял правки черновика. Ввод сохранён для исправления.',
+        default=>$reply ?: '',
+    };
+    if ($state==='draft' && isset($parallel[$id])) {
+        $external=$parallel[$id];
+        $sourceMessage=trim($sourceMessage.' Найдена внешняя ЭЗЗ №'.$external['number'].' — '
+            .workspace_ezz_status_label(workspace_ezz_archive_status($external)).'.');
+    }
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
         'statusColor'=>workspace_ezz_status_color($status),
         'sendingLabel'=>workspace_ezz_status_label('sending_now'),
@@ -452,14 +466,7 @@ function workspace_ezz_endpoint(string $method): never {
         'sourceNotes'=>(object)$notes,
         'history'=>workspace_ezz_history($id,$revision),
         'reference'=>$document ? workspace_ezz_reference($document) : null,
-        'sourceMessage'=>match ($reviewKind) {
-            'conflict'=>'Контур изменил черновик. В карточке показан сохранённый ввод для сверки.',
-            'rejected'=>in_array($state,['sent','accepted','rejected'],true)
-                ? 'Статус и история относятся к отправленному документу. Ниже показаны правки черновика для сверки.'
-                    .($state==='accepted' && $reply ? ' '.$reply : '')
-                : 'Контур не принял правки черновика. Ввод сохранён для исправления.',
-            default=>$reply ?: '',
-        },
+        'sourceMessage'=>$sourceMessage,
         'pendingRemote'=>$mayManage && $pendingRemote,
         'pendingSend'=>$mayManage && $pendingSend,
         'remoteReview'=>$reviewDraft!==null,
