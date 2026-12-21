@@ -75,7 +75,8 @@ function diadoc_invoice_trip_result(array $trips,?string $from,?string $to,bool 
     if ($from>$to) return ['state'=>'date_review'];
     $earliest=(new DateTimeImmutable($from))->modify('-'.DIADOC_INVOICE_TRIP_TOLERANCE_DAYS.' days')->format('Y-m-d');
     $latest=(new DateTimeImmutable($to))->modify('+'.DIADOC_INVOICE_TRIP_TOLERANCE_DAYS.' days')->format('Y-m-d');
-    if (($estimated ? $latest : $to)<CARRIER_INBOX_CUTOFF) return ['state'=>'old_period'];
+    if (!$estimated && $to<CARRIER_INBOX_CUTOFF) return ['state'=>'old_period'];
+    if ($estimated && $latest<CARRIER_INBOX_CUTOFF) return ['state'=>'date_missing'];
     $exact=$withinTolerance=$otherExact=$otherWithinTolerance=[];
     foreach ($trips as $trip) {
         if ($trip['archived'] || $trip['date']<CARRIER_INBOX_CUTOFF) continue;
@@ -477,7 +478,7 @@ function diadoc_invoice_trip_complete_register_positions(array $reading): bool {
             || !is_string($date) || workspace_carrier_register_date($date)!==$date) return false;
         $key=$container.'|'.$date;
         if (isset($coverage[$key])) return false;
-        $coverage[$key]=['transport'=>false,'supplement'=>false];
+        $coverage[$key]=['transport'=>false,'supplement'=>false,'printed'=>false];
     }
     foreach ($reading['services']??[] as $line) {
         $container=$line['container']??null;
@@ -489,10 +490,19 @@ function diadoc_invoice_trip_complete_register_positions(array $reading): bool {
             ['DL','DM']=>'supplement',
             default=>null,
         };
+        $printed=$line['registerTripTotalMinor']??null;
+        $hasPrintedTotal=!in_array($printed,[null,''],true);
         if ($group===null || !isset($coverage[$key]) || $coverage[$key][$group]
-            || ($line['source']??null)!=='register' || ($line['dateTo']??$date)!==$date
-            || !empty($line['dateConflict']) || !in_array($line['registerTripTotalMinor']??null,[null,''],true)
+            || ($line['sourceKind']??$line['source']??null)!=='register' || ($line['dateTo']??$date)!==$date
+            || !empty($line['dateConflict'])
             || !is_int($line['amountMinor']??null) || $line['amountMinor']<=0) return false;
+        // A declared single-service fare can carry its own redundant trip total.
+        // A trip with supplements still requires the separate itemization checks.
+        if ($hasPrintedTotal && ($group!=='transport' || ($line['label']??null)!=='Ставка за рейс'
+            || $printed!==$line['amountMinor'])) return false;
+        if (($hasPrintedTotal && $coverage[$key]['supplement'])
+            || ($group==='supplement' && $coverage[$key]['printed'])) return false;
+        if ($hasPrintedTotal) $coverage[$key]['printed']=true;
         $coverage[$key][$group]=true;
     }
     return !in_array(false,array_column($coverage,'transport'),true);

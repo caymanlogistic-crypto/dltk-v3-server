@@ -65,6 +65,9 @@ function diadoc_invoice_workflow_sync_current(array $operation,array $payload,bo
 function diadoc_invoice_workflow_sync_result(
     array $operation,array $payload,array $config,?callable $request,bool $observePreparation=false,?array $signatureScope=null
 ): array {
+    if (diadoc_incoming_invoice_legacy_preparation_requires_hold($operation,$payload,$config)) {
+        return [['outcome'=>'legacy_package_held']];
+    }
     $documents=$payload['documents'];
     if ($operation['operation']==='revoke') {
         $request??=diadoc_invoice_workflow_remote_requester();
@@ -471,6 +474,41 @@ function diadoc_invoice_workflow_sync_finish(array $operation,string $state,?str
     });
 }
 
+function diadoc_invoice_workflow_observe_failed_preparations(?int $documentId,array $config,?callable $request): void {
+    $operations=wquery("SELECT o.*,w.document_id,w.approval_at,w.source_revision FROM diadoc_invoice_workflow_operations o
+        JOIN diadoc_invoice_workflow w ON o.workflow_id=w.id
+        JOIN diadoc_invoice_approvals a ON w.document_id=a.document_id AND w.approval_at=a.approved_at
+            AND w.source_revision=a.source_revision
+        WHERE o.operation='prepare' AND o.state='failed' AND w.state='operation_failed'
+            AND (w.last_action='approve' OR o.payload->>'$.legacyPackageDispatchBlocked'='true')
+            AND o.available_at<=UTC_TIMESTAMP(6)
+            AND (JSON_SEARCH(o.result,'one','requested',NULL,'$[*].outcome') IS NOT NULL
+                OR JSON_SEARCH(o.result,'one','signed',NULL,'$[*].outcome') IS NOT NULL
+                OR JSON_SEARCH(o.result,'one','request_unconfirmed',NULL,'$[*].outcome') IS NOT NULL
+                OR (o.payload->>'$.legacyPackageDispatchBlocked'='true' AND JSON_CONTAINS_PATH(o.payload,'one','$.dispatch')))"
+        .($documentId===null ? '' : ' AND w.document_id=?')
+        .' ORDER BY o.available_at,o.id LIMIT 2',$documentId===null ? [] : [$documentId])->fetchAll();
+    foreach ($operations as $operation) {
+        $payload=json_decode($operation['payload'],true,64,JSON_THROW_ON_ERROR);
+        if (!is_array($payload)) continue;
+        $saved=diadoc_incoming_invoice_saved_preparation($operation,$payload);
+        if ($saved!==null) {
+            try {
+                $request??=diadoc_invoice_workflow_remote_requester();
+                $payload['recoveryObservation']=diadoc_incoming_invoice_inspect_saved_preparation($saved,$config,$request);
+            } catch (IntegrationServiceError $error) {
+                $payload['recoveryObservation']=[['outcome'=>'unavailable']];
+            }
+            if (diadoc_incoming_invoice_advance_saved_preparation($operation,$payload)) continue;
+        }
+        // The worker never re-opens or replaces the old attempt. A newer decision wins the compare-and-set.
+        wquery("UPDATE diadoc_invoice_workflow_operations o JOIN diadoc_invoice_workflow w ON o.workflow_id=w.id
+            SET o.payload=?,o.available_at=TIMESTAMPADD(MINUTE,10,UTC_TIMESTAMP(6))
+            WHERE o.id=? AND o.state='failed' AND w.state='operation_failed' AND o.available_at=?",
+            [wjson($payload),$operation['id'],$operation['available_at']]);
+    }
+}
+
 function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=null): int {
     $config??=runtime_config();
     if (($config['DIADOC_INVOICE_WORKFLOW_ENABLED']??null)!=='1' || !diadoc_invoice_workflow_storage_ready()) return 0;
@@ -482,6 +520,16 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
         $processed++;
         $payload=json_decode($operation['payload'],true);
         $previous=json_decode($operation['result']??'[]',true)??[];
+        if (diadoc_incoming_invoice_legacy_preparation_requires_hold($operation,is_array($payload) ? $payload : null,$config)) {
+            $payload=is_array($payload) ? $payload : [];
+            $payload['legacyPackageDispatchBlocked']=true;
+            $message=diadoc_incoming_invoice_legacy_preparation_unsent($payload,$previous)
+                ? 'Прежняя подготовка остановлена. Для передачи проверьте оригиналы полного комплекта, включая УПД или акт.'
+                : 'Сверьте прежнее поручение в Диадоке. Для передачи требуется подтверждённый полный комплект с УПД или актом.';
+            diadoc_invoice_workflow_sync_record_progress($operation,$previous,$payload);
+            diadoc_invoice_workflow_sync_finish($operation,'failed','operation_failed',$previous,0,$message);
+            continue;
+        }
         $signatureScope=null;
         if ($operation['operation']==='prepare' && !empty($payload['incomingInvoiceV2']) && !empty($payload['documents'])
             && ($wait=diadoc_incoming_invoice_prepare_wait_reason($operation,$payload,$signatureScope))!==null) {
@@ -589,7 +637,14 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
                     $stored=wquery('SELECT decision_package FROM diadoc_invoice_workflow WHERE id=?',[$operation['workflow_id']])->fetchColumn();
                     $package=json_decode(is_string($stored) ? $stored : 'null',true);
                     if (is_array($package) && diadoc_incoming_invoice_revocation_has_closings($payload,$package)) {
-                        diadoc_incoming_invoice_finish_revocation($operation,$results);
+                        try {
+                            diadoc_incoming_invoice_finish_revocation($operation,$results);
+                        } catch (ApiError $error) {
+                            if (!in_array($error->publicCode,['invoice_rate_undo','invoice_actor_unavailable'],true)) throw $error;
+                            // Keep the Diadoc proof even when the local transaction rolled back.
+                            diadoc_invoice_workflow_sync_finish($operation,'awaiting_diadoc',null,$results,300,
+                                'Предложения об аннулировании отправлены. Разноска в ЛК ожидает сверки. '.$error->publicMessage);
+                        }
                     } else {
                         diadoc_invoice_workflow_sync_finish($operation,'awaiting_diadoc',null,$results,300,
                             'Ожидается доступ к оригиналу связанного акта или УПД.');
@@ -615,6 +670,9 @@ function diadoc_invoice_workflow_sync(?callable $request=null,?array $config=nul
             diadoc_invoice_workflow_sync_finish($operation,$next,$blocked ? 'operation_failed' : null,
                 $previous,300,mb_substr($error->getMessage(),0,1000));
         }
+    }
+    if (($config['DIADOC_INCOMING_INVOICE_WORKFLOW_V2']??null)==='1') {
+        diadoc_invoice_workflow_observe_failed_preparations($documentId,$config,$request);
     }
     return $processed;
 }
