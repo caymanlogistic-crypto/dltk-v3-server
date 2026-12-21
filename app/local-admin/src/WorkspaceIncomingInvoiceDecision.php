@@ -8,6 +8,9 @@ foreach (['WorkspaceManualInvoiceImport.php','WorkspaceIncomingInvoiceOnec.php']
 require_once __DIR__.'/WorkspaceIncomingInvoicePackage.php';
 require_once __DIR__.'/WorkspaceIncomingInvoiceRecovery.php';
 
+const DIADOC_INCOMING_INVOICE_UNVERIFIED_ROWS='Не подтверждены все строки исходного счёта или реестра.';
+const DIADOC_INCOMING_INVOICE_SERVICE_BREAKDOWN='Укажите разбивку услуг в реестре по рейсам нового периода.';
+
 function diadoc_incoming_invoice_source(array $row): string {
     return $row['box_id']==='00000000000040008000000000000001' ? 'manual' : 'diadoc';
 }
@@ -55,14 +58,14 @@ function diadoc_incoming_invoice_agreed_before_signature_failure(?array $record)
 function diadoc_incoming_invoice_review_actions(array $comparison,string $state,bool $originalVerified,bool $worker,bool $senior): array {
     if (!in_array($state,['review','senior_review'],true) || (!$worker && !$senior)) return [[],null];
     if (diadoc_invoice_transferable_comparison($comparison)) {
-        $reason=$originalVerified ? null : ($comparison['messages'][0]??'Не подтверждены все строки исходного счёта или реестра.');
+        $reason=$originalVerified ? null : ($comparison['messages'][0]??DIADOC_INCOMING_INVOICE_UNVERIFIED_ROWS);
     } else {
         $issues=array_filter(array_column($comparison['lines']??[],'issue'));
         $reasons=array_unique(array_filter([...($comparison['messages']??[]),...$issues]));
         if (array_filter($comparison['registryTripTotals']??[],static fn(array $total): bool=>
             !empty($total['totalOnly']) && ($total['issue']??null)!==diadoc_rate_trip_status(['state'=>'old_period']))) {
             $reasons=array_diff($reasons,['Не определено поле ЛК для услуги']);
-            $reasons[]='Укажите разбивку услуг в реестре по рейсам нового периода.';
+            $reasons[]=DIADOC_INCOMING_INVOICE_SERVICE_BREAKDOWN;
         }
         $periods=diadoc_rate_invoice_periods($comparison['lines']??[]);
         if (!empty($periods['historical']) && !$periods['current']) {
@@ -77,6 +80,11 @@ function diadoc_incoming_invoice_review_actions(array $comparison,string $state,
         $reason=$state==='senior_review' ? null : 'Счёт с расхождениями согласовывает старший сотрудник.';
     }
     return [$actions,$reason];
+}
+
+function diadoc_incoming_invoice_hub_review_status(string $reason): array {
+    return ['stage'=>'return_for_review','status'=>'Требуется сверка в хабе',
+        'nextStep'=>rtrim($reason,'.').'. Попросите вернуть счёт на сверку через хаб.'];
 }
 
 function diadoc_incoming_invoice_view(
@@ -133,13 +141,18 @@ function diadoc_incoming_invoice_view(
     $urls=[];
     $recoveryUrls=[];
     $actionableStatus=null;
+    if ($operation===null && ($worker || $senior)
+        && ($reviewReason=diadoc_invoice_approval_blocked_review($comparison,$originalVerified,$record))!==null) {
+        $actionableStatus=diadoc_incoming_invoice_hub_review_status($reviewReason);
+        $reason=$actionableStatus['nextStep'];
+    }
     if ($operation) {
         $operationPayload=json_decode($operation['payload']??'null',true)??[];
         if (!$recovery || $reason===null) {
             $reason=diadoc_incoming_invoice_recovery_reason($operationPayload)??(($operation['last_error']??null) ?: $reason);
         }
         $kind=diadoc_incoming_invoice_recovery_list_kind($record,$operation);
-        $priorReceipt=$kind==='previous_receipt';
+        $priorReceipt=in_array($kind,['previous_receipt','agreed_previous_receipt'],true);
         $saved=($worker || $senior) && $state==='operation_failed'
             && (diadoc_incoming_invoice_agreed_before_signature_failure($record) || $priorReceipt
                 || !empty($operationPayload['legacyPackageDispatchBlocked']))
@@ -157,7 +170,9 @@ function diadoc_incoming_invoice_view(
             $known=$kind==='agreed_previous' || $priorReceipt;
             $packageState=$known ? diadoc_incoming_invoice_recovery_package_state($row,$item,$documents) : null;
             if ($known) $actionableStatus=diadoc_incoming_invoice_recovery_list_status($kind,$packageState);
-            if ($packageState==='waiting_closing' || (!$known && !diadoc_incoming_invoice_closings($row))) {
+            if ($priorReceipt && $packageState==='waiting_closing') {
+                $reason=diadoc_incoming_invoice_previous_receipt_wait_reason($actionableStatus['nextStep'],$comparison);
+            } elseif ($packageState==='waiting_closing' || (!$known && !diadoc_incoming_invoice_closings($row))) {
                 $reason=trim(($reason??'').' Для продолжения нужен подтверждённый УПД или акт.');
             }
         }

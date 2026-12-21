@@ -54,15 +54,55 @@ function diadoc_invoice_approval_can_transfer(array $row,?string $inn,bool $arch
     return !$approved && $saved===null && $inn!==null && $archive && !$row['revoked'] && !$row['review_revoked'];
 }
 
-function diadoc_invoice_approval_recall(string $bucket,int $id,string $revision,array $directories,?array $saved,bool $batch): void {
-    [$row,$inn]=diadoc_invoice_catalog_find($id,$bucket,$directories,true);
-    if ($row['approved_revision']===null && (!$batch || $row['recall_generation']===wjson($revision))) return;
+function diadoc_invoice_approval_blocked_review(array $comparison,bool $verified,?array $workflow): ?string {
+    if (($comparison['state']??null)==='posted') return null;
+    if ($workflow!==null && ($workflow['state']!=='senior_review'
+        || !in_array($workflow['last_action']??null,[null,'escalate'],true)
+        || !empty($workflow['decided_at']) || !empty($workflow['approved_at']) || !empty($workflow['accepted_at'])
+        || !empty($workflow['decision_package']))) {
+        return null;
+    }
+    [, $reason]=diadoc_incoming_invoice_review_actions($comparison,'review',$verified,true,true);
+    if ($reason!==null && $workflow!==null
+        && wquery('SELECT 1 FROM diadoc_invoice_workflow_operations WHERE workflow_id=? LIMIT 1',[$workflow['id']])->fetchColumn()) {
+        return null;
+    }
+    return $reason;
+}
+
+function diadoc_invoice_recalled_review_status(array $comparison,bool $verified,bool $needsOriginal=false): ?array {
+    if (in_array(DIADOC_RATE_CONFLICTING_ORIGINAL,$comparison['messages']??[],true)) return null;
+    $reason=diadoc_invoice_approval_blocked_review($comparison,$verified,null);
+    if ($needsOriginal) $reason='Откройте карточку, чтобы проверить оригинал счёта.';
+    elseif ($reason===DIADOC_INCOMING_INVOICE_UNVERIFIED_ROWS) $reason.=' Сверьте строки по оригиналу.';
+    return $reason===null ? null : ['status'=>'Возвращён на сверку','nextStep'=>$reason];
+}
+
+function diadoc_invoice_recalled_for_review(array $row): bool {
+    return $row['recall_generation']!==null && $row['approved_at']===null && !$row['revoked'] && !$row['review_revoked'];
+}
+
+function diadoc_invoice_approval_recall(
+    string $bucket,int $id,string $revision,array $directories,?array $saved,bool $batch,bool $forReview=false
+): void {
+    [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,true);
+    if ($row['approved_revision']===null
+        && ((!$batch && !$forReview) || $row['recall_generation']===wjson($revision))) return;
     if ($saved!==null || !hash_equals(diadoc_invoice_recall_revision($row),$revision)
         || !diadoc_invoice_approval_current($row,$bucket,$inn)) {
         throw new ApiError('invoice_approval_changed','Состояние счёта изменилось. Проверьте обновлённую карточку.',409);
     }
-    if (diadoc_invoice_workflow_locks_transfer(diadoc_invoice_workflow_record($row,true))) {
+    $workflow=diadoc_invoice_workflow_record($row,true);
+    if (diadoc_invoice_workflow_locks_transfer($workflow)) {
         throw new ApiError('invoice_workflow_in_progress','По счёту уже передано решение для Диадока.',409);
+    }
+    if ($forReview) {
+        [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
+        [$comparison,,$verified]=diadoc_invoice_catalog_rate_comparison(
+            $row,$item,$reading,$bucket,$directories,workspace_table('vyvoz'));
+        if (diadoc_invoice_approval_blocked_review($comparison,$verified,$workflow)===null) {
+            throw new ApiError('invoice_approval_changed','Счёт больше не требует возврата на сверку.',409);
+        }
     }
     wquery('DELETE FROM diadoc_invoice_approvals WHERE document_id=?',[$id]);
     wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?) AS proposed ON DUPLICATE KEY UPDATE value=proposed.value',
@@ -74,8 +114,11 @@ function diadoc_invoice_approval_recall(string $bucket,int $id,string $revision,
 function diadoc_invoice_approval_set(string $bucket,array $body): void {
     diadoc_invoice_require_registry();
     $action=$body['action']??null;
-    $recall=in_array($action,['recall-approval','recall-approval-batch'],true);
-    if ($recall && !diadoc_invoice_recall_enabled()) throw new ApiError('forbidden','Возврат с работы недоступен.',403);
+    $forReview=$action==='return-for-review';
+    $recall=$forReview || in_array($action,['recall-approval','recall-approval-batch'],true);
+    if ($recall && !($forReview ? diadoc_incoming_invoice_updated_rules() : diadoc_invoice_recall_enabled())) {
+        throw new ApiError('forbidden','Возврат с работы недоступен.',403);
+    }
     $batch=in_array($action,['approve-batch','recall-approval-batch'],true);
     $mixed=$action==='recall-approval-batch';
     $entries=$batch ? ($body['documents']??null) : [$body];
@@ -94,7 +137,7 @@ function diadoc_invoice_approval_set(string $bucket,array $body): void {
         $documents[$id]=[$category,$revision];
     }
     ksort($documents,SORT_NUMERIC);
-    workspace_transaction(static function() use ($documents,$batch,$recall): void {
+    workspace_transaction(static function() use ($documents,$batch,$recall,$forReview): void {
         workspace_current_role_codes(true);
         diadoc_invoice_require_registry();
         $directories=diadoc_invoice_catalog_directories();
@@ -103,7 +146,7 @@ function diadoc_invoice_approval_set(string $bucket,array $body): void {
         foreach ($documents as $id=>[$category,$revision]) {
             try {
                 $saved=$receipts[$id]??null;
-                if ($recall) diadoc_invoice_approval_recall($category,$id,$revision,$directories,$saved,$batch);
+                if ($recall) diadoc_invoice_approval_recall($category,$id,$revision,$directories,$saved,$batch,$forReview);
                 else diadoc_invoice_approval_write($category,$id,$revision,$directories,$saved,$actor);
             } catch (ApiError $error) {
                 if (!$batch || !in_array($error->httpStatus,[404,409],true)) throw $error;
@@ -137,10 +180,15 @@ function diadoc_invoice_approval_write(string $bucket,int $id,string $revision,a
         [$item,$reading]=diadoc_invoice_catalog_detail($row,$inn,$name,$bucket,$directories,false);
         [$comparison,,$verified]=diadoc_invoice_catalog_rate_comparison(
             $row,$item,$reading,$bucket,$directories,workspace_table('vyvoz'));
+        if (in_array(DIADOC_RATE_CONFLICTING_ORIGINAL,$comparison['messages'],true)) {
+            throw new ApiError('invoice_approval_conflicting_original',DIADOC_RATE_CONFLICTING_ORIGINAL,409);
+        }
         if (!$verified || !diadoc_invoice_transferable_comparison($comparison)) {
             throw new ApiError('invoice_approval_unrecognized',
                 'Сначала проверьте распознавание всех услуг, рейсы и ставки по счёту.',409);
         }
+    } elseif (diadoc_rate_conflicting_original($row,$inn,$directories)) {
+        throw new ApiError('invoice_approval_conflicting_original',DIADOC_RATE_CONFLICTING_ORIGINAL,409);
     }
     wquery('INSERT INTO diadoc_invoice_approvals (document_id,bucket,seller_inn,source_revision,actor_id,notify_recipient)
         VALUES (?,?,?,?,?,TRUE) AS proposed ON DUPLICATE KEY UPDATE bucket=proposed.bucket,seller_inn=proposed.seller_inn,

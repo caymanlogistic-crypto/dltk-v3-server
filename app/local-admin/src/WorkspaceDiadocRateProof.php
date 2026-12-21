@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 const DIADOC_RATE_MGS_INN='4711006078';
 const DIADOC_RATE_MGS_NUMBER='/\AМГС([0-9]{8})\z/u';
+const DIADOC_RATE_CONFLICTING_ORIGINAL='Есть разные оригиналы счёта с теми же реквизитами. Проверьте покупателя.';
 // The counterparty box ID is normalized in carrier_inbox_partner_expr().
 const DIADOC_RATE_MGS_BOX_HASH='3ad1d79dab1aef85390dab3fe3f2e4d5fd9aa10289ab449ba555131f1a9c6c7c';
 
@@ -145,6 +146,14 @@ function diadoc_rate_currency_marker(array $row): string|false {
     return @file_get_contents(diadoc_rate_currency_marker_path($row),false,null,0,1);
 }
 
+function diadoc_rate_cached_currency(array $row): ?bool {
+    return match (diadoc_rate_currency_marker($row)) {
+        '1'=>true,
+        '0'=>false,
+        default=>diadoc_rate_currency_metadata($row)===false ? false : null,
+    };
+}
+
 function diadoc_rate_store_currency_marker(array $row,?bool $currency): bool {
     // The marker is derived from the archive and current currency metadata. The posting path still checks the original.
     $path=diadoc_rate_currency_marker_path($row);
@@ -161,46 +170,82 @@ function diadoc_rate_preview_currency(array $row,bool $checkOriginal): ?bool {
 }
 
 function diadoc_rate_conflicting_original(array $row,?string $inn,array $directories): bool {
-    $reference=diadoc_rate_reference($row);
-    if ($inn===null || $reference===null) return false;
-    $mgsSeries=$inn===DIADOC_RATE_MGS_INN && preg_match(DIADOC_RATE_MGS_NUMBER,$reference['number'])===1;
-    $copies=[];
-    if ($mgsSeries) {
+    return isset(diadoc_rate_conflicting_originals([[$row,$inn]],$directories)[$row['id']]);
+}
+
+function diadoc_rate_conflicting_originals(array $documents,array $directories): array {
+    $targets=$references=$inns=$series=$copies=[];
+    foreach ($documents as [$row,$inn]) {
+        if ($inn===null || ($reference=diadoc_rate_reference($row))===null) continue;
+        $referenceKey=$reference['number']."\0".$reference['date'];
+        $targets[$inn."\0".$referenceKey][$row['id']]=$row;
+        $references[$referenceKey]=true;
+        $inns[$inn]=$inn;
+        if ($inn===DIADOC_RATE_MGS_INN && preg_match(DIADOC_RATE_MGS_NUMBER,$reference['number'])===1) {
+            $series[$reference['number']]=$reference['number'];
+        }
+    }
+    if (!$targets) return [];
+
+    if ($series) {
         // A newly mirrored copy may have no current recognition row yet.
         $partner=carrier_inbox_partner_expr();
+        $slots=implode(',',array_fill(0,count($series),'?'));
         $sameSeries=wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_number,m.archive_version,
                 d.payload->>'$.DocumentDate' AS provider_document_date
             FROM diadoc_documents d LEFT JOIN diadoc_messages m USING (box_id,message_id)
-            WHERE d.id<>? AND d.document_type='ProformaInvoice' AND d.document_number=? AND SHA2($partner,256)=?
+            WHERE d.document_type='ProformaInvoice' AND d.document_number IN ($slots) AND SHA2($partner,256)=?
             AND COALESCE(d.payload->>'$.RevocationStatus','')<>'RevocationAccepted' AND ".diadoc_original_invoice_candidate_condition(),
-            [$row['id'],$reference['number'],DIADOC_RATE_MGS_BOX_HASH]);
+            [...array_values($series),DIADOC_RATE_MGS_BOX_HASH]);
         foreach ($sameSeries as $candidate) {
-            if (mb_strtoupper(trim($candidate['document_number']))===$reference['number']
-                && workspace_carrier_register_date($candidate['provider_document_date'])===$reference['date']) {
-                $copies[$candidate['id']]=$candidate;
-            }
+            $key=DIADOC_RATE_MGS_INN."\0".mb_strtoupper(trim($candidate['document_number']))."\0"
+                .workspace_carrier_register_date($candidate['provider_document_date']);
+            if (isset($targets[$key])) $copies[$key][$candidate['id']]=$candidate;
         }
     }
     $boxes=[];
-    // Let MySQL join recognized supplier candidates to their documents by primary key.
-    foreach (wquery(diadoc_invoice_catalog_query(point:true).' AND d.id<>? AND (r.seller_inn=? OR r.seller_inn IS NULL)',
-        [$row['id'],$inn])->fetchAll() as $candidate) {
+    $slots=implode(',',array_fill(0,count($inns),'?'));
+    // Load recognized supplier candidates once, independently of list search, page or category.
+    foreach (wquery(diadoc_invoice_catalog_query(point:true)." AND (r.seller_inn IN ($slots) OR r.seller_inn IS NULL)",
+        array_values($inns))->fetchAll() as $candidate) {
+        if (!empty($candidate['revoked']) || !empty($candidate['seller_conflict'])) continue;
         // A conflicting copy must not escape the duplicate check by failing the original proof.
-        $claimsSameNumber=$mgsSeries && ($candidate['document_type']??null)==='ProformaInvoice'
-            && mb_strtoupper(trim($candidate['document_number']??''))===$reference['number']
-            && workspace_carrier_register_date($candidate['provider_document_date']??null)===$reference['date'];
-        if (isset($copies[$candidate['id']]) || !empty($candidate['revoked']) || !empty($candidate['seller_conflict'])
-            || (!$claimsSameNumber && diadoc_rate_reference($candidate)!==$reference)) continue;
+        $number=mb_strtoupper(trim($candidate['document_number']??''));
+        $seriesKey=isset($series[$number]) && $candidate['document_type']==='ProformaInvoice'
+            ? DIADOC_RATE_MGS_INN."\0".$number."\0".workspace_carrier_register_date($candidate['provider_document_date']??null)
+            : '';
+        $reference=diadoc_rate_reference($candidate,isset($series[$number]));
+        $referenceKey=$reference===null ? '' : $reference['number']."\0".$reference['date'];
+        if (!isset($references[$referenceKey]) && !isset($targets[$seriesKey])) continue;
         [, $seller]=diadoc_invoice_catalog_party($candidate,$directories,$boxes);
-        if ($seller===$inn) $copies[$candidate['id']]=$candidate;
+        if ($seller===null || !isset($inns[$seller])) continue;
+        if ($seller===DIADOC_RATE_MGS_INN && isset($targets[$seriesKey])) $copies[$seriesKey][$candidate['id']]??=$candidate;
+        if ($referenceKey!=='') {
+            $key=$seller."\0".$referenceKey;
+            if (isset($targets[$key])) $copies[$key][$candidate['id']]??=$candidate;
+        }
     }
-    if (!$copies) return false;
-    $original=diadoc_separate_register_original($row,DIADOC_PRESENTATION_WORKBOOK_BYTES);
-    if ($original===null) return true;
-    $digest=hash('sha256',$original['bytes']);
-    foreach ($copies as $copy) {
-        $file=diadoc_separate_register_original($copy,DIADOC_PRESENTATION_WORKBOOK_BYTES);
-        if ($file===null || hash('sha256',$file['bytes'])!==$digest) return true;
+
+    $conflicts=$digests=[];
+    $digest=static function(array $row) use (&$digests): ?string {
+        $id=$row['id'];
+        if (!array_key_exists($id,$digests)) {
+            $original=diadoc_separate_register_original($row,DIADOC_PRESENTATION_WORKBOOK_BYTES);
+            $digests[$id]=$original===null ? null : hash('sha256',$original['bytes']);
+        }
+        return $digests[$id];
+    };
+    foreach ($targets as $key=>$rows) {
+        foreach ($rows as $id=>$row) {
+            foreach ($copies[$key]??[] as $copyId=>$candidate) {
+                if ($id===$copyId) continue;
+                $original=$digest($row);
+                if ($original===null || $original!==$digest($candidate)) {
+                    $conflicts[$id]=true;
+                    break;
+                }
+            }
+        }
     }
-    return false;
+    return $conflicts;
 }

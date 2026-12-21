@@ -172,12 +172,27 @@ $inactive=['outcome'=>'request_inactive','evidence'=>['matchedDocument'=>diadoc_
     'resolutionStatus'=>'ApprovementRequested']];
 $oldReceipt=['payload'=>wjson(['dispatch'=>[true],
     'documents'=>[['document_type'=>'XmlProformaInvoice']+$row]]+$storedPayload),'result'=>wjson([$inactive])]+$oldOperation;
-check_workflow_transport(diadoc_incoming_invoice_recovery_list_kind($agreed,$oldReceipt)==='previous_receipt'
-    && diadoc_incoming_invoice_recovery_list_status('previous_receipt','waiting_closing')['nextStep']==='Дождитесь УПД или акта.'
+$previous=diadoc_incoming_invoice_recovery_list_status('previous_receipt','waiting_closing');
+check_workflow_transport(diadoc_incoming_invoice_recovery_list_kind($oldRecord,$oldReceipt)==='previous_receipt'
+    && diadoc_incoming_invoice_recovery_list_kind($agreed,$oldReceipt)==='agreed_previous_receipt'
+    && $previous['stage']==='waiting_closing' && $previous['status']==='Ожидает УПД или акт'
+    && $previous['nextStep']==='После получения документа сверьте прежнее поручение в Диадоке.'
+    && diadoc_incoming_invoice_recovery_list_status('agreed_previous_receipt','waiting_closing')['status']
+        ==='Согласован · Ожидает УПД или акт'
+    && diadoc_incoming_invoice_recovery_list_status('previous_receipt','complete')['stage']==='diadoc_attention'
     && diadoc_incoming_invoice_recovery_list_kind($agreed,['payload'=>wjson(['dispatch'=>[false]]+$storedPayload)]+$oldReceipt)
         ==='check_previous'
     && diadoc_incoming_invoice_recovery_list_kind($agreed,['operation'=>'revoke']+$oldReceipt)===null,
     'An observed old receipt request remains distinct from signature and revocation failures');
+$idle=['issue'=>'Нет суммы простоя в рейсе','supplement'=>'idle','incomingMinor'=>240000,'trip'=>220];
+check_workflow_transport(
+    diadoc_incoming_invoice_previous_receipt_wait_reason($previous['nextStep'],['lines'=>[
+        ['trip'=>217,'supplement'=>'idle','issue'=>null,'incomingMinor'=>210000],
+        $idle,
+        ['trip'=>221,'issue'=>'ИНН перевозчика не совпадает']+$idle,
+    ]])===$previous['nextStep'].' Сверьте простой по рейсу №220. В счёте указано '.workspace_trip_amount_label(240000).' ₽.'
+    && diadoc_incoming_invoice_previous_receipt_wait_reason($previous['nextStep'],[])===$previous['nextStep'],
+    'Only an actual missing idle rate on a matched trip adds a diagnostic amount to the old receipt message');
 $calls=[];
 $uncertain=diadoc_incoming_invoice_saved_preparation(['result'=>wjson([['outcome'=>'sending']])]+$oldOperation,
     $oldPayload+['dispatch'=>[false],'accountingTarget'=>$namedTarget,'legacyPackageDispatchBlocked'=>true]);

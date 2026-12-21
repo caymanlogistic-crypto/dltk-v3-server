@@ -447,9 +447,20 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $documents[]=$document;
     }
     $trips=diadoc_invoice_trip_lookup($containers,$terminal,$directories);
-    $inputs=$verifiedOriginals=$recoveryOriginals=[];
+    $inputs=$verifiedOriginals=$recoveryOriginals=$inboxOriginals=$recalledNeedsOriginal=[];
     $verifyTransfer=$allowTransfer && $newRules;
     $receipts=$bucket==='unclassified' ? [] : diadoc_rate_receipts(array_keys($readings));
+    $transferSources=[];
+    if ($allowTransfer) {
+        foreach ($documents as $document) {
+            $id=$document['id'];
+            $row=$originals[$id];
+            if ($document['archive'] && !isset($receipts[$id]) && !$row['revoked'] && !$row['review_revoked']) {
+                $transferSources[]=[$row,$document['sellerInn']];
+            }
+        }
+    }
+    $transferConflicts=diadoc_rate_conflicting_originals($transferSources,$directories);
     foreach ($documents as &$document) {
         $id=$document['id'];
         $reading=$readings[$id]??null;
@@ -457,18 +468,32 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$document['sellerInn']]??[]);
         if (!isset($receipts[$id])) {
             $row=$originals[$id];
+            if (isset($transferConflicts[$id])) {
+                $row['rate_duplicate']=true;
+                $document['transferBlockedStatus']=['status'=>'Передача заблокирована',
+                    'nextStep'=>DIADOC_RATE_CONFLICTING_ORIGINAL];
+            }
             $verifyRecovery=($recoveryKinds[$id]??null)==='unsent';
-            $input=diadoc_rate_input($document,$row,$evidence,$terminal,$forDiscrepancies || $allowTransfer || $verifyRecovery);
+            $verifyInbox=$showWorkflow && $newRules && (empty($workflows[$id]) || $workflows[$id]['state']==='senior_review');
+            $verifyAmounts=$forDiscrepancies || $allowTransfer || $verifyRecovery || $verifyInbox;
+            if ($verifyTransfer && !isset($transferConflicts[$id]) && diadoc_invoice_recalled_for_review($row)) {
+                $row['rate_currency']=diadoc_rate_cached_currency($row);
+                $recalledNeedsOriginal[$id]=$row['rate_currency']===null;
+            }
+            $input=diadoc_rate_input($document,$row,$evidence,$terminal,$verifyAmounts);
             // A total-only register needs the same duplicate check as the card before any amounts can be compared.
-            if ($bucket==='carriers' && array_filter($input['registryTripTotals'],static fn(array $total): bool=>
+            if (!$allowTransfer && $bucket==='carriers' && array_filter($input['registryTripTotals'],static fn(array $total): bool=>
                 !empty($total['totalOnly']) && $total['trip']!==null)
                 && diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories)) {
                 $input=diadoc_rate_input($document,['rate_currency'=>true,'rate_duplicate'=>true]+$row,
-                    $evidence,$terminal,$forDiscrepancies || $verifyRecovery);
+                    $evidence,$terminal,$verifyAmounts);
             }
             $inputs[$id]=$input;
             if ($verifyTransfer) $verifiedOriginals[$id]=diadoc_invoice_catalog_original_verified($evidence,$input,$terminal);
             if ($verifyRecovery) $recoveryOriginals[$id]=diadoc_invoice_catalog_original_verified($evidence,$input,$terminal);
+            if ($verifyInbox) {
+                $inboxOriginals[$id]=diadoc_invoice_catalog_original_verified($evidence,$input,$terminal);
+            }
         }
         $summary=diadoc_invoice_trip_matched_services($evidence);
         $document['newServiceCount']=$summary['serviceCount'];
@@ -514,11 +539,14 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                     $bucket,$directories,$recoveryOriginals[$id]??false);
                 if ($showWorkflow) $document['workflow']['actionableStatus']=$status;
                 else $document['actionableStatus']=$status;
+            } elseif (isset($inboxOriginals[$id])
+                && ($reason=diadoc_invoice_approval_blocked_review($comparison,$inboxOriginals[$id],$workflows[$id]??null))!==null) {
+                $document['workflow']['actionableStatus']=diadoc_incoming_invoice_hub_review_status($reason);
             }
             if ($forPersonalFilter) {
                 $document['matchedTrips']=array_values(array_unique(array_filter(array_column($comparison['lines'],'trip'))));
             }
-            if ($allowTransfer && (!$verifyTransfer
+            if ($allowTransfer && !isset($transferConflicts[$id]) && (!$verifyTransfer
                 || (!empty($verifiedOriginals[$id])
                     && diadoc_invoice_transferable_comparison($comparison)))) {
                 $row=$originals[$id];
@@ -528,6 +556,12 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                     $document['transferRevision']=diadoc_invoice_transfer_revision(
                         diadoc_invoice_approval_revision($row,$bucket,$inn),$row['recall_generation']);
                 }
+            }
+            if ($verifyTransfer && $saved===null && !isset($document['transferRevision']) && !isset($document['transferBlockedStatus'])
+                && diadoc_invoice_recalled_for_review($originals[$id])) {
+                $reviewStatus=diadoc_invoice_recalled_review_status($comparison,$verifiedOriginals[$id]??false,
+                    $recalledNeedsOriginal[$id]??false);
+                if ($reviewStatus!==null) $document['transferBlockedStatus']=$reviewStatus;
             }
             if ($forDiscrepancies) {
                 $confirmed=$saved!==null;
@@ -543,8 +577,8 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             $fullyMatched=diadoc_rate_fully_matched($comparison);
             if ($fullyMatched && $saved===null) {
                 $row=$originals[$id];
-                $fullyMatched=diadoc_rate_preview_currency($row,false)===true
-                    && !diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories);
+                $fullyMatched=diadoc_rate_preview_currency($row,false)===true && ($allowTransfer
+                    ? !isset($transferConflicts[$id]) : !diadoc_rate_conflicting_original($row,$document['sellerInn'],$directories));
                 if (!$fullyMatched) $comparison['state']='review';
             }
             $document['rateState']=$comparison['state'];
@@ -552,7 +586,8 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             $document['rateFullyMatched']=$fullyMatched;
             if ($monitor) {
                 $document['monitor']=diadoc_invoice_monitor_hub($document,$comparison,
-                    $saved!==null || !empty($verifiedOriginals[$id]),$originals[$id]['approved_at']??null);
+                    $saved!==null || !empty($verifiedOriginals[$id]),
+                    $originals[$id]['approved_at']??$originals[$id]['recall_generation']);
             }
             if ($bucket==='carriers' && !$document['newServiceCount']) {
                 $comparedTotals=array_filter($comparison['registryTripTotals']??[],static fn(array $total): bool=>
@@ -906,7 +941,7 @@ function diadoc_invoice_catalog_rate_comparison(
     $terminal=$bucket==='terminals';
     if ($saved===null) {
         $row['rate_currency']=diadoc_rate_preview_currency($row,true);
-        $row['rate_duplicate']=$row['rate_currency']===true && diadoc_rate_conflicting_original($row,$item['sellerInn'],$directories);
+        $row['rate_duplicate']=diadoc_rate_conflicting_original($row,$item['sellerInn'],$directories);
     }
     $registerDifference=$saved===null ? diadoc_rate_pending_register_difference($item,$row,$reading,$terminal) : null;
     $input=$saved===null ? diadoc_rate_input($item,$row,$reading,$terminal,true,$registerDifference) : [];
@@ -952,7 +987,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
             json_response(['saved'=>true,'workflow'=>diadoc_invoice_workflow_request($bucket,$body)]);
         }
         if ($readOnly) throw new ApiError('forbidden','Счета доступны для просмотра.',403);
-        if (in_array($body['action']??null,['approve','approve-batch','recall-approval'],true)) {
+        if (in_array($body['action']??null,['approve','approve-batch','recall-approval','return-for-review'],true)) {
             if ($workingInbox) throw new ApiError('forbidden','Откройте реестр счетов Диадока.',403);
             diadoc_invoice_approval_set($bucket,$body);
             json_response(['saved'=>true]);
@@ -1105,13 +1140,27 @@ function diadoc_invoice_catalog_api(string $bucket): never {
             $comparison['canPost']=false;
             $approved=diadoc_invoice_approval_current($row,$bucket,$inn);
             $canApprove=diadoc_invoice_approval_can_transfer($row,$inn,$item['archive'],$saved,$approved)
+                && !in_array(DIADOC_RATE_CONFLICTING_ORIGINAL,$comparison['messages'],true)
                 && (!diadoc_incoming_invoice_updated_rules() || ($originalVerified && diadoc_invoice_transferable_comparison($comparison)));
             $hidden=$canApprove && diadoc_invoice_approval_hidden($row);
+            $reviewReason=$approved && !$saved && diadoc_incoming_invoice_updated_rules()
+                ? diadoc_invoice_approval_blocked_review($comparison,$originalVerified,$workflow) : null;
             $item['approval']=['approved'=>$approved,'hidden'=>$hidden,
                 'revision'=>$canApprove && !$hidden ? diadoc_invoice_transfer_revision(
                     diadoc_invoice_approval_revision($row,$bucket,$inn),$row['recall_generation']) : null,
-                'recallRevision'=>$approved && !$saved && diadoc_invoice_recall_enabled()
-                    && !diadoc_invoice_workflow_locks_transfer($workflow) ? diadoc_invoice_recall_revision($row) : null];
+                'recallRevision'=>($reviewReason!==null || ($approved && !$saved && diadoc_invoice_recall_enabled()
+                    && !diadoc_invoice_workflow_locks_transfer($workflow))) ? diadoc_invoice_recall_revision($row) : null,
+                'reviewReason'=>$reviewReason];
+            if (!$canApprove && $saved===null && diadoc_incoming_invoice_updated_rules()
+                && diadoc_invoice_recalled_for_review($row)
+                && ($reviewStatus=diadoc_invoice_recalled_review_status($comparison,$originalVerified))!==null) {
+                $reason=$reviewStatus['nextStep'];
+                // The comparison table already shows register totals, old-period amounts and the breakdown hint.
+                $shownWithTotals=in_array($reason,[DIADOC_INCOMING_INVOICE_SERVICE_BREAKDOWN,
+                    diadoc_rate_trip_status(['state'=>'old_period']).' · '.DIADOC_INCOMING_INVOICE_SERVICE_BREAKDOWN],true);
+                $comparison['messages']=[$reviewStatus['status'].'.'.($shownWithTotals ? '' : ' '.$reason),
+                    ...array_values(array_diff($comparison['messages'],[$reason]))];
+            }
         }
         if ($saved!==null && diadoc_incoming_invoice_updated_rules()) {
             $comparison['tripPayments']=diadoc_incoming_invoice_visible_payments($row,$saved,$table);
