@@ -96,7 +96,8 @@ function diadoc_invoice_monitor_sent(array $row,?array $workflow,?array $operati
     if ($actionableStatus!==null) $reason=$actionableStatus['nextStep'];
     return ($actionableStatus??[])+['stage'=>$stage,'since'=>$date!==null ? str_replace(' ','T',$date).'Z' : ($operation['since']??null),
         'operation'=>$operation['operation']??null,'operationState'=>$operation['state']??null,'reason'=>$reason,
-        'agreed'=>!empty($workflow['approved_at']) || (
+        'agreed'=>!empty($workflow['approved_at'])
+            || ($actionableStatus!==null && diadoc_incoming_invoice_agreed_before_signature_failure($workflow)) || (
             ($workflow['last_action']??null)==='approve' && !empty($workflow['decided_at'])
             && in_array($state,['waiting_support','prepare_pending','approved','accepted'],true)),
         'oldPeriodRows'=>$snapshot===null ? null : $oldPeriodRows,
