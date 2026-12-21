@@ -807,7 +807,11 @@ function workspace_api(string $path): never {
         $table=workspace_table();
         $manifest=workspace_manifest_payload($table,($_GET['archive']??null)==='1');
         if (($_SERVER['HTTP_X_DLTK_SCOPED_LIVE']??'')==='1') {
-            if ($table['slug']==='vyvoz' && ($_GET['tripView']??null)==='etrn') $table=workspace_trip_view_grid($table);
+            if ($table['slug']==='vyvoz') {
+                $view=$_GET['tripView']??'';
+                if ($view==='etrn') $table=workspace_trip_view_grid($table);
+                elseif ($view==='' || $view==='main') $table=workspace_trip_view_layout($table,'');
+            }
             $columns=workspace_ezz_requested($table) ? workspace_ezz_columns($table['columns']) : $table['columns'];
             $manifest['viewableColumns']=array_column(array_filter($columns,
                 static fn(array $column): bool=>workspace_vitrine_field_visible($column,$table['id'])),'letter');
