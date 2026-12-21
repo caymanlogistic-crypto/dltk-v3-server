@@ -46,8 +46,9 @@ expect_etrn(workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А187АА
 
 $assigned=['vehicle'=>'А187АА77','vehicleType'=>'Седельный тягач','trailer'=>'АА187577','trailerType'=>'Полуприцеп'];
 [$equipment,,,, $defaults]=workspace_trip_etrn_effective_fields($assigned,[],[],[]);
-expect_etrn($defaults===WORKSPACE_ETRN_TRANSPORT_DEFAULTS && $equipment===$assigned+$defaults,
-    'Assigned transport gets ownership, payload, and capacity defaults together');
+expect_etrn($defaults===array_diff_key(WORKSPACE_ETRN_TRANSPORT_DEFAULTS,WORKSPACE_ETRN_FIXED_TRACTOR)
+    && $equipment===$assigned+WORKSPACE_ETRN_FIXED_TRACTOR+$defaults,
+    'Assigned transport gets the fixed tractor fields and remaining transport defaults');
 [$equipment]=workspace_trip_etrn_effective_fields($assigned+[
     'vehicleOwnership'=>'4','vehicleMaxWeight'=>'21','trailerOwnership'=>'3','trailerMaxWeight'=>'36',
 ],[],[],[],['trailerMaxWeight'=>'38']);
@@ -55,9 +56,21 @@ expect_etrn($equipment['vehicleOwnership']==='4' && $equipment['vehicleMaxWeight
     && $equipment['trailerOwnership']==='3' && $equipment['trailerMaxWeight']==='38',
     'Confirmed fields and manual edits override the defaults');
 [$equipment,,,, $defaults]=workspace_trip_etrn_effective_fields($assigned,[],[],[],
-    ['vehicleType'=>'Грузовой автомобиль','trailer'=>'','vehicleOwnership'=>'3']);
-expect_etrn($defaults===[] && $equipment['vehicleOwnership']==='3' && !isset($equipment['vehicleMaxWeight']),
-    'Change in assignment removes incompatible defaults and retains a current manual edit');
+    ['vehicleType'=>'Грузовой автомобиль','vehicleCapacity'=>'80','trailer'=>'','vehicleOwnership'=>'3']);
+expect_etrn($defaults===['vehicleMaxWeight'=>'14'] && $equipment['vehicleOwnership']==='3'
+    && $equipment['vehicleType']==='Седельный тягач' && $equipment['vehicleCapacity']==='0',
+    'Changing the assignment cannot override fixed fields and removes the trailer defaults');
+$otherTractor=array_replace($assigned,['vehicleType'=>'Грузовой автомобиль','vehicleCapacity'=>'62','trailerCapacity'=>'80']);
+[$equipment,$previous]=workspace_trip_etrn_effective_fields($otherTractor,['vehicleCapacity'=>'current'],
+    ['vehicleCapacity'=>'85'],['manualSources'=>['vehicleCapacity'=>'old']]);
+expect_etrn($equipment['vehicleType']==='Седельный тягач' && $equipment['vehicleCapacity']==='0'
+    && $equipment['trailerCapacity']==='80' && !isset($previous['vehicleCapacity']),
+    'Confirmed source data and former manual values do not override the fixed tractor fields');
+[$equipment]=workspace_trip_etrn_effective_fields([],[],[],[]);
+expect_etrn($equipment===WORKSPACE_ETRN_FIXED_TRACTOR,'The fixed fields are available before a plate is assigned');
+[$equipment]=workspace_trip_etrn_effective_fields($otherTractor,[],[],[],fixTractor:false);
+expect_etrn($equipment['vehicleType']==='Грузовой автомобиль' && $equipment['vehicleCapacity']==='62',
+    'Pending documents continue to use their existing transport inputs');
 [$equipment]=workspace_trip_etrn_effective_fields($assigned,[],[],[],useTransportDefaults:false);
 expect_etrn($equipment===$assigned,'A view outside preparation does not present default transport properties as facts');
 
