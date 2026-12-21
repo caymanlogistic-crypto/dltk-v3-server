@@ -762,8 +762,15 @@
         && !state.confirmSign && state.preparationValidation===validation;
       if (!current()) return;
       try {
-        const result = await getResult(state,{intent:'validatePreparation',fields:preparationEdits(state)},validation.controller.signal);
+        const edits = preparationEdits(state);
+        const result = await getResult(state,{intent:'validatePreparation',fields:edits},validation.controller.signal);
         if (current()) {
+          for (const [name,value] of Object.entries(result.transportCapacities ?? {})) {
+            const control = state.inputs.get(name);
+            if (!control || Object.hasOwn(edits,name) || control.initial!==control.value()) continue;
+            control.set(value);
+            control.initial = value;
+          }
           state.preparationReadiness = result.readiness;
           state.preparationRestricted = result.preparationRestricted;
           state.fieldErrors = new Set([...result.invalidFields,...result.missingFields]);
