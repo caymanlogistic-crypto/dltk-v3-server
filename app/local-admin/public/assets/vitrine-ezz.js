@@ -1027,7 +1027,7 @@
       const model=await request(dialog.dataset.endpoint,{action:'rollback',recordId:Number(control.id),
         revision:control.model.revision,confirmed:true,recoverSend:Boolean(control.model.pendingSend)});
       render(dialog,model);
-      setStatus(dialog,'Черновик удалён. ЭЗЗ можно создать заново.');
+      if (model.state!=='archived') setStatus(dialog,'Черновик удалён. ЭЗЗ можно создать заново.');
       window.PlanexNotifications?.show({tone:'success',message:'Черновик ЭЗЗ удалён.'});
     } catch (error) {
       control.confirmRollback=false;

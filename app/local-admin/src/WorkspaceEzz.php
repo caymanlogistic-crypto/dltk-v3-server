@@ -367,6 +367,10 @@ function workspace_ezz_endpoint(string $method): never {
         } else {
             workspace_ezz_save($table,$trip,$input);
         }
+        $parallel=[];
+        if ($archive=workspace_ezz_archived_trips([$id],$parallel)[$id]??null) {
+            json_response(workspace_ezz_archived_detail($trip,$archive));
+        }
     }
     if ($method==='GET' && $trip['mayManage'] && workspace_ezz_fixture_enabled()) workspace_ezz_observe($table,$id);
     $document=workspace_ezz_document($id);
