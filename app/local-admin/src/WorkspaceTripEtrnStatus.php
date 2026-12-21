@@ -1,19 +1,19 @@
 <?php
 declare(strict_types=1);
 
-const WORKSPACE_ETRN_RELEASE_LABEL='Выпустить ЭТрН';
-
-function workspace_trip_etrn_cell_label(array $stage,bool $canOpen,bool $cancelled): string {
+function workspace_trip_etrn_cell_label(array $stage,bool $canOpen,bool $cancelled,string $owner,bool $canChooseIssuer): string {
     if ($stage['label']!=='') return $stage['label'];
     if ($cancelled) return 'Рейс отменён';
-    return $canOpen ? WORKSPACE_ETRN_RELEASE_LABEL : 'Т1 не создан';
+    if (!$canOpen) return 'Т1 не создан';
+    return match ($owner) {
+        'client'=>'Оформляет клиент',
+        'unknown'=>$canChooseIssuer ? 'Выбрать оформителя' : 'Оформитель не определён',
+        default=>'Т1 не создан',
+    };
 }
 
 function workspace_trip_etrn_cell_status(string $label,array $entries,bool $external=false): array {
     $entry=$entries[vitrine_catalog_key($label)]??null;
-    if (!$entry && $label===WORKSPACE_ETRN_RELEASE_LABEL) {
-        $entry=$entries[vitrine_catalog_key('СЭТ (сделать ЭТРН)')]??null;
-    }
     $stageName=$label;
     if (preg_match('/^(.*) · (Т[1-7])$/uD',$label,$parts)) {
         $stageName=$parts[1];
@@ -31,7 +31,7 @@ function workspace_trip_etrn_cell_status(string $label,array $entries,bool $exte
         default=>null,
     };
     $fill=$external ? workspace_directory_color('Серый') : (workspace_ezz_status_color($equivalent)??(string)($entry['color']??''));
-    return ['label'=>$label===WORKSPACE_ETRN_RELEASE_LABEL ? $label : ($entry['name']??$label),
+    return ['label'=>$entry['name']??$label,
         'fill'=>preg_match('/^#[0-9a-f]{6}$/iD',$fill) ? $fill : ''];
 }
 

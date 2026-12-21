@@ -609,9 +609,15 @@
     if (!result.statusCell) return;
     button.textContent = result.statusCell.label;
     const readiness = result.statusCell.readiness;
-    button.toggleAttribute('data-etrn-complete',readiness===100);
-    if (Number.isInteger(readiness)) button.setAttribute('aria-label','Готовность ЭТрН '+readiness+'%, открыть карточку');
+    const hasReadiness = Number.isInteger(readiness);
+    const ready = readiness===100;
+    button.toggleAttribute('data-etrn-readiness',hasReadiness);
+    button.toggleAttribute('data-etrn-complete',ready);
+    if (hasReadiness) button.setAttribute('aria-label',ready
+      ? 'ЭТрН готова к выпуску, 100%, открыть карточку' : 'Готовность ЭТрН '+readiness+'%, открыть карточку');
     else button.removeAttribute('aria-label');
+    if (ready) button.title = 'Готово к выпуску ЭТрН';
+    else button.removeAttribute('title');
     const cell = button.closest('td');
     const fill = result.statusCell.fill;
     cell.classList.toggle('has-status-color', Boolean(fill));
