@@ -339,6 +339,16 @@ expect_etrn(workspace_trip_etrn_address_details(str_replace('143999 ','143999, �
     'An explicitly different region must not be discarded');
 expect_etrn(workspace_trip_etrn_address_details($districtAddress,[$districtBuilding,['fias_id'=>'qa-duplicate-building']+$districtBuilding])===[],
     'Different FIAS identifiers remain ambiguous when the territorial parts agree');
+$verifiedFias='00000000-0000-4000-8000-000000000003';
+$resolved=workspace_trip_etrn_address_details($districtAddress,[['fias_id'=>$verifiedFias]+$districtBuilding],$matchedFias);
+expect_etrn($matchedFias===$verifiedFias && workspace_directory_address_valid_for_t1($resolved),
+    'Keep the FIAS identifier of the exact building and validate its T1 address fields');
+expect_etrn(!workspace_directory_address_valid_for_t1(['Building'=>str_repeat('1',21)]+$resolved),
+    'Reject a building value exceeding the published T1 format');
+expect_etrn(!workspace_directory_address_valid_for_t1(['City'=>'']+$resolved),
+    'An incomplete structured address is not marked confirmed');
+expect_etrn(workspace_directory_address_key($districtAddress)!==workspace_directory_address_key(str_replace('стр. 2','стр. 3',$districtAddress)),
+    'Editing the source building invalidates the association with the stored address');
 $quarterAddress='108999, г Москва, Тестовый р-н, кв-л 63, д 1А стр 2';
 $quarterBuilding=['address'=>$quarterAddress,'postal_code'=>'108999','house'=>'1А','street'=>null,
     'settlement'=>'кв-л 63']+$building;
