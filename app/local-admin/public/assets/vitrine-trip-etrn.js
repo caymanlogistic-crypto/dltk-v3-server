@@ -623,17 +623,21 @@
   }
 
   function updateRow(state,result) {
-    const button = rowButton(state);
+    let button = rowButton(state);
     if (!button) return;
     if (state.issuerOnly) {
-      button.textContent = issuerOptions.find(option=>option.value===result.issuer)?.label ?? 'Выбрать';
-      return;
+      button.textContent = issuerOptions.find(option=>option.value===result.owner)?.label ?? 'Выбрать';
+      if (result.issuer) button.removeAttribute('title');
+      button = button.closest('tr')?.querySelector('[data-column="DY"] [data-trip-etrn-record]');
+      if (!button) return;
     }
     if (!result.statusCell) return;
-    button.textContent = result.statusCell.label;
     const readiness = result.statusCell.readiness;
     const hasReadiness = Number.isInteger(readiness);
     const ready = readiness===100;
+    const label = button.querySelector('[data-etrn-status-label]') ?? button;
+    label.textContent = result.statusCell.label;
+    label.classList.toggle('vitrine-tariff-back',hasReadiness);
     button.toggleAttribute('data-etrn-readiness',hasReadiness);
     button.toggleAttribute('data-etrn-complete',ready);
     if (hasReadiness) button.setAttribute('aria-label',ready
@@ -795,7 +799,6 @@
     if (!button) return;
     event.preventDefault();
     event.stopPropagation();
-    window.VitrineGrid?.select(cell);
     open(button);
   },{...events,capture:true});
   document.addEventListener('keydown',event => {
