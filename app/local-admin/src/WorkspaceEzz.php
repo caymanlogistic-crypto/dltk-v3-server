@@ -29,11 +29,15 @@ function workspace_ezz_can_view(array $table): bool {
 
 function workspace_ezz_main_columns(array $columns): array {
     $letters=array_column($columns,'letter');
-    if (in_array('EZS',$letters,true)) return $columns;
+    $existing=array_search('EZS',$letters,true);
+    if ($existing!==false) {
+        $columns[$existing]['label']=WORKSPACE_EZZ_STATUS_TITLE;
+        return $columns;
+    }
     $position=array_search('U2',$letters,true);
     if ($position===false) $position=array_search('U',$letters,true);
     array_splice($columns,$position===false ? count($columns) : $position+1,0,[[
-        'letter'=>'EZS','label'=>'Статус ЭЗЗ','readOnly'=>'Данные электронной заказ-заявки',
+        'letter'=>'EZS','label'=>WORKSPACE_EZZ_STATUS_TITLE,'readOnly'=>'Данные электронной заказ-заявки',
         'width'=>172,'filter'=>false,'export'=>false,
     ]]);
     return $columns;
@@ -43,7 +47,7 @@ function workspace_ezz_columns(array $columns,bool $includeAdditional=true): arr
     $byLetter=array_column($columns,null,'letter');
     $byLetter[WORKSPACE_TRIP_CALCULATED_NET_COLUMN]=workspace_trip_calculated_net_column();
     $labels=['EZR'=>'Рейс','F'=>'Дата загрузки','H'=>'Контейнер','I'=>'Тип КТК','E'=>'Постановка',
-        'K'=>'Выгрузка','EZS'=>'Статус ЭЗЗ'];
+        'K'=>'Выгрузка','EZS'=>WORKSPACE_EZZ_STATUS_TITLE];
     $widths=['EZR'=>66,'F'=>112,'H'=>124,'I'=>66,'E'=>105,'K'=>176,'S'=>142,'EZS'=>172];
     $result=[];
     $order=$includeAdditional ? array_unique([...WORKSPACE_EZZ_COLUMNS,...array_keys($byLetter)]) : WORKSPACE_EZZ_COLUMNS;
