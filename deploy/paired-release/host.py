@@ -137,6 +137,10 @@ class Adapter:
         flag = self.private / "enabled"
         root_owned(flag, 0o600)
         require(flag.read_text().strip() == self.role, "Paired deployment mode is disabled")
+        if self.primary:
+            require(not any(os.path.lexists(self.private / name) for name in
+                            ("primary-only", "primary-only-installing.json")),
+                    "Primary-only mode is active. Paired deployment is suspended")
         if not self.primary:
             ready = subprocess.run(["systemctl", "is-active", "--quiet", "dltk-native-ready.service"],
                                    check=False, timeout=5)
@@ -204,6 +208,9 @@ class Adapter:
         subprocess.run(["git", "-C", self.repo, "fetch", "--no-tags", "--no-recurse-submodules", GITHUB,
                         f"+refs/heads/main:{HEAD}"], check=True, stdout=subprocess.DEVNULL, timeout=90)
         require(git(self.repo, "rev-parse", HEAD).decode().strip() == target, "Fetched SHA does not match")
+        self.stage_checkout(target, base)
+
+    def stage_checkout(self, target, base, archive_options=()):
         subprocess.run(["git", "-C", self.repo, "merge-base", "--is-ancestor", base, target],
                        check=True, timeout=15)
         if base == target:
@@ -218,7 +225,7 @@ class Adapter:
             candidate.mkdir(mode=0o755)
             # Stage untrusted Git files without running application or deployment code.
             with tempfile.TemporaryFile(dir=self.private) as archive:
-                subprocess.run(["git", "-C", self.repo, "archive", "--format=tar", target],
+                subprocess.run(["git", "-C", self.repo, *archive_options, "archive", "--format=tar", target],
                                stdout=archive, check=True, timeout=30)
                 require(archive.tell() <= self.receiver["MAX_TAR_STREAM"], "Release archive exceeds limit")
                 archive.seek(0)
