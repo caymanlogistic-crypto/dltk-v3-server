@@ -30,9 +30,15 @@ class Fixture:
         self.activation_failure = False
         self.rollback_failure = False
         self.healthy = True
+        self.confirm_failure = False
+        self.final_health_failure = False
+        self.confirmed_sha = BASE
 
     def active(self):
         return self.serving
+
+    def check_mode(self):
+        pass
 
     def authorize(self, release):
         if release["run"] != IDENTITY["run"]:
@@ -60,6 +66,14 @@ class Fixture:
 
     def confirm(self, sha):
         self.events.append((self.role, "confirm", sha))
+        self.confirmed_sha = sha
+        if sha == TARGET and self.confirm_failure:
+            raise ReleaseError("Recovery pointer write failed after switch")
+
+    def verify(self, sha):
+        self.health(sha)
+        if self.confirmed_sha != sha or (sha == TARGET and self.final_health_failure):
+            raise ReleaseError("Unhealthy final verification")
 
 
 class PairTest(unittest.TestCase):
@@ -128,8 +142,7 @@ class PairTest(unittest.TestCase):
 
         self.adapters["standby"].rollback_failure = False
         self.adapters["standby"].healthy = True
-        with self.assertRaisesRegex(ReleaseError, "Previous versions verified"):
-            recover_pair(self.call, IDENTITY)
+        self.assertEqual(recover_pair(self.call, IDENTITY)["status"], "rolled-back")
         self.assertEqual(self.state("primary"), "aborted")
 
     def test_lost_commit_reply_uses_durable_decision(self):
@@ -159,7 +172,7 @@ class PairTest(unittest.TestCase):
         with self.assertRaisesRegex(ReleaseError, "decision unavailable"):
             release_pair(disconnect, IDENTITY)
         self.assertEqual(self.state("primary"), "committed")
-        self.assertEqual(self.state("standby"), "activated")
+        self.assertEqual(self.state("standby"), "confirmed")
         self.assertEqual(recover_pair(self.call, IDENTITY)["status"], "success")
 
     def test_no_bypass_when_receipts_bind_to_wrong_sha_or_one_host(self):
@@ -220,6 +233,8 @@ class PairTest(unittest.TestCase):
         prepared = [self.call(role, "prepare", IDENTITY) for role in ROLES]
         for role in reversed(ROLES):
             self.call(role, "activate", IDENTITY, prepared)
+        for role in reversed(ROLES):
+            self.call(role, "confirm", IDENTITY)
         verified = [self.call(role, "verify", IDENTITY) for role in ROLES]
         with self.assertRaisesRegex(ReleaseError, "recorded the abort"):
             self.call("standby", "restore", IDENTITY)
@@ -228,12 +243,11 @@ class PairTest(unittest.TestCase):
             value = self.call(role, operation, release, payload)
             if operation == "decide-abort":
                 self.assertEqual(value["phase"], "abort-decided")
-                with self.assertRaisesRegex(ReleaseError, "Commit belongs to primary"):
+                with self.assertRaisesRegex(ReleaseError, "Commit belongs to confirmed primary"):
                     self.call("primary", "commit", release, verified)
             return value
 
-        with self.assertRaisesRegex(ReleaseError, "Previous versions verified"):
-            recover_pair(racing_commit, IDENTITY)
+        self.assertEqual(recover_pair(racing_commit, IDENTITY)["status"], "rolled-back")
         self.assertEqual([self.adapters[role].serving for role in ROLES], [BASE, BASE])
 
     def test_release_number_is_authorized_before_creating_reservation(self):
@@ -242,22 +256,53 @@ class PairTest(unittest.TestCase):
         self.assertFalse((self.directory / "primary.json").exists())
         self.assertEqual(release_pair(self.call, IDENTITY)["status"], "success")
 
-    def test_committed_standby_can_recover_after_boot_restored_old_pointer(self):
+    def test_committed_recovery_only_closes_journals(self):
         def disconnect(role, operation, release, payload=None):
             if role == "standby" and operation == "finish":
                 raise OSError("standby restarting")
             return self.call(role, operation, release, payload)
         with self.assertRaisesRegex(ReleaseError, "Commit recorded"):
             release_pair(disconnect, IDENTITY)
-        self.adapters["standby"].serving = BASE
+        events = self.events.copy()
+        self.adapters["standby"].healthy = False
         self.assertEqual(recover_pair(self.call, IDENTITY)["status"], "success")
-        self.assertEqual(self.adapters["standby"].serving, TARGET)
+        self.assertEqual(self.events, events)
+        self.assertEqual(self.adapters["standby"].confirmed_sha, TARGET)
+
+    def test_confirm_or_final_health_failure_restores_both_after_switch(self):
+        for index, attribute in enumerate(("confirm_failure", "final_health_failure"), 1):
+            with self.subTest(attribute=attribute):
+                identity = {**IDENTITY, "attempt": index}
+                setattr(self.adapters["standby"], attribute, True)
+                self.events.clear()
+                with self.assertRaisesRegex(ReleaseError, "Previous versions verified"):
+                    release_pair(self.call, identity)
+                for role in ROLES:
+                    self.assertIn((role, "switch", TARGET), self.events)
+                    self.assertEqual(self.adapters[role].serving, BASE)
+                    self.assertEqual(self.adapters[role].confirmed_sha, BASE)
+                    self.assertEqual(self.state(role, identity), "aborted")
+                setattr(self.adapters["standby"], attribute, False)
 
     def test_differing_baseline_is_rejected(self):
-        self.adapters["standby"].serving = "c" * 40
+        self.adapters["standby"].serving = self.adapters["standby"].confirmed_sha = "c" * 40
         with self.assertRaisesRegex(ReleaseError, "Previous versions verified"):
             release_pair(self.call, IDENTITY)
         self.assertNotIn("switch", [event[1] for event in self.events])
+
+    def test_absent_standby_requires_real_baseline_health_before_releasing_primary(self):
+        self.adapters["standby"].healthy = False
+        with self.assertRaisesRegex(ReleaseError, "Rollback needs inspection on standby"):
+            release_pair(self.call, IDENTITY)
+        self.assertEqual(self.state("standby"), "absent")
+        self.assertEqual(self.state("primary"), "restored")
+        self.adapters["standby"].healthy = True
+        self.assertEqual(recover_pair(self.call, IDENTITY)["status"], "rolled-back")
+        self.assertEqual(self.state("primary"), "aborted")
+
+    def test_recover_without_a_reservation_is_a_no_op(self):
+        self.assertEqual(recover_pair(self.call, IDENTITY)["status"], "no-reservation")
+        self.assertEqual(self.events, [])
 
     def test_no_op_release_only_checks(self):
         result = release_pair(self.call, {**IDENTITY, "sha": BASE})

@@ -236,6 +236,8 @@ def deployment(stream):
         if os.fstat(locked.fileno()).st_uid!=0:raise ReleaseError('Invalid deployment lock')
         try:fcntl.flock(locked,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise ReleaseError('Another deployment is active') from None
+        if os.path.lexists(private/'paired/enabled'):
+            raise ReleaseError('Legacy LK release is disabled in paired mode')
         header=parse_header(stream.readline(1025))
         with tempfile.TemporaryFile(dir=private) as artifact:
             receive(stream,artifact,header)

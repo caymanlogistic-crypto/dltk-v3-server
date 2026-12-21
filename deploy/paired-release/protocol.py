@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 
 
@@ -74,19 +75,24 @@ def check_pair(receipts, release, phase):
 
 
 class Host:
-    def __init__(self, adapter, state_file):
+    def __init__(self, adapter, state_file, lock_file=None):
         self.adapter = adapter
         self.role = adapter.role
         self.state_file = Path(state_file)
+        self.lock_file = lock_file or self.state_file.with_suffix(".lock")
 
     def call(self, operation, release, payload=None):
         validate_release(release)
-        require(operation in {"start", "prepare", "activate", "verify", "commit", "finish",
-                              "decide-abort", "restore", "finish-abort", "status"}, "Unknown phase")
-        lock = self.state_file.with_suffix(".lock")
-        fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        require(isinstance(operation, str) and operation in {"start", "prepare", "activate", "confirm",
+                "verify", "commit", "finish", "decide-abort", "restore", "finish-abort", "status"},
+                "Unknown phase")
+        fd = os.open(self.lock_file, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "rb") as stream:
+            mode = os.fstat(fd)
+            require(stat.S_ISREG(mode.st_mode) and mode.st_uid == os.geteuid()
+                    and not mode.st_mode & 0o022, "Invalid release lock")
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.adapter.check_mode()
             return self._call(operation, release, payload)
 
     def _call(self, operation, release, payload):
@@ -109,8 +115,14 @@ class Host:
                 return self._save(state, "reserved")
             raise ReleaseError("Use recovery for this Actions attempt")
 
-        if state is None and operation in {"restore", "finish-abort"}:
+        if state is None and operation in {"decide-abort", "restore", "finish-abort"}:
             require(current is None or current["phase"] in TERMINAL, "Different release holds this host")
+            if operation != "decide-abort":
+                require(self.role == "standby" and isinstance(payload, dict) and payload.get("role") == "primary"
+                        and payload.get("release") == release and payload.get("phase") == "abort-decided"
+                        and isinstance(payload.get("base"), str) and HEX.fullmatch(payload["base"]),
+                        "Standby requires the primary rollback baseline")
+                self.adapter.verify(payload["base"])
             return {"role": self.role, "release": release, "phase": "absent"}
         require(state is not None, "No reservation for this release")
         phase = state["phase"]
@@ -133,34 +145,34 @@ class Host:
                 self.adapter.switch(target)
             self.adapter.health(target)
             return self._save(state, "activated")
+        if operation == "confirm":
+            require(phase == "activated", "Host not activated")
+            self._save(state, "confirming")
+            self.adapter.confirm(target)
+            return self._save(state, "confirmed")
         if operation == "verify":
-            require(phase in {"activated", "committed", "finished"}, "Host not activated")
-            self.adapter.health(target)
+            require(phase == "confirmed", "Host pointers not confirmed")
+            self.adapter.verify(target)
             return proof(self.role, state, "verified")
         if operation == "commit":
-            require(self.role == "primary" and phase == "activated", "Commit belongs to primary")
+            require(self.role == "primary" and phase == "confirmed", "Commit belongs to confirmed primary")
             require(check_pair(payload, release, "verified") == base, "Verified baseline changed")
-            self.adapter.health(target)
+            self.adapter.verify(target)
             return self._save(state, "committed")
         if operation == "finish":
             if self.role == "primary":
                 require(phase in AFTER_COMMIT and payload == proof("standby", state, "finished"),
                         "Standby must finish first")
             else:
-                require(phase in {"activated", "finished"} and payload == proof("primary", state, "committed"),
+                require(phase in {"confirmed", "finished"} and payload == proof("primary", state, "committed"),
                         "Primary has not recorded the commit decision")
-                # The standby boot service may have recovered the old verified link.
-                if target != base and self.adapter.active() == base:
-                    self.adapter.switch(target)
-            self.adapter.health(target)
-            self.adapter.confirm(target)
             return self._save(state, "finished")
         if operation == "decide-abort":
             require(self.role == "primary", "Only primary can decide")
             if phase in AFTER_COMMIT:
                 return proof(self.role, state, phase)
             if phase not in {"abort-decided", "restoring", "restored", "aborted"}:
-                state["interrupted_switch"] = phase in {"activating", "activated"}
+                state["interrupted_switch"] = phase in {"activating", "activated", "confirming", "confirmed"}
                 self._save(state, "abort-decided")
             return proof(self.role, state, "abort-decided")
         if operation == "restore":
@@ -171,17 +183,18 @@ class Host:
                 "abort-decided", "restoring", "restored", "aborted",
             }), "Rollback cannot supersede a commit decision")
             if phase == "aborted":
-                self.adapter.health(base)
+                self.adapter.verify(base)
                 return proof(self.role, state, "aborted")
             active = self.adapter.active()
             require(active in {base, target}, "Unexpected active release during rollback")
-            needs_restart = phase in {"activating", "activated", "restoring"} or (
+            needs_restart = phase in {"activating", "activated", "confirming", "confirmed", "restoring"} or (
                 phase == "abort-decided" and state["interrupted_switch"]
             )
             if needs_restart or active != base:
                 self._save(state, "restoring")
                 self.adapter.switch(base)
-            self.adapter.health(base)
+                self.adapter.confirm(base)
+            self.adapter.verify(base)
             return self._save(state, "restored")
         if operation == "finish-abort":
             require(phase in {"restored", "aborted"}, "Rollback has not been verified")
@@ -189,7 +202,6 @@ class Host:
                 require(isinstance(payload, dict) and payload.get("role") == "standby"
                         and payload.get("release") == release and payload.get("phase") in {"aborted", "absent"},
                         "Standby must close rollback first")
-            self.adapter.health(base)
             return self._save(state, "aborted")
         raise ReleaseError("Unsupported phase")
 
@@ -209,6 +221,8 @@ def release_pair(call, release):
         # Give standby a chance to fail before disrupting the public site.
         for role in reversed(ROLES):
             call(role, "activate", release, prepared)
+        for role in reversed(ROLES):
+            call(role, "confirm", release)
         verified = [call(role, "verify", release) for role in ROLES]
         check_pair(verified, release, "verified")
         call("primary", "commit", release, verified)
@@ -218,7 +232,7 @@ def release_pair(call, release):
     return recover_pair(call, release)
 
 
-def recover_pair(call, release, failure="Previous attempt was interrupted", cause=None):
+def recover_pair(call, release, failure=None, cause=None):
     """Resume the exact attempt. An uncertain commit decision is never guessed."""
     try:
         decision = call("primary", "decide-abort", release)
@@ -228,13 +242,15 @@ def recover_pair(call, release, failure="Previous attempt was interrupted", caus
         try:
             committed = {**decision, "phase": "committed"}
             standby = call("standby", "finish", release, committed)
-            check_pair([call(role, "verify", release) for role in ROLES], release, "verified")
             call("primary", "finish", release, standby)
         except Exception as error:
-            raise ReleaseError("Commit recorded. Retry verification and completion of the same run") from error
+            raise ReleaseError("Commit recorded. Retry closing the same run") from error
         return {"status": "success", "commit": release["sha"], "hosts": list(ROLES)}
 
-    require(decision["phase"] != "absent", "No matching primary reservation")
+    if decision["phase"] == "absent":
+        require(failure is None, "No matching primary reservation")
+        return {"status": "no-reservation", "commit": release["sha"]}
+    require(decision["phase"] == "abort-decided", "Unexpected primary decision")
     errors = []
     for role in reversed(ROLES):
         try:
@@ -244,8 +260,10 @@ def recover_pair(call, release, failure="Previous attempt was interrupted", caus
     if errors:
         raise ReleaseError(f"Rollback needs inspection on {', '.join(errors)}. Reservation retained") from cause
     try:
-        standby = call("standby", "finish-abort", release)
+        standby = call("standby", "finish-abort", release, decision)
         call("primary", "finish-abort", release, standby)
     except Exception as error:
         raise ReleaseError("Rollback health passed but cleanup needs recovery of this run") from error
-    raise ReleaseError(f"{failure}. Previous versions verified") from cause
+    if failure:
+        raise ReleaseError(f"{failure}. Previous versions verified") from cause
+    return {"status": "rolled-back", "commit": release["sha"], "hosts": list(ROLES)}

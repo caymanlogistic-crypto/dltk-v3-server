@@ -1,14 +1,22 @@
 """Root-owned forced command for the paired LK release candidate."""
 
+import base64
 import hashlib
+import http.client
 import json
 import os
+import pwd
 from pathlib import Path
 import runpy
 import stat
 import subprocess
 import sys
 import tempfile
+import time
+from urllib.parse import urlsplit
+
+if __name__ == "__main__" and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from protocol import HEX, Host, ReleaseError, fsync_directory, require
 
@@ -79,6 +87,26 @@ def root_migration_review(private, role, base, target, runtime_digest, migration
                        cwd=review_dir, check=True, timeout=30)
 
 
+def websocket_health(site):
+    url = urlsplit(site)
+    connection_type = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    connection = connection_type(url.hostname, url.port, timeout=5)
+    nonce = base64.b64encode(os.urandom(16)).decode()
+    expected = base64.b64encode(
+        hashlib.sha1((nonce + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+    ).decode()
+    try:
+        connection.request("GET", url.path.rstrip("/") + "/ws", headers={
+            "Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Key": nonce,
+            "Sec-WebSocket-Version": "13", "Origin": f"{url.scheme}://{url.netloc}",
+        })
+        with connection.getresponse() as response:
+            require(response.status == 101 and response.getheader("Sec-WebSocket-Accept") == expected,
+                    "Primary WebSocket check failed")
+    finally:
+        connection.close()
+
+
 class Adapter:
     def __init__(self, role):
         self.role = role
@@ -97,13 +125,22 @@ class Adapter:
         self.runtime = PRIMARY / "shared/runtime.ini" if self.primary else STANDBY / "lk/runtime.ini"
         self.private = (PRIMARY / "shared/private" if self.primary else self.site) / "paired"
         root_owned(self.private, 0o700, directory=True)
-        root_owned(self.private / "enabled", 0o600)
-        require((self.private / "enabled").read_text().strip() == role, "Paired deployment mode is disabled")
+        self.lock_file = PRIMARY / "shared/private/release-receiver.lock" if self.primary else Path(
+            "/run/lock/dltk-native-sync.lock"
+        )
         self.receiver = trusted_program(PRIMARY / "bin/release_receiver.py" if self.primary else LIB / "dltk-lk-release-validator.py")
         self.sync = trusted_program(LIB / "dltk-native-sync.py")
         self.publisher = None if self.primary else trusted_program(LIB / "dltk-native-publish.py")
         self.project = next(config for config in self.sync["PROJECTS"] if config.workflow == "check.yml")
 
+    def check_mode(self):
+        flag = self.private / "enabled"
+        root_owned(flag, 0o600)
+        require(flag.read_text().strip() == self.role, "Paired deployment mode is disabled")
+        if not self.primary:
+            ready = subprocess.run(["systemctl", "is-active", "--quiet", "dltk-native-ready.service"],
+                                   check=False, timeout=5)
+            require(ready.returncode == 0, "Standby boot recovery has not completed")
     def active(self):
         require(self.pointer.is_symlink(), "Active release pointer absent")
         target = self.pointer.resolve(strict=True)
@@ -115,15 +152,21 @@ class Adapter:
         require(self.active() == expected, "Active SHA does not match")
         if self.primary:
             self.receiver["health"](expected)
+            for attempt in range(6):
+                try:
+                    websocket_health(self.receiver["PUBLIC_URL"])
+                    break
+                except (OSError, http.client.HTTPException, ReleaseError):
+                    if attempt == 5:
+                        raise
+                    time.sleep(1)
         else:
             self.rehearsal_only()
             self.publisher["wait_healthy"]("lk")
-            staged = self.releases / expected / ".paired-stage.json"
-            if staged.exists():
-                status, _, version = self.publisher["request"](
-                    "lk", "/assets/deployment-version.json", {"Cache-Control": "no-cache"}
-                )
-                require(status == 200 and json.loads(version) == {"commit": expected}, "Standby HTTP SHA mismatch")
+            status, _, version = self.publisher["request"](
+                "lk", "/assets/deployment-version.json", {"Cache-Control": "no-cache"}
+            )
+            require(status == 200 and json.loads(version) == {"commit": expected}, "Standby HTTP SHA mismatch")
         require(self.active() == expected, "Active SHA changed during health check")
 
     def rehearsal_only(self):
@@ -133,12 +176,18 @@ class Adapter:
         require(not os.path.lexists("/etc/dltk-cutover/lk-jobs.enabled"), "Standby cutover is enabled")
         for unit in ("dltk-v3-diadoc.timer", "dltk-v3-kontur-logistics.timer",
                      "dltk-v3-transport-document-status.timer"):
-            state = subprocess.run(["systemctl", "show", unit, "-p", "LoadState", "-p", "ActiveState",
-                                    "-p", "UnitFileState"], check=False, capture_output=True, timeout=10)
-            fields = dict(line.split("=", 1) for line in state.stdout.decode().splitlines() if "=" in line)
-            require(fields.get("ActiveState") == "inactive" and
-                    (fields.get("LoadState") == "not-found" or fields.get("UnitFileState") in {"disabled", "masked"}),
+            timer = self.unit_state(unit)
+            service = self.unit_state(unit.removesuffix(".timer") + ".service")
+            require(timer.get("ActiveState") == "inactive" and
+                    (timer.get("LoadState") == "not-found" or timer.get("UnitFileState") in {"disabled", "masked"}),
                     "Standby integration timer is not disabled")
+            require(service.get("ActiveState") == "inactive", "Standby integration service is not idle")
+
+    @staticmethod
+    def unit_state(unit):
+        result = subprocess.run(["systemctl", "show", unit, "-p", "LoadState", "-p", "ActiveState",
+                                 "-p", "UnitFileState"], check=False, capture_output=True, timeout=10)
+        return dict(line.split("=", 1) for line in result.stdout.decode().splitlines() if "=" in line)
 
     def check_main(self, release):
         require(git(self.repo, "ls-remote", GITHUB, "refs/heads/main").decode().split() ==
@@ -208,7 +257,7 @@ class Adapter:
         target = release["sha"]
         if base != target:
             self.exact_stage(target)
-        self.database_scope(base)
+        self.database_scope()
         migrations = migration_set(self.repo, base, target)
         if migrations:
             try:
@@ -217,31 +266,15 @@ class Adapter:
                 raise ReleaseError("Migration review absent or invalid on this host") from error
         self.health(base)
 
-    def database_scope(self, base):
-        script = """
-require 'app/local-admin/src/bootstrap.php';
-require_once 'app/local-admin/src/Workspace.php';
-$db = workspace_db();
-$db->exec('START TRANSACTION READ ONLY');
-try {
-    [$database, $hostname] = $db->query('SELECT DATABASE(),@@hostname')->fetch(PDO::FETCH_NUM);
-    $active = 0;
-    $exists = $db->query("SELECT COUNT(*) FROM information_schema.TABLES
-        WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='crone_job_schedules'")->fetchColumn();
-    if ($exists) {
-        $active = (int) $db->query("SELECT COUNT(*) FROM crone_job_schedules
-            WHERE job_key='transport-document-status' AND enabled=1")->fetchColumn();
-    }
-    echo json_encode([$database, $hostname, $active], JSON_THROW_ON_ERROR);
-} finally {
-    $db->rollBack();
-}
-"""
+    def database_scope(self):
+        probe = Path(__file__).with_name("database-scope.php")
+        root_owned(probe)
+        user = "dltk-v3-test"
+        require(pwd.getpwnam(user).pw_uid != 0, "Workspace probe requires an unprivileged user")
         data = subprocess.check_output(
-            ["/usr/bin/php8.4", "-d", "allow_url_fopen=0", "-d",
-             "disable_functions=curl_exec,curl_multi_exec,fsockopen,pfsockopen,stream_socket_client", "-r", script],
-            env={**os.environ, "DLTK_CONFIG_FILE": str(self.runtime)}, cwd=self.releases / base,
-            stderr=subprocess.DEVNULL, timeout=15,
+            ["/usr/sbin/runuser", "-u", user, "--", "/usr/bin/php8.4", "-d", "display_errors=0",
+             "-d", "log_errors=0", "-d", "allow_url_fopen=0", str(probe), str(self.runtime)],
+            env={"PATH": "/usr/bin:/bin", "LANG": "C"}, cwd="/", stderr=subprocess.DEVNULL, timeout=15,
         )
         database, hostname, active = json.loads(data)
         if self.primary:
@@ -249,6 +282,7 @@ try {
         else:
             require(database.startswith("lk_stage_") and hostname == "1c-webapp" and active == 0,
                     "Standby must use its paused rehearsal database")
+
 
     def switch(self, sha):
         target = self.releases / sha
@@ -264,7 +298,16 @@ try {
             self.publisher["restart"]("lk")
             self.health(sha)
 
+    def verify(self, sha):
+        self.health(sha)
+        self.database_scope()
+        if not self.primary:
+            require((self.site / "verified").read_text().strip() == sha
+                    and (self.root / "current").resolve(strict=True) == self.releases / sha,
+                    "Standby recovery pointers do not match")
+
     def confirm(self, sha):
+        self.health(sha)
         if not self.primary:
             self.publisher["write"](self.site / "verified", sha)
             with (self.site / "verified").open("rb") as stream:
@@ -284,7 +327,9 @@ def main():
     data = json.loads(line)
     require(isinstance(data, dict) and set(data) == {"operation", "release", "payload"}, "Invalid request")
     host = Adapter(sys.argv[1])
-    result = Host(host, host.private / "state.json").call(data["operation"], data["release"], data["payload"])
+    result = Host(host, host.private / "state.json", host.lock_file).call(
+        data["operation"], data["release"], data["payload"]
+    )
     print(json.dumps(result), flush=True)
 
 
