@@ -412,10 +412,28 @@
       heading.append(' ',progress);
       const partyDetails = names===partyRequisites;
       const block = node('div',null,partyDetails ? null : 'vitrine-invoice-party-fields');
-      section.append(heading,block);
+      section.append(heading);
       const visible = names.filter(name=>result.fields[name]);
-      if (partyDetails) renderPartyRequisites(state,block,visible,result.fields);
-      else for (const name of visible) block.append(renderField(state,name,result.fields[name]));
+      if (names.includes('originAddressCode')) {
+        for (const side of ['origin','destination']) {
+          const code = side+'AddressCode';
+          if (result.fields[code]) {
+            const codeRow = node('div',null,'vitrine-invoice-party-fields');
+            codeRow.append(renderField(state,code,result.fields[code]));
+            section.append(codeRow);
+          }
+          const parts = visible.filter(name=>name.match(addressPart)?.[1]===side);
+          if (!parts.length) continue;
+          const partRow = node('div',null,'vitrine-invoice-party-fields');
+          partRow.dataset.etrnAddressParts = side;
+          for (const name of parts) partRow.append(renderField(state,name,result.fields[name]));
+          section.append(partRow);
+        }
+      } else {
+        section.append(block);
+        if (partyDetails) renderPartyRequisites(state,block,visible,result.fields);
+        else for (const name of visible) block.append(renderField(state,name,result.fields[name]));
+      }
       if (names.includes('forwarder') && result.fields.observers) {
         const rows = result.observers.map(({label,inn,kpp,operator,participantId})=>[label,
           inn && !label.includes(inn) ? 'ИНН '+inn : '',kpp && !label.includes(kpp) ? 'КПП '+kpp : '',operator,participantId]);
@@ -511,6 +529,8 @@
     };
     for (const [side,previous] of state.activeAddressCodes) {
       const current = Boolean(value(side+'AddressCode'));
+      const partRow = fields.querySelector('[data-etrn-address-parts="'+side+'"]');
+      if (partRow) partRow.hidden = current && !partRow.contains(document.activeElement);
       if (current===previous) continue;
       state.activeAddressCodes.set(side,current);
       for (const [name,control] of state.inputs) {
@@ -563,10 +583,6 @@
         const issue = !covered && !inactive.has(name) && (state.fieldErrors.has(name) || review);
         if (input) {
           if (name==='originAddressCode' || name==='destinationAddressCode') input.value = current;
-          if (side) {
-            const wrapper = input.closest('.vitrine-invoice-field');
-            wrapper.hidden = covered && !wrapper.contains(document.activeElement);
-          }
           input.toggleAttribute('data-etrn-missing',mandatory && !current);
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
@@ -596,7 +612,6 @@
   function renderField(state,name,field,displayLabel=fieldLabels[name] ?? field.label) {
     const wrap = node('div',null,'vitrine-invoice-field');
     const addressCode = name==='originAddressCode' || name==='destinationAddressCode';
-    if (addressCode) wrap.dataset.etrnAddressCode = '';
     const label = node('label',displayLabel,'field-label');
     label.dataset.etrnLabel = displayLabel;
     label.title = field.label;
