@@ -4,6 +4,11 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceVitrineCatalogLinks.php';
 require_once __DIR__.'/WorkspaceTripTransport.php';
 
+const WORKSPACE_ETRN_TRANSPORT_DEFAULTS=[
+    'vehicleOwnership'=>'1','vehicleMaxWeight'=>'14','vehicleCapacity'=>'0',
+    'trailerOwnership'=>'1','trailerMaxWeight'=>'30','trailerCapacity'=>'67.7',
+];
+
 const WORKSPACE_TRIP_ETRN_FIELDS=[
     'number'=>['Номер ЭТрН','H',true], 'deliveryDate'=>['Дата доставки','F',true],
     'orderNumber'=>['Номер заказа','H',true], 'orderDate'=>['Дата заказа','F',true],
@@ -81,7 +86,8 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record,array $
     return $fingerprints;
 }
 
-function workspace_trip_etrn_effective_fields(array $sources,array $manualSources,array $saved,array $input,array $edits=[]): array {
+function workspace_trip_etrn_effective_fields(array $sources,array $manualSources,array $saved,array $input,array $edits=[],
+    bool $useTransportDefaults=true): array {
     $previous=[];
     foreach ($saved as $field=>$value) {
         $stamp=$input['manualSources'][$field]??null;
@@ -174,25 +180,26 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
             }
         }
     }
-    $capacities=workspace_trip_etrn_default_capacities($values,$edits+array_diff_key($saved,$previous));
-    return [array_replace($values,$capacities),$previous,$identities,$requiredConfirmation,$capacities];
+    $defaults=$useTransportDefaults ? workspace_trip_etrn_default_transport($values,$edits+array_diff_key($saved,$previous)) : [];
+    return [array_replace($values,$defaults),$previous,$identities,$requiredConfirmation,$defaults];
 }
 
-function workspace_trip_etrn_default_capacities(array $fields,array $manual): array {
-    $capacities=[];
+function workspace_trip_etrn_default_transport(array $fields,array $manual): array {
     $vehicleType=vitrine_catalog_key($fields['vehicleType']??'');
-    if (($fields['vehicleCapacity']??'')==='' && !array_key_exists('vehicleCapacity',$manual)
-        && workspace_fleet_plate_format($fields['vehicle']??'')!==null
-        && in_array($vehicleType,['тягач','седельный тягач'],true)) {
-        $capacities['vehicleCapacity']='0';
-    }
+    $tractor=in_array($vehicleType,['тягач','седельный тягач'],true);
     $trailerType=vitrine_catalog_key($fields['trailerType']??'');
-    if (($fields['trailerCapacity']??'')==='' && !array_key_exists('trailerCapacity',$manual)
-        && workspace_fleet_plate_format($fields['trailer']??'',true)!==null
-        && ($trailerType==='' || preg_match('/(?<!\pL)полуприцеп(?!\pL)/u',$trailerType))) {
-        $capacities['trailerCapacity']='67.7';
-    }
-    return $capacities;
+    $vehicleAssigned=workspace_fleet_plate_format($fields['vehicle']??'')!==null;
+    $trailerAssigned=workspace_fleet_plate_format($fields['trailer']??'',true)!==null;
+    $applicable=[
+        'vehicleOwnership'=>$vehicleAssigned,
+        'vehicleMaxWeight'=>$vehicleAssigned && ($vehicleType==='' || $tractor),
+        'vehicleCapacity'=>$vehicleAssigned && $tractor,
+        'trailerOwnership'=>$trailerAssigned,
+        'trailerMaxWeight'=>$trailerAssigned,
+        'trailerCapacity'=>$trailerAssigned && ($trailerType==='' || preg_match('/(?<!\pL)полуприцеп(?!\pL)/u',$trailerType)),
+    ];
+    return array_filter(WORKSPACE_ETRN_TRANSPORT_DEFAULTS,static fn(string $name): bool=>
+        $applicable[$name] && ($fields[$name]??'')==='' && !array_key_exists($name,$manual),ARRAY_FILTER_USE_KEY);
 }
 
 function workspace_trip_etrn_pair_active(string $field,array $values): bool {

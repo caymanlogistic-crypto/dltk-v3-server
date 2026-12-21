@@ -90,6 +90,14 @@
     trailerModel:'Марка прицепа', trailerOwnership:'Владение прицепом', trailerMaxWeight:'Грузоподъёмн. прицепа, т',
   };
   const issuerOptions = [{value:'dltk',label:'ДЛТК'},{value:'client',label:'Клиент'}];
+  const ownershipOptions = [
+    {value:'',label:'Выберите'},
+    {value:'1',label:'Собственность'},
+    {value:'2',label:'Совместная собственность супругов'},
+    {value:'3',label:'Аренда'},
+    {value:'4',label:'Лизинг'},
+    {value:'5',label:'Безвозмездное пользование'},
+  ];
 
   function node(tag, content, className) {
     const element = document.createElement(tag);
@@ -562,7 +570,8 @@
     }
     if (field.confirmPartyIdentity) note.append(field.confirmPartyIdentity);
     let input, control, value, set;
-    const options = {forwarder:forwarderOptions,loaderMode:loaderOptions,loadingOwnerMode:ownerOptions}[name];
+    const options = {forwarder:forwarderOptions,loaderMode:loaderOptions,loadingOwnerMode:ownerOptions,
+      vehicleOwnership:ownershipOptions,trailerOwnership:ownershipOptions}[name];
     if (options && !field.readOnly) {
       const picker = window.VitrineSelect.create(options,field.value,{searchable:false,showLabels:true,floating:true});
       input = picker.field;
@@ -747,7 +756,7 @@
     const updates = {};
     for (const [name,input] of state.inputs) {
       const value = input.value();
-      if (!input.input.readOnly && !input.input.disabled && input.initial!==value) updates[name] = value;
+      if (!input.input.disabled && input.initial!==value) updates[name] = value;
     }
     if (state.contractSelection) updates.customerContract = state.inputs.get('customerContract').value();
     return updates;
@@ -771,10 +780,11 @@
         const edits = preparationEdits(state);
         const result = await getResult(state,{intent:'validatePreparation',fields:edits},validation.controller.signal);
         if (current()) {
-          for (const [name,value] of Object.entries({...result.transportCapacities,...result.phoneValues})) {
+          const defaults = {...(result.transportValues ?? result.transportCapacities ?? {}),...result.phoneValues};
+          for (const [name,value] of Object.entries(defaults)) {
             const control = state.inputs.get(name);
             if (!control || Object.hasOwn(edits,name) || control.initial!==control.value()) continue;
-            control.set(value);
+            if (control.initial!==value) control.set(value);
             control.initial = value;
           }
           state.preparationReadiness = result.readiness;
