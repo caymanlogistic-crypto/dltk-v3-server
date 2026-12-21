@@ -1048,12 +1048,8 @@
         }
         renderErrors(dialog, {});
       }
-    } catch (error) {
-      if (error.code==='ezz_client_excluded' && dialog.open && controls.get(dialog)===control && !control.saving) {
-        closeDialog(dialog);
-        notify(error.message);
-        scheduleLiveRefresh();
-      }
+    } catch {
+      // Keep the open form and retry status refresh on the next grid update.
     } finally {
       control.refreshing = false;
       if (control.checkClient) scheduleLiveRefresh();

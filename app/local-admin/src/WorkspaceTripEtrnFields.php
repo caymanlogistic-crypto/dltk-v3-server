@@ -603,7 +603,8 @@ function workspace_trip_etrn_ezz_transport(array $table,int $recordId,string $as
         WHERE d.record_id=? AND d.state='accepted' AND r.application_status='applied'",[$recordId])->fetch();
     if (!$saved) return;
     $trip=workspace_ezz_trips($table,[$recordId],true)[$recordId]??null;
-    if ($trip===null || !empty($trip['ezzExcluded'])) return;
+    if ($trip===null || workspace_trip_etrn_incoming_only_client($trip['client_name'],
+        workspace_string($trip['values']['B']??''))) return;
     $data=workspace_ezz_version($saved['payload_json'])['data']??[];
     if (($data['carrierInn']??'')!==$fields['carrierInn']) return;
     $transport=json_decode($saved['transport_details']??'null',true,flags:JSON_THROW_ON_ERROR);
