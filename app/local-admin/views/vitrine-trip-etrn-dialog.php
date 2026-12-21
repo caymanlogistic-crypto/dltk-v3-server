@@ -1,6 +1,7 @@
 <dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog vitrine-trip-history-dialog" id="trip-etrn-dialog"
+        data-etrn-help="<?= $escape(json_encode(require __DIR__.'/vitrine-trip-etrn-field-help.php',JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) ?>"
         aria-labelledby="trip-etrn-title" data-etrn-url="<?= $escape($viewUrl('/api/workspace/trip-etrn')) ?>">
-  <form data-trip-services-form novalidate>
+  <form data-trip-services-form data-etrn-form novalidate>
     <header class="modal-head">
       <div class="vitrine-services-heading">
         <h2 class="modal-title" id="trip-etrn-title">ЭТрН</h2>
@@ -11,6 +12,7 @@
       <p data-etrn-stage role="status" tabindex="-1" hidden></p>
       <p class="vitrine-editor-error" data-etrn-error role="alert" tabindex="-1" hidden></p>
       <p id="trip-etrn-discard-question" data-etrn-discard-question hidden>Удалить черновик Т1? Рейс снова будет доступен для подготовки. Введённые в черновике значения будут удалены.</p>
+      <p data-etrn-trial-question id="trip-etrn-trial-question" hidden></p>
       <div data-etrn-fields></div>
       <ol data-etrn-history aria-label="История титулов" hidden></ol>
       <section data-etrn-title-detail aria-labelledby="trip-etrn-detail-title" hidden>
@@ -21,10 +23,12 @@
     </div>
     <footer class="modal-foot">
       <button type="button" class="btn btn-secondary" data-etrn-back hidden>К истории</button>
-      <button type="button" class="btn btn-secondary" data-etrn-discard hidden>Удалить черновик</button>
       <button type="button" class="btn btn-secondary" data-cell-history-close autofocus>Закрыть</button>
-      <button type="submit" class="btn btn-primary" data-etrn-save hidden>Сохранить черновик</button>
+      <button type="button" class="btn btn-danger" data-etrn-discard hidden>Откатить черновик</button>
+      <button type="submit" class="btn btn-secondary" data-etrn-save hidden>Черновик</button>
       <button type="button" class="btn btn-primary" data-etrn-kontur-placeholder disabled hidden>Передать в Контур.Логистику</button>
+      <button type="button" class="btn btn-primary" data-etrn-trial-sign hidden>Учебная подпись</button>
+      <button type="button" class="btn btn-primary" data-etrn-trial-confirm aria-describedby="trip-etrn-trial-question" hidden>Подтвердить учебную подпись</button>
       <button type="button" class="btn btn-danger" data-etrn-discard-confirm aria-describedby="trip-etrn-discard-question" hidden>Удалить</button>
     </footer>
   </form>

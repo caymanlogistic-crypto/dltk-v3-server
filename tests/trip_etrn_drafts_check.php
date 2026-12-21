@@ -19,6 +19,32 @@ expect_etrn(workspace_trip_etrn_document_containers('ABCU12345678')===[],
     'Do not treat a longer number as a container.');
 expect_etrn(workspace_trip_etrn_document_containers('ABCU12345678 / XYZU7654321')===['XYZU7654321'],
     'Keep searching after an unrelated longer number.');
+$signedVehicles=[
+    'tractor'=>['plate'=>'А187АА77','ownership'=>'1','weight'=>'20.00'],
+    'trailer'=>['plate'=>'АА187577','ownership'=>'3','weight'=>'25.00','volume'=>'100.00'],
+];
+expect_etrn(workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'A 187 AA 77','АА1875 77')===[
+    'vehicleOwnership'=>'1','vehicleMaxWeight'=>'20.00',
+    'trailerOwnership'=>'3','trailerMaxWeight'=>'25.00','trailerCapacity'=>'100.00',
+],'Match real plate formats and do not mix the individual weights.');
+expect_etrn(workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А187АА77','РР187577')===null
+    && workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А187АА77','')===null
+    && workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А188АА77','АА187577')===null,
+    'Changing either part of the assignment disables the signed properties.');
+$signedVehicles['trailer']=[];
+expect_etrn(workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А187АА77','')===[
+    'vehicleOwnership'=>'1','vehicleMaxWeight'=>'20.00',
+],'A T2 without a trailer only supplies the tractor.');
+
+expect_etrn(workspace_trip_etrn_readiness([
+    'cargoPlaces'=>['required'=>true,'value'=>'3'],
+    'gross'=>['required'=>true,'value'=>''],
+    'net'=>['required'=>false,'value'=>''],
+],[])===50,'Readiness counts applicable required fields');
+expect_etrn(workspace_trip_etrn_readiness([
+    'gross'=>['required'=>true,'value'=>'1000'],
+    'net'=>['required'=>false,'value'=>'1200'],
+],['gross'=>'1000','net'=>'1200'])===0,'Inconsistent weights do not count as complete');
 
 expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>['broken'],'expires'=>time()+600]])===null,
     'A legacy malformed OAuth value triggers a refresh rather than breaking the form');
@@ -58,7 +84,12 @@ expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$
     'A matching base status uses the configured fill and retains its title');
 expect_etrn(workspace_trip_etrn_cell_status('На проверке · Т1',$statuses)===['label'=>'На проверке · Т1','fill'=>''],
     'An unmatched provider status stays neutral');
-expect_etrn(workspace_trip_etrn_cell_status('Завершена',$statuses)['fill']==='','Ignore invalid catalogue colors');
+expect_etrn(workspace_trip_etrn_cell_status('Завершена',$statuses)['fill']===workspace_ezz_status_color('accepted'),
+    'Completed waybill uses the same palette as an accepted order');
+expect_etrn(workspace_trip_etrn_cell_status('Ждём перевозчика · Т2',$statuses)['fill']===workspace_ezz_status_color('sent'),
+    'The waiting carrier stage uses the existing blue palette');
+expect_etrn(workspace_trip_etrn_cell_status('Частичная приёмка · Т3',$statuses)['fill']==='',
+    'Waybill-only stages do not receive a color without a directory match');
 expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses,true)
     ===['label'=>'Ждём водителя · Т4','fill'=>workspace_directory_color('Серый')],
     'Use the system grey status fill for an external document and preserve the title.');
@@ -158,17 +189,20 @@ expect_etrn(array_diff_assoc($manual,$values)===[] && $prior===[],
 $columns=array_map(static fn(string $letter): array=>['letter'=>$letter,'label'=>$letter],['P','R','U','U2','F','H','B','S','DX','DP','DC']);
 $layout=workspace_trip_view_layout(['slug'=>'vyvoz','columns'=>$columns],'etrn');
 $keys=array_column($layout['columns'],'letter');
-expect_etrn(array_slice($keys,0,6)===WORKSPACE_TRIP_VIEW_COLUMNS['etrn'] && count($keys)===13,
+expect_etrn(array_slice($keys,0,10)===[...WORKSPACE_ETRN_LEGACY_COLUMNS,'DX','P','R','DP'] && count($keys)===13,
     'All source columns may be selected in the ETrN layout');
-expect_etrn($layout['defaultHiddenColumns']===['P','R','U','U2','DX','DP','DC'],'The original ETrN defaults are kept');
+expect_etrn($layout['defaultHiddenColumns']===['U','U2','DC'],'The ETrN layout shows supported trip sources by default');
 expect_etrn(count(array_filter($layout['columns'],static fn(array $column): bool=>$column['readOnly'] && !$column['export']))===13,
     'The ETrN projection is read-only');
-$old=workspace_upgrade_grid_preferences($layout,['settings'=>['order'=>['F','DW','H','B','S','DY'],'hidden'=>['B']]],true);
-expect_etrn($old['settings']['hidden']===['B',...$layout['defaultHiddenColumns']],'Older personal layouts hide newly offered columns');
+$old=workspace_upgrade_grid_preferences($layout,['settings'=>['order'=>['F','DW','H','B','S','DY'],'hidden'=>['B','P','R','DX','DP']]],true);
+expect_etrn($old['settings']['hidden']===['B',...$layout['defaultHiddenColumns']],
+    'Older personal layouts show the new sources and retain other visibility decisions');
+$saved=['settings'=>['hidden'=>['P','U']],'columnVisibilityVersion'=>2];
+expect_etrn(workspace_upgrade_grid_preferences($layout,$saved,true)===$saved,'Subsequent source visibility changes are retained');
 
 $query=$_GET;
 $_GET=['tripView'=>'etrn'];
-expect_etrn(array_column(workspace_project_trip_api_columns($layout['columns']),'letter')===WORKSPACE_TRIP_VIEW_COLUMNS['etrn'],
+expect_etrn(array_column(workspace_project_trip_api_columns($layout['columns']),'letter')===WORKSPACE_ETRN_LEGACY_COLUMNS,
     'An open tab with previous assets retains the six-column API response');
 $_GET['tripEtrnAllColumns']='1';
 expect_etrn(workspace_project_trip_api_columns($layout['columns'])===$layout['columns'],'New tabs can connect every offered column');

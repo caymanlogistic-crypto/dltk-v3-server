@@ -19,7 +19,10 @@ $xml=<<<'XML'
         <Тлф>+79000001875</Тлф>
         <ФИО Фамилия="Учебный" Имя="Рейс" Отчество="Испытатель"/>
       </СвВодит>
-      <СвТС><ТС РегНомер="А187АА77"/><Прицеп РегНомер="АА187577"/></СвТС>
+      <СвТС>
+        <ТС РегНомер="А187АА77" ТипВлад="1"><ПарТС Тип="Тягач" Марка="КамАЗ" Грузопод="20.00" Вместим="80.00"/></ТС>
+        <Прицеп РегНомер="АА187577" ТипВлад="3"><ПарТС Тип="Полуприцеп" Марка="НЕФАЗ" Грузопод="25.00" Вместим="100.00"/></Прицеп>
+      </СвТС>
       <РазмПлатРасчет КодОКВ="643" СтТовБезНДС="50000.00" НалСт="20/120" СтТовУчНал="60000.00"/>
     </СодИнфПрв>
   </Документ>
@@ -32,6 +35,14 @@ check_ezz_reply(workspace_ezz_driver_license('аб 123456')==='АБ123456'
     && workspace_ezz_driver_license('АБ-123456')!==workspace_ezz_driver_license('ВГ 123456'),
     'Preserve the letters of the driver-license series.');
 check_ezz_reply($reply['tractor']==='А187АА77' && $reply['trailer']==='АА187577','Expected vehicle and trailer.');
+check_ezz_reply($reply['transport']===[
+    'tractor'=>['plate'=>'А187АА77','ownership'=>'1','brand'=>'КамАЗ','type'=>'Тягач','weight'=>'20.00','volume'=>'80.00'],
+    'trailer'=>['plate'=>'АА187577','ownership'=>'3','brand'=>'НЕФАЗ','type'=>'Полуприцеп','weight'=>'25.00','volume'=>'100.00'],
+],'Preserve signed tractor and trailer properties independently.');
+$invalidTransport=str_replace(['ТипВлад="3"','Грузопод="25.00"'],['ТипВлад="9"','Грузопод="-25.00"'],$xml);
+$invalidDetails=workspace_ezz_reply_parse($invalidTransport,$title)['transport']['trailer'];
+check_ezz_reply(!isset($invalidDetails['ownership']) && !isset($invalidDetails['weight']) && $invalidDetails['volume']==='100.00',
+    'Discard unsupported transport values without blocking the carrier reply.');
 check_ezz_reply($reply['gross']===6_000_000 && $reply['rate']==='20','Expected inclusive amount and VAT.');
 $secondDriver=str_replace('</СвВодит>','</СвВодит><СвВодит><ФИО Фамилия="Тест" Имя="Водитель"/></СвВодит>',$xml);
 check_ezz_reply(workspace_ezz_reply_parse($secondDriver,$title)['name']==='','Do not choose one driver from several.');

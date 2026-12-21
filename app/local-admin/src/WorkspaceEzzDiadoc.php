@@ -520,7 +520,8 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
         }
         return;
     }
-    if (!in_array($document['state'],['draft','sent'],true)) return;
+    $backfill=$document['state']==='accepted' && workspace_ezz_reply_transport_pending($id,$document['title_id']);
+    if (!$backfill && !in_array($document['state'],['draft','sent'],true)) return;
     $saved=workspace_ezz_document_version($document);
     $box=$document['box_id'];
     $carrier=$saved['data']['carrierBox'];
@@ -551,6 +552,8 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
             && integration_diadoc_id($entity['SignerBoxId']??null)===integration_diadoc_id($box));
         if (!$sentSignature) return;
         $response=workspace_ezz_diadoc_reply_entity($message,$attachment['EntityId'],$carrier);
+        if ($backfill && (($response['EntityId']??null)!==$document['title_id']
+            || $message['MessageId']!==$document['message_id'])) return;
         $reply=null;
         $epd=[];
         if ($response!==null) {
@@ -568,13 +571,22 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
     } catch (IntegrationServiceError $error) {
         throw new ApiError('ezz_diadoc','Не удалось получить статус ЭЗЗ. '.workspace_ezz_diadoc_error_message($error),502);
     }
-    workspace_transaction(static function() use ($table,$id,$document,$message,$attachment,$response,$reply,$epd): void {
+    workspace_transaction(static function() use ($table,$id,$document,$message,$attachment,$response,$reply,$epd,$backfill): void {
         workspace_current_role_codes(true);
         workspace_role_matrix_state(true);
         workspace_ezz_require($table);
         $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
         $current=workspace_ezz_document($id,true);
         if (empty($trip['mayManage']) || !$current || $current['revision']!==$document['revision'] || $current['pending_json']!==null) return;
+        if ($backfill) {
+            if (empty($trip['ezzExcluded']) && $current['state']==='accepted'
+                && $current['title_id']===$document['title_id'] && ($reply['state']??null)==='accepted') {
+                wquery("UPDATE trip_ezz_carrier_replies SET transport_details=? WHERE record_id=? AND title_id=?
+                    AND application_status='applied' AND transport_details IS NULL",
+                    [wjson((object)($reply['transport']??[])),$id,$current['title_id']]);
+            }
+            return;
+        }
         $provider=$current;
         $provider['message_id']=$message['MessageId'];
         $provider['entity_id']=$provider['title_id']=$attachment['EntityId'];
@@ -617,14 +629,16 @@ function workspace_ezz_observe_live_status(array $table,int $id): void {
     }
     if (!workspace_ezz_diadoc_enabled()) return;
     $document=workspace_ezz_document($id);
-    if (!$document || !in_array($document['state'],['draft','sent'],true) || $document['pending_json']!==null) return;
+    if (!$document || $document['pending_json']!==null) return;
+    $backfill=$document['state']==='accepted' && workspace_ezz_reply_transport_pending($id,$document['title_id']);
+    if (!$backfill && !in_array($document['state'],['draft','sent'],true)) return;
     $lock='ezz-observe-'.$document['operation_id'];
     if (!(bool)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()) return;
     try {
         $claimed=wquery("UPDATE trip_ezz_documents SET status_checked_at=UTC_TIMESTAMP(6)
-            WHERE record_id=? AND operation_id=? AND state IN ('draft','sent') AND pending_json IS NULL
+            WHERE record_id=? AND operation_id=? AND state=? AND pending_json IS NULL
             AND (status_checked_at IS NULL OR status_checked_at < UTC_TIMESTAMP(6) - INTERVAL 30 SECOND)",
-            [$id,$document['operation_id']])->rowCount();
+            [$id,$document['operation_id'],$document['state']])->rowCount();
         if ($claimed) workspace_ezz_diadoc_observe($table,$id,false,$document['operation_id']);
     } finally {
         wquery('SELECT RELEASE_LOCK(?)',[$lock]);
