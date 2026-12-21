@@ -70,6 +70,16 @@ function diadoc_invoice_approval_blocked_review(array $comparison,bool $verified
     return $reason;
 }
 
+function diadoc_invoice_recalled_review_status(array $comparison,bool $verified): ?array {
+    if (in_array(DIADOC_RATE_CONFLICTING_ORIGINAL,$comparison['messages']??[],true)) return null;
+    $reason=diadoc_invoice_approval_blocked_review($comparison,$verified,null);
+    return $reason===null ? null : ['status'=>'Возвращён на сверку','nextStep'=>$reason];
+}
+
+function diadoc_invoice_recalled_for_review(array $row): bool {
+    return $row['recall_generation']!==null && $row['approved_at']===null && !$row['revoked'] && !$row['review_revoked'];
+}
+
 function diadoc_invoice_approval_recall(
     string $bucket,int $id,string $revision,array $directories,?array $saved,bool $batch,bool $forReview=false
 ): void {
