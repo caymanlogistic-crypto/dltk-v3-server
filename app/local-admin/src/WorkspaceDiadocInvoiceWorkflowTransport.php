@@ -353,6 +353,13 @@ function diadoc_invoice_workflow_remote_document(array $row): array {
     return $document;
 }
 
+function diadoc_invoice_workflow_remote_key(array $document): ?string {
+    $box=integration_diadoc_id($document['boxId']??null);
+    $message=integration_diadoc_id($document['messageId']??null);
+    $entity=integration_diadoc_id($document['entityId']??null);
+    return $box!==null && $message!==null && $entity!==null ? hash('sha256',$box.'/'.$message.'/'.$entity) : null;
+}
+
 function diadoc_invoice_workflow_document_url(array $document): string {
     return 'https://diadoc.kontur.ru/'.$document['boxId'].'/Document/Show?'.http_build_query([
         'letterId'=>$document['messageId'],'documentId'=>$document['entityId'],
