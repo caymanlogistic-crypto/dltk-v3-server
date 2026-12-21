@@ -44,6 +44,23 @@ expect_etrn(workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А187АА
     'vehicleOwnership'=>'1','vehicleMaxWeight'=>'20.00',
 ],'A T2 without a trailer only supplies the tractor.');
 
+$assigned=['vehicle'=>'А187АА77','vehicleType'=>'Седельный тягач','trailer'=>'АА187577','trailerType'=>'Полуприцеп'];
+[$equipment,,,, $defaults]=workspace_trip_etrn_effective_fields($assigned,[],[],[]);
+expect_etrn($defaults===WORKSPACE_ETRN_TRANSPORT_DEFAULTS && $equipment===$assigned+$defaults,
+    'Assigned transport gets ownership, payload, and capacity defaults together');
+[$equipment]=workspace_trip_etrn_effective_fields($assigned+[
+    'vehicleOwnership'=>'4','vehicleMaxWeight'=>'21','trailerOwnership'=>'3','trailerMaxWeight'=>'36',
+],[],[],[],['trailerMaxWeight'=>'38']);
+expect_etrn($equipment['vehicleOwnership']==='4' && $equipment['vehicleMaxWeight']==='21'
+    && $equipment['trailerOwnership']==='3' && $equipment['trailerMaxWeight']==='38',
+    'Confirmed fields and manual edits override the defaults');
+[$equipment,,,, $defaults]=workspace_trip_etrn_effective_fields($assigned,[],[],[],
+    ['vehicleType'=>'Грузовой автомобиль','trailer'=>'','vehicleOwnership'=>'3']);
+expect_etrn($defaults===[] && $equipment['vehicleOwnership']==='3' && !isset($equipment['vehicleMaxWeight']),
+    'Change in assignment removes incompatible defaults and retains a current manual edit');
+[$equipment]=workspace_trip_etrn_effective_fields($assigned,[],[],[],useTransportDefaults:false);
+expect_etrn($equipment===$assigned,'A view outside preparation does not present default transport properties as facts');
+
 $sentEzz=[
     'cargoName'=>'Груз из заявки','cargoPlaces'=>'42','cargoGross'=>'24918','cargoNet'=>'22000',
     'supplyTime'=>'2026-12-22T18:00','vehicleType'=>'Седельный автопоезд','vehicleWeight'=>'21','vehicleVolume'=>'90',
