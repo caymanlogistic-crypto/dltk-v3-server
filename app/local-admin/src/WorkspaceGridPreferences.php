@@ -157,14 +157,15 @@ function workspace_read_width_defaults(array $grid): array {
 function workspace_layout_baseline(array $grid): array {
     return ['order'=>array_column($grid['columns'],'letter'), 'hidden'=>[], 'pinned'=>[],
         'widths'=>[], 'lines'=>'base', 'layoutWidth'=>$grid['defaultGridWidth']??'full']
-        + ($grid['slug']==='vyvoz' ? ['groupTripsByDate'=>true] : []);
+        + ($grid['slug']==='vyvoz' ? ['groupTripsByDate'=>true] : [])
+        + (!empty($grid['ezzInMain']) ? ['_ezzPinConfigured'=>false] : []);
 }
 
 function workspace_layout_overrides(array $grid, array $preferences): array {
     $baseline=workspace_layout_baseline($grid);
     $columns=$baseline['order'];
     $settings=workspace_prune_preference_columns(
-        array_intersect_key($preferences['settings']??[], $baseline),$columns,$grid['slug']);
+        array_intersect_key($preferences['settings']??[], $baseline),$columns,$grid['slug'],!empty($grid['ezzInMain']));
     if (empty($preferences['settings']['_layoutOverrides'])) {
         // Old writers stored a full baseline even when the user only changed one setting.
         foreach ($baseline as $key=>$value) {
@@ -198,7 +199,8 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
         $defaults=workspace_upgrade_settlement_default_visibility($grid,json_decode($saved,true));
         $defaults=workspace_upgrade_grid_preferences($grid,$defaults);
         $defaults=workspace_upgrade_grid_order($grid,$defaults);
-        $defaults['settings']=workspace_prune_preference_columns($defaults['settings'],$columns,$grid['slug'])+$baseline;
+        $defaults['settings']=workspace_prune_preference_columns(
+            $defaults['settings'],$columns,$grid['slug'],!empty($grid['ezzInMain']))+$baseline;
         return $defaults;
     }
 
@@ -213,7 +215,7 @@ function workspace_read_layout_defaults(array $grid, string $key): array {
     }
     $widths=workspace_read_width_defaults($grid);
     if ($widths['version'] || $widths['widths']) $settings['widths']=$widths['widths'];
-    return ['settings'=>workspace_prune_preference_columns($settings,$columns,$grid['slug'])+$baseline,
+    return ['settings'=>workspace_prune_preference_columns($settings,$columns,$grid['slug'],!empty($grid['ezzInMain']))+$baseline,
         'version'=>0,'columnOrderVersion'=>$orderVersion,'columnVisibilityVersion'=>$grid['columnVisibilityVersion']??null];
 }
 
@@ -272,7 +274,7 @@ function workspace_read_default_color_preset(): ?array {
     return $stored===false ? null : json_decode($stored,true);
 }
 
-function workspace_prune_preference_columns(array $settings,array $columns,string $table): array {
+function workspace_prune_preference_columns(array $settings,array $columns,string $table,bool $ezzInMain=false): array {
     foreach (['order','hidden','pinned'] as $key) {
         if (isset($settings[$key]) && is_array($settings[$key])) {
             $settings[$key]=array_values(array_filter($settings[$key],
@@ -284,6 +286,15 @@ function workspace_prune_preference_columns(array $settings,array $columns,strin
         $next=array_search('V',$settings['order'],true);
         if ($prior!==false || $next!==false) {
             array_splice($settings['order'],$prior!==false ? $prior+1 : $next,0,['U2']);
+        }
+    }
+    if ($ezzInMain && in_array('EZS',$columns,true) && in_array('U2',$columns,true)) {
+        foreach (['order','pinned'] as $key) {
+            if ($key==='pinned' && !empty($settings['_ezzPinConfigured'])) continue;
+            $position=array_search('U2',$settings[$key]??[],true);
+            if ($position!==false && !in_array('EZS',$settings[$key],true)) {
+                array_splice($settings[$key],$position+1,0,['EZS']);
+            }
         }
     }
     if ($table==='vyvoz' && in_array(WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,$columns,true) && !empty($settings['order']) &&
@@ -486,6 +497,9 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         if ($grid['slug']==='vyvoz' && ($_GET['tripObserverEdo']??null)!=='1' && in_array(WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,$columns,true)) {
             $optional[]=WORKSPACE_TRIP_OBSERVER_EDO_COLUMN;
         }
+        $ezzInMain=!empty($grid['ezzInMain']);
+        $ezzColumnSupported=($_GET['tripEzzColumn']??null)==='1';
+        if ($ezzInMain && !$ezzColumnSupported) $optional[]='EZS';
         $optional=array_unique([...$optional,...array_intersect($columns,$legacySettlementColumns)]);
         if ($optional) {
             // Pages with an old column list can only change that list.
@@ -501,6 +515,9 @@ function workspace_preferences(array $grid, ?array $body = null): array {
             }
         }
         $settings=workspace_merge_preferences($patch!==null ? $prior : [],$submitted);
+        if ($ezzInMain && (!empty($prior['_ezzPinConfigured']) || ($ezzColumnSupported && isset($submitted['pinned'])))) {
+            $settings['_ezzPinConfigured']=true;
+        }
         if ($patch===null) {
             foreach (['order','pinned','groupTripsByDate',...($editsDefaults && isset($grid['defaultHiddenColumns']) ? ['hidden'] : [])] as $key) {
                 if (!array_key_exists($key,$settings) && array_key_exists($key,$prior)) $settings[$key]=$prior[$key];

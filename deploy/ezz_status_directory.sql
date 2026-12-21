@@ -1,0 +1,34 @@
+START TRANSACTION;
+SELECT value FROM workspace_meta WHERE `key`='marker' FOR UPDATE;
+SET @ezz_table = (SELECT id FROM table_definitions WHERE slug='vyvoz' AND is_demo=FALSE);
+SET @ezz_new = NOT EXISTS (SELECT 1 FROM catalogs WHERE kind='ezz-statuses');
+INSERT INTO catalogs(title,scope,kind)
+SELECT 'Статусы ЭЗЗ','local','ezz-statuses' WHERE @ezz_new AND @ezz_table IS NOT NULL;
+SET @ezz_catalog = (SELECT id FROM catalogs WHERE kind='ezz-statuses');
+INSERT IGNORE INTO catalog_bindings(catalog_id,table_id,field_key)
+SELECT @ezz_catalog,@ezz_table,'EZS' WHERE @ezz_catalog IS NOT NULL AND @ezz_table IS NOT NULL;
+INSERT INTO catalog_entries(catalog_id,name,normalized,color)
+SELECT @ezz_catalog,label,code,fill FROM (
+    SELECT 1 AS position, 'saving' AS code, 'Сохраняем черновик' AS label, '#F7F2D2' AS fill
+    UNION ALL SELECT 2, 'draft', 'Черновик в Диадоке', '#F7F2D2'
+    UNION ALL SELECT 3, 'sending', 'Проверяем отправку ЭЗЗ', '#F7E1CB'
+    UNION ALL SELECT 4, 'sent', 'Передана перевозчику', '#D8E6F4'
+    UNION ALL SELECT 5, 'accepted', 'Подписана перевозчиком', '#DCEAD4'
+    UNION ALL SELECT 6, 'rejected', 'Отклонена перевозчиком', '#F4D9DA'
+    UNION ALL SELECT 7, 'archived', 'Оформлена в архиве', '#E7E7E7'
+    UNION ALL SELECT 8, 'cancelled', 'Рейс отменён', NULL
+    UNION ALL SELECT 9, 'no_carrier', 'Выберите перевозчика', NULL
+    UNION ALL SELECT 10, 'no_date', 'Укажите дату загрузки', NULL
+    UNION ALL SELECT 11, 'no_container', 'Укажите контейнер', NULL
+    UNION ALL SELECT 12, 'prepare', 'Подготовить черновик', NULL
+    UNION ALL SELECT 13, 'preview', 'Предпросмотр ЭЗЗ', NULL
+    UNION ALL SELECT 14, 'offline', 'Испытательный контур не подключён', NULL
+    UNION ALL SELECT 15, 'no_access', 'Нет права на подготовку', NULL
+    UNION ALL SELECT 16, 'preparing', 'Подготовка черновика', NULL
+    UNION ALL SELECT 17, 'sending_now', 'Отправка ЭЗЗ…', NULL
+) AS statuses WHERE @ezz_new AND @ezz_catalog IS NOT NULL ORDER BY position;
+INSERT INTO change_history(actor_name,table_id,column_label,after_value,action,category,operation_id)
+SELECT 'system',@ezz_table,'Статусы ЭЗЗ',JSON_OBJECT('catalogId',@ezz_catalog,'entries',17),
+    'import','catalog','ezz_status_directory_v1'
+WHERE @ezz_new AND @ezz_catalog IS NOT NULL;
+COMMIT;

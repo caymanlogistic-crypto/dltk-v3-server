@@ -26,7 +26,7 @@ const WORKSPACE_EZZ_CARGO_FIELDS=['cargoName','cargoPlaces','cargoGross','cargoN
 
 function workspace_ezz_unprepared_trips(array $trips,array $documents): array {
     return array_filter($trips,static fn(array $trip): bool=>
-        !array_key_exists((int)$trip['id'],$documents) && workspace_ezz_restriction($trip)==='');
+        !array_key_exists((int)$trip['id'],$documents) && workspace_ezz_restriction_code($trip)==='');
 }
 
 function workspace_ezz_grid_carrier_sources(array $table,array $trips): array {

@@ -294,10 +294,12 @@ function workspace_project_trip_api_columns(array $columns): array {
     }
     $services=($_GET['tripServiceColumns']??null)==='1';
     $operations=($_GET['tripOperationColumns']??null)==='1';
+    $ezz=($_GET['tripView']??null)==='ezz' || ($_GET['tripEzzColumn']??null)==='1';
     $unsupportedSettlementColumns=workspace_trip_settlement_columns_unavailable_to_tab();
     $projected=[];
     foreach ($columns as $column) {
-        if ((!$services && !empty($column['tripService'])) || (!$operations && isset($column['tripServiceOperation']))
+        if ((!$ezz && $column['letter']==='EZS')
+            || (!$services && !empty($column['tripService'])) || (!$operations && isset($column['tripServiceOperation']))
             || (($_GET['tripServiceSubtotals']??null)!=='1' && !empty($column['tripServiceSubtotal']))
             || (($_GET['tripManualServiceColumns']??null)!=='1' && in_array($column['letter'],WORKSPACE_TRIP_MANUAL_SERVICE_COLUMNS,true))
             || (($_GET['tripObserverEdo']??null)!=='1' && isset($column['tripObserverCatalog']))
@@ -367,6 +369,11 @@ function workspace_trip_view_grid(array $grid): array {
 
 function workspace_trip_view_layout(array $grid,string $view): array {
     $grid['columns']=workspace_trip_view_columns($grid['columns'],$view);
+    if ($grid['slug']==='vyvoz' && in_array($view,['','main'],true)
+        && !in_array($_GET['archive']??null,['1','all'],true) && workspace_ezz_can_view($grid)) {
+        $grid['columns']=workspace_ezz_main_columns($grid['columns']);
+        $grid['ezzInMain']=true;
+    }
     if ($view==='') return $grid;
 
     unset($grid['columnVisibilityVersion'],$grid['columnVisibilityNewHidden'],$grid['columnVisibilityAdditions']);

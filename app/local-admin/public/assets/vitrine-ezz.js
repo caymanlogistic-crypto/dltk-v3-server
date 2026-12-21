@@ -108,6 +108,9 @@
     if (!cell) return;
     button.toggleAttribute('data-ezz-document',Boolean(color));
     button.classList.toggle('vitrine-tariff-back',!color);
+    paintStatusColor(cell,color);
+  }
+  function paintStatusColor(cell,color) {
     cell.classList.toggle('has-status-color',Boolean(color));
     if (color) {
       cell.dataset.statusColor=color;
@@ -187,9 +190,9 @@
   }
 
   function showGridState(model) {
-    if (model.statusColor) for (const button of tripButtons(model.recordId)) showDocumentStatus(button,model.label,model.statusColor);
-    if (!model.state && Number.isInteger(model.readiness)) {
-      for (const button of tripButtons(model.recordId)) showReadiness(button,model.readiness);
+    for (const button of tripButtons(model.recordId)) {
+      if (model.state || model.pendingRemote || model.pendingSend) showDocumentStatus(button,model.label,model.statusColor);
+      else if (Number.isInteger(model.readiness)) showReadiness(button,model.readiness);
     }
   }
 
@@ -918,7 +921,7 @@
       const prepared=resume ? {pending:true} : await request(dialog.dataset.endpoint,{recordId:draft.recordId,revision:draft.revision,
         action:'prepareSend',confirmed:true});
       const signature=prepared.fixture || prepared.pending ? null : await signWithToken(dialog,prepared);
-      setStatus(dialog,'Отправка ЭЗЗ…');
+      setStatus(dialog,control.model.sendingLabel);
       const result=await request(dialog.dataset.endpoint,{recordId:draft.recordId,revision:draft.revision,
         action:'send',confirmed:true,token:prepared.token,signature,resume:Boolean(prepared.pending)});
       render(dialog,result);
@@ -1105,7 +1108,8 @@
     gridRefreshing = true;
     try {
       const ids=cells.map(cell=>cell.dataset.ezzRecord);
-      const result=await request(dialog.dataset.endpoint+'?live=1&statuses='+ids.join(','));
+      const inline=dialog.hasAttribute('data-ezz-inline') ? '&inline=1' : '';
+      const result=await request(dialog.dataset.endpoint+'?live=1'+inline+'&statuses='+ids.join(','));
       if (!result.rows) {
         for (const cell of cells) {
           const button=cell.querySelector('[data-ezz-open]');
@@ -1126,7 +1130,10 @@
         }
         if (button && Number.isInteger(state.readiness)) showReadiness(button,state.readiness);
         else if (button) showDocumentStatus(button,state.label,state.color);
-        else if (cell.textContent.trim()!==state.label) cell.textContent=state.label;
+        else {
+          if (cell.textContent.trim()!==state.label) cell.textContent=state.label;
+          paintStatusColor(cell,state.color);
+        }
         const values=state.sourceValues??{};
         for (const column of result.sourceColumns??Object.keys(values)) {
           const sourceCell=cell.parentElement.querySelector(`td[data-readonly-cell][data-column="${column}"]`);

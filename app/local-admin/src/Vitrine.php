@@ -42,6 +42,10 @@ function vitrine_apply_trip_view(array $data,?array $ezzTrips=null): array {
                 workspace_vitrine_field_visible($column,$data['table']['id'])));
             $data=workspace_trip_etrn_rows($data);
         } elseif (($data['table']['tripView']??null)==='ezz') $data=workspace_ezz_project_grid($data,$ezzTrips);
+        elseif (!empty($data['table']['ezzInMain'])) {
+            $data['columns']=workspace_ezz_main_columns($data['columns']);
+            $data=workspace_ezz_project_grid($data,inline:true);
+        }
     }
     return $data;
 }
@@ -171,7 +175,9 @@ function vitrine_rows_endpoint(): never {
         // A tab opened before the expansion still has the old headers.
         $columns=workspace_trip_view_columns($columns,'terminal-expenses',false);
     }
-    if ($directory===null && $data['table']['slug']==='vyvoz') $columns=workspace_project_trip_api_columns($columns);
+    if ($directory===null && $data['table']['slug']==='vyvoz') {
+        $columns=workspace_project_trip_api_columns($columns);
+    }
     if (($data['table']['catalogKind']??null)==='clients' && ($_GET['clientRequisites']??'')!=='3') {
         // Keep rows aligned with headers in tabs opened before the latest client column.
         $unsupported=match ($_GET['clientRequisites']??'') {

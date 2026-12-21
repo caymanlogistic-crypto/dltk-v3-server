@@ -147,7 +147,7 @@ function workspace_ezz_reply_apply(array $table,array $trip,array $document,stri
         $message='Остались несогласованные правки черновика. Сверьте ответ перевозчика с рейсом.';
     } elseif (!$previous || !hash_equals($previous['trip_snapshot'],workspace_ezz_trip_snapshot($trip))
         || workspace_ezz_source_changes($version['source']['revision']??null,$sources['stamp']['revision'])
-        || workspace_ezz_restriction($trip)!=='' || workspace_trip_delivered_name($trip['status_name']??'')) {
+        || workspace_ezz_restriction_code($trip)!=='' || workspace_trip_delivered_name($trip['status_name']??'')) {
         $message='Данные рейса изменились. Сверьте ответ перевозчика с назначением и расходом.';
     } else {
         $db=workspace_db();

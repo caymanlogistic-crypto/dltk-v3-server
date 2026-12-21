@@ -138,7 +138,7 @@ function workspace_ezz_fixture_snapshot(int $id,array $message): array {
     $observed=wquery('SELECT observed_at FROM trip_ezz_transitions WHERE record_id=? AND revision=?',
         [$id,$message['revision']])->fetchColumn();
     return ['recordId'=>$id,'revision'=>(int)$message['revision'],'state'=>$message['state'],
-        'label'=>WORKSPACE_EZZ_STATUS[$message['state']],'reason'=>$message['reason'],
+        'label'=>workspace_ezz_status_label($message['state']),'reason'=>$message['reason'],
         'observedAt'=>utc_iso($observed ?: null),'reference'=>workspace_ezz_reference($message)];
 }
 
