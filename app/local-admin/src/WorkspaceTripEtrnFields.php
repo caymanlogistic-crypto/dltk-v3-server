@@ -414,7 +414,8 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
 
 function workspace_trip_etrn_source_values(array $table,array $record,?array &$observerDetails=null,?array &$routeDetails=null,
     ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null,?array &$partyCards=null,bool $freshObservers=false,
-    ?array &$directoryCache=null,?array &$sentEzzFields=null,?array &$draftDefaults=null): array {
+    ?array &$directoryCache=null,?array &$sentEzzFields=null,?array &$draftDefaults=null,?array &$addressEntries=null): array {
+    $addressEntries=[];
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $links=vitrine_catalog_links($table);
     $references=wquery('SELECT field_key,entry_id FROM record_references WHERE record_id=?',[$record['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -490,6 +491,9 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $pointView=workspace_trip_unload_view($selections,$points,[],false);
             if ($pointView['details']) $deliveries=array_column($pointView['details'],'address');
             $point=$points[$pointView['pointId']]??null;
+            if (count($deliveries)===1 && $point && $point['active'] && !$point['review_required']) {
+                $addressEntries['destination']=(int)$point['id'];
+            }
             if (count($selections)===1 && $point && $point['active'] && !$point['review_required']
                 && workspace_can('field','L','view',$table['id'])) {
                 $consigneePhone=workspace_trip_etrn_contact_phone(workspace_phone_display((string)$point['phone']));
@@ -512,6 +516,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $details['entries'][$entry]??[])));
         if ($address!=='' && !str_contains($address,"\n")) $origin=$address;
         elseif ($address==='' && count($addresses)===1) $origin=reset($addresses);
+        if ($origin!=='' && $entry) $addressEntries['origin']=$entry;
         if ($origin!=='' && workspace_role_matrix_can('terminal.main')) {
             $selectedTerminal=workspace_ezz_loading_terminal_details($details['entries'][$entry]??[]);
             if ($selectedTerminal['address']===$origin && $selectedTerminal['ownerInn']!=='') {

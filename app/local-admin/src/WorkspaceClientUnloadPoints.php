@@ -49,11 +49,16 @@ function workspace_client_unload_points(int $clientId,?array $body=null): array 
         $point=$entryId!==null ? ($list()[$entryId]??null) : null;
         if ($entryId!==null && !$point) throw new ApiError('not_found','Точка клиента не найдена.',404);
         if ($body['action']==='save_client_unload_point') {
+            $address=$point ? $point['address'] : ($body['address']??null);
+            if ($point && array_key_exists('address',$body)
+                && workspace_unload_text($body['address'],6000,true)!==$address) {
+                throw new ApiError('address_edit','Чтобы изменить адрес, откройте его и проверьте в Контуре.',422);
+            }
             $contact=workspace_unload_text($body['contact']??'',6000);
             if ($contact==='' && (!$point || workspace_unload_contact_line(workspace_unload_primary($point))!=='')) {
                 throw new ApiError('invalid_unload_contact','Укажите контакты точки выгрузки.');
             }
-            workspace_unload_save_point($catalogId,['B'=>$body['address']??null],$entryId,$revision,$clientId,$contact);
+            workspace_unload_save_point($catalogId,['B'=>$address],$entryId,$revision,$clientId,$contact);
         } elseif ($body['action']==='delete_client_unload_point' && $point) {
             workspace_catalog_save(['catalogId'=>$catalogId,'id'=>$entryId,'revision'=>$revision,
                 'name'=>$point['name'],'active'=>false],workspace_row_delete_reason($body['reason']??null));

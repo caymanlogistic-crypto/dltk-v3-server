@@ -7,6 +7,7 @@ $canUploadExcel = !$edoPartyCard && !$embeddedCatalog && $catalogGrid['canEdit']
 $staffDirectory = ($currentTable['catalogKind'] ?? '') === 'managers';
 $systemDirectoryRoute=$isIntegrationDirectory || $isCroneDirectory || $isDatabaseDumpDirectory;
 $visibilityLabel = $staffDirectory ? 'Все сотрудники' : ($directory === 'clients' ? 'Все клиенты' : null);
+$terminalAddressCard=$terminalView==='main' && workspace_catalog_shows_terminal_requisites('terminals-main');
 $visibilityAria = $staffDirectory ? 'Фильтр сотрудников' : ($directory === 'clients' ? 'Фильтр клиентов' : 'Фильтр записей');
 $searchPlaceholder = match ($directory) {
     'clients'=>'Клиент или менеджер',
@@ -122,6 +123,9 @@ if ($terminalDiscountDirectory['canEdit']??false) {
 
 <?php if (!empty($catalogGrid['carrierFleet'])) require __DIR__.'/vitrine-carrier-fleet-dialog.php'; ?>
 <?php if (!empty($catalogGrid['clientUnloadCatalog'])) require __DIR__.'/vitrine-client-unload-dialog.php'; ?>
+<?php if (!empty($catalogGrid['clientUnloadCatalog']) || !empty($catalogGrid['unloadPoints']) || $terminalAddressCard) {
+    require __DIR__.'/vitrine-directory-address-card.php';
+} ?>
 <?php if (!empty($catalogGrid['clientManagers'])) require __DIR__.'/vitrine-client-managers-dialog.php'; ?>
 <?php if (!empty($catalogGrid['unloadPoints'])): ?>
 <dialog class="vitrine-catalog-dialog vitrine-unload-contacts-dialog" id="unload-contacts-dialog" data-catalog-id="<?= (int)$catalogGrid['id'] ?>" aria-labelledby="unload-contacts-title">

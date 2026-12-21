@@ -6,6 +6,7 @@ require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 require_once __DIR__.'/../app/local-admin/src/Vitrine.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripEtrn.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTripEtrnTrial.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceDirectoryAddressCard.php';
 
 function expect_etrn(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -339,6 +340,16 @@ expect_etrn(workspace_trip_etrn_address_details(str_replace('143999 ','143999, �
     'An explicitly different region must not be discarded');
 expect_etrn(workspace_trip_etrn_address_details($districtAddress,[$districtBuilding,['fias_id'=>'qa-duplicate-building']+$districtBuilding])===[],
     'Different FIAS identifiers remain ambiguous when the territorial parts agree');
+$verifiedFias='00000000-0000-4000-8000-000000000003';
+$resolved=workspace_trip_etrn_address_details($districtAddress,[['fias_id'=>$verifiedFias]+$districtBuilding],$matchedFias);
+expect_etrn($matchedFias===$verifiedFias && workspace_directory_address_valid_for_t1($resolved),
+    'Keep the FIAS identifier of the exact building and validate its T1 address fields');
+expect_etrn(!workspace_directory_address_valid_for_t1(['Building'=>str_repeat('1',21)]+$resolved),
+    'Reject a building value exceeding the published T1 format');
+expect_etrn(!workspace_directory_address_valid_for_t1(['City'=>'']+$resolved),
+    'An incomplete structured address is not marked confirmed');
+expect_etrn(workspace_directory_address_key($districtAddress)!==workspace_directory_address_key(str_replace('стр. 2','стр. 3',$districtAddress)),
+    'Editing the source building invalidates the association with the stored address');
 $quarterAddress='108999, г Москва, Тестовый р-н, кв-л 63, д 1А стр 2';
 $quarterBuilding=['address'=>$quarterAddress,'postal_code'=>'108999','house'=>'1А','street'=>null,
     'settlement'=>'кв-л 63']+$building;
@@ -374,6 +385,132 @@ expect_etrn(workspace_trip_etrn_gar_response_code(str_replace('стр 2','стр
     && workspace_trip_etrn_gar_response_code(str_replace('108999','108998',$quarterAddress),$garQuarter)===''
     && workspace_trip_etrn_gar_response_code($quarterAddress,['Garhouse'=>[]]+$garQuarter)==='',
     'A different structure, quarter or postal code and a coarse lookup cannot acquire the code');
+$parsedKontur=workspace_directory_address_kontur_result($quarterAddress,$garQuarter);
+expect_etrn(($parsedKontur['parts']['Building']??null)==='1А стр 2' && ($parsedKontur['konturFiasId']??null)===$garCode,
+    'GAR can confirm a directory address independently of DaData');
+expect_etrn(workspace_directory_address_kontur_result(str_replace('стр 2','стр 3',$quarterAddress),$garQuarter)===null,
+    'The directory address cannot acquire the GAR code of another structure');
+$namedTerritory='142999, д. Учебная, промышленного парка Тестовый, 4 стр 2';
+$garTerritory=['FiasId'=>$garCode,'ZipCode'=>'142999','RegionCode'=>'50',
+    'Settlement'=>['Abbreviation'=>'д','Name'=>'Учебная'],
+    'PlanningStructure'=>['Abbreviation'=>'тер','Name'=>'промышленного парка Тестовый'],
+    'Garhouse'=>['Abbreviation'=>'д','Number'=>'4','AddAbbreviation1'=>'стр','AddNumber1'=>'2']];
+expect_etrn(workspace_directory_address_kontur_result($namedTerritory,$garTerritory)['konturFiasId']===$garCode &&
+    workspace_directory_address_kontur_result(str_replace('4 стр 2','2 стр 4',$namedTerritory),$garTerritory)===null,
+    'Match a planning structure by its name while rejecting a swapped house and structure');
+$directoryScope=[18,1461,229,true];
+$municipalAddress='142450, Московская область, Богородский городской округ, город Старая Купавна, улица Дорожная, дом 15';
+$garMunicipal=['FiasId'=>$garCode,'ZipCode'=>'142450','RegionCode'=>'50',
+    'MunicipalDistrict'=>['Abbreviation'=>'г.о.','Name'=>'Богородский'],
+    'City'=>['Abbreviation'=>'г.','Name'=>'Старая Купавна'],'Street'=>['Abbreviation'=>'ул.','Name'=>'Дорожная'],
+    'Garhouse'=>['Abbreviation'=>'д','Number'=>'15']];
+expect_etrn(workspace_directory_address_kontur_result($municipalAddress,$garMunicipal)['konturFiasId']===$garCode
+    && workspace_directory_address_kontur_result(str_replace('Богородский','Другой',$municipalAddress),$garMunicipal)===null
+    && workspace_directory_address_kontur_result(str_replace('улица Дорожная, ','',$municipalAddress),$garMunicipal)===null,
+    'Match the full name of the municipal district and keep the street and district checks');
+$possession='141870, Московская обл, м.о. Дмитровский, с. Белый Раст, влд 112 стр 1';
+$garPossession=['FiasId'=>$garCode,'ZipCode'=>'141870','RegionCode'=>'50',
+    'MunicipalDistrict'=>['Abbreviation'=>'м.о.','Name'=>'Дмитровский'],
+    'Settlement'=>['Abbreviation'=>'с.','Name'=>'Белый Раст'],
+    'Garhouse'=>['Abbreviation'=>'влд','Number'=>'112','AddAbbreviation1'=>'стр','AddNumber1'=>'1']];
+$confirmedPossession=workspace_directory_address_kontur_result($possession,$garPossession);
+expect_etrn(($confirmedPossession['konturFiasId']??'')===$garCode && $confirmedPossession['parts']['Street']===''
+    && workspace_directory_address_kontur_result(str_replace('стр 1','стр 2',$possession),$garPossession)===null,
+    'An exact GAR possession can lack a street while a different building is refused');
+$geoFeature=static fn(string $accuracy,string $label,?string $zip): array=>['GeoObject'=>['metaDataProperty'=>[
+    'GeocoderMetaData'=>['kind'=>'house','precision'=>$accuracy,'Address'=>[
+        'country_code'=>'RU','formatted'=>$label,'postal_code'=>$zip]]]]];
+$addresses=integration_yandex_geocoder_houses('protected_fixture_key',$municipalAddress,
+    static function(string $url) use($geoFeature): array {
+        parse_str(parse_url($url,PHP_URL_QUERY),$query);
+        expect_etrn(!str_starts_with($query['geocode'],'142450') && $query['lang']==='ru_RU',
+            'Yandex search does not use a possibly incorrect postcode as input');
+        return ['response'=>['GeoObjectCollection'=>['featureMember'=>[
+            $geoFeature('number','Россия, Старая Купавна, Дорожная улица, 15с2','142450'),
+            $geoFeature('exact','Россия, Старая Купавна, Дорожная улица, 15','142450'),
+            $geoFeature('exact','Россия, Старая Купавна, Дорожная улица, 18',null),
+        ]]]];
+    });
+expect_etrn($addresses===['142450, Старая Купавна, Дорожная улица, 15','Старая Купавна, Дорожная улица, 18'],
+    'Yandex accepts exact houses, preserves reported postcode and leaves an unknown postcode blank');
+$verifyFlow=[];
+$foundThroughBoth=workspace_directory_address_card_yandex_result($municipalAddress,
+    static function(string $candidate) use(&$verifyFlow,$garMunicipal): array {
+        $verifyFlow[]='kontur';
+        expect_etrn(str_contains($candidate,'ул Дорожная'),'Kontur receives the DaData address');
+        return $garMunicipal;
+    },static function(string $candidate) use(&$verifyFlow,$garCode): array {
+        $verifyFlow[]='dadata';
+        expect_etrn($candidate==='Старая Купавна, Дорожная улица, 15','DaData receives the Yandex address, including when postcode is missing');
+        return [['address'=>'142450, Московская обл, г Старая Купавна, ул Дорожная, д 15',
+            'house'=>'15','fias_id'=>$garCode,'fias_level'=>'8']];
+    },static function(string $address) use(&$verifyFlow,$municipalAddress): array {
+        $verifyFlow[]='yandex';
+        expect_etrn($address===$municipalAddress,'Yandex receives the original input');
+        return ['Старая Купавна, Дорожная улица, 15'];
+    });
+expect_etrn($verifyFlow===['yandex','dadata','kontur'] && ($foundThroughBoth['konturFiasId']??'')===$garCode
+    && $foundThroughBoth['parts']['Zip']==='142450','Use one matching GAR house and its postcode');
+$returnedOtherHouse=['Garhouse'=>['Abbreviation'=>'д','Number'=>'15','AddAbbreviation1'=>'стр','AddNumber1'=>'2']]+$garMunicipal;
+$notOurHouse=workspace_directory_address_card_yandex_result($municipalAddress,static fn()=> $returnedOtherHouse,
+    static fn()=> [['address'=>'Старая Купавна, Дорожная улица, д 15 стр 2','house'=>'15','fias_id'=>$garCode,'fias_level'=>'8']],
+    static fn()=> ['Старая Купавна, Дорожная улица, 15с2']);
+expect_etrn($notOurHouse===null && str_contains(workspace_directory_address_card_gar_notice($municipalAddress,$returnedOtherHouse)??'','15 стр 2'),
+    'An official result for a different structure is refused with its specific difference');
+expect_etrn(workspace_directory_address_card_gar_notice($municipalAddress,[])===null,
+    'An empty GAR response cannot provide a field-specific reason');
+expect_etrn(workspace_directory_address_kontur_result($municipalAddress,['ZipCode'=>'']+$garMunicipal)===null
+    && str_contains(workspace_directory_address_card_gar_notice($municipalAddress,['ZipCode'=>'']+$garMunicipal)??'','без почтового индекса'),
+    'Empty postcodes never enter the confirmed record');
+$wrongDistrict=str_replace('Богородский','Другой',$municipalAddress);
+$_SESSION['directoryAddressChoices']['qa-district']=['scope'=>$directoryScope,
+    'record'=>['source'=>$wrongDistrict,'fiasId'=>$garCode,'parts'=>['Zip'=>'142450','Region'=>'50',
+        'City'=>'г Старая Купавна','Street'=>'ул Дорожная','Building'=>'15']],'until'=>time()+60];
+$districtConflict=workspace_directory_address_card_verify('qa-district',$directoryScope,$wrongDistrict,static fn()=> $garMunicipal,
+    yandex:static fn()=>[]);
+expect_etrn(!$districtConflict['confirmed'] && str_contains($districtConflict['message'],'Богородский'),
+    'An explicit wrong district cannot be overridden by a matching DaData candidate');
+$officialHouseInsteadOfPossession=['Garhouse'=>['Abbreviation'=>'д','Number'=>'4','AddAbbreviation1'=>'стр','AddNumber1'=>'2']]+$garTerritory;
+$possessionWithTerritory='142999, д. Учебная, тер. промышленного парка Тестовый, влд 4 стр 2';
+$typeNotice=workspace_directory_address_card_gar_notice($possessionWithTerritory,$officialHouseInsteadOfPossession);
+expect_etrn(str_contains($typeNotice??'','влд 4 стр 2') && str_contains($typeNotice??'','д 4 стр 2'),
+    'Show a mismatch in the type of the house even when the number matches');
+$garWithDistrict=['District'=>['Abbreviation'=>'р-н','Name'=>'Богородский']]+$garMunicipal;
+foreach (['район Другой','Другой район'] as $label) {
+    $wrongDistrictArea=str_replace('Богородский городской округ',$label,$municipalAddress);
+    $_SESSION['directoryAddressChoices']['qa-district']['record']['source']=$wrongDistrictArea;
+    $districtConflict=workspace_directory_address_card_verify('qa-district',$directoryScope,$wrongDistrictArea,static fn()=> $garWithDistrict,
+        yandex:static fn()=>[]);
+    expect_etrn(!$districtConflict['confirmed'] && str_contains($districtConflict['message'],'район «Другой»'),
+        'Reject an explicit district mismatch in either word order');
+}
+$pendingKontur=$parsedKontur;
+unset($pendingKontur['konturFiasId']);
+$_SESSION['directoryAddressChoices']['qa']=['scope'=>$directoryScope,'record'=>$pendingKontur,'until'=>time()+60];
+$konturPreview=workspace_directory_address_card_verify('qa',$directoryScope,$quarterAddress,static fn()=> $garQuarter);
+expect_etrn($konturPreview['confirmed'] && workspace_directory_address_card_selection('qa',$directoryScope,$quarterAddress)['konturFiasId']===$garCode,
+    'A successful check binds the confirmed GAR code to the same entry and address');
+$otherZip=['ZipCode'=>'108998']+$garQuarter;
+$parsedZipConflict=workspace_directory_address_kontur_result($quarterAddress,$otherZip);
+expect_etrn(($parsedZipConflict['fiasId']??null)===$garCode && $parsedZipConflict['konturFiasId']===''
+    && $parsedZipConflict['parts']['Zip']==='108999',
+    'A direct GAR lookup can offer the exact house with a different postal code, pending explicit confirmation');
+$_SESSION['directoryAddressChoices']['qa-index']=['scope'=>$directoryScope,'record'=>$pendingKontur,'until'=>time()+60];
+$indexConflict=workspace_directory_address_card_verify('qa-index',$directoryScope,$quarterAddress,static fn()=> $otherZip);
+expect_etrn(!$indexConflict['confirmed'] && $indexConflict['officialZip']==='108998'
+    && !isset(workspace_directory_address_card_selection('qa-index',$directoryScope,$quarterAddress)['konturFiasId']),
+    'A different official index must be shown before it can be accepted');
+$indexAgreed=workspace_directory_address_card_verify('qa-index',$directoryScope,$quarterAddress,static fn()=> $otherZip,'108998');
+expect_etrn($indexAgreed['confirmed'] && $indexAgreed['parts']['Zip']==='108998'
+    && workspace_directory_address_card_selection('qa-index',$directoryScope,$quarterAddress)['source']===$quarterAddress,
+    'Explicit acceptance changes only the EDO index and preserves the source string');
+try {
+    workspace_directory_address_card_selection('qa',$directoryScope,$quarterAddress.' стр. 3');
+    throw new RuntimeException('An edited address inherited another address confirmation');
+} catch (ApiError $error) {
+    expect_etrn($error->publicCode==='address_choice','Reject confirmation after changing the source');
+}
+unset($_SESSION['directoryAddressChoices']);
 $garDraft=['destination'=>$quarterAddress,'destinationAddressCode'=>$garCode,'destinationZip'=>'108999'];
 [$garEdited]=workspace_trip_etrn_effective_fields($garDraft,[],[],[],['destination'=>'Другой адрес выгрузки']);
 expect_etrn($garEdited['destinationAddressCode']==='','A code cannot survive an edit of the full address');

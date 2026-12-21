@@ -1369,6 +1369,7 @@
     const tripLogistEditor=cell.hasAttribute('data-trip-logist-editor');
     if (terminalFieldBlocked(cell)) return;
     if (window.VitrineTripDelivered?.blocked(cell)) return;
+    if (window.VitrineDirectoryAddress?.openCell(cell,firstCharacter)) return;
     if (cell.dataset.tripInvoiceGroup && window.VitrineTripInvoices) {
       window.VitrineTripInvoices.open(cell);
       return;
