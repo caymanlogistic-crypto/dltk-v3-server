@@ -642,7 +642,7 @@ function workspace_trip_etrn_ezz_sources(array $table,int $recordId,string $assi
             AND r.title_id=d.title_id AND r.application_status='applied'
         WHERE d.record_id=? AND d.state IN ('sent','accepted') AND d.message_id<>'' AND d.entity_id<>''",[$recordId])->fetch();
     if (!$saved) return;
-    $trip=workspace_ezz_trips($table,[$recordId],true)[$recordId]??null;
+    $trip=workspace_ezz_trips($table,[$recordId],byRecord:true,assignedOnly:true)[$recordId]??null;
     if ($trip===null || workspace_trip_etrn_incoming_only_client($trip['client_name']??null,
         workspace_string($trip['values']['B']??''))) return;
     $version=workspace_ezz_version($saved['payload_json']);
