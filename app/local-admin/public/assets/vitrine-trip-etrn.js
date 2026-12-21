@@ -1165,7 +1165,7 @@
             const updates = {};
             for (const [name,input] of state.inputs) {
               const value = input.value();
-              if (input.explicitEdit || value!==input.initial) updates[name]=value;
+              if (input.explicitEdit || !addressPart.test(name) && value!==input.initial) updates[name]=value;
             }
             confirmDiscard(state,false);
             reviewSources(state,current,updates);
