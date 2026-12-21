@@ -13,6 +13,11 @@ require_once __DIR__.'/WorkspaceTripEtrnSigning.php';
 
 const WORKSPACE_ETRN_ISSUERS=['dltk'=>'ДЛТК','client'=>'Клиент'];
 const WORKSPACE_ETRN_INCOMING_ONLY='Ожидаем входящую ЭТрН';
+const WORKSPACE_ETRN_INCOMING_CLIENTS=['хар'=>true,'хаир'=>true,'горенье бт'=>true];
+
+function workspace_trip_etrn_incoming_only_client(?string $canonical,string $saved): bool {
+    return isset(WORKSPACE_ETRN_INCOMING_CLIENTS[vitrine_catalog_key($canonical??$saved)]);
+}
 
 function workspace_trip_etrn_client_names(array $table,array $ids): array {
     $catalog=(int)(vitrine_catalog_links($table)['B']['id']??0);
@@ -30,7 +35,7 @@ function workspace_trip_etrn_client_names(array $table,array $ids): array {
 function workspace_trip_etrn_incoming_only(array $table,array $record,?array $clientNames=null): bool {
     $trip=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $clientNames??=workspace_trip_etrn_client_names($table,[(int)$record['id']]);
-    return workspace_trip_external_epd_client($clientNames[$record['id']]??null,workspace_string($trip['B']??''));
+    return workspace_trip_etrn_incoming_only_client($clientNames[$record['id']]??null,workspace_string($trip['B']??''));
 }
 
 function workspace_trip_etrn_identity(): array {
