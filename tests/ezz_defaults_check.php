@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/../app/local-admin/src/WorkspaceEzz.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceCatalogs.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceGridPreferences.php';
 
 function ezz_defaults_assert(bool $passed,string $message): void {
     if (!$passed) throw new RuntimeException($message);
@@ -17,9 +18,41 @@ ezz_defaults_assert(workspace_ezz_preview_allowed(true,false)
 $palette=array_column(workspace_palette(),'fill','name');
 foreach (['saving'=>'Жёлтый','draft'=>'Жёлтый','sending'=>'Оранжевый','sent'=>'Синий',
     'accepted'=>'Зелёный','rejected'=>'Красный','archived'=>'Серый'] as $state=>$name) {
-    ezz_defaults_assert(workspace_ezz_status_color($state)===$palette[$name],'Use the system palette for '.$state);
+    ezz_defaults_assert(workspace_ezz_status_color($state,entries:[])===$palette[$name],'Use the system palette for '.$state);
 }
 ezz_defaults_assert(workspace_ezz_status_color(null)===null,'Readiness has no background fill.');
+foreach (['cancelled','no_carrier','no_date','no_container','offline','no_access'] as $blockingStatus) {
+    ezz_defaults_assert(workspace_ezz_status_color($blockingStatus,entries:[])===$palette['Красный'],
+        'Use the system red for '.$blockingStatus);
+}
+foreach (['prepare','preview','preparing','sending_now'] as $serviceMessage) {
+    ezz_defaults_assert(workspace_ezz_status_color($serviceMessage,entries:[])===null,
+        'Keep the service message neutral: '.$serviceMessage);
+}
+$editedStatuses=['sent'=>['name'=>'Ожидает подписи','color'=>$palette['Фиолетовый']],
+    'accepted'=>['name'=>'Подписана','color'=>null],'archived'=>['name'=>'Архив','color'=>$palette['Бирюзовый']]];
+ezz_defaults_assert(workspace_ezz_status_label('sent',$editedStatuses)==='Ожидает подписи'
+    && workspace_ezz_status_color('sent',entries:$editedStatuses)===$palette['Фиолетовый']
+    && workspace_ezz_status_color('archived',['status'=>'sent'],$editedStatuses)===$palette['Фиолетовый']
+    && workspace_ezz_status_label('accepted',$editedStatuses)==='Подписана'
+    && workspace_ezz_status_color('accepted',entries:$editedStatuses)===null
+    && workspace_ezz_status_color('archived',['status'=>'accepted'],$editedStatuses)===$palette['Бирюзовый'],
+    'Edited display values follow the status code in both live and archived views.');
+ezz_defaults_assert(array_column(workspace_ezz_main_columns([['letter'=>'U'],['letter'=>'U2'],['letter'=>'V']]),'letter')
+    ===['U','U2','EZS','V'],'Main view places EZZ directly after U2.');
+$mainColumns=['U','U2','EZS','V'];
+$legacyLayout=['order'=>['V','U2','U'],'pinned'=>['U2']];
+$newLayout=workspace_prune_preference_columns($legacyLayout,$mainColumns,'vyvoz',true);
+ezz_defaults_assert($newLayout===['order'=>['V','U2','EZS','U'],'pinned'=>['U2','EZS']]
+    && workspace_prune_preference_columns($legacyLayout,$mainColumns,'vyvoz')===$legacyLayout
+    && workspace_prune_preference_columns(['pinned'=>['U2'],'_ezzPinConfigured'=>true],$mainColumns,'vyvoz',true)['pinned']===['U2'],
+    'Only Main inherits the new column placement; an explicit unpin stays saved.');
+ezz_defaults_assert(workspace_ezz_archive_status(['status'=>'accepted'])==='accepted'
+    && workspace_ezz_archive_status(['status'=>'rejected'])==='rejected'
+    && workspace_ezz_archive_status(['status'=>'sent'])==='sent'
+    && workspace_ezz_archive_status(['status'=>'draft'])==='archived'
+    && workspace_ezz_archive_status([])==='archived',
+    'Historical statuses reuse confirmed sent and terminal states. Older evidence retains the archive label.');
 
 ezz_defaults_assert(workspace_trip_calculated_net('40','27 000','')===['kg'=>'23300','tare'=>3700]
     && workspace_trip_calculated_net('20','27 000,25','— / 25 000')===['kg'=>'24650.25','tare'=>2350],

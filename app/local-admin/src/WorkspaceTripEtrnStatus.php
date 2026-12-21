@@ -22,15 +22,16 @@ function workspace_trip_etrn_cell_status(string $label,array $entries,bool $exte
             if ($entry) $entry['name'].=' · '.$parts[2];
         }
     }
-    $equivalent=match ($stageName) {
-        'Черновик ДЛТК','Локальный черновик','Создан черновик в Контур.Логистике','Создан черновик в Диадоке'=>'draft',
-        'Ожидает подтверждения'=>'sending',
-        'Передано перевозчику','Ждём перевозчика'=>'sent',
-        'Завершена'=>'accepted',
-        'Отказ в приёме','Отказ в приёмке','Ошибка подписи'=>'rejected',
+    $colorGroup=match ($stageName) {
+        'Черновик ДЛТК','Локальный черновик','Создан черновик в Контур.Логистике','Создан черновик в Диадоке'=>'Жёлтый',
+        'Ожидает подтверждения'=>'Оранжевый',
+        'Передано перевозчику','Ждём перевозчика'=>'Синий',
+        'Завершена'=>'Зелёный',
+        'Отказ в приёме','Отказ в приёмке','Ошибка подписи'=>'Красный',
         default=>null,
     };
-    $fill=$external ? workspace_directory_color('Серый') : (workspace_ezz_status_color($equivalent)??(string)($entry['color']??''));
+    $fill=$external ? workspace_directory_color('Серый')
+        : ($colorGroup!==null ? workspace_directory_color($colorGroup) : (string)($entry['color']??''));
     return ['label'=>$entry['name']??$label,
         'fill'=>preg_match('/^#[0-9a-f]{6}$/iD',$fill) ? $fill : ''];
 }

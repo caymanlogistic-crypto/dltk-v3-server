@@ -160,7 +160,8 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
         || trim((string)($trip['values']['H']??''))!==$archive['container']
         || workspace_trip_date_key($trip['values']['F']??null)!==$archive['shipmentDate'];
     return ['recordId'=>(int)$trip['id'],'rowNumber'=>(int)$trip['row_num'],'state'=>'archived',
-        'label'=>WORKSPACE_EZZ_STATUS[workspace_ezz_archive_status($archive)],'statusColor'=>workspace_ezz_status_color('archived',$archive),'editable'=>false,'revision'=>0,
+        'label'=>workspace_ezz_status_label(workspace_ezz_archive_status($archive)),
+        'statusColor'=>workspace_ezz_status_color('archived',$archive),'editable'=>false,'revision'=>0,
         'reason'=>$changed ? 'Сверьте архивную заявку с текущими данными рейса' : '',
         'sourceMessage'=>$url ? '' : 'Оригинал можно запросить у администратора ЭДО.',
         'planDate'=>$archive['shipmentDate'],'container'=>$archive['container'],

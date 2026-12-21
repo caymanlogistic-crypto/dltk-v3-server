@@ -1,5 +1,6 @@
 <dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog vitrine-trip-history-dialog" id="ezz-dialog" data-ezz-dialog
         data-ezz-help="<?= $escape(json_encode(require __DIR__.'/vitrine-ezz-field-help.php',JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) ?>"
+        <?= !empty($currentTable['ezzInMain']) ? 'data-ezz-inline' : '' ?>
         data-endpoint="<?= $escape($viewUrl('/api/workspace/ezz')) ?>"
         data-ezz-signing-src="<?= $escape($viewUrl('/assets/vendor/cadesplugin_api.js')) ?>" aria-labelledby="ezz-title">
   <form data-trip-services-form data-ezz-form novalidate>

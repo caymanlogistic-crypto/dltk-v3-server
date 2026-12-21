@@ -90,6 +90,7 @@ function workspace_role_matrix_rows(): array {
                 'status.assignment'=>['Поручения',null],
                 'status.etrn'=>['ЭТрН',null],
                 'status.etrn-signing'=>['Подписание ЭТРН',null],
+                'status.ezz'=>['ЭЗЗ',null],
             ],
             'Справочники'=>[
                 'terminal.main'=>['Терминалы / Основное',null],
@@ -275,6 +276,7 @@ function workspace_role_matrix_status(string $directory): ?string {
         'orderer-color-statuses'=>'status.orderer', 'consignee-color-statuses'=>'status.consignee',
         'flight-statuses'=>'status.trips', 'assignment-statuses'=>'status.assignment',
         'etrn-statuses'=>'status.etrn', 'etrn-signing-statuses'=>'status.etrn-signing',
+        'ezz-statuses'=>'status.ezz',
     ][$directory]??null;
 }
 

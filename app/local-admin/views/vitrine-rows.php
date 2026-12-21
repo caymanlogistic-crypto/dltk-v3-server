@@ -81,7 +81,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                     aria-label="<?= $escape('Новая строка на '.$row['tripDraftDate']) ?>"<?php if (isset($row['tripDraftAnchor'])): ?> data-trip-draft-anchor="<?= (int)$row['tripDraftAnchor'] ?>"<?php endif; ?><?php endif; ?>
                 data-row-number="<?= (int)$row['rowIndex'] ?>">
             <?php endif; ?><th scope="row" class="vitrine-row-number cell-mono"<?= !$exportTripValues && (($selectableSavedRows && $row['rowIndex']>0) ||
-                !empty($row['selectableDraft'])) && empty($row['archived']) ? ' data-trip-row-selector tabindex="0"' : '' ?>><?= $escape($rowLabel) ?><?php if (($compactTripRows || !empty($isAvtovyvoz)) && !$exportTripValues && !isset($row['ezzAction'])): ?>
+                !empty($row['selectableDraft'])) && empty($row['archived']) ? ' data-trip-row-selector tabindex="0"' : '' ?>><?= $escape($rowLabel) ?><?php if (($compactTripRows || !empty($isAvtovyvoz)) && !$exportTripValues && ($data['table']['tripView']??null)!=='ezz'): ?>
               <button type="button" class="vitrine-cell-icon" data-trip-copy-details title="Скопировать данные рейса" aria-label="Скопировать данные рейса<?= $blankRowLabel ? '' : ', строка '.$escape($rowLabel) ?>">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
               </button>
@@ -119,16 +119,16 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
               <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>
             </td>
             <?php continue; endif;
-              if (isset($row['ezzAction']) && !$exportTripValues): ?>
+              if ((($data['table']['tripView']??null)==='ezz' || $letter==='EZS') && !$exportTripValues): ?>
               <?php if (isset($data['preferences']['settings']['hidden'])
                     && in_array($letter,$data['preferences']['settings']['hidden'],true)) continue;
               $ezzColor=$letter==='EZS' ? ($row['ezzStatusColor']??null) : null;
               $cellStyle=$ezzColor ? '--status-fill: '.$ezzColor : ''; ?>
               <td data-edit-cell data-column="<?= $escape($letter) ?>" data-row="<?= (int)$row['rowIndex'] ?>"
-                  <?php if ($letter==='EZS'): ?>data-ezz-record="<?= (int)$row['recordId'] ?>"<?php endif; ?>
+                  <?php if ($letter==='EZS' && array_key_exists('ezzAction',$row)): ?>data-ezz-record="<?= (int)$row['recordId'] ?>"<?php endif; ?>
                   data-label="<?= $escape($column['label']) ?>" data-kind="text" aria-readonly="true"
                   data-readonly-cell="" class="<?= trim($columnClass($column)) ?><?= $ezzColor ? ' has-status-color' : '' ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?><?php if ($ezzColor): ?> data-status-color="<?= $escape($ezzColor) ?>"<?php endif; ?><?= $cellStyle !== '' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
-                <?php if ($letter==='EZS' && $row['ezzAction']): ?>
+                <?php if ($letter==='EZS' && !empty($row['ezzAction'])): ?>
                   <button<?= $ezzColor ? '' : ' class="vitrine-tariff-back"' ?> type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
                           <?= $ezzColor ? ' data-ezz-document' : '' ?>
                           <?php if ($row['ezzReadiness']!==null): ?>
