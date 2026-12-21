@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/WorkspaceTripEtrnParties.php';
 
+const WORKSPACE_EZZ_VERIFIED_CARRIER_BOXES='ezz_verified_carrier_boxes_v1';
+
 function workspace_ezz_dadata_full_name(array $companies): string {
     $names=[];
     foreach ($companies as $company) {
@@ -108,8 +110,8 @@ function workspace_trip_remember_carrier_name(array $candidate,string $name): vo
         'after'=>['carrierId'=>$id,'legalName'=>$name,'inn'=>$candidate['inn'],'source'=>'DaData']]);
 }
 
-function workspace_ezz_configured_carrier_box(mixed $entry,array $details): string {
-    if (is_string($entry)) return $entry;
+function workspace_ezz_configured_carrier_box(mixed $configured,mixed $entry,array $details): string {
+    if (is_string($configured) && $configured!=='') return $configured;
     if (!is_array($entry) || ($entry['inn']??null)!==$details['B'] || ($entry['kpp']??null)!==$details['kpp']
         || ($entry['edoId']??null)!==strtolower($details['edoId'])) return '';
     return workspace_ezz_archive_guid($entry['boxId']??null)??'';
@@ -185,7 +187,7 @@ function workspace_ezz_resolve_carrier_box(array $table,array $trip,mixed $id,mi
         $recordId=(int)$trip['id'];
         $freshTrip=workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null;
         if ($freshTrip===null || workspace_ezz_carrier_box_candidate($table,$freshTrip,true)!==$candidate) return;
-        $key='ezz_carrier_boxes';
+        $key=WORKSPACE_EZZ_VERIFIED_CARRIER_BOXES;
         $raw=wquery('SELECT value FROM workspace_meta WHERE `key`=? FOR UPDATE',[$key])->fetchColumn();
         $boxes=$raw===false ? [] : json_decode($raw,true,32,JSON_THROW_ON_ERROR);
         $id=$candidate['carrier'];

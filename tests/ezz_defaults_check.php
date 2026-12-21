@@ -501,10 +501,11 @@ foreach (['IsMyCounteragent'=>$verifiedBox,'NotInCounteragentList'=>''] as $stat
 $storedBox=['boxId'=>$verifiedBox,'inn'=>$boxIdentity['inn'],'kpp'=>$boxIdentity['kpp'],
     'edoId'=>strtolower($boxIdentity['edoId'])];
 $directoryIdentity=['B'=>$boxIdentity['inn'],'kpp'=>$boxIdentity['kpp'],'edoId'=>$boxIdentity['edoId']];
-ezz_defaults_assert(workspace_ezz_configured_carrier_box($storedBox,$directoryIdentity)===$verifiedBox
-    && workspace_ezz_configured_carrier_box($verifiedBox,$directoryIdentity)===$verifiedBox
-    && workspace_ezz_configured_carrier_box($storedBox,array_replace($directoryIdentity,['edoId'=>'2BE-NEW']))==='',
-    'Reuse matching and legacy boxes. Invalidate an automatically sourced box after an identity change.');
+ezz_defaults_assert(workspace_ezz_configured_carrier_box(null,$storedBox,$directoryIdentity)===$verifiedBox
+    && workspace_ezz_configured_carrier_box($verifiedBox,null,$directoryIdentity)===$verifiedBox
+    && workspace_ezz_configured_carrier_box($boxIdentity['sender'],$storedBox,$directoryIdentity)===$boxIdentity['sender']
+    && workspace_ezz_configured_carrier_box(null,$storedBox,array_replace($directoryIdentity,['edoId'=>'2BE-NEW']))==='',
+    'Explicit legacy boxes take precedence. Verified boxes are separate and require the current identity.');
 $verifiedSources=['carrierBoxVerified'=>true,'data'=>['carrierInn'=>$boxIdentity['inn'],
     'recipientParticipant'=>$boxIdentity['edoId'],'carrierBox'=>$verifiedBox]];
 ezz_defaults_assert(workspace_ezz_verified_box_error($verifiedSources['data'],$verifiedSources)===null
