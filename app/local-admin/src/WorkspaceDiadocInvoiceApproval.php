@@ -70,9 +70,11 @@ function diadoc_invoice_approval_blocked_review(array $comparison,bool $verified
     return $reason;
 }
 
-function diadoc_invoice_recalled_review_status(array $comparison,bool $verified): ?array {
+function diadoc_invoice_recalled_review_status(array $comparison,bool $verified,bool $needsOriginal=false): ?array {
     if (in_array(DIADOC_RATE_CONFLICTING_ORIGINAL,$comparison['messages']??[],true)) return null;
     $reason=diadoc_invoice_approval_blocked_review($comparison,$verified,null);
+    if ($needsOriginal) $reason='Откройте карточку, чтобы проверить оригинал счёта.';
+    elseif ($reason===DIADOC_INCOMING_INVOICE_UNVERIFIED_ROWS) $reason.=' Сверьте строки по оригиналу.';
     return $reason===null ? null : ['status'=>'Возвращён на сверку','nextStep'=>$reason];
 }
 

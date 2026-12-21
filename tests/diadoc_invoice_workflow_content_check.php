@@ -30,7 +30,7 @@ if (function_exists('diadoc_invoice_workflow_sync') || array_values($saved['docu
     || !str_contains(diadoc_invoice_workflow_document_url($remoteDocument),'documentId='.$remoteDocument['entityId'])) {
     throw new RuntimeException('An incoming invoice card can resolve its previous Diadoc request without loading the synchronization worker');
 }
-$paths=[];
+$paths=$currencyMarkers=[];
 try {
     file_put_contents($config,"[workspace]\nAPP_URL=\"http://127.0.0.1:53271\"\nWS_URL=\"ws://127.0.0.1:53272\"\n"
         ."DB_NAME=\"workflow_test\"\nDB_USER=\"workflow_test\"\nDB_PASSWORD=\"\"\nPRIVATE_DIR=\""
@@ -61,6 +61,18 @@ try {
     $unsigned=$writeArchive('1','original register',false);
     $signed=$writeArchive('2','original register',true);
     $replaced=$writeArchive('3','replaced register',true);
+    $currencyMarkers[]=diadoc_rate_currency_marker_path($unsigned);
+    if (diadoc_rate_cached_currency($unsigned)!==null
+        || diadoc_rate_cached_currency($unsigned+['document_metadata'=>'{"Currency":"USD"}'])!==false
+        || !diadoc_rate_store_currency_marker($unsigned,true)
+        || diadoc_rate_cached_currency($unsigned)!==true
+        || diadoc_rate_cached_currency($signed)!==null
+        || !diadoc_rate_store_currency_marker($unsigned,false)
+        || diadoc_rate_cached_currency($unsigned)!==false
+        || !diadoc_rate_store_currency_marker($unsigned,null)
+        || diadoc_rate_cached_currency($unsigned)!==null) {
+        throw new RuntimeException('List currency evidence must use only the current archive marker or explicit foreign currency');
+    }
     $original=diadoc_invoice_workflow_content_hash($unsigned);
     if ($original===null || $original!==diadoc_invoice_workflow_content_hash($signed)) {
         throw new RuntimeException('A signature must preserve the identity of the source invoice and register');
@@ -168,7 +180,8 @@ try {
         || diadoc_invoice_recalled_for_review(array_replace($returned,['approved_at'=>'2026-12-19']))
         || diadoc_invoice_recalled_for_review(array_replace($returned,['revoked'=>true]))
         || diadoc_invoice_recalled_for_review(array_replace($returned,['recall_generation'=>null]))
-        || (diadoc_invoice_recalled_review_status($matched,false)['nextStep']??null)!==$missingProof
+        || (diadoc_invoice_recalled_review_status($matched,false)['nextStep']??null)!==$missingProof.' Сверьте строки по оригиналу.'
+        || (diadoc_invoice_recalled_review_status($matched,false,true)['nextStep']??null)!=='Откройте карточку, чтобы проверить оригинал счёта.'
         || (diadoc_invoice_recalled_review_status($totalsOnly,false)['nextStep']??null)!==$needsBreakdown
         || diadoc_invoice_recalled_review_status($matched,true)!==null
         || diadoc_invoice_recalled_review_status($matched+['messages'=>[DIADOC_RATE_CONFLICTING_ORIGINAL]],false)!==null) {
@@ -227,6 +240,8 @@ try {
     }
     echo "Invoice workflow package identity: unsigned, signed and replaced register passed.\n";
 } finally {
+    foreach ($currencyMarkers as $marker) if (is_file($marker)) unlink($marker);
+    if ($currencyMarkers && is_dir(dirname($currencyMarkers[0]))) rmdir(dirname($currencyMarkers[0]));
     foreach ($paths as $path) unlink($path);
     if ($paths) {
         $leaf=dirname($paths[0]);

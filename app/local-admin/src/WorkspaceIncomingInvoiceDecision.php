@@ -8,6 +8,9 @@ foreach (['WorkspaceManualInvoiceImport.php','WorkspaceIncomingInvoiceOnec.php']
 require_once __DIR__.'/WorkspaceIncomingInvoicePackage.php';
 require_once __DIR__.'/WorkspaceIncomingInvoiceRecovery.php';
 
+const DIADOC_INCOMING_INVOICE_UNVERIFIED_ROWS='Не подтверждены все строки исходного счёта или реестра.';
+const DIADOC_INCOMING_INVOICE_SERVICE_BREAKDOWN='Укажите разбивку услуг в реестре по рейсам нового периода.';
+
 function diadoc_incoming_invoice_source(array $row): string {
     return $row['box_id']==='00000000000040008000000000000001' ? 'manual' : 'diadoc';
 }
@@ -55,14 +58,14 @@ function diadoc_incoming_invoice_agreed_before_signature_failure(?array $record)
 function diadoc_incoming_invoice_review_actions(array $comparison,string $state,bool $originalVerified,bool $worker,bool $senior): array {
     if (!in_array($state,['review','senior_review'],true) || (!$worker && !$senior)) return [[],null];
     if (diadoc_invoice_transferable_comparison($comparison)) {
-        $reason=$originalVerified ? null : ($comparison['messages'][0]??'Не подтверждены все строки исходного счёта или реестра.');
+        $reason=$originalVerified ? null : ($comparison['messages'][0]??DIADOC_INCOMING_INVOICE_UNVERIFIED_ROWS);
     } else {
         $issues=array_filter(array_column($comparison['lines']??[],'issue'));
         $reasons=array_unique(array_filter([...($comparison['messages']??[]),...$issues]));
         if (array_filter($comparison['registryTripTotals']??[],static fn(array $total): bool=>
             !empty($total['totalOnly']) && ($total['issue']??null)!==diadoc_rate_trip_status(['state'=>'old_period']))) {
             $reasons=array_diff($reasons,['Не определено поле ЛК для услуги']);
-            $reasons[]='Укажите разбивку услуг в реестре по рейсам нового периода.';
+            $reasons[]=DIADOC_INCOMING_INVOICE_SERVICE_BREAKDOWN;
         }
         $periods=diadoc_rate_invoice_periods($comparison['lines']??[]);
         if (!empty($periods['historical']) && !$periods['current']) {
