@@ -45,6 +45,7 @@
     role+'Inn', role+'Kpp', role+'Edo', role+'Phone',
     ...(role==='customer' ? ['customerContract'] : []),
   ]);
+  const addressPart = /^(origin|destination)(?:Zip|Region|City|Street|Building)$/;
   const groups = [
     ['Стороны',['consignor','carrier','consignee','customer','forwarder']],
     ['Маршрут',['origin','destination']],
@@ -53,8 +54,8 @@
     ['Реквизиты сторон',partyRequisites],
     ['Дополнительные реквизиты',['number','waybillDate','deliveryDate','orderNumber','orderDate','loadingParty',
       'cargoCondition','package','seal','weightMethod']],
-    ['Адреса для Диадока',['originZip','originRegion','originCity','originStreet','originBuilding',
-      'destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding']],
+    ['Реквизиты адресов',['originAddressCode','originZip','originRegion','originCity','originStreet','originBuilding',
+      'destinationAddressCode','destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding']],
     ['Погрузка и реквизиты Т1',['driverPhone','driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate',
       'mark','containerCode','loadingArrival','loadingDeparture','loadingPlaces','loadingTimezone',
       'loaderMode','loaderName','loaderInn','loaderPhone','loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
@@ -224,6 +225,7 @@
     state.preparationRestricted = result.preparationRestricted;
     state.preparationFailed = false;
     state.inputs = new Map();
+    state.activeAddressCodes = new Map(['origin','destination'].map(side=>[side,Boolean(result.fields[side+'AddressCode']?.value)]));
     state.fieldErrors = new Set(result.invalidFields ?? []);
     state.contractSelection = state.contractPicker = null;
     state.progress = [];
@@ -499,7 +501,28 @@
   }
 
   function updateProgress(state) {
-    const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
+    const rawValue = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
+    const value = name => {
+      if (name==='originAddressCode' || name==='destinationAddressCode') {
+        const address = name.slice(0,-'AddressCode'.length);
+        if (rawValue(address)!==state.result.fields[address]?.value?.trim()) return '';
+      }
+      return rawValue(name);
+    };
+    for (const [side,previous] of state.activeAddressCodes) {
+      const current = Boolean(value(side+'AddressCode'));
+      if (current===previous) continue;
+      state.activeAddressCodes.set(side,current);
+      for (const [name,control] of state.inputs) {
+        if (name.match(addressPart)?.[1]!==side) continue;
+        if (current) {
+          control.set(control.initial);
+          control.explicitEdit = false;
+        } else if (!control.explicitEdit) {
+          control.set('');
+        }
+      }
+    }
     if (state.contractPicker) refreshContracts(state,value);
     for (const [role,element] of state.partyNames) element.title = element.textContent = value(role);
     const rules = state.result.requiredRules ?? {};
@@ -533,10 +556,17 @@
         const input = document.getElementById('trip-etrn-'+name);
         const field = state.result.fields[name];
         const current = value(name);
-        const mandatory = !inactive.has(name) && required(name);
+        const side = name.match(addressPart)?.[1];
+        const covered = Boolean(side && value(side+'AddressCode'));
+        const mandatory = !covered && !inactive.has(name) && required(name);
         const review = Boolean(field.confirmPartyIdentity) && (current===field.value || !current);
-        const issue = !inactive.has(name) && (state.fieldErrors.has(name) || review);
+        const issue = !covered && !inactive.has(name) && (state.fieldErrors.has(name) || review);
         if (input) {
+          if (name==='originAddressCode' || name==='destinationAddressCode') input.value = current;
+          if (side) {
+            const wrapper = input.closest('.vitrine-invoice-field');
+            wrapper.hidden = covered && !wrapper.contains(document.activeElement);
+          }
           input.toggleAttribute('data-etrn-missing',mandatory && !current);
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
@@ -545,7 +575,10 @@
           const label = input.closest('.vitrine-invoice-field').querySelector('label');
           label.textContent = label.dataset.etrnLabel+(mandatory && !field.readOnly ? ' *' : '');
         }
-        if (mandatory || review) {
+        if (covered) {
+          total++;
+          filled++;
+        } else if (mandatory || review) {
           total++;
           if (current && !issue) filled++;
         } else if (issue) invalidOptional = true;
@@ -608,6 +641,7 @@
         : ['deliveryDate','orderDate','waybillDate','driverLicenseDate'].includes(name) ? 'date' : 'text';
       input.value = field.value;
       if (name==='trailer') input.placeholder = 'Не назначен';
+      if (name==='originAddressCode' || name==='destinationAddressCode') input.placeholder = 'Не определён';
       if (options) input.value = options.find(option=>option.value===field.value)?.label ?? field.value;
       input.maxLength = 1000;
       input.readOnly = field.readOnly;
@@ -633,7 +667,7 @@
       : null;
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
     if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
-      trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name)});
+      trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name) || addressPart.test(name)});
     return wrap;
   }
 

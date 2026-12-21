@@ -342,6 +342,25 @@ $mixedAddress='108999, г Москва, тер Тестовая, '.$siteRoad.', 
 $mixedBuilding=['address'=>$mixedAddress,'postal_code'=>'108999','house'=>'23','block'=>null,'street'=>$siteRoad]+$building;
 expect_etrn(workspace_trip_etrn_address_details($mixedAddress,[$mixedBuilding])['Street']===$siteRoad,
     'An exact FIAS house with a street still uses the normal matching path');
+$garCode='00000000-0000-4000-8000-000000000001';
+$garQuarter=['FiasId'=>$garCode,'ZipCode'=>'108999','RegionCode'=>'77','City'=>['Name'=>'Москва'],
+    'District'=>['Abbreviation'=>'р-н','Name'=>'Тестовый'],
+    'PlanningStructure'=>['Abbreviation'=>'кв-л','Name'=>'63'],
+    'Garhouse'=>['Abbreviation'=>'д','Number'=>'1А','AddAbbreviation1'=>'стр','AddNumber1'=>'2']];
+expect_etrn(workspace_trip_etrn_gar_response_code($quarterAddress,$garQuarter)===$garCode,
+    'A matching quarter and exact building can use a GAR identifier');
+expect_etrn(workspace_trip_etrn_gar_response_code(str_replace('стр 2','стр 3',$quarterAddress),$garQuarter)===''
+    && workspace_trip_etrn_gar_response_code(str_replace('кв-л 63','кв-л 36',$quarterAddress),$garQuarter)===''
+    && workspace_trip_etrn_gar_response_code(str_replace('108999','108998',$quarterAddress),$garQuarter)===''
+    && workspace_trip_etrn_gar_response_code($quarterAddress,['Garhouse'=>[]]+$garQuarter)==='',
+    'A different structure, quarter or postal code and a coarse lookup cannot acquire the code');
+$garDraft=['destination'=>$quarterAddress,'destinationAddressCode'=>$garCode,'destinationZip'=>'108999'];
+[$garEdited]=workspace_trip_etrn_effective_fields($garDraft,[],[],[],['destination'=>'Другой адрес выгрузки']);
+expect_etrn($garEdited['destinationAddressCode']==='','A code cannot survive an edit of the full address');
+$addressFields=['destinationAddressCode'=>['value'=>$garCode,'readOnly'=>true],'destinationZip'=>['value'=>'']];
+expect_etrn(workspace_trip_etrn_readiness($addressFields,['destinationAddressCode'=>$garCode])===100
+    && workspace_trip_etrn_readiness(['destinationAddressCode'=>['value'=>''],'destinationZip'=>['value'=>'']],[])===0,
+    'A confirmed GAR code satisfies the address without requiring its parts');
 $profile=['fullId'=>['IssuerInn'=>'7700000010','RepresentativeInn'=>'770000001011'],'position'=>'Диспетчер'];
 $proof=['FullId'=>$profile['fullId'],'StartAt'=>['Ticks'=>10],'ExpireAt'=>['Ticks'=>30],
     'Confidant'=>['Inn'=>'770000001011','PersonName'=>['LastName'=>'Иванов','FirstName'=>'Иван']],

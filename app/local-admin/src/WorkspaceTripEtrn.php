@@ -578,6 +578,12 @@ function workspace_trip_etrn_readiness(array $fields,array $values,string $ownIn
     $invalidFields=$missingFields=[];
     foreach ($fields as $name=>$field) {
         if (in_array($name,WORKSPACE_ETRN_FIELDS_FOR_LATER,true)) continue;
+        $side=workspace_trip_etrn_address_part_side($name);
+        if ($side!=='' && workspace_trip_etrn_gar_id($values[$side.'AddressCode']??null)!=='') {
+            $total++;
+            $filled++;
+            continue;
+        }
         $required=isset($rules[$name]);
         foreach ($rules[$name]??[] as $rule) {
             $input=$values[$rule['field']]??'';
@@ -658,7 +664,7 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
         $value=trim($value);
         // An explicitly re-entered phone or transport value can match the original value.
         if ($value===$fields[$name]['value'] && !isset(WORKSPACE_ETRN_TRANSPORT_DEFAULTS[$name])
-            && !in_array($name,WORKSPACE_ETRN_PHONE_FIELDS,true)) continue;
+            && !in_array($name,WORKSPACE_ETRN_PHONE_FIELDS,true) && workspace_trip_etrn_address_part_side($name)==='') continue;
         $edits[$name]=$value;
         try {
             workspace_trip_etrn_validate_draft_field($name,$value);
@@ -776,6 +782,23 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             $sentAddresses[$name.'Zip']=$postal[1]??'';
         }
         $sources=array_replace($sources,workspace_trip_etrn_enrich_addresses($sentAddresses,$refresh??false,$sourceLabels));
+    }
+    if ($canDraft && isset($refresh)) {
+        foreach (['origin','destination'] as $side) {
+            $address=$sources[$side]??'';
+            $name=$side.'AddressCode';
+            $code='';
+            if (($doc['phase']??null)==='pending') {
+                $snapshot=$documentInput['garSources'][$side]??[];
+                if ($address===($snapshot['address']??null)) $code=workspace_trip_etrn_gar_id($snapshot['code']??null);
+            } else {
+                $code=$directoryCache===null ? workspace_trip_etrn_gar_lookup($address,$refresh)
+                    : ($directoryCache['gar'][$address][(int)$refresh]??=workspace_trip_etrn_gar_lookup($address,$refresh));
+            }
+            if ($code==='') continue;
+            $sources[$name]=$code;
+            $sourceLabels[$name]='ГАР · подтверждённый код адреса';
+        }
     }
     if ($canDraft && isset($refresh)) {
         $inn=$sources['consignorInn']??'';
@@ -1067,7 +1090,13 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         }
         $missing=[];
         $requiredDiadoc=$diadoc ? workspace_trip_etrn_diadoc_required($effective) : [];
+        $coveredAddressParts=[];
+        foreach (['origin','destination'] as $side) {
+            if (workspace_trip_etrn_gar_id($effective[$side.'AddressCode']??null)==='') continue;
+            foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) $coveredAddressParts[$side.$part]=true;
+        }
         foreach ($definitions as $name=>[$label,,$required]) {
+            if (isset($coveredAddressParts[$name])) continue;
             if (($required || in_array($name,$requiredDiadoc,true)
                 || isset($pairConfirmation[$name]) && workspace_trip_etrn_pair_active($name,$effective)
                 || ($effective['forwarder']??'')==='Да' && in_array($name,['customer','customerInn','customerContract'],true))
@@ -1099,6 +1128,10 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $documentInput=['sourceRevision'=>$form['sourceRevision'],'manualSources'=>array_intersect_key($savedSources,$stored),
             'partyIdentities'=>array_intersect_key($savedIdentities,$stored),'pairConfirmation'=>$pairConfirmation,
             'fields'=>($konturReady || !$missing) ? $effective : null,'observerParties'=>$observerDetails,'fixedTractor'=>true];
+        foreach (['origin','destination'] as $side) {
+            if (empty($sources[$side.'AddressCode'])) continue;
+            $documentInput['garSources'][$side]=['address'=>$sources[$side],'code'=>$sources[$side.'AddressCode']];
+        }
         if ($konturReady) {
             $documentInput['diadocPartial']=(bool)$missing;
             $documentInput['diadocXml']=$diadocXml;

@@ -55,6 +55,17 @@ $withoutPhones=array_replace($f,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,WORK
     'loaderMode'=>'2','loaderName'=>'Учебный исполнитель','loaderInn'=>'7707083893',
     'loadingOwnerMode'=>'2','loadingOwnerName'=>'Учебный владелец','loadingOwnerInn'=>'7721581040',
 ]);
+$garCode='00000000-0000-4000-8000-000000000001';
+$mixedAddress=array_replace($f,['destinationAddressCode'=>$garCode,'destinationZip'=>'','destinationBuilding'=>'']);
+$mixedDocument=new DOMDocument();
+expect_draft($mixedDocument->loadXML(workspace_trip_etrn_diadoc_xml($mixedAddress)),'Mixed address XML');
+$mixedXpath=new DOMXPath($mixedDocument);
+expect_draft($mixedXpath->evaluate('string(//DeliveryAddres/AddressLogisticsWaybill/AddressCode)')===$garCode
+    && $mixedXpath->evaluate('count(//ActualLoadingAddress/AddressLogisticsWaybill/RussianAddress)')===1.0
+    && !in_array('destinationZip',workspace_trip_etrn_diadoc_required($mixedAddress),true)
+    && in_array('originZip',workspace_trip_etrn_diadoc_required($mixedAddress),true),
+    'The code replaces only the matching side of the address');
+if ($schema) expect_draft($mixedDocument->schemaValidate($schema),'Published UserDataXsd allows mixed GAR and structured addresses');
 $phoneDocument=new DOMDocument();
 expect_draft($phoneDocument->loadXML(workspace_trip_etrn_diadoc_xml($withoutPhones)),'Valid XML with phone defaults');
 $phoneXpath=new DOMXPath($phoneDocument);
