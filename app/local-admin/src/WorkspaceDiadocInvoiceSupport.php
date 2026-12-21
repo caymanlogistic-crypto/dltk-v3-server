@@ -515,10 +515,10 @@ function diadoc_invoice_support_send(array $row,string $bucket,int $index,?strin
     diadoc_invoice_presentation_send($file['row'],$bucket,$index,$version,$url,$file['preview']);
 }
 
-function diadoc_incoming_invoice_signature_label(string $source,string $state): ?string {
+function diadoc_incoming_invoice_signature_label(string $source,string $state,?array $package=null): ?string {
     return $source==='diadoc' ? match ($state) {
         'prepare_pending'=>'Ожидает отправки на подписание',
-        'approved'=>'На подписании',
+        'approved'=>!empty($package['primarySignaturePending']) ? 'Ожидает основной подписи УПД в Диадоке' : 'На подписании',
         'accepted'=>'Подписан',
         default=>null,
     } : null;

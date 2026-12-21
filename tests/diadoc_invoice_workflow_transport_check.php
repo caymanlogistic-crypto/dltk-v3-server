@@ -186,6 +186,15 @@ check_workflow_transport($current['receiptSigned'] && $current['accountingSigned
 check_workflow_transport(!diadoc_incoming_invoice_primary_signature_proved(
     diadoc_invoice_workflow_sync_accounting_proof($current),$namedTarget),
     'Receipt evidence alone cannot prove primary signature for a named user');
+$nonformalizedUpd=array_replace($row,['document_type'=>'Nonformalized']);
+$remote['DocumentInfo']['FullVersion']['TypeNamedId']='Nonformalized';
+$onlyReceiptScope=diadoc_incoming_invoice_signature_scope([$nonformalizedUpd],
+    [['kind'=>'upd','transport'=>$nonformalizedUpd]]);
+$onlyReceipt=diadoc_invoice_workflow_sync_result(['operation'=>'prepare','workflow_state'=>'approved'],
+    ['incomingInvoiceV2'=>true,'documents'=>[$nonformalizedUpd]],$config,$request,signatureScope:$onlyReceiptScope);
+check_workflow_transport(array_column($onlyReceipt,'outcome')===['request_inactive'],
+    'An approved Nonformalized UPD cannot complete on a signed receipt');
+$remote['DocumentInfo']['FullVersion']['TypeNamedId']='XmlProformaInvoice';
 $receipt=&$remote['Docflow']['Titles'][0]['ParticipantDocflows'][0]['Receipt'];
 $receipt['ReceiptAttachment']['Signature']['SignerDepartmentId']=$supplier;
 check_workflow_transport(!diadoc_invoice_workflow_remote_inspect($row,$config,$request)['receiptSigned'],
@@ -393,18 +402,19 @@ $kitRows=[
 ];
 $kitPatches=$kitVisible=[];
 $kitUnavailable=null;
+$kitTypes=[];
 $kitFailedMessage=null;
 $kitPartialMessage=null;
 $kitRequest=static function(string $path,array $parameters,?array $body) use (
-    &$kitPatches,&$kitVisible,&$kitUnavailable,&$kitFailedMessage,&$kitPartialMessage,$flow,$department
+    &$kitPatches,&$kitVisible,&$kitUnavailable,&$kitTypes,&$kitFailedMessage,&$kitPartialMessage,$flow,$department
 ): array {
     if ($path==='/GetDocumentActions') {
-        return ['Actions'=>$parameters['entityId']===$kitUnavailable ? [] : [['Type'=>'RequestPrimarySignature']]];
+        return ['Actions'=>in_array($parameters['entityId'],(array)$kitUnavailable,true) ? [] : [['Type'=>'RequestPrimarySignature']]];
     }
     if ($path==='/V5/GetDocflows') {
         $identity=$body['Requests'][0]['DocumentId'];
         $doc=['DocumentId'=>$identity,'DocumentInfo'=>['DocumentDirection'=>'Inbound','MessageType'=>'Letter','IsDeleted'=>false,
-            'FullVersion'=>['TypeNamedId'=>'Nonformalized']],'Docflow'=>$flow];
+            'FullVersion'=>['TypeNamedId'=>$kitTypes[$identity['EntityId']]??'Nonformalized']],'Docflow'=>$flow];
         $visible=$kitVisible[$identity['EntityId']]??null;
         if ($visible!==null) $doc['Docflow']['Resolution']=['ResolutionStatus'=>'PrimarySignatureRequested','IsFinished'=>false,
             'CurrentResolutionEntityId'=>$visible,'ResolutionEntities'=>['Requests'=>[['Entity'=>['EntityId'=>$visible],
@@ -484,6 +494,131 @@ $oldTargetResults=diadoc_invoice_workflow_sync_result(['operation'=>'prepare','w
     ['incomingInvoiceV2'=>true,'documents'=>[$kitRows[0],$kitRows[2]]],$config,$kitRequest,observePreparation:true);
 check_workflow_transport(array_column($oldTargetResults,'outcome')===['requested','manual_required'] && !$kitPatches,
     'A partly dispatched V2 kit can still observe its previous recipient without writing tasks after a signer change');
+
+// Keep the full source packet, but do not require signatures for its ancillary files.
+$updEntity='dddddddd-dddd-dddd-dddd-dddddddddddd';
+$updRow=array_replace($kitRows[0],['entity_id'=>$updEntity]);
+$mixedRows=[...$kitRows,$updRow];
+$kitUnavailable=[$entity,$registerEntity,$actEntity];
+$kitVisible=$kitPatches=[];
+$kitOperation=['operation'=>'prepare','workflow_state'=>'prepare_pending','idempotency_key'=>'upd-with-optionals','result'=>'[]'];
+$kitPayload=['incomingInvoiceV2'=>true,'documents'=>$mixedRows];
+$checkedClosings=[['kind'=>'act','transport'=>$kitRows[2]],['kind'=>'upd','transport'=>$updRow]];
+$signatureScope=diadoc_incoming_invoice_signature_scope($mixedRows,$checkedClosings);
+check_workflow_transport(array_keys($signatureScope['documents'])===[3] && $signatureScope['primaryRequired']
+    && diadoc_incoming_invoice_required_signatures($checkedClosings)===array_slice($checkedClosings,1,1,true),
+    'A verified Nonformalized UPD controls scope for transport and accounting proof');
+$onlyAct=diadoc_incoming_invoice_signature_scope([$kitRows[2]],[$checkedClosings[0]]);
+check_workflow_transport($onlyAct===['documents'=>[$kitRows[2]],'primaryRequired'=>false]
+    && diadoc_incoming_invoice_signature_scope($kitRows,$checkedClosings)===null,
+    'An act-only package retains act signing and a missing required UPD cannot fall back to the act');
+$expectedAct=diadoc_incoming_invoice_transport_key($kitRows[2]);
+check_workflow_transport(diadoc_incoming_invoice_signature_package_reason([$expectedAct=>'act'],
+    [$checkedClosings[1]],[$updRow],'current',false,null)!==null
+    && diadoc_incoming_invoice_signature_package_reason([],[],[],'current',false,null)!==null,
+    'A known but missing act original and a package without a closing still block preparation');
+$runScoped=static function() use (&$kitOperation,&$kitPayload,$config,$kitRequest,$signatureScope): array {
+    $primaryRequired=$signatureScope['primaryRequired'];
+    $inspections=array_map(static fn(array $row): array=>diadoc_invoice_workflow_remote_inspect(
+        $row,$config,$kitRequest,requirePrimarySignature:$primaryRequired),$signatureScope['documents']);
+    return diadoc_incoming_invoice_send_signatures($kitOperation,$kitPayload,$inspections,$config,$kitRequest,
+        static function(array $progress,array $next) use (&$kitOperation,&$kitPayload): void {
+            $kitOperation['result']=wjson(array_filter($progress));
+            $kitPayload=$next;
+        },$primaryRequired);
+};
+$sent=$runScoped();
+check_workflow_transport(array_keys($sent)===[3] && $sent[3]['outcome']==='requested' && count($kitPatches)===1
+    && array_column($kitPatches[0][1]['ResolutionRequests'],'InitialDocumentId')===[$updEntity]
+    && $kitPayload['documents']===$mixedRows,
+    'Optional unavailable documents do not block dispatch and remain part of the originals');
+check_workflow_transport(array_column($runScoped(),'outcome')===['requested'] && count($kitPatches)===1,
+    'Confirmed UPD is not sent again');
+
+$updIdentity=diadoc_invoice_workflow_remote_document($updRow);
+ksort($updIdentity); // MySQL JSON may return a different object key order.
+foreach (['signed','requested'] as $oldOutcome) {
+    $kitOperation['result']=wjson([3=>['outcome'=>$oldOutcome,'completionKind'=>'receipt_signature',
+        'evidence'=>['matchedDocument'=>$updIdentity]]]);
+    $kitPayload=['incomingInvoiceV2'=>true,'documents'=>$mixedRows];
+    $kitVisible=$kitPatches=[];
+    $sent=$runScoped();
+    check_workflow_transport(array_column($sent,'outcome')===['requested']
+        && array_column($sent,'completionKind')===['document_signature'] && count($kitPatches)===1
+        && array_column($kitPatches[0][1]['ResolutionRequests'],'Type')===['SignatureRequest'],
+        'A saved receipt does not mask an available primary UPD signature request');
+}
+$kitVisible=$kitPatches=[];
+$kitPayload=['incomingInvoiceV2'=>true,'documents'=>$mixedRows];
+$approvedReceipt=array_replace($kitOperation,['state'=>'confirmed','workflow_state'=>'approved','result'=>wjson([
+    3=>['outcome'=>'requested','completionKind'=>'receipt_signature','evidence'=>['matchedDocument'=>$updIdentity]],
+])]);
+foreach ([1,2] as $poll) {
+    $observed=diadoc_invoice_workflow_sync_result($approvedReceipt,$kitPayload,$config,$kitRequest,
+        signatureScope:$signatureScope);
+    check_workflow_transport(array_keys($observed)===[3] && $observed[3]['outcome']==='primary_signature_pending'
+        && !$kitPatches,'An approved receipt-only UPD waits for its primary signature on poll '.$poll);
+    $approvedReceipt['result']=wjson($observed);
+}
+$kitVisible[$updEntity]=$requestId;
+$observed=diadoc_invoice_workflow_sync_result($approvedReceipt,$kitPayload,$config,$kitRequest,
+    signatureScope:$signatureScope);
+check_workflow_transport(array_column($observed,'outcome')===['requested']
+    && array_column($observed,'completionKind')===['document_signature'] && !$kitPatches,
+    'An approved receipt-only UPD accepts a later confirmed primary signature request without posting');
+$approvedReceipt['result']=wjson($observed);
+$kitVisible=[];
+$observed=diadoc_invoice_workflow_sync_result($approvedReceipt,$kitPayload,$config,$kitRequest,
+    signatureScope:$signatureScope);
+check_workflow_transport(array_column($observed,'outcome')===['request_inactive'] && !$kitPatches,
+    'An approved UPD still fails if its previously confirmed primary request disappears');
+
+$kitOperation['result']=wjson([3=>['outcome'=>'requested','completionKind'=>'document_signature',
+    'evidence'=>['matchedDocument'=>$updIdentity]]]);
+$kitPayload=['incomingInvoiceV2'=>true,'documents'=>$mixedRows];
+$kitVisible=$kitPatches=[];
+check_workflow_transport(array_column($runScoped(),'outcome')===['request_inactive'] && !$kitPatches,
+    'A previously confirmed primary UPD request is never recreated when it disappears');
+
+$kitOperation['result']='[]';
+$kitPayload=['incomingInvoiceV2'=>true,'documents'=>$mixedRows];
+$kitVisible=$kitPatches=[];
+$kitUnavailable=$updEntity;
+$blocked=$runScoped();
+check_workflow_transport(array_column($blocked,'outcome')===['manual_required'] && !$kitPatches,
+    'No action for the UPD itself still blocks dispatch');
+$legacyRows=$mixedRows;
+$legacyRows[3]['document_type']=$kitTypes[$updEntity]='UniversalTransferDocument';
+$legacyBlocked=diadoc_invoice_workflow_sync_result($kitOperation,['documents'=>$legacyRows],$config,$kitRequest);
+check_workflow_transport(array_column($legacyBlocked,'outcome')===['manual_required'] && !$kitPatches,
+    'Legacy uses the formalized UPD rather than demanding optional actions');
+$kitTypes[$updEntity]='Nonformalized';
+$kitUnavailable=$entity;
+$legacyRows=[$kitRows[0],$kitRows[1]];
+$legacyRows[0]['document_type']=$kitTypes[$entity]='ProformaInvoice';
+$originalError=diadoc_invoice_workflow_sync_result($kitOperation,['documents'=>$legacyRows],$config,$kitRequest);
+check_workflow_transport(array_column($originalError,'outcome')===['unsupported'] && !$kitPatches
+    && $originalError[0]['message']==='Для одного из документов комплекта Диадок не предложил подпись или извещение. Проверьте состояние всего комплекта в Диадоке.',
+    'The saved legacy invoice and register reproduce the original message without a POST');
+unset($kitTypes[$entity]);
+$legacyWithoutUpd=diadoc_invoice_workflow_sync_result($kitOperation,['documents'=>$kitRows],$config,$kitRequest);
+check_workflow_transport(array_values(array_column($legacyWithoutUpd,'outcome'))===['manual_required'] && !$kitPatches,
+    'A legacy package without a proved UPD keeps its original safeguards');
+
+// A retry cannot reissue a previously attempted mixed patch with a smaller body.
+$kitUnavailable=null;
+$oldMixed=static fn(array $row): string=>hash('sha256',wjson(array_map('integration_diadoc_id',
+    array_values(diadoc_invoice_workflow_remote_document($row)))));
+$kitPayload['signaturePackets']=['previous-packet'=>[$oldMixed($mixedRows[0])=>false,$oldMixed($updRow)=>false]];
+$kitPayload['dispatch']=[$oldMixed($mixedRows[0])=>true,$oldMixed($updRow)=>true];
+check_workflow_transport(array_column($runScoped(),'outcome')===['request_unconfirmed'] && !$kitPatches,
+    'An old mixed attempt is observed without creating a different patch');
+$kitVisible[$updEntity]=$requestId;
+$approvedOperation=['operation'=>'prepare','workflow_state'=>'approved'];
+$observed=diadoc_invoice_workflow_sync_result($approvedOperation,$kitPayload,$config,$kitRequest,false,$signatureScope);
+check_workflow_transport(array_keys($observed)===[3] && $observed[3]['outcome']==='requested' && !$kitPatches,
+    'Approved readback accepts UPD proof and ignores missing optional confirmation');
+$kitTypes=[];
 
 $revokeTaskCalls=[];
 $loseTaskResponse=true;
