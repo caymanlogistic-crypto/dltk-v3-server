@@ -7,7 +7,8 @@ const DIADOC_INVOICE_RECEIPT_TASK_LABEL='dltk-receipt';
 const DIADOC_INVOICE_REVOCATION_TASK_LABEL='dltk-invoice-revoke';
 
 function diadoc_invoice_workflow_remote_inspect(
-    array $row,?array $config=null,?callable $request=null,bool $readDocumentFallback=true
+    array $row,?array $config=null,?callable $request=null,bool $readDocumentFallback=true,
+    bool $requirePrimarySignature=false
 ): array {
     $config??=runtime_config();
     $result=['state'=>'disabled','signed'=>false,'receiptSigned'=>false,'receiptConfirmed'=>false,
@@ -86,7 +87,7 @@ function diadoc_invoice_workflow_remote_inspect(
     $receiptStatus=$firstTitleReceipt['Status']??null;
     $isBillWithoutPrimary=in_array($row['document_type']??null,['ProformaInvoice','XmlProformaInvoice'],true);
     $receiptApplicable=in_array($receiptStatus,['HaveToCreateReceipt','WaitingForReceipt','Finished'],true) || $result['receiptActionAvailable'];
-    if ($receiptApplicable && !$hasPrimaryResponse && !$noPrimaryResponse && !$isBillWithoutPrimary
+    if (!$requirePrimarySignature && $receiptApplicable && !$hasPrimaryResponse && !$noPrimaryResponse && !$isBillWithoutPrimary
         && !in_array('RequestPrimarySignature',$result['actions'],true)) {
         // Some nonformalized documents omit the response node if no recipient signature was requested.
         if ($readDocumentFallback) {
@@ -98,14 +99,15 @@ function diadoc_invoice_workflow_remote_inspect(
             $result['receiptModeUnconfirmed']=true;
         }
     }
-    $result['receiptOnly']=$receiptApplicable && !$hasPrimaryResponse && ($noPrimaryResponse || $isBillWithoutPrimary);
+    $result['receiptOnly']=!$requirePrimarySignature && $receiptApplicable && !$hasPrimaryResponse
+        && ($noPrimaryResponse || $isBillWithoutPrimary);
     $result['receiptConfirmed']=$receiptStatus==='Finished' && ($firstTitleReceipt['IsFinished']??false)===true;
     $result['evidence']['receiptStatus']=$receiptStatus;
     if ($result['receiptConfirmed']) {
         $result['evidence']['receiptSentAtTicks']=$firstTitleReceipt['SentAt']['Ticks']??null;
         $signature=$firstTitleReceipt['ReceiptAttachment']['Signature']??[];
         $id=diadoc_invoice_workflow_remote_signature_id($signature,$document);
-        if ($id!==null) {
+        if ($id!==null && !$requirePrimarySignature) {
             $department=integration_diadoc_id($signature['SignerDepartmentId']??null);
             $result['evidence']['receiptSignatureId']=$id;
             $result['evidence']['receiptSignerDepartmentId']=$department;

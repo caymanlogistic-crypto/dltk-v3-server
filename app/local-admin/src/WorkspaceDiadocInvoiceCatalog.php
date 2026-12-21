@@ -480,7 +480,8 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             $id=$document['id'];
             $saved=$receipts[$id]??null;
             if ($showWorkflow) {
-                $state=diadoc_incoming_invoice_updated_rules() ? diadoc_incoming_invoice_display_state($workflows[$id]??null)
+                $state=diadoc_incoming_invoice_updated_rules()
+                    ? diadoc_incoming_invoice_display_state($workflows[$id]??null,$decisionPackage)
                     : ($workflows[$id]['state']??null);
                 $document['workflow']=['state'=>$state
                     ?? ($saved!==null ? 'posted'
@@ -489,7 +490,8 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                     $document['workflow']+=['workflowVersion'=>2,
                         'agreedBeforeSignatureFailure'=>diadoc_incoming_invoice_agreed_before_signature_failure($workflows[$id]??null),
                         'signatureLabel'=>
-                        diadoc_incoming_invoice_signature_label(diadoc_incoming_invoice_source($originals[$id]),$document['workflow']['state'])];
+                        diadoc_incoming_invoice_signature_label(diadoc_incoming_invoice_source($originals[$id]),
+                            $document['workflow']['state'],$decisionPackage)];
                 }
             }
             $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$saved);

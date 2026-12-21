@@ -9,6 +9,19 @@ function check_invoice_presentation(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+$priorReceipt=['state'=>'approved','decision_package'=>'{"primarySignaturePending":true}'];
+$state=diadoc_incoming_invoice_display_state($priorReceipt,$decisionPackage);
+check_invoice_presentation($state==='approved'
+    && diadoc_incoming_invoice_signature_label('diadoc',$state,$decisionPackage)==='Ожидает основной подписи УПД в Диадоке',
+    'The list retains the approval decision and explains the pending primary signature');
+check_invoice_presentation(diadoc_incoming_invoice_signature_label('diadoc','approved',
+    json_decode($priorReceipt['decision_package'],true))==='Ожидает основной подписи УПД в Диадоке',
+    'The detail uses the same primary signature label as the list');
+check_invoice_presentation(diadoc_incoming_invoice_signature_label('diadoc','approved')==='На подписании'
+    && diadoc_incoming_invoice_signature_label('diadoc','accepted',$decisionPackage)==='Подписан'
+    && diadoc_incoming_invoice_signature_label('manual','approved',$decisionPackage)===null,
+    'The waiting marker cannot change ordinary approval, completed signatures or manual uploads');
+
 $message=str_repeat('a',32);
 $billId=str_repeat('b',32);
 $box=str_repeat('f',32);
