@@ -88,9 +88,10 @@ function vitrine_bound_catalog_menu(array $tables): array {
             $items[]=['id'=>$link['id'],'title'=>workspace_catalog_display_title($link['kind'],(string)$title),'kind'=>$link['kind']];
         }
         $additional=wquery("SELECT c.id,c.title,c.kind FROM catalogs c JOIN catalog_bindings b ON c.id=b.catalog_id
-            WHERE b.table_id=? AND b.field_key='' AND c.kind IN ('drivers-detailed','drivers-legacy',
-                'terminals-detailed','application-contacts','application-checks','etrn-carriers','edo-operators','margin-rules','edo-counterparties','carrier-register-template') ORDER BY c.title,c.id",
-            [$table['id']])->fetchAll();
+            WHERE b.table_id=? AND ((b.field_key='' AND c.kind IN ('drivers-detailed','drivers-legacy',
+                'terminals-detailed','application-contacts','application-checks','etrn-carriers','edo-operators','margin-rules',
+                'edo-counterparties','carrier-register-template')) OR (b.field_key='EZS' AND c.kind=?))
+            ORDER BY c.title,c.id",[$table['id'],WORKSPACE_EZZ_STATUS_CATALOG])->fetchAll();
         foreach($additional as $catalog){
             if (workspace_catalog_kind_hidden_in_vitrine($catalog['kind'])
                 || workspace_catalog_kind_retired($catalog['kind'])
