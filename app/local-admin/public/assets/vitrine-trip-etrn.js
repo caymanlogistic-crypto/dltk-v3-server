@@ -99,6 +99,10 @@
     {value:'5',label:'Безвозмездное пользование'},
   ];
 
+  const transportDefaultFields = new Set([
+    'vehicleOwnership','vehicleMaxWeight','vehicleCapacity','trailerOwnership','trailerMaxWeight','trailerCapacity',
+  ]);
+
   function node(tag, content, className) {
     const element = document.createElement(tag);
     if (content) element.textContent = content;
@@ -628,7 +632,8 @@
       ? window.VitrineCalendar?.attach(dialog,input,{required:field.required,canOpen:()=>!fields.inert && !input.readOnly})
       : null;
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
-    if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar});
+    if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
+      trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name)});
     return wrap;
   }
 
@@ -688,7 +693,12 @@
         state.inputs.get(name)?.set(value);
         state.contractSelection = previousContract;
         state.contractPicker.manual = false;
-      } else state.inputs.get(name)?.set(value);
+      } else {
+        const control = state.inputs.get(name);
+        if (!control) continue;
+        control.set(value);
+        if (control.trackExplicitEdit) control.explicitEdit = true;
+      }
     }
     if (Object.keys(preparationEdits(state)).length) {
       state.preparationReadiness = null;
@@ -756,7 +766,7 @@
     const updates = {};
     for (const [name,input] of state.inputs) {
       const value = input.value();
-      if (!input.input.disabled && input.initial!==value) updates[name] = value;
+      if (!input.input.disabled && (input.explicitEdit || input.initial!==value)) updates[name] = value;
     }
     if (state.contractSelection) updates.customerContract = state.inputs.get('customerContract').value();
     return updates;
@@ -783,7 +793,7 @@
           const defaults = {...(result.transportValues ?? result.transportCapacities ?? {}),...result.phoneValues};
           for (const [name,value] of Object.entries(defaults)) {
             const control = state.inputs.get(name);
-            if (!control || Object.hasOwn(edits,name) || control.initial!==control.value()) continue;
+            if (!control || control.explicitEdit || Object.hasOwn(edits,name) || control.initial!==control.value()) continue;
             if (control.initial!==value) control.set(value);
             control.initial = value;
           }
@@ -811,6 +821,7 @@
     const name = event.target.id?.replace(/^trip-etrn-/,'');
     const control = active.inputs?.get(name);
     if (control) {
+      if (control.trackExplicitEdit) control.explicitEdit = true;
       const current = control.value().trim();
       active.fieldErrors.delete(name);
       if (['cargoPlaces','loadingPlaces'].includes(name) && current && !/^[1-9]\d{0,3}$/.test(current)) {
@@ -1072,7 +1083,7 @@
             const updates = {};
             for (const [name,input] of state.inputs) {
               const value = input.value();
-              if (value!==input.initial) updates[name]=value;
+              if (input.explicitEdit || value!==input.initial) updates[name]=value;
             }
             confirmDiscard(state,false);
             reviewSources(state,current,updates);
