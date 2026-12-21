@@ -109,10 +109,11 @@ function workspace_trip_etrn_kontur_bind(array $doc,array $input,array $saved): 
         'initialTitleId'=>$saved['draft'],'titles'=>[['id'=>$saved['draft'],'title'=>'Т1','actor'=>'Грузоотправитель',
             'status'=>'draft','label'=>'Черновик','at'=>$at,'reason'=>'']]];
     workspace_transaction(static function() use ($doc,$input,$saved,$snapshot): void {
+        workspace_trip_etrn_lock_preparation_record($input,(int)$doc['record_id']);
         $update=wquery("UPDATE trip_etrn_drafts SET phase='linked',document_id=?,title_id=?,transportation_id=?,document_input=?,provider_snapshot=?,revision=revision+1
             WHERE record_id=? AND operation_id=? AND phase='pending'",
             [$saved['transportation'],$saved['draft'],$saved['transportation'],wjson($input),wjson($snapshot),$doc['record_id'],$doc['operation_id']]);
-        if ($update->rowCount() && isset($input['contractChoice'])) workspace_contract_remember($input['contractChoice']);
+        if ($update->rowCount()) workspace_trip_etrn_remember_preparation($input,(int)$doc['record_id']);
     });
 }
 

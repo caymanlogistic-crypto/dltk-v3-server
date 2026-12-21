@@ -220,6 +220,12 @@ foreach ([
     expect_etrn(workspace_trip_etrn_plan($date,$distance,$address)===$expected,'Incorrect loading date at '.$distance);
 }
 expect_etrn(workspace_trip_etrn_weights('5 589 / 4580.4')===['4580.4','5589'],'Legacy pair order');
+expect_etrn(workspace_trip_etrn_slot_time('с 18 до 21 - 21.12.26')==='2026-12-21T18:00',
+    'The supply time comes from the explicit pickup slot');
+expect_etrn(workspace_trip_etrn_slot_time('с 00 до 03 - 21.12.26')==='2026-12-21T00:00',
+    'Midnight is a real time when explicitly scheduled');
+expect_etrn(workspace_trip_etrn_slot_time('20–21/12/26')==='' && workspace_trip_etrn_slot_time('')==='',
+    'A date range does not specify a pickup hour');
 expect_etrn(workspace_trip_etrn_weights('4580,400 / 5589')===['4580.4','5589'],'Typed pair order');
 expect_etrn(workspace_trip_etrn_weights('4500')===['4500',''],'Standalone net');
 expect_etrn(workspace_trip_etrn_weights('— / 5000')===['','5000'],'Standalone gross');

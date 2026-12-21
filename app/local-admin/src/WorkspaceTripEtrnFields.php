@@ -78,6 +78,11 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record,array $
         if (in_array('K',$columns,true)) $parts[]=$route['deliveries'];
         $fingerprint=hash('sha256',wjson($parts));
         foreach ($fields as $field) $fingerprints[$field]=$fingerprint;
+        if ($fields===['loadingPlan'] && workspace_trip_etrn_slot_time(workspace_string($raw['C']??''))!=='') {
+            $parts[0]['loadingPlan']=workspace_trip_etrn_plan(workspace_trip_date_key($raw['F']??''),
+                $raw['W']??'',$sources['destination']??'');
+            $fingerprints['legacyLoadingPlan']=hash('sha256',wjson($parts));
+        }
     }
     if ($ownerSources) {
         $stamp=hash('sha256',wjson([$fingerprints['loadingOwnerMode'],$ownerSources]));
@@ -95,7 +100,8 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
         $stamp=$input['manualSources'][$field]??null;
         $legacyWeight=$stamp===null && in_array($field,['gross','net'],true)
             && ($value!=='' || ($sources[$field]??'')==='');
-        if (isset($manualSources[$field]) && $stamp!==$manualSources[$field] && !$legacyWeight) {
+        $legacyPlan=$field==='loadingPlan' && $stamp!==null && $stamp===($manualSources['legacyLoadingPlan']??null);
+        if (isset($manualSources[$field]) && $stamp!==$manualSources[$field] && !$legacyWeight && !$legacyPlan) {
             $previous[$field]=$value;
         }
     }
@@ -272,6 +278,11 @@ function workspace_trip_etrn_plan(?string $delivery,mixed $distance,string $dest
     return (new DateTimeImmutable($delivery,new DateTimeZone('Europe/Moscow')))->modify("-$days days")->format('Y-m-d\T00:00');
 }
 
+function workspace_trip_etrn_slot_time(string $raw): string {
+    $slot=vitrine_slot_input($raw);
+    return $slot!==null && str_starts_with($slot,'с ') ? workspace_ezz_slot_start($slot) : '';
+}
+
 function workspace_trip_etrn_weights(string $raw): array {
     $clean=vitrine_cargo_weights_input($raw);
     if ($clean===null || $clean==='') return ['', ''];
@@ -381,7 +392,10 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
                 'references'=>['S'=>['id'=>$carrierId,'catalogId'=>$carrierCatalog]],
             ],null);
             $fleet=workspace_trip_transport_options(wjson(workspace_client_catalog_metadata('carrier_fleet_'.$carrierId)));
+            $tractorKey=workspace_fleet_plate_key($fields['vehicle']);
             $trailerKey=workspace_fleet_plate_key($fields['trailer']);
+            $brands+=['Марка тягача'=>$fleet['tractors'][$tractorKey]['brand']??'',
+                'Марка полуприцепа'=>$fleet['trailers'][$trailerKey]['brand']??''];
             if (isset($fleet['trailers'][$trailerKey])) $trailerType='Полуприцеп';
         }
     }
@@ -581,11 +595,13 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             foreach (array_unique($numbers[0]) as $inn) $observerDetails[]=['label'=>$inn,'inn'=>$inn,'operator'=>''];
         }
     }
+    $slotTime=workspace_can('field','W','view',$table['id']) ? workspace_trip_etrn_slot_time($read('C')) : '';
+    if ($slotTime!=='') $sourceLabels['loadingPlan']='C «Слот рейса»';
     $fields=['number'=>$read('H'),'deliveryDate'=>$date??'','orderNumber'=>$read('H'),'orderDate'=>$date??'',
         'forwarder'=>$parties['customer']['name']!=='' ? 'Да' : 'Нет','customerContract'=>$parties['customer']['contract'],
         'loadingParty'=>runtime_config()['TRIP_ETRN_ORGANIZATION']??'ДЛТК',
         'origin'=>$origin,'destination'=>$destination,'driver'=>$read('P'),'vehicle'=>$vehicle,'trailer'=>$trailer,
-        'loadingPlan'=>workspace_trip_etrn_plan($date,$read('W'),$destination),
+        'loadingPlan'=>$slotTime ?: workspace_trip_etrn_plan($date,$read('W'),$destination),
         'cargoName'=>$read('AK'),'cargoPlaces'=>workspace_trip_etrn_cargo_places($read('AJ')),'gross'=>$gross,'net'=>$net,'cargoCondition'=>'новое',
         'package'=>'контейнер','seal'=>'За исправной пломбой','weightMethod'=>'01','containerType'=>$read('I'),
         'observers'=>implode(', ',array_unique(array_filter(array_column($observerDetails,'inn'))))];
@@ -733,7 +749,8 @@ function workspace_trip_etrn_sent_ezz_fields(array $data,array $stamp,array $fie
 
     $values=[];
     foreach ($candidates as $name=>$value) {
-        if (($fields[$name]??'')!=='' || !is_string($value) || trim($value)==='' || mb_strlen($value)>1000
+        $hasSource=($fields[$name]??'')!=='' && ($name!=='loadingPlan' || workspace_trip_etrn_slot_time($slot)!=='');
+        if ($hasSource || !is_string($value) || trim($value)==='' || mb_strlen($value)>1000
             || preg_match('/[\x00-\x1f]/',$value)) continue;
         $value=trim($value);
         try {
