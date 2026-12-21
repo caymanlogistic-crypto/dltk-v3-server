@@ -29,8 +29,16 @@
   function initialAddress(cell,choices) {
     return stored(cell)[0]?.address ?? (choices.includes(cell.textContent) ? cell.textContent : '');
   }
+  function refreshEdoAddress(cell) {
+    const address=cell.parentElement.querySelector('[data-column="EUA"]');
+    const row=Number(cell.dataset.row);
+    if (!address || !row) return;
+    address.textContent='';
+    window.VitrineRows?.refreshManifest({rowIds:[row],keepViewport:true,keepVisible:true}).catch(()=>{});
+  }
   function update(cell,result) {
     if (cell.dataset.column!=='K' || (!Object.hasOwn(result,'tripUnload') && result.value!=='')) return;
+    refreshEdoAddress(cell);
     const route=result.tripUnload;
     cell.toggleAttribute('data-unload-redirected',Boolean(route?.redirected));
     if (route?.pointId) cell.dataset.unloadPrimaryPoint=String(route.pointId);

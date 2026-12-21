@@ -229,7 +229,8 @@ const WORKSPACE_TRIP_SETTLEMENT_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COL
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'AZ','BA','BB','BC','BD','BE','BF',
     ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
 const WORKSPACE_ETRN_LEGACY_COLUMNS=['DW','F','H','B','S','DY'];
-const WORKSPACE_ETRN_SOURCE_COLUMNS=['DX','E','K','L','C','W','I','AI','J','AJ','AK','O','P','Q','R',
+const WORKSPACE_TRIP_UNLOAD_EDO_COLUMN='EUA';
+const WORKSPACE_ETRN_SOURCE_COLUMNS=['DX','E','K',WORKSPACE_TRIP_UNLOAD_EDO_COLUMN,'L','C','W','I','AI','J','AJ','AK','O','P','Q','R',
     'AA','AB','AC','AD','AE','AF','AG','DP'];
 const WORKSPACE_TRIP_VIEW_COLUMNS=[
     'etrn'=>[...WORKSPACE_ETRN_LEGACY_COLUMNS,...WORKSPACE_ETRN_SOURCE_COLUMNS],
@@ -287,7 +288,9 @@ function workspace_vitrine_field_visible(array $column,int $tableId): bool {
         && (!isset($column['tripServiceParent']) || workspace_can('field',$column['tripServiceParent'],'view',$tableId))
         && (!isset($column['tripObserverCatalog']) || (workspace_can('field','AG','view',$tableId)
             && workspace_can('catalog',(string)$column['tripObserverCatalog'],'view',$tableId)))
-        && (!isset($column['tripInvoiceParent']) || workspace_can('field',$column['tripInvoiceParent'],'view',$tableId));
+        && (!isset($column['tripInvoiceParent']) || workspace_can('field',$column['tripInvoiceParent'],'view',$tableId))
+        && (!isset($column['tripUnloadEdoCatalog']) || (workspace_can('field','K','view',$tableId)
+            && workspace_can('catalog',(string)$column['tripUnloadEdoCatalog'],'view',$tableId)));
 }
 
 function workspace_trip_invoice_field_allowed(string $column,string $action,int $tableId): bool {
@@ -401,6 +404,15 @@ function workspace_table(?string $slug=null): array {
             $column['label']=$labels[$column['letter']]??$column['label'];
         }
         unset($column);
+        $unloadPosition=array_search('K',array_column($t['columns'],'letter'),true);
+        if ($unloadPosition!==false && in_array($_GET['tripView']??'',['','main','etrn'],true)) {
+            require_once __DIR__.'/WorkspaceUnloadPoints.php';
+            if ($catalog=workspace_unload_catalog_id()) {
+                array_splice($t['columns'],$unloadPosition+1,0,[['letter'=>WORKSPACE_TRIP_UNLOAD_EDO_COLUMN,
+                    'label'=>'Адрес для ЭДО','tripUnloadEdoCatalog'=>$catalog,'multiline'=>true,
+                    'readOnly'=>'Подтверждённый адрес точки выгрузки','filter'=>false,'export'=>false]]);
+            }
+        }
         $issuerPosition=array_search('AA',array_column($t['columns'],'letter'),true);
         if ($issuerPosition!==false && !in_array($_GET['archive']??null,['1','all'],true) && workspace_role_matrix_can('trip.etrn')
             && workspace_can('field','AA','view',$t['id']) && workspace_can('field','U','view',$t['id'])

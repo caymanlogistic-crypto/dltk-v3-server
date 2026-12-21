@@ -814,7 +814,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             } elseif (isset($selectedAddresses[$side])) {
                 [$currentAddress]=workspace_trip_etrn_effective_fields($sources,$manualSources,$saved,$documentInput??[]);
                 if (workspace_trip_etrn_address_parts_match($side,$sources,$currentAddress)) $code=$selectedAddresses[$side];
-            } else {
+            } elseif ($side!=='destination' || !isset($addressEntries[$side])) {
                 $code=$directoryCache===null ? workspace_trip_etrn_gar_lookup($address,$refresh)
                     : ($directoryCache['gar'][$address][(int)$refresh]??=workspace_trip_etrn_gar_lookup($address,$refresh));
             }
@@ -1165,6 +1165,10 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
                 if (workspace_trip_etrn_address_part_side($field)===$side) $parts[substr($field,strlen($side))]=$value;
             }
             $documentInput['directoryAddressSources'][$side]=['address'=>$sources[$side],'parts'=>$parts];
+            if ($side==='destination' && count($form['route']['deliveries']??[])===1
+                && $form['route']['deliveries'][0]!==$sources[$side]) {
+                $documentInput['directoryAddressSources'][$side]['sourceAddress']=$form['route']['deliveries'][0];
+            }
             if (empty($sources[$side.'AddressCode'])) continue;
             $documentInput['garSources'][$side]=['address'=>$sources[$side],'code'=>$sources[$side.'AddressCode']];
         }

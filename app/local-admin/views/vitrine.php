@@ -316,7 +316,7 @@ if ($tripViewFragment) ob_start();
   <?php endif; ?>
   <?php if (!empty($data['dropoffEnabled']) || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-dropoff.js?view-mount=1&dropoff-copy-button=1&dropoff-whole-row=1&dropoff-trip-copy=1&ticket-84-copy=1&dropoff-summary=1')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-unload.js?view-mount=1&contacts=1&point-color=1&observers=3&consignees=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-unload.js?view-mount=1&contacts=1&point-color=1&observers=3&consignees=1&edo-address=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=tab-ownership&audit-v1=1&opening-steps=1')) ?>"></script><?php endif; ?>
   <?php if (($currentTable['catalogKind']??null)==='edo-counterparties'): ?>

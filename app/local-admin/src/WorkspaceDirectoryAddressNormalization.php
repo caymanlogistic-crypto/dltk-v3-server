@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTripEtrnXml.php';
+
 const WORKSPACE_DIRECTORY_ADDRESS_PREFIX='etrn_directory_address_';
 
 function workspace_directory_address_key(string $address): string {
@@ -34,6 +36,40 @@ function workspace_directory_address_records(array $keys): array {
     return $records;
 }
 
+function workspace_directory_edo_address(string $source,?array $record): ?array {
+    if (($record['source']??null)!==trim($source) || ($record['state']??null)!=='confirmed') return null;
+    $code=workspace_trip_etrn_gar_id($record['konturFiasId']??null);
+    $parts=$record['parts']??[];
+    if ($code==='' || !is_array($parts) || array_filter($parts,static fn($part): bool=>!is_string($part))
+        || !workspace_directory_address_valid_for_t1($parts,verifiedGar:true)
+        || isset($record['officialZip']) && $record['officialZip']!==$parts['Zip']) return null;
+    $building=trim($parts['Building']);
+    if (preg_match('/^\d/u',$building)) $building='д. '.$building;
+    $segments=array_filter(array_map('trim',[$parts['Zip'],$parts['City'],$parts['Street'],$building]));
+    return ['address'=>implode(', ',$segments),'code'=>$code,'parts'=>$parts];
+}
+
+function workspace_unload_edo_addresses(array $points): array {
+    $entries=array_filter($points,static fn(array $point): bool=>$point['active'] && !$point['review_required']);
+    $keys=array_map('workspace_directory_address_entry_key',array_keys($entries));
+    $records=workspace_directory_address_records($keys);
+    $result=[];
+    foreach ($entries as $id=>$point) {
+        $record=$records[workspace_directory_address_entry_key((int)$id)]??null;
+        $address=workspace_directory_edo_address($point['address'],$record);
+        if ($address!==null) $result[$id]=$address['address'];
+    }
+    return $result;
+}
+
+function workspace_unload_edo_cell(array $selections,array $addresses): string {
+    $lines=array_map(static fn(array $point): string=>$addresses[$point['pointId']]??'',$selections);
+    if (!array_filter($lines)) return '';
+    if (count($lines)===1) return $lines[0];
+    return implode("\n",array_map(static fn(int $i,string $line): string=>($i+1).'. '.($line==='' ? '—' : $line),
+        array_keys($lines),$lines));
+}
+
 function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabels,?array &$directoryCache=null,
     ?array $pendingSources=null,bool $legacyPending=false,array $addressEntries=[],?array &$selectedAddresses=null): array {
     $keys=[];
@@ -52,7 +88,7 @@ function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabel
         $address=trim($sources[$side]);
         $record=$records[$key]??null;
         $selected=$records[$entryKeys[$side]??'']??null;
-        if (($selected['source']??null)===$address && ($selected['state']??null)==='confirmed') {
+        if ($side==='origin' && ($selected['source']??null)===$address && ($selected['state']??null)==='confirmed') {
             $record=$selected;
             $selectedAddresses[$side]=workspace_trip_etrn_gar_id($selected['konturFiasId']??null);
         }
@@ -63,7 +99,18 @@ function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabel
             $rule=workspace_trip_etrn_site_address_parts($address) ? 'address-v3' : 'address-v2';
             $confirmed=json_decode(workspace_trip_etrn_party_lookup('dadata',[$rule,$address],false,static fn(): string=>''),true)??[];
         } elseif ($pendingSources!==null) {
-            $confirmed=($pendingSources[$side]['address']??null)===$address ? $pendingSources[$side]['parts'] : [];
+            $saved=$pendingSources[$side]??[];
+            if (($saved['sourceAddress']??$saved['address']??null)===$address) {
+                $sources[$side]=$address=$saved['address'];
+                $confirmed=$saved['parts']??[];
+            } else {
+                $confirmed=[];
+            }
+        } elseif ($side==='destination' && ($edo=workspace_directory_edo_address($address,$selected))!==null) {
+            $sources[$side]=$address=$edo['address'];
+            $sourceLabels[$side]='Адрес для ЭДО';
+            $confirmed=$edo['parts'];
+            $selectedAddresses[$side]=$edo['code'];
         }
         if (mb_strlen($address)>300 && !$confirmed) continue;
         $parts=$confirmed+workspace_trip_etrn_explicit_address_parts($address);

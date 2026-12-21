@@ -490,8 +490,9 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
                 : ($directoryCache['unload'][$unloadCatalog]??=workspace_unload_points($unloadCatalog));
             $pointView=workspace_trip_unload_view($selections,$points,[],false);
             if ($pointView['details']) $deliveries=array_column($pointView['details'],'address');
+            if (count($selections)>1 && count($deliveries)<count($selections)) $deliveries=[];
             $point=$points[$pointView['pointId']]??null;
-            if (count($deliveries)===1 && $point && $point['active'] && !$point['review_required']) {
+            if (count($selections)===1 && count($deliveries)===1 && $point && $point['active'] && !$point['review_required']) {
                 $addressEntries['destination']=(int)$point['id'];
             }
             if (count($selections)===1 && $point && $point['active'] && !$point['review_required']

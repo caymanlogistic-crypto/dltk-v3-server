@@ -701,6 +701,41 @@ expect_etrn(workspace_trip_etrn_status(['state'=>'pd-carrier-signed','acceptance
 expect_etrn(workspace_trip_etrn_status(['state'=>'pd-carrier-signed'])['label']==='На проверке · Т4','Cannot infer partial acceptance from a tag');
 $rejected=['title'=>'Т2','actor'=>'Перевозчик','status'=>'signature-error'];
 expect_etrn(workspace_trip_etrn_status(['state'=>'completed','titles'=>[$initial,$rejected]])['label']==='Ошибка подписи · Т2','Signature failure');
+$raw='ООО «Учебный склад», 142143, д. Валищево, тер. промпарка Валищево, 4 стр 2';
+$expected='142143, д. Валищево, тер. промпарка Валищево, д. 4 стр 2';
+$parts=['Zip'=>'142143','Region'=>'50','City'=>'д. Валищево','Street'=>'тер. промпарка Валищево','Building'=>'4 стр 2'];
+$fias='6262bd0a-8c5a-4bb5-89b4-127103a8ec20';
+$verification=['source'=>$raw,'state'=>'confirmed','parts'=>$parts,'konturFiasId'=>$fias,'officialZip'=>'142143'];
+expect_etrn(workspace_directory_edo_address($raw,$verification)===['address'=>$expected,'code'=>$fias,'parts'=>$parts],
+    'The EDO address comes from verified parts and preserves the building and structure');
+expect_etrn(workspace_directory_edo_address(str_replace('стр 2','стр 3',$raw),$verification)===null
+    && workspace_directory_edo_address($raw,array_replace($verification,['konturFiasId'=>'']))===null
+    && workspace_directory_edo_address($raw,array_replace($verification,['officialZip'=>'142184']))===null,
+    'Reject a changed structure, a geocoder-only result and an unconfirmed postal code');
+expect_etrn(workspace_unload_edo_cell([['pointId'=>42],['pointId'=>43]],[43=>$expected])==="1. —\n2. ".$expected
+    && workspace_unload_edo_cell([['pointId'=>42]],[])==='',
+    'Maintain the selected points order and leave unconfirmed addresses blank');
+$directoryCache=['normalizedAddresses'=>[
+    workspace_directory_address_key($raw)=>null,workspace_directory_address_entry_key(43)=>$verification,
+]];
+$labels=$selected=[];
+$normalized=workspace_trip_etrn_enrich_addresses(['destination'=>$raw],$labels,$directoryCache,
+    addressEntries:['destination'=>43],selectedAddresses:$selected);
+expect_etrn($normalized['destination']===$expected && $normalized['destinationBuilding']==='4 стр 2'
+    && $selected['destination']===$fias,'T1 and the trip grid use the same normalized name and address evidence');
+$rural=workspace_directory_edo_address($raw,array_replace($verification,['parts'=>array_replace($parts,['Street'=>''])]));
+expect_etrn($rural['address']==='142143, д. Валищево, д. 4 стр 2','GAR can confirm a building without a street');
+$invalidCache=$directoryCache;
+$invalidCache['normalizedAddresses'][workspace_directory_address_entry_key(43)]['officialZip']='142184';
+$labels=$selected=[];
+$unverified=workspace_trip_etrn_enrich_addresses(['destination'=>$raw],$labels,$invalidCache,
+    addressEntries:['destination'=>43],selectedAddresses:$selected);
+expect_etrn($unverified['destination']===$raw && $selected===[],'A conflicting postal code does not become an EDO address or T1 FIAS');
+$pendingAddress=['destination'=>['sourceAddress'=>$raw,'address'=>$expected,'parts'=>$parts]];
+$normalized=workspace_trip_etrn_enrich_addresses(['destination'=>$raw],$labels,$directoryCache,$pendingAddress);
+expect_etrn($normalized['destination']===$expected && $normalized['destinationZip']==='142143',
+    'An in-progress T1 retains the exact address snapshot on retry');
+
 $transportation='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 $t1='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 $t3='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
