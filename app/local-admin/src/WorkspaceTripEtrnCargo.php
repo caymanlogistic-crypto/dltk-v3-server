@@ -1,23 +1,27 @@
 <?php
 declare(strict_types=1);
 
-function workspace_trip_etrn_loading_matches(array $info,string $slot,string $plate): bool {
+function workspace_trip_etrn_moscow_day(string $date): ?string {
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d))?$/D',$date)
+        || !workspace_trip_move_date_valid(substr($date,0,10))) return null;
+    $moscow=new DateTimeZone('Europe/Moscow');
+    return (new DateTimeImmutable($date,$moscow))->setTimezone($moscow)->format('Y-m-d');
+}
+
+function workspace_trip_etrn_loading_day(array $info,string $slot,string $plate): ?string {
     $slot=vitrine_slot_input($slot)??'';
-    if ($plate==='' || !preg_match('/ - (\d{2}\.\d{2}\.\d{2})$/D',$slot,$parts)) return false;
+    if ($plate==='' || !preg_match('/ - (\d{2}\.\d{2}\.\d{2})$/D',$slot,$parts)) return null;
     $registered=(string)($info['vehicles']['currentVehicle']['vehicle']['registrationNumber']??'');
-    if ($registered==='' || workspace_fleet_plate_key($registered)!==workspace_fleet_plate_key($plate)) return false;
+    if ($registered==='' || workspace_fleet_plate_key($registered)!==workspace_fleet_plate_key($plate)) return null;
+    $slotDay=workspace_trip_date_key($parts[1]);
     $days=[];
     foreach ($info['routePoints']??[] as $point) {
         $time=$point['actionStartedAt']??'';
-        if (($point['type']??'')!=='loading' || !is_string($time)
-            || !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/D',$time)) continue;
-        try {
-            $days[]=(new DateTimeImmutable($time))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.y');
-        } catch (Exception) {
-            return false;
-        }
+        if (($point['type']??'')!=='loading' || $time==='') continue;
+        if (!is_string($time) || strlen($time)<=10 || ($day=workspace_trip_etrn_moscow_day($time))===null) return null;
+        $days[]=$day;
     }
-    return array_values(array_unique($days))===[$parts[1]];
+    return array_values(array_unique($days))===[$slotDay] ? $slotDay : null;
 }
 
 function workspace_trip_etrn_kontur_cargo(array $info): array {
