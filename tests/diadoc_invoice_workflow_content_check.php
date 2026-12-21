@@ -19,6 +19,17 @@ $message=str_repeat('b',32);
 $invoiceId=str_repeat('c',32);
 $registerId=str_repeat('d',32);
 $signatureId=str_repeat('e',32);
+$historicalDocument=['box_id'=>$box,'message_id'=>$message,'entity_id'=>$invoiceId,'document_type'=>'Nonformalized'];
+$remoteDocument=diadoc_invoice_workflow_remote_document($historicalDocument);
+$historicalPayload=['documents'=>[$historicalDocument],'accountingTarget'=>['TargetUserId'=>$namedUser]];
+$historicalOperation=['operation'=>'prepare','state'=>'failed','result'=>wjson([
+    ['outcome'=>'requested','evidence'=>['matchedDocument'=>$remoteDocument]],
+])];
+$saved=diadoc_incoming_invoice_saved_preparation($historicalOperation,$historicalPayload);
+if (function_exists('diadoc_invoice_workflow_sync') || array_values($saved['documents']??[])!==[$historicalDocument]
+    || !str_contains(diadoc_invoice_workflow_document_url($remoteDocument),'documentId='.$remoteDocument['entityId'])) {
+    throw new RuntimeException('An incoming invoice card can resolve its previous Diadoc request without loading the synchronization worker');
+}
 $paths=[];
 try {
     file_put_contents($config,"[workspace]\nAPP_URL=\"http://127.0.0.1:53271\"\nWS_URL=\"ws://127.0.0.1:53272\"\n"

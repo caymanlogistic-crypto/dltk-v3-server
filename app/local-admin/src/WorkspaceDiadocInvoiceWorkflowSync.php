@@ -174,13 +174,6 @@ function diadoc_invoice_workflow_sync_result(
     return $results;
 }
 
-function diadoc_invoice_workflow_remote_key(array $document): ?string {
-    $box=integration_diadoc_id($document['boxId']??null);
-    $message=integration_diadoc_id($document['messageId']??null);
-    $entity=integration_diadoc_id($document['entityId']??null);
-    return $box!==null && $message!==null && $entity!==null ? hash('sha256',$box.'/'.$message.'/'.$entity) : null;
-}
-
 function diadoc_incoming_invoice_revocation_sent(array $operation): array {
     $saved=[];
     foreach (json_decode($operation['result']??'[]',true)??[] as $result) {
