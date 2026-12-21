@@ -41,20 +41,23 @@ function diadoc_invoice_monitor_hub(array $item,array $comparison,bool $verified
         'reasons'=>$ready ? [] : array_values(array_unique(array_filter($reasons)))];
 }
 
-function diadoc_invoice_monitor_operations(array $workflows): array {
+function diadoc_invoice_monitor_operations(array $workflows,bool $prepareOnly=false): array {
     if (!$workflows) return [];
     $ids=array_column($workflows,'id');
     $slots=implode(',',array_fill(0,count($ids),'?'));
     $latest=wquery("SELECT op.workflow_id,op.operation,op.state,op.last_error,
+            IF(op.operation='prepare' AND op.state='failed',op.payload,NULL) AS payload,
+            IF(op.operation='prepare' AND op.state='failed',op.result,NULL) AS result,
             DATE_FORMAT(COALESCE(op.finished_at,op.created_at),'%Y-%m-%dT%H:%i:%s.%fZ') AS since
         FROM diadoc_invoice_workflow_operations op
         JOIN (SELECT workflow_id,MAX(id) AS latest_id FROM diadoc_invoice_workflow_operations
-            WHERE workflow_id IN ($slots) AND state<>'cancelled' GROUP BY workflow_id) latest ON latest.latest_id=op.id",
+            WHERE workflow_id IN ($slots) AND state<>'cancelled' GROUP BY workflow_id) latest ON latest.latest_id=op.id".
+        ($prepareOnly ? " WHERE op.operation='prepare' AND op.state='failed'" : ''),
         $ids)->fetchAll();
     return array_column($latest,null,'workflow_id');
 }
 
-function diadoc_invoice_monitor_sent(array $row,?array $workflow,?array $operation): array {
+function diadoc_invoice_monitor_sent(array $row,?array $workflow,?array $operation,?array $actionableStatus=null): array {
     $decision=json_decode($workflow['decision_package']??'null',true);
     $state=diadoc_incoming_invoice_display_state($workflow)??'review';
     $stage=match ($state) {
@@ -90,7 +93,8 @@ function diadoc_invoice_monitor_sent(array $row,?array $workflow,?array $operati
         $oldPeriodRows++;
         $oldPeriodMinor+=$line['incomingMinor']??0;
     }
-    return ['stage'=>$stage,'since'=>$date!==null ? str_replace(' ','T',$date).'Z' : ($operation['since']??null),
+    if ($actionableStatus!==null) $reason=$actionableStatus['nextStep'];
+    return ($actionableStatus??[])+['stage'=>$stage,'since'=>$date!==null ? str_replace(' ','T',$date).'Z' : ($operation['since']??null),
         'operation'=>$operation['operation']??null,'operationState'=>$operation['state']??null,'reason'=>$reason,
         'agreed'=>!empty($workflow['approved_at']) || (
             ($workflow['last_action']??null)==='approve' && !empty($workflow['decided_at'])

@@ -157,6 +157,27 @@ check_workflow_transport(array_column($observed,'outcome')===['requested']
     && array_column($calls,0)===['/V5/GetDocflows','/GetDocumentActions']
     && diadoc_incoming_invoice_observed_signature_results($scope,$observed)!==null,
     'An observed prior request uses only lookups and retains the previously saved recipient');
+$agreed=['last_action'=>'approve','decided_by'=>8,'decided_at'=>'2026-12-10','approved_at'=>'2026-12-10']+$oldRecord;
+$withObservation=['payload'=>wjson(['recoveryObservation'=>$observed]+$storedPayload)]+$storedOperation;
+check_workflow_transport(diadoc_incoming_invoice_recovery_list_kind($oldRecord,$oldOperation)==='unsent'
+    && diadoc_incoming_invoice_recovery_list_status('unsent','complete')['status']==='Можно согласовать'
+    && diadoc_incoming_invoice_recovery_list_status('unsent',null)['stage']==='employee_review'
+    && diadoc_incoming_invoice_recovery_list_kind($agreed,$withObservation)==='agreed_previous'
+    && diadoc_incoming_invoice_recovery_list_status('agreed_previous','waiting_closing')['status']==='Согласован · Ожидает УПД или акт'
+    && diadoc_incoming_invoice_recovery_list_status('agreed_previous','waiting_closing')['nextStep']==='После поступления сверьте комплект.'
+    && diadoc_incoming_invoice_recovery_list_kind($agreed,
+        ['payload'=>wjson(['recoveryObservation'=>[['outcome'=>'unavailable']]]+$storedPayload)]+$storedOperation)===null,
+    'Actionable list status requires strict preparation, current advice for a full package and a readable historical request');
+$inactive=['outcome'=>'request_inactive','evidence'=>['matchedDocument'=>diadoc_invoice_workflow_remote_document($row),
+    'resolutionStatus'=>'ApprovementRequested']];
+$oldReceipt=['payload'=>wjson(['dispatch'=>[true],
+    'documents'=>[['document_type'=>'XmlProformaInvoice']+$row]]+$storedPayload),'result'=>wjson([$inactive])]+$oldOperation;
+check_workflow_transport(diadoc_incoming_invoice_recovery_list_kind($agreed,$oldReceipt)==='previous_receipt'
+    && diadoc_incoming_invoice_recovery_list_status('previous_receipt','waiting_closing')['nextStep']==='Дождитесь УПД или акта.'
+    && diadoc_incoming_invoice_recovery_list_kind($agreed,['payload'=>wjson(['dispatch'=>[false]]+$storedPayload)]+$oldReceipt)
+        ==='check_previous'
+    && diadoc_incoming_invoice_recovery_list_kind($agreed,['operation'=>'revoke']+$oldReceipt)===null,
+    'An observed old receipt request remains distinct from signature and revocation failures');
 $calls=[];
 $uncertain=diadoc_incoming_invoice_saved_preparation(['result'=>wjson([['outcome'=>'sending']])]+$oldOperation,
     $oldPayload+['dispatch'=>[false],'accountingTarget'=>$namedTarget,'legacyPackageDispatchBlocked'=>true]);

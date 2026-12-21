@@ -132,19 +132,32 @@ function diadoc_incoming_invoice_view(
     }
     $urls=[];
     $recoveryUrls=[];
+    $actionableStatus=null;
     if ($operation) {
         $operationPayload=json_decode($operation['payload']??'null',true)??[];
         if (!$recovery || $reason===null) {
             $reason=diadoc_incoming_invoice_recovery_reason($operationPayload)??(($operation['last_error']??null) ?: $reason);
         }
+        $kind=diadoc_incoming_invoice_recovery_list_kind($record,$operation);
+        $priorReceipt=$kind==='previous_receipt';
         $saved=($worker || $senior) && $state==='operation_failed'
-            && (diadoc_incoming_invoice_agreed_before_signature_failure($record) || !empty($operationPayload['legacyPackageDispatchBlocked']))
+            && (diadoc_incoming_invoice_agreed_before_signature_failure($record) || $priorReceipt
+                || !empty($operationPayload['legacyPackageDispatchBlocked']))
             ? diadoc_incoming_invoice_saved_preparation($operation,$operationPayload) : null;
+        if ($kind==='unsent') {
+            $actionableStatus=diadoc_incoming_invoice_recovery_list_status($kind,in_array('approve',$actions,true) ? 'complete' : null);
+        } elseif ($kind==='check_previous') {
+            $actionableStatus=diadoc_incoming_invoice_recovery_list_status($kind,null);
+        }
         if ($saved!==null) {
+            if ($priorReceipt) $reason='В истории есть прежнее поручение по счёту. Проверьте адресата в Диадоке.';
             $recoveryUrls=array_map(static fn(array $document): string=>
                 diadoc_invoice_workflow_document_url(diadoc_invoice_workflow_remote_document($document)),
                 array_values($saved['documents']));
-            if (!diadoc_incoming_invoice_closings($row)) {
+            $known=$kind==='agreed_previous' || $priorReceipt;
+            $packageState=$known ? diadoc_incoming_invoice_recovery_package_state($row,$item,$documents) : null;
+            if ($known) $actionableStatus=diadoc_incoming_invoice_recovery_list_status($kind,$packageState);
+            if ($packageState==='waiting_closing' || (!$known && !diadoc_incoming_invoice_closings($row))) {
                 $reason=trim(($reason??'').' Для продолжения нужен подтверждённый УПД или акт.');
             }
         }
@@ -164,6 +177,7 @@ function diadoc_incoming_invoice_view(
         'blockReason'=>$reason,'revocationDocuments'=>$urls,'recoveryDocuments'=>$recoveryUrls,'needsRecheck'=>$state==='recheck_required',
         'waitingForClosing'=>$state==='waiting_support' && ($decisionPackage['waitingForClosing']??true),
         'approvedAt'=>$record['approved_at']??null,'acceptedAt'=>$record['accepted_at']??null];
+    if ($actionableStatus!==null) $view['actionableStatus']=$actionableStatus;
     if (function_exists('incoming_invoice_onec_status')) {
         $view['accounting']=incoming_invoice_onec_status(diadoc_incoming_invoice_source($row),(string)$row['id']);
     }

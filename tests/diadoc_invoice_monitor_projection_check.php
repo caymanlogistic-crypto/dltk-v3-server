@@ -48,5 +48,11 @@ monitor_expect($sent['stage']==='diadoc_attention' && $sent['agreed'] && $sent['
 monitor_expect(diadoc_invoice_monitor_sent([],
     ['state'=>'approved','has_difference'=>false,'decision_package'=>'{"primarySignaturePending":true}'],null)['stage']
     ==='waiting_primary_signature','Receipt-only waiting must not appear as a confirmed signature request');
+$actionable=['stage'=>'waiting_closing','status'=>'Согласован · Ожидает УПД или акт','nextStep'=>'Дождитесь УПД или акта.'];
+$withAdvice=diadoc_invoice_monitor_sent([],$decision,$operation+['payload'=>'private-payload','result'=>'private-result'],$actionable);
+monitor_expect($withAdvice['stage']==='waiting_closing' && $withAdvice['status']===$actionable['status']
+    && $withAdvice['reason']===$actionable['nextStep'] && $withAdvice['agreed']
+    && !isset($withAdvice['payload'],$withAdvice['result']),
+    'The report receives the actionable evidence but no operation payload or result');
 
 echo "Invoice monitor read-only projection: OK\n";
