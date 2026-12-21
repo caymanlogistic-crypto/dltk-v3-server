@@ -188,7 +188,7 @@ $tripStatusNavLabels = ['C'=>'Слот', 'K'=>'Выгрузка', 'M'=>'Сдач
     'H'=>'Номер КТК', 'I'=>'Тип контейнера', 'X'=>'Доход', 'Y'=>'Расход', 'AC'=>'Заказчик', 'AE'=>'Грузополучатель'];
 $documentStatusNavLabels = [
     'international-order-statuses'=>'Заявки по перевозкам',
-    'assignment-statuses'=>'Поручения', 'etrn-statuses'=>'ЭТрН', 'etrn-signing-statuses'=>'Подписание ЭТРН',
+    'assignment-statuses'=>'Поручения', 'etrn-statuses'=>'ЭТрН', 'etrn-signing-statuses'=>'Подписание ЭТРН', WORKSPACE_EZZ_STATUS_CATALOG=>'ЭЗЗ',
 ];
 $isColorDirectory = $directory==='flight-statuses' || ($directory!==null && workspace_order_status_directory($directory)!==null) ||
     ($directory==='entries' && (workspace_is_document_status_catalog($catalogKind) || $catalogKind==='international-order-statuses'));
@@ -309,7 +309,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/workspace-activity.js?v=legacy-tables')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-field-help.js?v=3')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-ezz.js?v=72')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-ezz.js?v=73')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=analytics-margin-popup&history=1')) ?>"></script>
   <?php endif; ?>
@@ -321,7 +321,7 @@ if ($tripViewFragment) ob_start();
   <?php if (($currentTable['catalogKind']??null)==='edo-counterparties'): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-edo-party-card.js?v=8')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?carrier-columns=1&kontur-tabs=1&diadoc-tabs=1&onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&trip-client-billing=1&invoice-template-layout=2&database-dump-group=1&etrn-columns=1&ezz-filter-scope=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?carrier-columns=1&kontur-tabs=1&diadoc-tabs=1&onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&trip-client-billing=1&invoice-template-layout=2&database-dump-group=1&etrn-columns=1&ezz-filter-scope=1&ezz-main-column=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=invoice-overlay-8'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (diadoc_invoice_inbox_available()): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-notices.js?v=15')) ?>"></script>
@@ -420,7 +420,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-registry.js?v=2')) ?>"></script>
   <?php endif; ?>
 
-  <?php if (($canManageDirectory && workspace_directory_excel_supported($directory)) || ($terminalTariffs['canEdit']??false)): ?>
+  <?php if (($canManageDirectory && workspace_directory_excel_supported($directory,$currentTable['catalogKind']??null)) || ($terminalTariffs['canEdit']??false)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($invoiceTemplatesView || $showRowDialog || $showRowActions || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>
@@ -585,8 +585,8 @@ if ($tripViewFragment) ob_start();
     if ($showRowDialog) require __DIR__.'/vitrine-directory-row-dialogs.php';
     require __DIR__.'/vitrine-clear-cell-dialog.php';
     require __DIR__.'/vitrine-trip-delivered-dialog.php';
-    if ($ezzView) require __DIR__.'/vitrine-ezz-dialog.php';
-    elseif ($isAvtovyvoz) require __DIR__.'/vitrine-trip-order-dialog.php';
+    if ($ezzView || !empty($currentTable['ezzInMain'])) require __DIR__.'/vitrine-ezz-dialog.php';
+    if (!$ezzView && $isAvtovyvoz) require __DIR__.'/vitrine-trip-order-dialog.php';
     if ($tripView==='etrn' || ($isAvtovyvoz && in_array(true,array_column($columns,'tripEtrnIssuer'),true))) {
         require __DIR__.'/vitrine-trip-etrn-dialog.php';
     }

@@ -4,7 +4,7 @@ require_once __DIR__.'/DirectoryXlsx.php';
 require_once __DIR__.'/WorkspaceAccessExcel.php';
 
 function workspace_directory_excel_supported(?string $directory,?string $kind=null): bool {
-    return $directory!==null && $kind!=='carrier-register-template'
+    return $directory!==null && !in_array($kind,['carrier-register-template','ezz-statuses'],true)
         && !in_array($directory,['integrations','terminal-discounts'],true);
 }
 

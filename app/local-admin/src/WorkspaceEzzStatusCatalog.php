@@ -1,0 +1,48 @@
+<?php
+declare(strict_types=1);
+
+const WORKSPACE_EZZ_STATUS_CATALOG='ezz-statuses';
+const WORKSPACE_EZZ_STATUS_DEFAULTS=[
+    'saving'=>['Сохраняем черновик','Жёлтый'],
+    'draft'=>['Черновик в Диадоке','Жёлтый'],
+    'sending'=>['Проверяем отправку ЭЗЗ','Оранжевый'],
+    'sent'=>['Передана перевозчику','Синий'],
+    'accepted'=>['Подписана перевозчиком','Зелёный'],
+    'rejected'=>['Отклонена перевозчиком','Красный'],
+    'archived'=>['Оформлена в архиве','Серый'],
+    'cancelled'=>['Рейс отменён',null],
+    'no_carrier'=>['Выберите перевозчика',null],
+    'no_date'=>['Укажите дату загрузки',null],
+    'no_container'=>['Укажите контейнер',null],
+    'prepare'=>['Подготовить черновик',null],
+    'preview'=>['Предпросмотр ЭЗЗ',null],
+    'offline'=>['Испытательный контур не подключён',null],
+    'no_access'=>['Нет права на подготовку',null],
+    'preparing'=>['Подготовка черновика',null],
+    'sending_now'=>['Отправка ЭЗЗ…',null],
+];
+
+function workspace_ezz_status_entries(): array {
+    static $entries;
+    return $entries??=array_column(wquery(
+        'SELECT e.normalized,e.name,e.color FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
+        WHERE c.kind=? AND e.active=TRUE ORDER BY e.id',[WORKSPACE_EZZ_STATUS_CATALOG]
+    )->fetchAll(),null,'normalized');
+}
+
+function workspace_ezz_status_label(?string $code,?array $entries=null): ?string {
+    if ($code===null || !isset(WORKSPACE_EZZ_STATUS_DEFAULTS[$code])) return null;
+    return ($entries??workspace_ezz_status_entries())[$code]['name']??WORKSPACE_EZZ_STATUS_DEFAULTS[$code][0];
+}
+
+function workspace_ezz_status_color(?string $code,?array $archive=null,?array $entries=null): ?string {
+    if ($code==='archived' && workspace_ezz_archive_status($archive??[])==='sent') $code='sent';
+    if ($code===null || !isset(WORKSPACE_EZZ_STATUS_DEFAULTS[$code])) return null;
+    $entry=($entries??workspace_ezz_status_entries())[$code]??null;
+    if ($entry!==null) return $entry['color'];
+    static $palette;
+    $group=WORKSPACE_EZZ_STATUS_DEFAULTS[$code][1];
+    if ($group===null) return null;
+    $palette??=array_column(workspace_palette(),'fill','name');
+    return $palette[$group]??null;
+}

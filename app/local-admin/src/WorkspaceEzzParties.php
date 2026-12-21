@@ -47,7 +47,7 @@ function workspace_ezz_dadata_carrier_name(string $inn,bool $refresh,bool $verif
 }
 
 function workspace_ezz_carrier_name_candidate(array $table,array $trip,bool $lock=false): ?array {
-    if (!$trip['mayManage'] || workspace_ezz_restriction($trip)!=='') return null;
+    if (!$trip['mayManage'] || workspace_ezz_restriction_code($trip)!=='') return null;
     $recordId=(int)$trip['id'];
     $id=(int)$trip['carrier_id'];
     if (workspace_ezz_archived_trips([$recordId]) || workspace_ezz_document($recordId,$lock)!==null) return null;

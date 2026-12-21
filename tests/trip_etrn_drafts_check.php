@@ -148,10 +148,10 @@ expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$
     'A matching base status uses the configured fill and retains its title');
 expect_etrn(workspace_trip_etrn_cell_status('На проверке · Т1',$statuses)===['label'=>'На проверке · Т1','fill'=>''],
     'An unmatched provider status stays neutral');
-expect_etrn(workspace_trip_etrn_cell_status('Завершена',$statuses)['fill']===workspace_ezz_status_color('accepted'),
-    'Completed waybill uses the same palette as an accepted order');
-expect_etrn(workspace_trip_etrn_cell_status('Ждём перевозчика · Т2',$statuses)['fill']===workspace_ezz_status_color('sent'),
-    'The waiting carrier stage uses the existing blue palette');
+expect_etrn(workspace_trip_etrn_cell_status('Завершена',$statuses)['fill']===workspace_directory_color('Зелёный'),
+    'Completed waybill uses the system green palette');
+expect_etrn(workspace_trip_etrn_cell_status('Ждём перевозчика · Т2',$statuses)['fill']===workspace_directory_color('Синий'),
+    'The waiting carrier stage uses the system blue palette');
 expect_etrn(workspace_trip_etrn_cell_status('Частичная приёмка · Т3',$statuses)['fill']==='',
     'Waybill-only stages do not receive a color without a directory match');
 expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses,true)

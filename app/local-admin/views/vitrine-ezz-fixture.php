@@ -21,7 +21,7 @@ $reloadUrl=app_url_path('/api/workspace/ezz-fixture?recordId='.$id);
       <p>Подставной транспорт. Рейс <?= (int)$trip['row_num'] ?>.</p>
       <p>Версия <?= $snapshot['revision'] ?><?php if ($observedAt): ?>
         · <time datetime="<?= $escape($observedAt) ?>"><?= $escape($moscowTime) ?></time> МСК<?php endif; ?></p>
-      <p role="status" data-ezz-fixture-status><?= $escape(WORKSPACE_EZZ_STATUS[$message['state']]) ?></p>
+      <p role="status" data-ezz-fixture-status><?= $escape(workspace_ezz_status_label($message['state'])) ?></p>
       <?php if ($message['reason']!==''): ?><p><?= $escape($message['reason']) ?></p><?php endif; ?>
       <a href="<?= $escape($reloadUrl) ?>" data-ezz-fixture-reload hidden>Открыть актуальный документ</a>
       <form data-ezz-fixture-form data-record-id="<?= (int)$id ?>" data-revision="<?= $snapshot['revision'] ?>"
