@@ -114,7 +114,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                       <?php if (isset($row['etrnReadiness'])): ?>
                       data-etrn-readiness aria-label="<?= $escape($row['etrnReadiness']===100 ? 'ЭТрН готова к выпуску, 100%, открыть карточку' : 'Готовность ЭТрН '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['etrnReadiness']===100 ? ' data-etrn-complete title="Готово к выпуску ЭТрН"' : '' ?>
                       <?php endif; ?>
-                      aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><?= $escape($row['values']['DY']) ?></button>
+                      aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><span data-etrn-status-label<?= isset($row['etrnReadiness']) ? ' class="vitrine-tariff-back"' : '' ?>><?= $escape($row['values']['DY']) ?></span></button>
               <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>
             </td>
             <?php continue; endif;

@@ -219,6 +219,7 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $visibleFields=array_fill_keys(array_column($columns,'letter'),true);
     $readEtrnIssuer=$isAvtovyvoz && !$archive && isset($visibleFields['DX'])
         && in_array($_GET['tripView']??'',['','main','etrn','ezz'],true) && !$ezzOnly;
+    if ($readEtrnIssuer) require_once __DIR__.'/WorkspaceTripEtrn.php';
     $readTripLogist=$isAvtovyvoz && isset($visibleFields['AM']) && (!$projecting || isset($filterColumns['AM']));
     $editTripLogist=$readTripLogist && !$projecting && !$archive;
     $invoiceMargins=$isAvtovyvoz && ($projecting || $readInvoiceTotals)
@@ -807,9 +808,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
                 WORKSPACE_TRIP_TERMINAL_FIELDS_PLACEHOLDER) : [];
         $displayValues=array_replace($values,$terminalPlaceholders);
         if ($readEtrnIssuer) {
-            $displayValues['DX']=(int)$r['id']>0 ? match($etrnIssuer) {
-                'dltk'=>'ДЛТК','client'=>'Клиент',default=>'Выбрать',
-            } : '';
+            $incomingEtrn=workspace_trip_etrn_incoming_only_client($refs[(int)$r['id']]['B']['name']??null,
+                workspace_string($values['B']??''));
+            $displayValues['DX']=(int)$r['id']>0 ? WORKSPACE_ETRN_ISSUERS[workspace_trip_etrn_effective_issuer($etrnIssuer,$incomingEtrn)] : '';
         }
         if ($projecting) {
             $projection=array_intersect_key($displayValues,$filterColumns,$visibleFields);

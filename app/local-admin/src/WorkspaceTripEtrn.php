@@ -22,6 +22,11 @@ function workspace_trip_etrn_incoming_only_client(?string $canonical,string $sav
     return isset(WORKSPACE_ETRN_INCOMING_CLIENTS[vitrine_catalog_key($canonical??$saved)]);
 }
 
+function workspace_trip_etrn_effective_issuer(mixed $assigned,bool $incomingOnly): string {
+    if ($incomingOnly) return 'client';
+    return is_string($assigned) && isset(WORKSPACE_ETRN_ISSUERS[$assigned]) ? $assigned : 'dltk';
+}
+
 function workspace_trip_etrn_client_names(array $table,array $ids): array {
     $catalog=(int)(vitrine_catalog_links($table)['B']['id']??0);
     if (!$catalog) return [];
@@ -83,13 +88,15 @@ function workspace_trip_etrn_manifest(array $table,array $ids): array {
     return array_values(array_filter($ids,static fn(int $id): bool=>isset($allowed[$id])));
 }
 
-function workspace_trip_etrn_owner(array $table,array $record): string {
+function workspace_trip_etrn_owner(array $table,array $record,bool $incomingOnly,bool $external): string {
+    if ($incomingOnly) return 'client';
     if (!workspace_can('field','AA','view',$table['id'])) return 'unknown';
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $assigned=$values['tripEtrnIssuer']??null;
     if (is_string($assigned) && isset(WORKSPACE_ETRN_ISSUERS[$assigned])) {
         return workspace_can('field','DX','view',$table['id']) ? $assigned : 'unknown';
     }
+    if (!$external) return workspace_trip_etrn_effective_issuer($assigned,false);
     $text=workspace_string($values['AA']??'');
     $catalogId=vitrine_catalog_links($table)['AA']['id']??null;
     $profile=[];
@@ -99,8 +106,7 @@ function workspace_trip_etrn_owner(array $table,array $record): string {
     }
     $inn=workspace_trip_etrn_party($text,$profile)['inn'];
     $own=workspace_trip_etrn_identity()['inn'];
-    if ($inn==='' || $own==='') return 'unknown';
-    return $inn===$own ? 'dltk' : 'unknown';
+    return $inn!=='' && $inn===$own ? 'dltk' : 'client';
 }
 
 function workspace_trip_etrn_document(int $id): ?array {
@@ -418,7 +424,7 @@ function workspace_trip_etrn_rows(array $data): array {
         if ($foreign) $doc=null;
         $incomingOnly=workspace_trip_etrn_incoming_only($table,$record,$clientNames);
         if ($incomingOnly && !in_array($doc['phase']??null,['external','linked'],true)) $doc=null;
-        $owner=workspace_trip_etrn_owner($table,$record);
+        $owner=workspace_trip_etrn_owner($table,$record,$incomingOnly,($doc['phase']??null)==='external');
         if ($owner==='unknown' && ($doc['phase']??null)==='external') $owner='client';
         $stage=workspace_trip_etrn_stage($doc,$owner);
         $cancelled=!empty($row['tripCancelled']);
@@ -437,6 +443,9 @@ function workspace_trip_etrn_rows(array $data): array {
             $row['etrnReadiness']=$status['readiness'];
         }
         $row['values']['DY']=$status['label'];
+        if (array_key_exists('DX',$row['values'])) {
+            $row['values']['DX']=WORKSPACE_ETRN_ISSUERS[$owner]??'Выбрать';
+        }
         $row['catalogFills']['DY']=$status['fill'];
         $row['tripEtrnAction']=$action ? (int)$record['id'] : null;
         $row['rowActions']=false;
@@ -672,7 +681,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     }
     $incomingOnly=$projection['incomingOnly']??workspace_trip_etrn_incoming_only($table,$record,$clientNames);
     if ($incomingOnly && !in_array($doc['phase']??null,['external','linked'],true)) $doc=null;
-    $owner=$projection['owner']??workspace_trip_etrn_owner($table,$record);
+    $owner=$projection['owner']??workspace_trip_etrn_owner($table,$record,$incomingOnly,($doc['phase']??null)==='external');
     if ($owner==='unknown' && ($doc['phase']??null)==='external') $owner='client';
     $trip=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $cancelled=workspace_trip_cancelled_name(workspace_string($trip['A']??''));
