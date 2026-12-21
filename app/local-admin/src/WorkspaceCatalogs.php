@@ -14,6 +14,7 @@ require_once __DIR__.'/WorkspaceEdoCounterparties.php';
 require_once __DIR__.'/WorkspaceMarginRules.php';
 require_once __DIR__.'/WorkspaceContainerTypeRules.php';
 require_once __DIR__.'/WorkspaceTerminalStorage.php';
+require_once __DIR__.'/WorkspaceEzzStatusCatalog.php';
 
 const WORKSPACE_TECHNICAL_CATALOG_KINDS = ['edo-operators','container-types','trip-customs-modes'];
 const WORKSPACE_TERMINAL_DIRECTORY_TITLE = 'Терминалы';
@@ -22,6 +23,7 @@ function workspace_catalog_display_title(string $kind,string $title): string {
     return match ($kind) {
         'terminals-main'=>WORKSPACE_TERMINAL_DIRECTORY_TITLE,
         'trip-customs-modes'=>'Режим',
+        WORKSPACE_EZZ_STATUS_CATALOG=>WORKSPACE_EZZ_STATUS_TITLE,
         default=>$title,
     };
 }

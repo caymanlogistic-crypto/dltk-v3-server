@@ -188,7 +188,7 @@ $tripStatusNavLabels = ['C'=>'Слот', 'K'=>'Выгрузка', 'M'=>'Сдач
     'H'=>'Номер КТК', 'I'=>'Тип контейнера', 'X'=>'Доход', 'Y'=>'Расход', 'AC'=>'Заказчик', 'AE'=>'Грузополучатель'];
 $documentStatusNavLabels = [
     'international-order-statuses'=>'Заявки по перевозкам',
-    'assignment-statuses'=>'Поручения', 'etrn-statuses'=>'ЭТрН', 'etrn-signing-statuses'=>'Подписание ЭТРН', WORKSPACE_EZZ_STATUS_CATALOG=>'ЭЗЗ',
+    'assignment-statuses'=>'Поручения', 'etrn-statuses'=>'ЭТрН', 'etrn-signing-statuses'=>'Подписание ЭТРН', WORKSPACE_EZZ_STATUS_CATALOG=>WORKSPACE_EZZ_STATUS_TITLE,
 ];
 $isColorDirectory = $directory==='flight-statuses' || ($directory!==null && workspace_order_status_directory($directory)!==null) ||
     ($directory==='entries' && (workspace_is_document_status_catalog($catalogKind) || $catalogKind==='international-order-statuses'));
