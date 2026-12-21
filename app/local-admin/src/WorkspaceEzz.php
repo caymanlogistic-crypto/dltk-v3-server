@@ -172,12 +172,20 @@ function workspace_ezz_project_grid(array $data,?array $trips=null,bool $inline=
     $showReadiness=$allowed && isset($visible['EZS']) &&
         !in_array('EZS',$data['preferences']['settings']['hidden']??[],true);
     $sourcesCache=$showReadiness ? workspace_ezz_grid_sources_cache($table,$trips,$documents) : [];
-    $rolledBack=[];
+    $savedVersions=[];
     $ids=$showReadiness ? array_column(workspace_ezz_unprepared_trips($trips,$documents),'id') : [];
     if ($ids) {
-        $rolledBack=array_column(wquery('SELECT record_id,payload_json FROM trip_ezz_documents
-            WHERE revision>0 AND state IS NULL AND pending_json IS NULL AND record_id IN ('
-            .implode(',',array_fill(0,count($ids),'?')).')',$ids)->fetchAll(),'payload_json','record_id');
+        $readReview=workspace_ezz_diadoc_enabled();
+        $reviewPayload=$readReview ? 'q.review_draft_json' : 'NULL';
+        $reviewKind=$readReview ? 'q.review_kind' : 'NULL';
+        $reviewJoin=$readReview ? 'LEFT JOIN trip_ezz_carrier_replies q ON q.record_id=d.record_id' : '';
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $savedVersions=array_column(wquery("SELECT d.record_id,
+            COALESCE($reviewPayload,CASE WHEN d.revision>0 THEN d.payload_json END) AS payload_json,
+            $reviewKind AS review_kind
+            FROM trip_ezz_documents d $reviewJoin
+            WHERE d.state IS NULL AND d.pending_json IS NULL AND d.record_id IN ($marks)",$ids)->fetchAll(),
+            null,'record_id');
     }
     $links=vitrine_catalog_links($table);
     if ($allowed && !$showReadiness && isset($links['E']) && workspace_can('catalog',(string)$links['E']['id'],'view',$table['id'])) {
@@ -205,10 +213,15 @@ function workspace_ezz_project_grid(array $data,?array $trips=null,bool $inline=
         $canPreview=$restriction==='' && $previewAllowed && !array_key_exists($id,$documents);
         $readiness=null;
         if (($canPreview || ($canPrepare && !array_key_exists($id,$documents))) && $showReadiness) {
-            $saved=workspace_ezz_version($rolledBack[$id]??null);
+            $version=$savedVersions[$id]??[];
+            $saved=workspace_ezz_version($version['payload_json']??null);
+            $editable=$canPrepare && ($version['review_kind']??null)!=='conflict';
             $sources=workspace_ezz_source_snapshot($data['table'],$trip,$row,$sourcesCache,readinessOnly:$saved===null);
-            $readiness=workspace_ezz_readiness($saved['data']??$sources['data']);
-            if ($saved!==null && workspace_ezz_saved_source_changes($saved,$sources['stamp'])) $readiness=min(99,$readiness);
+            $fields=workspace_ezz_form_fields($saved,$sources['data'],$editable);
+            $readiness=workspace_ezz_readiness($fields);
+            if ($editable && $saved!==null && workspace_ezz_saved_source_changes($saved,$sources['stamp'])) {
+                $readiness=min(99,$readiness);
+            }
         }
         if ($labelCode==='') $labelCode=match (true) {
             $canPrepare=>'prepare',
@@ -218,7 +231,7 @@ function workspace_ezz_project_grid(array $data,?array $trips=null,bool $inline=
         };
         $label=$readiness===null ? workspace_ezz_status_label($labelCode) : $readiness.'%';
         $color=$readiness===null
-            ? workspace_ezz_status_color($syncedOwn[$id]??$state??$labelCode,$archives[$id]??null)
+            ? workspace_ezz_status_color(isset($archives[$id]) ? 'archived' : $labelCode,$archives[$id]??null)
             : null;
         $cell=['recordId'=>$id,'ezzAction'=>$canPrepare || $canPreview || $state!==null,
             'ezzState'=>$state,'ezzStatusColor'=>$color,'ezzReadiness'=>$readiness];
@@ -270,6 +283,14 @@ function workspace_ezz_reference(array $document): array {
 function workspace_ezz_document_version(array $document): array {
     return ($document['state']===null ? workspace_ezz_version($document['pending_json']) : null)
         ?? workspace_ezz_version($document['payload_json']);
+}
+
+function workspace_ezz_form_fields(?array $saved,array $sourceFields,bool $editable): array {
+    $fields=$saved['data']??$sourceFields;
+    if ($editable) foreach (['cargoNet','cargoGross'] as $weight) {
+        if (($fields[$weight]??'')==='' && $sourceFields[$weight]!=='') $fields[$weight]=$sourceFields[$weight];
+    }
+    return $fields;
 }
 
 function workspace_ezz_history(int $recordId,int $revision): array {
@@ -399,10 +420,7 @@ function workspace_ezz_endpoint(string $method): never {
     }
     $saved=$pendingRemote ? workspace_ezz_version($document['pending_json'])
         : ($reviewDraft ?? ($document ? workspace_ezz_document_version($document) : null));
-    $fields=$saved['data']??$sources['data'];
-    if ($canEdit) foreach (['cargoNet','cargoGross'] as $weight) {
-        if (($fields[$weight]??'')==='' && $sources['data'][$weight]!=='') $fields[$weight]=$sources['data'][$weight];
-    }
+    $fields=workspace_ezz_form_fields($saved,$sources['data'],$canEdit);
     $contractChoices=$showSources ? workspace_ezz_onec_contract_choices($table,$trip,$sources['data'],
         $sources['stamp']['contractParties']['shipperKpp']) : [];
     $selectedSources=$saved['source']['selections']??[];
@@ -538,7 +556,8 @@ function workspace_ezz_statuses(array $table,mixed $raw,bool $live=false,bool $i
             foreach (workspace_ezz_grid_documents($trips,$archives,$syncedOwn) as $recordId=>$state) {
                 $displayStatus=isset($archives[$recordId]) ? workspace_ezz_archive_status($archives[$recordId]) : ($syncedOwn[$recordId]??$state);
                 $statuses[$recordId]=workspace_ezz_status_label($displayStatus);
-                $colors[$recordId]=workspace_ezz_status_color($syncedOwn[$recordId]??$state,$archives[$recordId]??null);
+                $colors[$recordId]=workspace_ezz_status_color(
+                    isset($archives[$recordId]) ? 'archived' : $displayStatus,$archives[$recordId]??null);
             }
         }
     }

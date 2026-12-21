@@ -4900,6 +4900,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) .modal-head,
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) .modal-foot { padding-block:8px; }
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) .modal-body { gap:6px; padding-block:6px; }
+#ezz-dialog [data-ezz-fields]:not(:empty) + [data-ezz-history] { margin-block-start:8px; }
 :is(#trip-etrn-dialog,#ezz-dialog) :is([data-etrn-fields],[data-ezz-fields]) { --control-h:28px; }
 #trip-etrn-dialog .vitrine-invoice-party + .vitrine-invoice-party,
 #ezz-dialog [data-ezz-fields] > .vitrine-invoice-party + .vitrine-invoice-party { border-block-start:0; }
