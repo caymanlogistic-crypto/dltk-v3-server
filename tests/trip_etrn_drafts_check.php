@@ -70,6 +70,10 @@ expect_etrn(!workspace_trip_etrn_mirror_parties_match($tripParties,array_replace
     && !workspace_trip_etrn_mirror_parties_match($tripParties,array_replace($mirrorParties,['consignor'=>['7700000003','7700000004']]),true)
     && !workspace_trip_etrn_mirror_parties_match($tripParties,array_replace($mirrorParties,['consignor'=>[]]),true),
     'Known conflicting parties and an absent or ambiguous consignor prevent a match');
+expect_etrn(workspace_trip_etrn_known_party_conflict(['carrierInn'=>'7700000004'],$mirrorParties)
+    && !workspace_trip_etrn_known_party_conflict(['carrierInn'=>'7700000001'],$mirrorParties)
+    && !workspace_trip_etrn_known_party_conflict([],$mirrorParties),
+    'Only a known conflicting party eliminates another trip from the window');
 
 expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>['broken'],'expires'=>time()+600]])===null,
     'A legacy malformed OAuth value triggers a refresh rather than breaking the form');
