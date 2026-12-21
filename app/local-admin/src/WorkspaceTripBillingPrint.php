@@ -17,7 +17,7 @@ function trip_billing_print_reference(string $entity,mixed $value,?string $field
 
 function trip_billing_print_party(array $row,bool $seller): array {
     // Predefined contact types verified by name in Catalog_ВидыКонтактнойИнформации.
-    $legalAddress=$seller ? '53f3fed7-8472-11e4-9ef0-3085a93ddca2' : '53f3fecd-8472-11e4-9ef0-3085a93ddca2';
+    $legalAddress=$seller ? '53f3fed7-8472-11e4-9ef0-3085a93ddca2' : INTEGRATION_ONEC_COUNTERPARTY_LEGAL_ADDRESS;
     $contacts=array_column($row['КонтактнаяИнформация']??[],'Представление','Вид_Key');
     $name=match ($row['ВариантНаименованияДляПечатныхФорм']??'') {
         'СокращенноеНаименование'=>$row['НаименованиеСокращенное']??'',

@@ -176,6 +176,109 @@ $gar=$carrierOrganization;
 $gar['Address']['GarAddress']='provided-by-diadoc';
 ezz_defaults_assert(workspace_ezz_diadoc_xml($carrierReady,carrierOrganization:$gar)===$baseline,
     'Leave the authoritative GAR address and ordinary box reference alone.');
+$verifiedOrganization=$carrierOrganization;
+$verifiedOrganization['Address']['RussianAddress']['Apartment']='8';
+$legalIdentity=workspace_ezz_carrier_address_identity($carrierReady,$verifiedOrganization);
+$companyDadata=['data'=>['inn'=>$legalIdentity['inn'],'kpp'=>$legalIdentity['kpp'],'type'=>'LEGAL','state'=>['status'=>'ACTIVE'],
+    'address'=>['data'=>['country_iso_code'=>'RU','fias_level'=>'8','postal_code'=>'123457',
+        'region_kladr_id'=>'7700000000000','city_with_type'=>'г Москва','street_with_type'=>'ул Новая',
+        'house'=>'45','block_type'=>'стр','block'=>'2','flat_type'=>'оф','flat'=>'12']]]];
+$companyAddress=workspace_ezz_dadata_carrier_address_fields(workspace_ezz_dadata_carrier_party([$companyDadata],$legalIdentity));
+$companyTitle=new DOMDocument();
+$companyTitle->loadXML(workspace_ezz_diadoc_xml($carrierReady,carrierOrganization:$verifiedOrganization,
+    carrierAddress:$companyAddress,usesCarrierAddress:$usesCarrierAddress));
+$companyXml=new DOMXPath($companyTitle);
+ezz_defaults_assert($usesCarrierAddress && $companyXml->evaluate('string(//Carrier/OrganizationDetails/@OrgType)')==='2'
+    && $companyXml->evaluate('string(//Carrier/OrganizationDetails/@Kpp)')===$legalIdentity['kpp']
+    && $companyXml->evaluate('string(//Carrier/OrganizationDetails/Address/RussianAddress/@ZipCode)')==='123457'
+    && $companyXml->evaluate('string(//Carrier/OrganizationDetails/Address/RussianAddress/@Block)')==='стр 2'
+    && $companyXml->evaluate('string(//Carrier/OrganizationDetails/Address/RussianAddress/@Apartment)')==='оф 12',
+    'Use the complete address returned by DaData for the exact legal entity and subdivision.');
+$wrongBranch=$companyDadata;
+$wrongBranch['data']['kpp']='123456780';
+$wrongRecipient=array_replace($verifiedOrganization,['FnsParticipantId'=>'2BE-OTHER-CARRIER']);
+ezz_defaults_assert(workspace_ezz_dadata_carrier_party([$wrongBranch],$legalIdentity)===[]
+    && workspace_ezz_dadata_carrier_party([$companyDadata,$companyDadata],$legalIdentity)===[]
+    && workspace_ezz_diadoc_xml($carrierReady,carrierOrganization:$wrongRecipient,carrierAddress:$companyAddress)===$baseline,
+    'An ambiguous address, a different branch or a different EDI participant cannot replace the address.');
+$withoutApartment=$companyAddress;
+unset($withoutApartment['Apartment']);
+$legacyTitle=workspace_ezz_diadoc_xml($carrierReady,carrierOrganization:$carrierOrganization,
+    carrierAddress:$withoutApartment,usesCarrierAddress:$usesCarrierAddress);
+ezz_defaults_assert(!$usesCarrierAddress && $legacyTitle===workspace_ezz_diadoc_xml($carrierReady,carrierOrganization:$carrierOrganization),
+    'Preserve the accepted legacy room-and-office correction when DaData lacks the premises.');
+$entrepreneurData=array_replace($carrierReady,['carrierInn'=>'123456789012']);
+$entrepreneurOrganization=array_replace($verifiedOrganization,['OrganizationType'=>'Individual','Inn'=>$entrepreneurData['carrierInn'],
+    'Kpp'=>'','Ogrn'=>'123456789012345','FullName'=>'ИП Учебный']);
+$entrepreneurIdentity=workspace_ezz_carrier_address_identity($entrepreneurData,$entrepreneurOrganization);
+$entrepreneurDadata=$companyDadata;
+$entrepreneurDadata['data']=array_replace($entrepreneurDadata['data'],['type'=>'INDIVIDUAL','inn'=>$entrepreneurIdentity['inn'],'kpp'=>null]);
+$entrepreneurAddress=workspace_ezz_dadata_carrier_address_fields(workspace_ezz_dadata_carrier_party([$entrepreneurDadata],$entrepreneurIdentity));
+$entrepreneurTitle=new DOMDocument();
+$entrepreneurTitle->loadXML(workspace_ezz_diadoc_xml($entrepreneurData,carrierOrganization:$entrepreneurOrganization,
+    carrierAddress:$entrepreneurAddress));
+$entrepreneurXml=new DOMXPath($entrepreneurTitle);
+ezz_defaults_assert($entrepreneurXml->evaluate('string(//Carrier/OrganizationDetails/@OrgType)')==='1'
+    && $entrepreneurXml->evaluate('count(//Carrier/OrganizationDetails/@Kpp)')===0.0
+    && $entrepreneurXml->evaluate('string(//Carrier/OrganizationDetails/Address/RussianAddress/@Building)')==='45',
+    'A full entrepreneur address is written in the individual format without a KPP.');
+$cityOnly=$entrepreneurDadata;
+$cityOnly['data']['address']['data']['fias_level']='4';
+unset($cityOnly['data']['address']['data']['house'],$cityOnly['data']['address']['data']['street_with_type']);
+ezz_defaults_assert(workspace_ezz_dadata_carrier_address_fields(workspace_ezz_dadata_carrier_party([$cityOnly],$entrepreneurIdentity))===[]
+    && str_contains(workspace_ezz_diadoc_xml($entrepreneurData,carrierOrganization:$entrepreneurOrganization),
+        '<Carrier><OrganizationReference'),
+    'A six-digit city index alone must never replace an entrepreneur address.');
+$holding=$companyDadata['data']['address']['data'];
+$holding['house_type']='влд';
+ezz_defaults_assert(workspace_ezz_dadata_carrier_address_fields($holding)['Building']==='влд 45',
+    'Retain the distinction between an ordinary house and a holding.');
+$plot=array_replace($holding,['fias_level'=>'75','house'=>null,'block'=>null,'flat'=>null,'stead'=>'17/2']);
+ezz_defaults_assert(workspace_ezz_dadata_carrier_address_fields($plot)['Building']==='з/у 17/2',
+    'Retain an explicitly registered land plot and its number.');
+$onecAddressValue=['countryCode'=>'643','addressType'=>'Муниципальный','ZIPcode'=>'143903',
+    'area'=>'Московская','areaType'=>'обл.','city'=>'Балашиха','cityType'=>'г.','locality'=>'Балашиха','localityType'=>'г.',
+    'street'=>'Тестовая','streetType'=>'ул.','houseType'=>'Дом','houseNumber'=>'90',
+    'buildings'=>[['type'=>'стр.','number'=>'1']],'apartments'=>[['type'=>'Квартира','number'=>'5']]];
+$onecContact=['Тип'=>'Адрес','Вид_Key'=>INTEGRATION_ONEC_COUNTERPARTY_LEGAL_ADDRESS,
+    'Значение'=>json_encode($onecAddressValue,JSON_THROW_ON_ERROR),'ЗначенияПолей'=><<<'XML'
+    <КонтактнаяИнформация xmlns="http://www.v8.1c.ru/ssl/contactinfo" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+       <Состав xsi:type="Адрес"><Состав xsi:type="АдресРФ">
+          <СубъектРФ>Московская обл.</СубъектРФ><Город>Балашиха г</Город>
+          <ДопАдрЭл ТипАдрЭл="10100000" Значение="143903"/>
+       </Состав></Состав>
+    </КонтактнаяИнформация>
+    XML];
+$otherContact=array_replace($onecContact,['Вид_Key'=>'53f3fed7-8472-11e4-9ef0-3085a93ddca2']);
+$onecParty=['ИНН'=>$entrepreneurIdentity['inn'],'КонтактнаяИнформация'=>[$otherContact,$onecContact]];
+$region=['code'=>'50','name'=>'Московская обл','settlement'=>'Балашиха'];
+$onecAddress=workspace_ezz_onec_carrier_address_fields([$onecParty],$entrepreneurIdentity,$region);
+$onecTitle=new DOMDocument();
+$onecTitle->loadXML(workspace_ezz_diadoc_xml($entrepreneurData,carrierOrganization:$entrepreneurOrganization,
+    carrierAddress:$onecAddress,usesCarrierAddress:$usesCarrierAddress));
+$onecXPath=new DOMXPath($onecTitle);
+ezz_defaults_assert($usesCarrierAddress && $onecAddress['ZipCode']==='143903' && $onecAddress['Region']==='50'
+    && $onecAddress['City']==='г. Балашиха' && !isset($onecAddress['Locality']) && $onecAddress['Building']==='90'
+    && $onecAddress['Block']==='стр. 1' && $onecAddress['Apartment']==='5'
+    && $onecXPath->evaluate('string(//Carrier/OrganizationDetails/Address/RussianAddress/@ZipCode)')==='143903',
+    'Use the exact legal 1C address with building, index and matching DaData locality, even when DaData ends at city level.');
+$otherRegion=array_replace($region,['name'=>'Новгородская обл']);
+$otherCity=array_replace($region,['settlement'=>'Другой город']);
+$wrongOnecBranch=array_replace($onecParty,['ИНН'=>$legalIdentity['inn'],'КПП'=>'111111111']);
+ezz_defaults_assert(workspace_ezz_onec_carrier_address_fields([$onecParty],$entrepreneurIdentity,$otherRegion)===[]
+    && workspace_ezz_onec_carrier_address_fields([$onecParty],$entrepreneurIdentity,$otherCity)===[]
+    && workspace_ezz_onec_carrier_address_fields([$wrongOnecBranch],$legalIdentity,$region)===[]
+    && workspace_ezz_onec_carrier_address_fields([$onecParty,$onecParty],$entrepreneurIdentity,$region)===[]
+    && workspace_ezz_onec_carrier_address_fields([
+        array_replace($onecParty,['КонтактнаяИнформация'=>[$onecContact,$onecContact]])],$entrepreneurIdentity,$region)===[]
+    && workspace_ezz_onec_carrier_address_fields([
+        array_replace($onecParty,['КонтактнаяИнформация'=>[$otherContact]])],$entrepreneurIdentity,$region)===[],
+    'Reject ambiguous counterparties and legal addresses, wrong branch, other contact kinds and conflicting geography.');
+$withOnecRegion=$onecContact;
+$withOnecRegion['Значение']=json_encode($onecAddressValue+['areaCode'=>'5000000000000'],JSON_THROW_ON_ERROR);
+ezz_defaults_assert(workspace_ezz_onec_carrier_address_fields([
+    array_replace($onecParty,['КонтактнаяИнформация'=>[$withOnecRegion]])],$entrepreneurIdentity,[])===$onecAddress,
+    'A structured 1C region code corroborated by the 1C region name works without DaData geography.');
 $noOwner=$readyDraft;
 $noOwner['points'][0]=['address'=>'Погрузка'];
 $ownerErrors=workspace_ezz_validate($noOwner);
