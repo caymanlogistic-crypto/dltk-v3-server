@@ -5,6 +5,7 @@ require_once __DIR__.'/WorkspaceDiadocSync.php';
 require_once __DIR__.'/WorkspaceTripDates.php';
 
 const TRANSPORT_STATUS_EZZ_TYPE='LogisticsOrderRequest';
+const TRANSPORT_STATUS_EZZ_CATCHUP_BUDGET=25_000_000_000;
 
 function transport_status_ezz_container(string $number): ?string {
     preg_match_all('/(?<![A-Z0-9])[A-Z]{4}[ \t]*[0-9]{7}(?![A-Z0-9])/D',strtoupper($number),$matches);
@@ -115,23 +116,27 @@ function transport_status_ezz_seed(string $box,string $begin): void {
 
 function transport_status_ezz_events(string $box,DateTimeImmutable $begin,?callable $request=null): array {
     $key=['diadoc',$box];
-    $cursor=wquery("SELECT event_cursor FROM transport_status_cursors WHERE provider=? AND box_id=?",$key)->fetch();
+    $cursor=wquery("SELECT event_cursor,synced_through FROM transport_status_cursors WHERE provider=? AND box_id=?",$key)->fetch();
     if (!$cursor) {
         transport_status_ezz_seed($box,$begin->format('Y-m-d'));
         wquery('INSERT IGNORE INTO transport_status_cursors (provider,box_id,start_day) VALUES (?,?,?)',
             [...$key,$begin->format('Y-m-d')]);
     }
     $after=$cursor['event_cursor']??null;
+    $catchingUp=empty($cursor['synced_through']);
+    $limit=$catchingUp ? 500 : 100;
+    $pages=$catchingUp ? 24 : 4;
+    $started=hrtime(true);
     if ($request===null) {
         $access=integration_diadoc_access(true);
-        $request=static fn(array $body): array=>integration_diadoc_request($access,'/V4/GetDocflowEvents',['boxId'=>$box,'limit'=>100],$body);
+        $request=static fn(array $body): array=>integration_diadoc_request($access,'/V4/GetDocflowEvents',['boxId'=>$box],$body);
     }
     $count=0;
     $current=false;
-    for ($page=0;$page<4;++$page) {
+    for ($page=0;$page<$pages;++$page) {
         $response=$request(['Filter'=>['FromTimestamp'=>['Ticks'=>diadoc_sync_ticks($begin)],'SortDirectionValue'=>'Ascending'],
             'AfterIndexKey'=>$after,'PopulateDocuments'=>true,'TypeNamedIds'=>[TRANSPORT_STATUS_EZZ_TYPE],
-            'DocumentDirections'=>['Outbound'],'MessageTypes'=>['Letter','Draft']]);
+            'DocumentDirections'=>['Outbound'],'MessageTypes'=>['Letter','Draft'],'Limit'=>$limit]);
         $events=$response['Events']??null;
         if (!is_array($events) || !array_is_list($events)) throw new RuntimeException('Invalid Diadoc status page');
         if (!$events) {
@@ -140,7 +145,10 @@ function transport_status_ezz_events(string $box,DateTimeImmutable $begin,?calla
         }
         $next=$events[array_key_last($events)]['IndexKey']??null;
         if (!is_string($next) || $next==='' || $after===$next) throw new RuntimeException('Invalid Diadoc status cursor');
-        workspace_transaction(static function()use($events,$key,$box,$next,&$count): void {
+        // The enclosing provider worker locks the run. Only these private status tables participate in this transaction.
+        $db=workspace_db();
+        $db->beginTransaction();
+        try {
             foreach ($events as $event) {
                 if ($state=transport_status_ezz_state($event)) {
                     transport_status_ezz_store($box,$state);
@@ -148,12 +156,17 @@ function transport_status_ezz_events(string $box,DateTimeImmutable $begin,?calla
                 }
             }
             wquery('UPDATE transport_status_cursors SET event_cursor=? WHERE provider=? AND box_id=?',[$next,...$key]);
-        });
+            $db->commit();
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) $db->rollBack();
+            throw $error;
+        }
         $after=$next;
-        if (count($events)<100) {
+        if (count($events)<$limit) {
             $current=true;
             break;
         }
+        if ($catchingUp && hrtime(true)-$started>=TRANSPORT_STATUS_EZZ_CATCHUP_BUDGET) break;
     }
     return ['count'=>$count,'current'=>$current];
 }
