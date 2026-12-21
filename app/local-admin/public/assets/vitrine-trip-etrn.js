@@ -627,6 +627,7 @@
     if (!button) return;
     if (state.issuerOnly) {
       button.textContent = issuerOptions.find(option=>option.value===result.owner)?.label ?? 'Выбрать';
+      if (result.issuer) button.removeAttribute('title');
       button = button.closest('tr')?.querySelector('[data-column="DY"] [data-trip-etrn-record]');
       if (!button) return;
     }

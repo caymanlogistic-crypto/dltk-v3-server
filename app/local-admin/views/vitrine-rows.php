@@ -99,7 +99,8 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                 data-label="Оформитель ЭТрН" aria-readonly="true" data-readonly-cell="" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>>
               <?php if (!empty($row['recordId']) && $selectableSavedRows && !$exportTripValues): ?>
               <button type="button" data-trip-etrn-record="<?= (int)$row['recordId'] ?>" data-trip-etrn-issuer
-                      aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><?= $escape($row['values']['DX']) ?></button>
+                      aria-haspopup="dialog" aria-controls="trip-etrn-dialog"<?= !empty($row['etrnIssuerDefault'])
+                        ? ' title="ДЛТК по умолчанию для нового оформления"' : '' ?>><?= $escape($row['values']['DX']) ?></button>
               <?php else: ?><?= $escape($row['values']['DX']??'') ?><?php endif; ?>
             </td>
             <?php continue; endif;
