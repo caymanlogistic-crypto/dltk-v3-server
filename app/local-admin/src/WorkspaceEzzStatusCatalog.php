@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 const WORKSPACE_EZZ_STATUS_CATALOG='ezz-statuses';
+const WORKSPACE_EZZ_STATUS_TITLE='ЭЗЗ (А)';
 const WORKSPACE_EZZ_STATUS_DEFAULTS=[
     'saving'=>['Сохраняем черновик','Жёлтый'],
     'draft'=>['Черновик в Диадоке','Жёлтый'],
