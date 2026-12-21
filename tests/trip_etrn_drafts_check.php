@@ -19,6 +19,10 @@ expect_etrn(workspace_trip_etrn_document_containers('ABCU12345678')===[],
     'Do not treat a longer number as a container.');
 expect_etrn(workspace_trip_etrn_document_containers('ABCU12345678 / XYZU7654321')===['XYZU7654321'],
     'Keep searching after an unrelated longer number.');
+foreach (['2026-12-25'=>false,'2026-12-26'=>true,'2027-01-02'=>true,'2027-01-09'=>true,'2027-01-10'=>false] as $day=>$matches) {
+    expect_etrn(workspace_trip_etrn_match_day($day,'2027-01-02')===$matches,"Inclusive seven-day matching across years: $day");
+}
+expect_etrn(!workspace_trip_etrn_match_day(null,'2027-01-02'),'A trip needs a date to match');
 $signedVehicles=[
     'tractor'=>['plate'=>'А187АА77','ownership'=>'1','weight'=>'20.00'],
     'trailer'=>['plate'=>'АА187577','ownership'=>'3','weight'=>'25.00','volume'=>'100.00'],
@@ -66,6 +70,13 @@ expect_etrn(!workspace_trip_etrn_mirror_parties_match($tripParties,array_replace
     && !workspace_trip_etrn_mirror_parties_match($tripParties,array_replace($mirrorParties,['consignor'=>['7700000003','7700000004']]),true)
     && !workspace_trip_etrn_mirror_parties_match($tripParties,array_replace($mirrorParties,['consignor'=>[]]),true),
     'Known conflicting parties and an absent or ambiguous consignor prevent a match');
+expect_etrn(workspace_trip_etrn_known_party_conflict(['carrierInn'=>'7700000004'],$mirrorParties)
+    && !workspace_trip_etrn_known_party_conflict(['carrierInn'=>'7700000001'],$mirrorParties)
+    && !workspace_trip_etrn_known_party_conflict(['carrierInn'=>'не указан'],$mirrorParties)
+    && !workspace_trip_etrn_known_party_conflict(['carrierInn'=>'770000000'],$mirrorParties)
+    && !workspace_trip_etrn_known_party_conflict(['carrierInn'=>'7700000001'],['carrier'=>['—']])
+    && !workspace_trip_etrn_known_party_conflict([],$mirrorParties),
+    'Only a known conflicting party eliminates another trip from the window');
 
 expect_etrn(integration_diadoc_cached_access(['oidc'=>['access'=>['broken'],'expires'=>time()+600]])===null,
     'A legacy malformed OAuth value triggers a refresh rather than breaking the form');
@@ -170,9 +181,14 @@ $cargo=['cargoInfo'=>['cargoItems'=>[['numberOfCargoSpaces'=>227,
 expect_etrn(workspace_trip_etrn_kontur_cargo($cargo)===['cargoPlaces'=>'227','gross'=>'14530'],'Cargo line count and weight without invented net');
 $loading=['vehicles'=>['currentVehicle'=>['vehicle'=>['registrationNumber'=>'Т974ВК997']]],
     'routePoints'=>[['type'=>'loading','actionStartedAt'=>'2026-12-12T21:15:00Z']]];
-expect_etrn(workspace_trip_etrn_loading_matches($loading,'с 10 до 12 - 13.12.26','T 974 BK 997'),'Loading day in Moscow and normalized vehicle');
-expect_etrn(!workspace_trip_etrn_loading_matches($loading,'с 10 до 12 - 12.12.26','T 974 BK 997'),'Different loading day');
-expect_etrn(!workspace_trip_etrn_loading_matches($loading,'с 10 до 12 - 13.12.26','T 111 BK 997'),'Different assigned vehicle');
+expect_etrn(workspace_trip_etrn_loading_day($loading,'с 10 до 12 - 13.12.26','T 974 BK 997')==='2026-12-13',
+    'Loading day in Moscow and normalized vehicle');
+expect_etrn(workspace_trip_etrn_loading_day($loading,'с 10 до 12 - 12.12.26','T 974 BK 997')===null,'Different loading day');
+expect_etrn(workspace_trip_etrn_loading_day($loading,'с 10 до 12 - 13.12.26','T 111 BK 997')===null,'Different assigned vehicle');
+$invalidLoading=$loading;
+$invalidLoading['routePoints'][0]['actionStartedAt']='2026-12-12T24:15:00Z';
+expect_etrn(workspace_trip_etrn_loading_day($invalidLoading,'с 10 до 12 - 13.12.26','T 974 BK 997')===null,
+    'Invalid loading time must not roll over into the next Moscow day');
 expect_etrn(workspace_trip_etrn_license_fields('10 20 № 000123','01.06.2022')===['driverLicenseSeries'=>'1020',
     'driverLicenseNumber'=>'000123','driverLicenseDate'=>'2022-06-01'],'Keep a numerical license and leading zero');
 expect_etrn(workspace_trip_etrn_license_fields('АБ 00001234','01.06.2022')===['driverLicenseSeries'=>'АБ',

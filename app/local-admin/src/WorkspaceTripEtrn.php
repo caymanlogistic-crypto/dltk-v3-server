@@ -14,6 +14,9 @@ require_once __DIR__.'/WorkspaceTripEtrnSigning.php';
 const WORKSPACE_ETRN_ISSUERS=['dltk'=>'ДЛТК','client'=>'Клиент'];
 const WORKSPACE_ETRN_INCOMING_ONLY='Ожидаем входящую ЭТрН';
 const WORKSPACE_ETRN_INCOMING_CLIENTS=['хар'=>true,'хаир'=>true,'горенье бт'=>true];
+const WORKSPACE_ETRN_MATCH_DAYS=7;
+const WORKSPACE_ETRN_MATCH_PARTIES=['consignor'=>'consignorInn','carrier'=>'carrierInn','consignee'=>'consigneeInn'];
+const WORKSPACE_ETRN_MATCH_INN_PATTERN='/^(?:[0-9]{10}|[0-9]{12})$/D';
 
 function workspace_trip_etrn_incoming_only_client(?string $canonical,string $saved): bool {
     return isset(WORKSPACE_ETRN_INCOMING_CLIENTS[vitrine_catalog_key($canonical??$saved)]);
@@ -193,10 +196,26 @@ function workspace_trip_etrn_mirror_parties_match(array $parties,array $mirrored
     foreach ($parties as $role=>$inn) {
         $actual=array_values(array_unique($mirrored[$role]??[]));
         if ($role==='consignor' && $inn==='' && $allowMissingConsignor) {
-            if (count($actual)!==1 || !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$actual[0])) return false;
+            if (count($actual)!==1 || !preg_match(WORKSPACE_ETRN_MATCH_INN_PATTERN,$actual[0])) return false;
         } elseif ($inn==='' || $actual!==[$inn]) return false;
     }
     return true;
+}
+
+function workspace_trip_etrn_match_day(?string $tripDay,string $documentDay): bool {
+    if ($tripDay===null || $tripDay==='') return false;
+    $moscow=new DateTimeZone('Europe/Moscow');
+    return (new DateTimeImmutable($tripDay,$moscow))->diff(new DateTimeImmutable($documentDay,$moscow))->days<=WORKSPACE_ETRN_MATCH_DAYS;
+}
+
+function workspace_trip_etrn_known_party_conflict(array $sources,array $documentParties): bool {
+    foreach (WORKSPACE_ETRN_MATCH_PARTIES as $role=>$field) {
+        $inn=$sources[$field]??'';
+        $documentInn=$documentParties[$role][0]??'';
+        if ($inn!==$documentInn && preg_match(WORKSPACE_ETRN_MATCH_INN_PATTERN,$inn)
+            && preg_match(WORKSPACE_ETRN_MATCH_INN_PATTERN,$documentInn)) return true;
+    }
+    return false;
 }
 
 function workspace_trip_etrn_existing(array $table,array $record,array $candidates,?array $sources=null,?array &$directoryCache=null,
@@ -208,7 +227,7 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
     $sources??=workspace_trip_etrn_source_values($table,$record,directoryCache:$directoryCache);
     $date=$sources['deliveryDate']??'';
     if ($date==='' || ($sources['number']??'')==='') return null;
-    $parties=['consignor'=>$sources['consignorInn'],'carrier'=>$sources['carrierInn'],'consignee'=>$sources['consigneeInn']];
+    $parties=array_map(static fn(string $field): string=>$sources[$field],WORKSPACE_ETRN_MATCH_PARTIES);
     if ($parties['carrier']==='' || $parties['consignee']==='') return null;
     $allowMissingConsignor=false;
     if ($parties['consignor']==='') {
@@ -233,20 +252,23 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
         $deliveryDates=[];
         foreach ($info['routePoints']??[] as $point) {
             if (($point['type']??'')==='unloading' && !empty($point['plannedDate'])) {
-                $planned=(string)$point['plannedDate'];
-                if (!preg_match('/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d))?$/D',$planned)
-                    || !workspace_trip_move_date_valid(substr($planned,0,10))) continue 2;
-                $msk=new DateTimeZone('Europe/Moscow');
-                $deliveryDates[]=(new DateTimeImmutable($planned,$msk))->setTimezone($msk)->format('Y-m-d');
+                $planned=$point['plannedDate'];
+                if (!is_string($planned) || ($day=workspace_trip_etrn_moscow_day($planned))===null) continue 2;
+                $deliveryDates[]=$day;
             }
         }
-        $exactDelivery=array_values(array_unique($deliveryDates))===[$date];
-        if (!$exactDelivery && ($allowMissingConsignor || $legacy || $deliveryDates
-            || !workspace_trip_etrn_loading_matches($info,$slot,$sources['vehicle']??''))) continue;
+        $deliveryDates=array_values(array_unique($deliveryDates));
+        if (count($deliveryDates)>1) continue;
+        $usesLoadingDay=$deliveryDates===[];
+        $documentDay=$deliveryDates[0]??null;
+        if ($usesLoadingDay && !$allowMissingConsignor && !$legacy) {
+            $documentDay=workspace_trip_etrn_loading_day($info,$slot,$sources['vehicle']??'');
+        }
+        if ($documentDay===null || !workspace_trip_etrn_match_day($date,$documentDay)) continue;
         foreach ($detail['docflow']['titles']??[] as $title) {
             if (lcfirst($title['type']??'')!=='consignorReceptionTitle' || !workspace_trip_etrn_uuid($title['id']??null)) continue;
             $signed=($title['status']??'')==='signed';
-            if (($allowMissingConsignor || $legacy || !$exactDelivery) && !$signed) continue;
+            if (($allowMissingConsignor || $legacy || $usesLoadingDay) && !$signed) continue;
             $uid=$candidate['etrn_uid']??null;
             $doc=['box_id'=>workspace_trip_etrn_identity()['box'],'phase'=>'external','operation_id'=>null,
                 'document_id'=>$candidate['transportation_id'],'title_id'=>$title['id'],'transportation_id'=>$candidate['transportation_id'],
@@ -254,28 +276,24 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
                 'updated_at'=>$candidate['source_modified'],
                 'cargo'=>$signed ? workspace_trip_etrn_kontur_cargo($info) : []];
             if ($snapshot=workspace_trip_etrn_from_kontur($detail,$doc,$candidate)) {
-                $matches[]=['doc'=>$doc+['mirror'=>$snapshot],'loading'=>$exactDelivery ? null : $info];
+                $matches[]=['doc'=>$doc+['mirror'=>$snapshot],'documentDay'=>$documentDay,'parties'=>$mirrored];
             }
             break;
         }
     }
     if (count($matches)!==1) return null;
-    ['doc'=>$match,'loading'=>$loading]=$matches[0];
+    ['doc'=>$match,'documentDay'=>$documentDay,'parties'=>$documentParties]=$matches[0];
     if (wquery('SELECT 1 FROM trip_etrn_drafts WHERE box_id=? AND record_id<>?
         AND (transportation_id=? OR LOWER(etrn_uid)=?) LIMIT 1',
         [$match['box_id'],$record['id'],$match['transportation_id'],$match['etrn_uid']])->fetchColumn()) return null;
-    // The same container can come back on another рейс. Do not select one of several records for that day.
-    foreach (wquery("SELECT id,values_json FROM records WHERE table_id=? AND (archived=0 OR ?=1)
+    // Both trips may be within seven days of the document even if the trips are 14 days apart.
+    foreach (wquery("SELECT id,values_json FROM records WHERE table_id=? AND id<>?
         AND REGEXP_REPLACE(UPPER(values_json->>'$.H'),'[[:space:]]+','')=?",
-        [$table['id'],(int)$allowMissingConsignor,$number])->fetchAll() as $trip) {
-        if ((int)$trip['id']===(int)$record['id']) continue;
-        if ($allowMissingConsignor) return null;
-        $other=json_decode($trip['values_json'],true,512,JSON_THROW_ON_ERROR);
-        if (workspace_trip_date_key($other['F']??'')===$date) return null;
-        if ($loading!==null) {
-            $plate=explode('/',workspace_string($other['O']??''),2)[0];
-            if (workspace_trip_etrn_loading_matches($loading,workspace_string($other['C']??''),trim($plate))) return null;
-        }
+        [$table['id'],$record['id'],$number])->fetchAll() as $otherTrip) {
+        $other=json_decode($otherTrip['values_json'],true,512,JSON_THROW_ON_ERROR);
+        if (!workspace_trip_etrn_match_day(workspace_trip_date_key($other['F']??''),$documentDay)) continue;
+        $otherSources=workspace_trip_etrn_source_values($table,$otherTrip,directoryCache:$directoryCache);
+        if (!workspace_trip_etrn_known_party_conflict($otherSources,$documentParties)) return null;
     }
     return $match;
 }
