@@ -7,6 +7,7 @@ const INTEGRATION_ONEC_URL='https://1c.dltkmsk.ru/accforward_odata/odata/standar
 const INTEGRATION_ONEC_LIVE_PROVIDER='onec-live';
 const INTEGRATION_ONEC_LIVE_TITLE='1С ДЛТК (Боевая)';
 const INTEGRATION_ONEC_LIVE_URL='https://1c.dltkmsk.ru/accforward/odata/standard.odata/';
+const INTEGRATION_ONEC_COUNTERPARTY_LEGAL_ADDRESS='53f3fecd-8472-11e4-9ef0-3085a93ddca2';
 const INTEGRATION_ONEC_RESOURCES=[
     'organization'=>['Catalog_Организации','Вход в 1С','Ref_Key'],
     'counterparties'=>['Catalog_Контрагенты','Контрагенты','Ref_Key'],

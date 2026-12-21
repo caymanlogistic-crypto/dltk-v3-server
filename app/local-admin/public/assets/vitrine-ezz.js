@@ -850,8 +850,42 @@
       sourceReview:control.reviewToken,verifiedFields:[...control.verifiedFields],selectedSources:selectedSources(control),data};
   }
 
+  const signingErrorDescriptions = new Map([
+    ['800704C7', 'Операция подписания отменена.'],
+    ['80090016', 'КриптоПро не нашёл контейнер закрытого ключа.'],
+    ['800B0101', 'Срок действия сертификата истёк или ещё не наступил.'],
+    ['800B0109', 'Не подтверждена цепочка доверия сертификата.'],
+    ['8010006B', 'Неверный PIN-код токена.'],
+    ['8010006C', 'Токен заблокирован после нескольких неверных вводов PIN-кода.'],
+    ['8010006E', 'Операция подписания отменена.'],
+  ]);
+
+  function signingErrorMessage(error, fallback) {
+    let message=typeof error==='string' ? error : '';
+    let detail='';
+    let number;
+    try {
+      number=error?.number;
+      if (typeof error?.message==='string') message=error.message;
+      const decoded=window.cadesplugin?.getLastError?.(error);
+      if (typeof decoded==='string') detail=decoded;
+    } catch { /* The plugin may not be ready to describe its own error. */ }
+
+    // Show only a recognized reason and HRESULT. The message can include local certificate or key data.
+    const hresult=Number.isInteger(number) && number>=-0x80000000 && number<=0xFFFFFFFF && (number>>>0)>=0x80000000
+      ? (number>>>0).toString(16) : '';
+    const terminalCode=/\b0x([\da-f]{8})\b[\])\s.!]*$/i;
+    const code=(hresult || terminalCode.exec(detail)?.[1] || terminalCode.exec(message)?.[1] || '').toUpperCase();
+    if (code) return `${signingErrorDescriptions.get(code) ?? fallback} Код КриптоПро 0x${code}.`;
+    if ([detail,message].some(value=>value.trim()==='Истекло время ожидания загрузки плагина')) {
+      return 'КриптоПро не ответил в браузере за отведённое время.';
+    }
+    return fallback;
+  }
+
   let signingPlugin;
   async function signWithToken(dialog,prepared) {
+    let failure='Не удалось подключить КриптоПро в браузере. Проверьте расширение и плагин.';
     try {
       if (!window.cadesplugin) {
         signingPlugin ??= new Promise((resolve,reject)=>{
@@ -870,24 +904,41 @@
       await window.cadesplugin;
       const plugin=window.cadesplugin;
       if (!plugin?.CreateObjectAsync) throw new Error('Плагин недоступен.');
+      failure='Не удалось открыть хранилище сертификатов КриптоПро.';
       const store=await plugin.CreateObjectAsync('CAdESCOM.Store');
       await store.Open(plugin.CAPICOM_CURRENT_USER_STORE,plugin.CAPICOM_MY_STORE,plugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED);
+      let signedSuccessfully=false;
       try {
+        failure='Не удалось найти сертификат ДЛТК в хранилище КриптоПро.';
         const certificates=await store.Certificates;
         const selected=await certificates.Find(plugin.CAPICOM_CERTIFICATE_FIND_SHA1_HASH,prepared.thumbprint);
-        if (await selected.Count!==1) throw new Error('Сертификат ДЛТК не найден на этом компьютере. Подключите токен КЭП.');
+        const count=await selected.Count;
+        if (count!==1) {
+          failure=count===0 ? 'Сертификат ДЛТК не найден. Проверьте токен КЭП.'
+            : 'В хранилище КриптоПро несколько копий сертификата ДЛТК.';
+          throw new Error(failure);
+        }
         const certificate=await selected.Item(1);
+        failure='Не удалось подготовить данные к подписанию в КриптоПро.';
         const signer=await plugin.CreateObjectAsync('CAdESCOM.CPSigner');
         await signer.propset_Certificate(certificate);
         const signed=await plugin.CreateObjectAsync('CAdESCOM.CadesSignedData');
         await signed.propset_ContentEncoding(plugin.CADESCOM_BASE64_TO_BINARY);
         await signed.propset_Content(prepared.content);
-        return (await signed.SignCades(signer,plugin.CADESCOM_CADES_BES,true)).replace(/\s/g,'');
+        failure='КриптоПро не смог создать подпись.';
+        const signature=(await signed.SignCades(signer,plugin.CADESCOM_CADES_BES,true)).replace(/\s/g,'');
+        signedSuccessfully=true;
+        return signature;
       } finally {
-        await store.Close();
+        try { await store.Close(); } catch (error) {
+          if (signedSuccessfully) {
+            failure='Не удалось закрыть хранилище сертификатов КриптоПро.';
+            throw error;
+          }
+        }
       }
     } catch (error) {
-      throw new Error('Черновик сохранён. Подписание КЭП не выполнено. '+(error instanceof Error ? error.message : 'Подключите токен и проверьте КриптоПро.'));
+      throw new Error('Черновик сохранён. '+signingErrorMessage(error,failure));
     }
   }
 
