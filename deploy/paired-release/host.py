@@ -136,11 +136,12 @@ class Adapter:
     def check_mode(self):
         flag = self.private / "enabled"
         root_owned(flag, 0o600)
-        require(flag.read_text().strip() == self.role, "Paired deployment mode is disabled")
+        mode = flag.read_text().strip()
         if self.primary:
-            require(not any(os.path.lexists(self.private / name) for name in
+            require(not mode.startswith("primary-only:") and not any(os.path.lexists(self.private / name) for name in
                             ("primary-only", "primary-only-installing.json")),
                     "Primary-only mode is active. Paired deployment is suspended")
+        require(mode == self.role, "Paired deployment mode is disabled")
         if not self.primary:
             ready = subprocess.run(["systemctl", "is-active", "--quiet", "dltk-native-ready.service"],
                                    check=False, timeout=5)

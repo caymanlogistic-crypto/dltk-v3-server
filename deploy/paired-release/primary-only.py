@@ -211,13 +211,15 @@ def main():
     with operator_lock(adapter.lock_file):
         paired = adapter.private / "enabled"
         root_owned(paired, 0o600)
-        require(paired.read_text().strip() == "primary", "Missing existing paired protection")
+        mode = paired.read_text().strip()
         pair_state = adapter.private / "state.json"
         if pair_state.exists():
             require(private_json(pair_state)["phase"] in TERMINAL, "Paired release still pending")
         directory = adapter.private / "primary-only"
         root_owned(directory, 0o700, directory=True)
-        require(private_json(directory / "enabled.json")["role"] == "primary", "Primary-only mode is not armed")
+        fence = private_json(directory / "enabled.json")
+        require(fence["role"] == "primary" and SHA256.fullmatch(fence["bundle"])
+                and mode == "primary-only:" + fence["bundle"], "Primary-only mode is not armed")
         require(not os.path.lexists(adapter.private / "primary-only-installing.json"), "Operator installation is pending")
         if args.operation == "deploy":
             path = directory / "approval.json"

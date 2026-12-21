@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import sys
 import tempfile
 from threading import Thread
@@ -93,7 +94,23 @@ class PrimaryReleaseTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        fixture = self.fixture = Rehearsal(Path(temp.name))
+        root = Path(temp.name)
+        if os.geteuid() != 0:
+            def rehearsal_owned(path, mode=None, directory=False):
+                self.assertTrue(path.resolve().is_relative_to(root))
+                info = path.lstat()
+                expected_kind = stat.S_ISDIR if directory else stat.S_ISREG
+                self.assertTrue(expected_kind(info.st_mode))
+                self.assertEqual(info.st_uid, os.geteuid())
+                self.assertFalse(info.st_mode & 0o022)
+                if mode is not None:
+                    self.assertEqual(stat.S_IMODE(info.st_mode), mode)
+
+            for module in (host, primary):
+                owner = patch.object(module, "root_owned", rehearsal_owned)
+                owner.start()
+                self.addCleanup(owner.stop)
+        fixture = self.fixture = Rehearsal(root)
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -282,15 +299,25 @@ class InstallerTest(unittest.TestCase):
             manifest = bundle / "manifest.json"
             atomic_state(manifest, plan)
             adapter = SimpleNamespace(private=private, verify=lambda sha: self.assertEqual(sha, BASE))
-            with patch.object(installer, "BIN", installed), patch.object(installer, "no_old_pair_process",
-                                                                 side_effect=ReleaseError("old broker still present")):
-                with self.assertRaisesRegex(ReleaseError, "old broker"):
+            previous_replace = installer.trusted_program(installed / "install-mode.py")["replace"]
+
+            def fail_before_host(path, contents, mode):
+                if path == old_host:
+                    raise OSError("interrupted before host replacement")
+                return previous_replace(path, contents, mode)
+
+            with patch.object(installer, "BIN", installed), patch.object(installer, "trusted_program",
+                                                                         return_value={"replace": fail_before_host}):
+                with self.assertRaisesRegex(OSError, "before host replacement"):
                     installer.install(adapter, bundle, host.sha256(manifest))
                 self.assertTrue((private / "primary-only-installing.json").exists())
+                self.assertEqual(host.sha256(old_host), plan["old_host"])
+                # The old broker still rejects this value and the legacy receiver sees the marker.
+                self.assertEqual(paired.read_text().strip(), "primary-only:" + host.sha256(manifest))
             with patch.object(installer, "BIN", installed):
                 installer.install(adapter, bundle, host.sha256(manifest))
                 installer.install(adapter, bundle, host.sha256(manifest))
-            self.assertEqual(paired.read_text(), "primary\n")
+            self.assertEqual(paired.read_text().strip(), "primary-only:" + host.sha256(manifest))
             self.assertTrue((private / "primary-only/enabled.json").is_file())
             self.assertFalse((private / "primary-only-installing.json").exists())
             self.assertEqual(host.sha256(old_host), plan["host.py"])

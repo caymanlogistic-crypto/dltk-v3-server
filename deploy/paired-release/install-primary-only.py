@@ -12,19 +12,7 @@ BIN = Path("/usr/local/libexec/dltk-paired-release")
 sys.path.insert(0, str(BIN))
 
 from host import Adapter, root_owned, sha256, trusted_program
-from protocol import HEX, TERMINAL, atomic_state, require
-
-
-def no_old_pair_process(host_path):
-    argument = os.fsencode(host_path)
-    for pid in Path("/proc").iterdir():
-        if not pid.name.isdecimal():
-            continue
-        try:
-            command = (pid / "cmdline").read_bytes().split(b"\0")
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            continue
-        require(argument not in command, "Wait for the existing paired broker to leave primary")
+from protocol import HEX, TERMINAL, atomic_state, fsync_directory, require
 
 
 def install(adapter, bundle, fingerprint):
@@ -45,7 +33,9 @@ def install(adapter, bundle, fingerprint):
         compile(retained[name], name, "exec")
     enabled = adapter.private / "enabled"
     root_owned(enabled, 0o600)
-    require(enabled.read_text().strip() == "primary", "The existing paired deployment must stay enabled")
+    current_mode = enabled.read_text().strip()
+    expected_mode = "primary-only:" + fingerprint
+    require(current_mode in {"primary", expected_mode}, "A different release mode owns the primary")
     state = adapter.private / "state.json"
     if state.exists():
         root_owned(state, 0o600)
@@ -70,12 +60,17 @@ def install(adapter, bundle, fingerprint):
     if transaction.exists():
         root_owned(transaction, 0o600)
         require(json.loads(transaction.read_bytes()) == {"bundle": fingerprint}, "A different upgrade is pending")
-    else:
+    elif current_mode == "primary":
         require(sha256(deployed_host) == plan["old_host"] or receipt["components"][str(deployed_host)] == plan["host.py"],
                 "Installed host is not the expected version")
-        atomic_state(transaction, {"bundle": fingerprint})
     adapter.verify(plan["base"])
     replace = trusted_program(BIN / "install-mode.py")["replace"]
+    # This first durable change fences even an already-loaded legacy paired broker.
+    # The marker is never absent, so the pre-pair legacy receiver also stays fenced.
+    if current_mode == "primary":
+        replace(enabled, (expected_mode + "\n").encode(), 0o600)
+    if not transaction.exists():
+        atomic_state(transaction, {"bundle": fingerprint})
     if os.path.lexists(operator):
         root_owned(operator, 0o644)
         require(sha256(operator) == plan["primary-only.py"], "A different primary operator exists")
@@ -83,21 +78,20 @@ def install(adapter, bundle, fingerprint):
         replace(operator, retained["primary-only.py"], 0o644)
     if sha256(deployed_host) != plan["host.py"]:
         replace(deployed_host, retained["host.py"], 0o644)
-    # A previous Python process may already have read the former host file.
-    # Hold the common lock through draining it and through arming the new fence.
-    no_old_pair_process(deployed_host)
     directory = adapter.private / "primary-only"
     directory.mkdir(mode=0o700, exist_ok=True)
     root_owned(directory, 0o700, directory=True)
     flag = directory / "enabled.json"
     if flag.exists():
         root_owned(flag, 0o600)
-        require(json.loads(flag.read_bytes())["role"] == "primary", "Wrong primary-only fence role")
+        require(json.loads(flag.read_bytes()) == {"role": "primary", "base": plan["base"], "bundle": fingerprint},
+                "Wrong primary-only fence")
     else:
         atomic_state(flag, {"role": "primary", "base": plan["base"], "bundle": fingerprint})
     receipt["components"].update({str(deployed_host): plan["host.py"], str(operator): plan["primary-only.py"]})
     atomic_state(installed, receipt)
     transaction.unlink()
+    fsync_directory(adapter.private)
     print(json.dumps({"role": "primary", "fence": True, "base": plan["base"], "bundle": fingerprint}))
 
 
