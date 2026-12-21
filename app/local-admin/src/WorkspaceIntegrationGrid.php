@@ -57,7 +57,7 @@ function workspace_integration_grid_data(?array $requestedRows, bool $complete, 
     }
     $connectionJobs=[
         WORKSPACE_INTEGRATION_DIADOC_INVOICES_ROW=>[CRONE_DIADOC_INVOICES_JOB,CRONE_DIADOC_INVOICES_TITLE,'Реквизиты Контур.Диадока'],
-        11=>[CRONE_TRANSPORT_STATUS_JOB,CRONE_TRANSPORT_STATUS_TITLE,'Контур.Диадок и Контур.Логистика'],
+        11=>[CRONE_TRANSPORT_STATUS_JOB,CRONE_TRANSPORT_STATUS_TITLE,INTEGRATION_TRANSPORT_STATUS_TITLE],
     ];
     foreach ($connectionJobs as $id=>[$key,$title,$source]) {
         try {

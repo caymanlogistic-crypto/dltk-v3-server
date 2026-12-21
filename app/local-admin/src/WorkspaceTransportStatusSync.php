@@ -73,9 +73,9 @@ function transport_status_claim(): ?int {
             wquery("UPDATE integration_connection_journal SET outcome='interrupted' WHERE id=? AND outcome='running'",
                 [(int)$schedule['last_run_id']]);
         }
-        $source='CRONE · '.CRONE_TRANSPORT_STATUS_TITLE;
         $id=integration_connection_journal_add((int)$schedule['requested_by'],$schedule['requested_name']??'Система',
-            $source,'running',0,['operation'=>'sync'],[]);
+            INTEGRATION_TRANSPORT_STATUS_SOURCE,'running',0,
+            ['provider'=>INTEGRATION_TRANSPORT_STATUS_PROVIDER,'operation'=>'sync','transport'=>'direct'],[]);
         wquery('UPDATE crone_job_schedules SET last_run_id=?,requested_by=NULL,requested_name=NULL,
             next_run_at=TIMESTAMPADD(MINUTE,interval_minutes,UTC_TIMESTAMP() - INTERVAL SECOND(UTC_TIMESTAMP()) SECOND)
             WHERE job_key=?',[$id,CRONE_TRANSPORT_STATUS_JOB]);
