@@ -21,6 +21,14 @@ foreach (['saving'=>'Жёлтый','draft'=>'Жёлтый','sending'=>'Оран�
     ezz_defaults_assert(workspace_ezz_status_color($state,entries:[])===$palette[$name],'Use the system palette for '.$state);
 }
 ezz_defaults_assert(workspace_ezz_status_color(null)===null,'Readiness has no background fill.');
+foreach (['cancelled','no_carrier','no_date','no_container','offline','no_access'] as $blockingStatus) {
+    ezz_defaults_assert(workspace_ezz_status_color($blockingStatus,entries:[])===$palette['Красный'],
+        'Use the system red for '.$blockingStatus);
+}
+foreach (['prepare','preview','preparing','sending_now'] as $serviceMessage) {
+    ezz_defaults_assert(workspace_ezz_status_color($serviceMessage,entries:[])===null,
+        'Keep the service message neutral: '.$serviceMessage);
+}
 $editedStatuses=['sent'=>['name'=>'Ожидает подписи','color'=>$palette['Фиолетовый']],
     'accepted'=>['name'=>'Подписана','color'=>null],'archived'=>['name'=>'Архив','color'=>$palette['Бирюзовый']]];
 ezz_defaults_assert(workspace_ezz_status_label('sent',$editedStatuses)==='Ожидает подписи'
