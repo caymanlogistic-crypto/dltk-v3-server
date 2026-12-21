@@ -595,6 +595,8 @@
 
   function renderField(state,name,field,displayLabel=fieldLabels[name] ?? field.label) {
     const wrap = node('div',null,'vitrine-invoice-field');
+    const addressCode = name==='originAddressCode' || name==='destinationAddressCode';
+    if (addressCode) wrap.dataset.etrnAddressCode = '';
     const label = node('label',displayLabel,'field-label');
     label.dataset.etrnLabel = displayLabel;
     label.title = field.label;
@@ -641,7 +643,7 @@
         : ['deliveryDate','orderDate','waybillDate','driverLicenseDate'].includes(name) ? 'date' : 'text';
       input.value = field.value;
       if (name==='trailer') input.placeholder = 'Не назначен';
-      if (name==='originAddressCode' || name==='destinationAddressCode') input.placeholder = 'Не определён';
+      if (addressCode) input.placeholder = 'Не определён';
       if (options) input.value = options.find(option=>option.value===field.value)?.label ?? field.value;
       input.maxLength = 1000;
       input.readOnly = field.readOnly;
@@ -655,7 +657,7 @@
     }
     input.id = 'trip-etrn-'+name;
     input.setAttribute('aria-label',field.label);
-    if (input.value.length>35) input.title = input.value;
+    if (!addressCode && input.value.length>35) input.title = input.value;
     note.hidden = !note.textContent;
     note.id = input.id+'-hint';
     if (!note.hidden) input.setAttribute('aria-describedby',note.id);

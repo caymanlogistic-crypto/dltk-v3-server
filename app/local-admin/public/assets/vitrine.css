@@ -4922,6 +4922,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 #trip-etrn-dialog .vitrine-invoice-party-fields > .vitrine-invoice-field {
   display:grid; min-inline-size:0; align-content:start;
 }
+#trip-etrn-dialog .vitrine-invoice-party-fields > [data-etrn-address-code] {
+  grid-column:1 / -1; inline-size:min(100%,420px);
+}
 #trip-etrn-dialog [data-etrn-observers] summary { padding-inline-end:39px; }
 #trip-etrn-dialog .vitrine-invoice-party > summary { cursor:pointer; }
 :is(#trip-etrn-dialog,#ezz-dialog) .vitrine-invoice-difference { line-height:1.3; }
