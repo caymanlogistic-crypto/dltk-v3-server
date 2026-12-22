@@ -4984,7 +4984,6 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start;
   white-space:normal; overflow-wrap:anywhere;
 }
-#trip-etrn-directory-review .checkbox-inline > span { display:grid; gap:3px; }
 #trip-etrn-directory-review [data-etrn-directory-changes] > .field + .field { margin-block-start:12px; }
 @media(max-width:440px) {
   #trip-etrn-dialog .vitrine-etrn-address-line { grid-template-columns:minmax(0,1fr); }

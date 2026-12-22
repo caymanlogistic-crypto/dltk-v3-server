@@ -411,12 +411,12 @@
       const box = node('input',null,'ui-checkbox');
       box.type = 'checkbox';
       box.value = change.field;
-      const description = node('small',(change.before || 'Пусто')+' → '+change.after,'cell-muted');
-      description.id = 'trip-etrn-directory-'+change.field;
-      box.setAttribute('aria-describedby',description.id);
-      const title = node('span');
-      title.append(node('strong',change.label),node('small',change.directory+' · '+change.record,'cell-muted'),description);
-      label.append(box,title);
+      const target = change.directory+' · '+change.record;
+      label.title = target;
+      box.setAttribute('aria-description',target);
+      const text = node('span',change.label+' : ');
+      text.append(node('strong',(change.before || 'Пусто')+' → '+change.after));
+      label.append(box,text);
       const item = node('div',null,'field');
       item.append(label);
       directoryList.append(item);

@@ -37,7 +37,7 @@
 <dialog class="vitrine-catalog-dialog" id="trip-etrn-directory-review" aria-labelledby="trip-etrn-directory-title">
   <form novalidate>
     <header class="modal-head">
-      <h2 class="modal-title" id="trip-etrn-directory-title">Обновить данные в справочниках?</h2>
+      <h2 class="modal-title" id="trip-etrn-directory-title">Добавить/обновить информацию в справочниках?</h2>
     </header>
     <div class="modal-body">
       <p>Отметьте изменения, которые нужно сохранить.</p>
