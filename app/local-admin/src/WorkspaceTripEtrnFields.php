@@ -653,6 +653,10 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     }
     $fields=array_intersect_key($fields,WORKSPACE_TRIP_ETRN_FIELDS);
     if ($fields['cargoPlaces']!=='') $sourceLabels['cargoPlaces']='AJ «Места» в рейсе';
+    $sourceLabels['forwarder']='Правило по наличию заказчика в AC «Заказчик»';
+    foreach (['vehicle','trailer'] as $name) {
+        if ($fields[$name]!=='') $sourceLabels[$name]='Сохранённое назначение в O «АМ»';
+    }
     if ($diadoc) {
         if ($terminalOwner && $fields['consignorInn']!=='') {
             $fields['loadingOwnerMode']=$terminalOwner['inn']===$fields['consignorInn'] ? '1' : '2';
@@ -662,7 +666,8 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
                 $sourceCatalogs['loadingOwnerInn']='Терминалы';
                 if ($terminalOwner['nameInDirectory']) $sourceCatalogs['loadingOwnerName']='Терминалы';
             }
-            foreach (['loadingOwnerMode','loadingOwnerInn','loadingOwnerName'] as $name) {
+            $sourceLabels['loadingOwnerMode']='Сравнение ИНН владельца терминала и грузоотправителя';
+            foreach (['loadingOwnerInn','loadingOwnerName'] as $name) {
                 if (!empty($fields[$name])) $sourceLabels[$name]='Владелец площадки · Терминалы';
             }
         }
@@ -673,7 +678,8 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
                 $fields['loaderName']=$fields['loadingParty'];
                 $fields['loaderInn']=$orgInn;
             }
-            foreach (['loaderMode','loaderName','loaderInn'] as $name) $sourceLabels[$name]='Погрузку выполняет ДЛТК';
+            $sourceLabels['loaderMode']='Сравнение ИНН ДЛТК и грузоотправителя';
+            $sourceLabels['loaderName']=$sourceLabels['loaderInn']='Настройки организации ДЛТК';
         }
         $fields=array_replace($fields,workspace_trip_etrn_driver_sources($table,(int)$record['id'],(int)($links['P']['id']??0),
             (int)($references['P']??0),$fields['driver'],$read('Q'),$read('R'),$sourceLabels,$sourceCatalogs));
