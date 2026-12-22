@@ -832,8 +832,8 @@
     field.setAttribute('aria-describedby',[binding?.canCheck ? addressSaveNote.id : null,addressMessage.id].filter(Boolean).join(' '));
     addressSearch.append(select.element);
     addressTitle.textContent = addressLabels[side];
-    addressOriginal.hidden = !binding?.originalAddress || binding.originalAddress===initial;
-    addressOriginal.textContent = addressOriginal.hidden ? '' : 'В справочнике — '+binding.originalAddress;
+    addressOriginal.hidden = !binding?.originalAddress;
+    addressOriginal.textContent = addressOriginal.hidden ? '' : 'Запись в справочнике — '+binding.originalAddress;
     addressSaveNote.hidden = !binding?.canCheck;
     addressSaveNote.textContent = addressSaveNote.hidden ? '' : 'После подтверждения адрес и код ФИАС сохранятся в справочнике '
       +(side==='origin' ? '«Терминалы».' : '«Точки выгрузки».');
