@@ -21,7 +21,6 @@
   const konturPlaceholder = dialog.querySelector('[data-etrn-kontur-placeholder]');
   const directoryDialog = document.getElementById('trip-etrn-directory-review');
   const directoryList = directoryDialog.querySelector('[data-etrn-directory-changes]');
-  const directoryNote = directoryDialog.querySelector('[data-etrn-directory-note]');
   const directoryError = directoryDialog.querySelector('[data-etrn-directory-error]');
   const directoryContinue = directoryDialog.querySelector('[data-etrn-directory-continue]');
   const directoryCancel = directoryDialog.querySelector('[data-etrn-directory-cancel]');
@@ -399,11 +398,14 @@
       if (active===state) renderActions(state);
     }
     if (active!==state || !response) return;
+    if (!response.changes.length) {
+      konturPlaceholder.focus({preventScroll:true});
+      window.PlanexNotifications?.show({tone:'success',message:'Учебная проверка завершена.'});
+      return;
+    }
     state.directoryReview = {stamp:response.stamp,edits};
     directoryList.replaceChildren();
     directoryError.hidden = true;
-    directoryNote.textContent = response.changes.length
-      ? 'Отметьте изменения, которые нужно сохранить.' : 'Изменений для справочников нет.';
     for (const change of response.changes) {
       const label = node('label',null,'checkbox-inline');
       const box = node('input',null,'ui-checkbox');

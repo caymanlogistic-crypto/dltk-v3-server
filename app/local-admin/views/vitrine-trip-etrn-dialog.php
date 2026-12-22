@@ -40,7 +40,7 @@
       <h2 class="modal-title" id="trip-etrn-directory-title">Обновить данные в справочниках?</h2>
     </header>
     <div class="modal-body">
-      <p data-etrn-directory-note>Отметьте изменения, которые нужно сохранить.</p>
+      <p>Отметьте изменения, которые нужно сохранить.</p>
       <div data-etrn-directory-changes></div>
       <p class="vitrine-editor-error" data-etrn-directory-error role="alert" hidden></p>
     </div>
