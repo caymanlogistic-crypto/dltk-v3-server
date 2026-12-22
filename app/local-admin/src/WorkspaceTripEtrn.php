@@ -678,7 +678,7 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     if (!is_array($input) || count($input)>count(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS)) {
         throw new ApiError('etrn_data','Проверьте поля черновика.',422);
     }
-    $view=workspace_trip_etrn_view($table,$record,$draftSources,loadContracts:false);
+    $view=workspace_trip_etrn_view($table,$record,$draftSources,loadContracts:false,loadDirectoryFields:false);
     if (!$view['editable']) throw new ApiError('forbidden','Для этого рейса черновик ДЛТК недоступен.',403);
     $fields=(array)$view['fields'];
     $edits=$invalidEdits=[];
@@ -713,12 +713,13 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     $capacities=array_intersect_key($transportValues,['vehicleCapacity'=>true,'trailerCapacity'=>true]);
     $phones=array_intersect_key($effective,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,true));
     return ['readiness'=>$readiness,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,'preparationRestricted'=>$restricted,
+        'directoryWritableFields'=>$view['trial'] ? workspace_trip_etrn_directory_fields($table,$record,$fields,$draftSources,$effective) : [],
         'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($effective,$fields)),
         'transportCapacities'=>(object)$capacities,'transportValues'=>(object)$transportValues,'phoneValues'=>(object)$phones];
 }
 
 function workspace_trip_etrn_view(array $table,array $record,?array &$draftSources=null,bool $refreshParties=false,?array $projection=null,
-    ?array &$directoryCache=null,bool $loadContracts=true): array {
+    ?array &$directoryCache=null,bool $loadContracts=true,bool $loadDirectoryFields=true): array {
     $doc=$projection===null ? workspace_trip_etrn_document((int)$record['id']) : $projection['doc'];
     $clientNames=$projection===null ? workspace_trip_etrn_client_names($table,[(int)$record['id']]) : null;
     if ($projection===null && in_array($doc['phase']??null,[null,'local','discarded'],true)) {
@@ -951,6 +952,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $tripTransportDefaults=workspace_trip_etrn_default_transport($sources,[]);
     if ($tripTransportDefaults) $sourceInputs[]=$tripTransportDefaults;
     if ($fixTractor) $sourceInputs[]=WORKSPACE_ETRN_FIXED_TRACTOR;
+    $trial=workspace_trip_etrn_identity()['demo'];
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson($sourceInputs)),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
@@ -964,12 +966,14 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'route'=>$routeDetails,'edoAddresses'=>(object)$edoAddresses,'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
         'editable'=>$editable,'cancelled'=>$cancelled,'incomingOnly'=>$incomingOnly,'partySyncKey'=>$partySyncKey,
+        'directoryWritableFields'=>$trial && $loadDirectoryFields && $editable && $projection===null
+            ? workspace_trip_etrn_directory_fields($table,$record,$fields,$draftSources,$values) : [],
         'carrierNameLookup'=>$carrierNameLookup,
         'trialSigning'=>$projection===null && !$cancelled ? workspace_trip_etrn_trial_signing_info($doc,$incomingOnly) : null,
         'contractChoices'=>$contractChoices,'canChooseContract'=>$canChooseContract,
         'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
         'canDiscard'=>!$incomingOnly && $owner==='dltk' && workspace_role_matrix_can('trip.etrn.prepare') && workspace_trip_etrn_can_discard($doc),
-        'trial'=>workspace_trip_etrn_identity()['demo'],'diadoc'=>$diadoc,'diadocUnavailable'=>$diadocUnavailable,
+        'trial'=>$trial,'diadoc'=>$diadoc,'diadocUnavailable'=>$diadocUnavailable,
         'draftService'=>$kontur ? 'Контур.Логистика' : ($diadoc ? 'Диадок' : null),
         'diadocDraft'=>workspace_trip_etrn_diadoc_is_linked($doc),
         'konturDraft'=>workspace_trip_etrn_kontur_saved($doc) && $stage['draft'],

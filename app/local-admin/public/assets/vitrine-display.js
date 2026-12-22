@@ -371,6 +371,11 @@
       document.body.style.setProperty('--vitrine-preset-green',shown);
       document.body.style.setProperty('--vitrine-preset-green-ink',ink(shown));
     }
+    if (yellow) {
+      const shown=color(yellow);
+      document.body.style.setProperty('--vitrine-preset-yellow',shown);
+      document.body.style.setProperty('--vitrine-preset-yellow-ink',ink(shown));
+    }
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
     const paletteScope=table.closest('[data-carrier-registers]')??table;
     paletteScope.querySelectorAll('td.has-status-color,td[data-international-fill],td[style*="--catalog-fill"],td[style*="--order-status-fill"],td[style*="--multiple-consignees-fill"]').forEach(paintCell);

@@ -607,6 +607,7 @@
   }
 
   function updateProgress(state) {
+    const directoryFields = new Set(state.result.directoryWritableFields);
     const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
     if (state.contractPicker) refreshContracts(state,value);
     for (const [role,element] of state.partyNames) element.title = element.textContent = value(role);
@@ -647,7 +648,11 @@
         const issue = !inactive.has(name) && (state.fieldErrors.has(name) || review);
         if (input) {
           const routeAddress = Object.hasOwn(addressLabels,name);
-          input.toggleAttribute('data-etrn-missing',mandatory && (!current || routeAddress && issue));
+          const directoryField = !field.readOnly && directoryFields.has(name)
+            && (!inactive.has(name) || name==='driverInn');
+          input.toggleAttribute('data-etrn-missing',mandatory && (!current || routeAddress && issue)
+            || directoryField && current!=='' && issue);
+          input.toggleAttribute('data-etrn-directory-writable',directoryField && (!current || !issue));
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
           if (mandatory && !current || issue || input.hasAttribute('data-etrn-address-failed')) input.setAttribute('aria-invalid','true');
@@ -996,6 +1001,7 @@
           }
           state.preparationReadiness = result.readiness;
           state.preparationRestricted = result.preparationRestricted;
+          state.result.directoryWritableFields = result.directoryWritableFields;
           state.fieldErrors = new Set([...result.invalidFields,...result.missingFields]);
         }
       } catch {

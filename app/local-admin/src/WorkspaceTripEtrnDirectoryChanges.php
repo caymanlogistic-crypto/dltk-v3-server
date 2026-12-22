@@ -21,33 +21,43 @@ function workspace_trip_etrn_directory_plan(array $table,array $record,array $fo
     [$sources,$manualSources]=$draft;
     $fields=(array)$form['fields'];
     [$values]=workspace_trip_etrn_draft_values($fields,$sources,$manualSources,$draft['saved'],$draft['documentInput'],$edits);
-    $manual=array_replace($draft['saved'],$edits);
+    return workspace_trip_etrn_directory_targets($table,$record,$fields,$draft,$values,array_replace($draft['saved'],$edits));
+}
+
+function workspace_trip_etrn_directory_fields(array $table,array $record,array $fields,array $draft,array $values): array {
+    $targets=workspace_trip_etrn_directory_targets($table,$record,$fields,$draft,$values,[],eligibilityOnly:true);
+    return array_keys(array_intersect_key($targets,array_filter($fields,static fn(array $field): bool=>!$field['readOnly'])));
+}
+
+function workspace_trip_etrn_directory_targets(array $table,array $record,array $fields,array $draft,array $values,array $manual,
+    bool $eligibilityOnly=false): array {
+    [$sources]=$draft;
     $plan=[];
     $transport=workspace_trip_etrn_transport_targets($table,$record,$sources,$values,includeKnown:true);
     if ($transport!==null) {
         $fleet=workspace_carrier_fleet_lists(workspace_client_catalog_metadata('carrier_fleet_'.$transport['carrier']));
         foreach ($transport['fields'] as $name=>$target) {
             $new=$manual[$name]??'';
-            if ($new==='' || $new!==($values[$name]??null) || mb_strlen($new)>160) continue;
+            if (!$eligibilityOnly && ($new==='' || $new!==($values[$name]??null) || mb_strlen($new)>160)) continue;
             $plate=workspace_fleet_plate_key($target['plate']);
             $matches=array_values(array_filter($fleet[$target['list']],
                 static fn(array $item): bool=>workspace_fleet_plate_key($item['plate'])===$plate));
             if (count($matches)>1 || (!$matches && count($fleet[$target['list']])>=1000)) continue;
             $old=trim($matches[0]['brand']??'');
             $new=mb_strtoupper($new);
-            if (mb_strtoupper($old)===$new || mb_strtoupper($old)!==mb_strtoupper(trim($sources[$name]??''))) continue;
-            $plan[$name]=[
+            if (mb_strtoupper($old)!==mb_strtoupper(trim($sources[$name]??'')) || (!$eligibilityOnly && mb_strtoupper($old)===$new)) continue;
+            $plan[$name]=$eligibilityOnly ? true : [
                 'label'=>$fields[$name]['label'],'directory'=>'Транспорт перевозчика',
                 'record'=>$values['carrier'].' · '.$target['plate'],'before'=>$old,'after'=>$new,
                 'transport'=>$transport,'target'=>$target,
             ];
         }
     }
-    return $plan+workspace_trip_etrn_directory_party_plan($fields,$draft,$values,$manual)
-        +workspace_trip_etrn_directory_contact_plan($table,$record,$draft,$values,$manual);
+    return $plan+workspace_trip_etrn_directory_party_plan($fields,$draft,$values,$manual,$eligibilityOnly)
+        +workspace_trip_etrn_directory_contact_plan($table,$record,$draft,$values,$manual,$eligibilityOnly);
 }
 
-function workspace_trip_etrn_directory_party_plan(array $fields,array $draft,array $values,array $manual): array {
+function workspace_trip_etrn_directory_party_plan(array $fields,array $draft,array $values,array $manual,bool $eligibilityOnly=false): array {
     [$sources]=$draft;
     $plan=[];
     foreach ($draft['partyCards'] as $role=>$card) {
@@ -63,31 +73,36 @@ function workspace_trip_etrn_directory_party_plan(array $fields,array $draft,arr
             $name=$role.'Phone';
             $profile=workspace_client_catalog_metadata('edo_party_'.$card['id']);
             $old=$profile[WORKSPACE_EDO_PARTY_PHONE_COLUMN]??'';
-            $phone=workspace_trip_etrn_directory_phone_values($name,$old,$sources,$values,$manual);
-            if ($phone) $plan[$name]=$phone+$base+['label'=>$fields[$name]['label'],
+            $phone=workspace_trip_etrn_directory_phone_values($name,$old,$sources,$values,$manual,$eligibilityOnly);
+            if ($phone) $plan[$name]=$eligibilityOnly ? true : $phone+$base+['label'=>$fields[$name]['label'],
                 'profileField'=>WORKSPACE_EDO_PARTY_PHONE_COLUMN,'storedBefore'=>$old,'storedAfter'=>$phone['phone']];
         }
         $name=$role.'Kpp';
-        if ($kpp!=='' && ($manual[$name]??'')===$kpp && $kpp!==$card['kpp'] && strlen($card['inn'])===10
-            && workspace_trip_etrn_party_lookup('dadata',[$card['inn'],WORKSPACE_ETRN_DADATA_LIMIT],false,static fn(): string=>'')===$kpp
+        $officialKpp='';
+        if (strlen($card['inn'])===10 && ($eligibilityOnly || ($kpp!=='' && ($manual[$name]??'')===$kpp && $kpp!==$card['kpp']))) {
+            $officialKpp=workspace_trip_etrn_party_lookup('dadata',[$card['inn'],WORKSPACE_ETRN_DADATA_LIMIT],false,static fn(): string=>'');
+        }
+        if ($officialKpp!=='' && $officialKpp!==$card['kpp'] && ($eligibilityOnly || $officialKpp===$kpp)
             && ($card['edo']==='' || strcasecmp($card['edo'],
-                workspace_trip_etrn_lookup_edo($card['inn'],$kpp,$operator,false,$unavailable,false,$values[$role]))===0)) {
-            $plan[$name]=$base+['label'=>$fields[$name]['label'],'before'=>$card['kpp'],'after'=>$kpp,
+                workspace_trip_etrn_lookup_edo($card['inn'],$officialKpp,$operator,false,$unavailable,false,$values[$role]))===0)) {
+            $plan[$name]=$eligibilityOnly ? true : $base+['label'=>$fields[$name]['label'],'before'=>$card['kpp'],'after'=>$kpp,
                 'profileField'=>$carrier ? 'kpp' : 'C','storedBefore'=>$card['kpp'],'storedAfter'=>$kpp];
         }
         $name=$role.'Edo';
         $id=$values[$name]??'';
-        if ($id!=='' && ($manual[$name]??'')===$id && $kpp===$card['kpp']
-            && strcasecmp($id,$card['edo'])!==0 && strcasecmp($id,
-                workspace_trip_etrn_lookup_edo($card['inn'],$kpp,$operator,false,$unavailable,false,$values[$role]))===0) {
-            $plan[$name]=$base+['label'=>$fields[$name]['label'],'before'=>$card['edo'],'after'=>$id,
-                'profileField'=>$carrier ? 'edoId' : 'F','storedBefore'=>$card['edo'],'storedAfter'=>$id];
+        if ($kpp===$card['kpp'] && ($eligibilityOnly || ($id!=='' && ($manual[$name]??'')===$id && strcasecmp($id,$card['edo'])!==0))) {
+            $officialId=workspace_trip_etrn_lookup_edo($card['inn'],$kpp,$operator,false,$unavailable,false,$values[$role]);
+            if ($officialId!=='' && strcasecmp($officialId,$card['edo'])!==0 && ($eligibilityOnly || strcasecmp($id,$officialId)===0)) {
+                $plan[$name]=$eligibilityOnly ? true : $base+['label'=>$fields[$name]['label'],'before'=>$card['edo'],'after'=>$id,
+                    'profileField'=>$carrier ? 'edoId' : 'F','storedBefore'=>$card['edo'],'storedAfter'=>$id];
+            }
         }
     }
     return $plan;
 }
 
-function workspace_trip_etrn_directory_contact_plan(array $table,array $record,array $draft,array $values,array $manual): array {
+function workspace_trip_etrn_directory_contact_plan(array $table,array $record,array $draft,array $values,array $manual,
+    bool $eligibilityOnly=false): array {
     [$sources]=$draft;
     $plan=[];
     $point=(int)($draft['addressEntries']['destination']??0);
@@ -99,8 +114,8 @@ function workspace_trip_etrn_directory_contact_plan(array $table,array $record,a
             LEFT JOIN unload_point_contacts c ON c.entry_id=p.entry_id AND c.is_primary=TRUE
             WHERE p.entry_id=? AND e.catalog_id=? AND e.active=1',[$point,$unload])->fetch();
         if ($contact && ($contact['original']??'')==='') {
-            $phone=workspace_trip_etrn_directory_phone_values('consigneePhone',$contact['phone']??'',$sources,$values,$manual);
-            if ($phone) $plan['consigneePhone']=$phone+[
+            $phone=workspace_trip_etrn_directory_phone_values('consigneePhone',$contact['phone']??'',$sources,$values,$manual,$eligibilityOnly);
+            if ($phone) $plan['consigneePhone']=$eligibilityOnly ? true : $phone+[
                 'label'=>'Телефон выгрузки','directory'=>'Точки выгрузки','record'=>$contact['address'],
                 'point'=>$point,'catalog'=>$unload,'revision'=>(int)$contact['revision'],'contactId'=>$contact['id'],
             ];
@@ -120,10 +135,11 @@ function workspace_trip_etrn_directory_contact_plan(array $table,array $record,a
     $identity=['directory'=>'Водители','record'=>$driverName,'driver'=>$driverId,'catalog'=>$catalog,'revision'=>(int)$driver['revision']];
     $raw=json_decode($record['values_json'],true,flags:JSON_THROW_ON_ERROR);
     if (workspace_trip_etrn_contact_phone(workspace_string($raw['Q']??''))==='') {
-        $phone=workspace_trip_etrn_directory_phone_values('driverPhone',$driver['phone'],$sources,$values,$manual);
-        if ($phone) $plan['driverPhone']=$phone+$identity+['label'=>'Телефон водителя'];
+        $phone=workspace_trip_etrn_directory_phone_values('driverPhone',$driver['phone'],$sources,$values,$manual,$eligibilityOnly);
+        if ($phone) $plan['driverPhone']=$eligibilityOnly ? true : $phone+$identity+['label'=>'Телефон водителя'];
     }
     if (!workspace_fleet_trip_documents_can_view($table['id']) || !workspace_can('field','R','edit',$table['id'])) return $plan;
+    if ($eligibilityOnly) return $plan+array_fill_keys(['driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate'],true);
 
     $documents=workspace_driver_directory_requisites([$driverId])[$driverId]??[];
     $oldLicense=workspace_trip_etrn_license_fields($documents['K']??'',$documents['L']??'');
@@ -153,11 +169,13 @@ function workspace_trip_etrn_directory_contact_plan(array $table,array $record,a
     return $plan;
 }
 
-function workspace_trip_etrn_directory_phone_values(string $name,string $old,array $sources,array $values,array $manual): ?array {
-    $typed=$manual[$name]??'';
-    if ($typed==='' || $typed===WORKSPACE_ETRN_PHONE_NOT_SPECIFIED || $typed!==($values[$name]??null)) return null;
+function workspace_trip_etrn_directory_phone_values(string $name,string $old,array $sources,array $values,array $manual,
+    bool $eligibilityOnly=false): ?array {
     $before=workspace_phone_display($old);
     if ($before!==($sources[$name]??'')) return null;
+    if ($eligibilityOnly) return compact('before');
+    $typed=$manual[$name]??'';
+    if ($typed==='' || $typed===WORKSPACE_ETRN_PHONE_NOT_SPECIFIED || $typed!==($values[$name]??null)) return null;
     $phone=workspace_phone_storage($typed);
     $after=workspace_phone_display($phone);
     return $phone!=='' && $after!==$before ? compact('before','after','phone') : null;
@@ -170,7 +188,7 @@ function workspace_trip_etrn_directory_changes(array $table,array $record,array 
         $fresh=$apply ? wquery('SELECT * FROM records WHERE id=? AND table_id=? AND archived=0 FOR UPDATE',
             [$id,$table['id']])->fetch() : $record;
         if (!$fresh) throw new ApiError('not_found','Рейс больше не доступен.',404);
-        $form=workspace_trip_etrn_view($table,$fresh,$draft);
+        $form=workspace_trip_etrn_view($table,$fresh,$draft,loadDirectoryFields:false);
         if (!$form['editable'] || !workspace_trip_etrn_identity()['demo']) {
             throw new ApiError('forbidden','Обновление справочников перед передачей доступно в учебном контуре.',403);
         }

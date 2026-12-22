@@ -4966,6 +4966,12 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control:has(:is([data-ezz-missing],[data-etrn-missing])) .vitrine-select-chevron {
   color:var(--vitrine-cell-icon-color);
 }
+#trip-etrn-dialog .vitrine-ezz-field-control:has([data-etrn-directory-writable]) {
+  --vitrine-cell-icon-color:var(--vitrine-preset-yellow-ink,var(--text-main));
+}
+#trip-etrn-dialog .vitrine-ezz-field-control [data-etrn-directory-writable] {
+  background:var(--vitrine-preset-yellow,var(--p-warning-fill)); color:var(--vitrine-cell-icon-color);
+}
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control > .field-input { padding-inline-end:39px; }
 #trip-etrn-dialog details > [data-etrn-route] { grid-template-columns:minmax(0,1fr); }
 #trip-etrn-dialog .vitrine-etrn-address-line {
