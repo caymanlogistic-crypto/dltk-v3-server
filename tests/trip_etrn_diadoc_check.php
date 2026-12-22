@@ -56,7 +56,33 @@ $withoutPhones=array_replace($f,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,WORK
     'loadingOwnerMode'=>'2','loadingOwnerName'=>'Учебный владелец','loadingOwnerInn'=>'7721581040',
 ]);
 $garCode='00000000-0000-4000-8000-000000000001';
-$mixedAddress=array_replace($f,['destinationAddressCode'=>$garCode,'destinationZip'=>'','destinationBuilding'=>'']);
+$municipalSettlementAddress='142324, Московская обл, г Чехов, деревня Люторецкое, тер Промзона Люторецкое, влд 1а стр 1';
+$municipalSettlementGar=[
+    'FiasId'=>$garCode,'ZipCode'=>'142324','RegionCode'=>'50',
+    'MunicipalDistrict'=>['Abbreviation'=>'м.о.','Name'=>'Чехов'],
+    'Settlement'=>['Abbreviation'=>'д.','Name'=>'Люторецкое'],
+    'PlanningStructure'=>['Abbreviation'=>'тер.','Name'=>'Промзона Люторецкое'],
+    'Garhouse'=>['Abbreviation'=>'влд','Number'=>'1а','AddAbbreviation1'=>'стр','AddNumber1'=>'1'],
+];
+expect_draft(workspace_trip_etrn_gar_response_code($municipalSettlementAddress,$municipalSettlementGar)===$garCode,
+    'A matching municipal district can explain a city label when GAR identifies the separate settlement');
+foreach ([
+    ['г Чехов','г Серпухов'],['г Чехов','Чехов'],['деревня Люторецкое, ',''],
+    ['деревня Люторецкое','деревня Другая'],['тер Промзона Люторецкое','тер Складская'],
+    ['влд 1а','д 1а'],['влд 1а','влд 2а'],['стр 1','стр 2'],['142324','142325'],['Московская обл','Московская обл, г Москва'],
+] as [$from,$to]) {
+    expect_draft(workspace_trip_etrn_gar_response_code(str_replace($from,$to,$municipalSettlementAddress),$municipalSettlementGar)==='',
+        'The municipal alias does not accept a missing or conflicting address component: '.$from.' → '.$to);
+}
+expect_draft(workspace_trip_etrn_gar_response_code($municipalSettlementAddress,
+    ['Settlement'=>[]]+$municipalSettlementGar)===''
+    && workspace_trip_etrn_gar_response_code($municipalSettlementAddress,
+        ['City'=>['Abbreviation'=>'г.','Name'=>'Другой город']]+$municipalSettlementGar)==='',
+    'The municipal alias requires a separate settlement and does not stand in for an explicit GAR city');
+
+$mixedAddress=array_replace($f,[
+    'origin'=>'','destination'=>'','destinationAddressCode'=>$garCode,'destinationZip'=>'','destinationBuilding'=>'',
+]);
 $mixedDocument=new DOMDocument();
 expect_draft($mixedDocument->loadXML(workspace_trip_etrn_diadoc_xml($mixedAddress)),'Mixed address XML');
 $mixedXpath=new DOMXPath($mixedDocument);
@@ -64,8 +90,62 @@ expect_draft($mixedXpath->evaluate('string(//DeliveryAddres/AddressLogisticsWayb
     && $mixedXpath->evaluate('count(//ActualLoadingAddress/AddressLogisticsWaybill/RussianAddress)')===1.0
     && !in_array('destinationZip',workspace_trip_etrn_diadoc_required($mixedAddress),true)
     && in_array('originZip',workspace_trip_etrn_diadoc_required($mixedAddress),true),
-    'The code replaces only the matching side of the address');
+    'Older inputs without address lines retain the GAR code and structured-address alternatives');
 if ($schema) expect_draft($mixedDocument->schemaValidate($schema),'Published UserDataXsd allows mixed GAR and structured addresses');
+
+$textAddress=$f;
+$routeText=[
+    'origin'=>'Московская область, д. Валищево, тер. промпарка «Валищево», д. 4 стр. 2',
+    'destination'=>'г. Ногинск, склад «Учебный & Партнёры», д. 15',
+];
+foreach ($routeText as $side=>$address) {
+    $textAddress[$side]=$address;
+    foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) $textAddress[$side.$part]='';
+}
+$textAddress['originZip']='ошибочный индекс из неполного разбора';
+$textDocument=new DOMDocument();
+expect_draft($textDocument->loadXML(workspace_trip_etrn_diadoc_xml($textAddress)),'Text address XML');
+$textXpath=new DOMXPath($textDocument);
+foreach (['origin'=>'ActualLoadingAddress','destination'=>'DeliveryAddres'] as $side=>$tag) {
+    $addressNode='//'.$tag.'/AddressLogisticsWaybill/ForeignAddress';
+    expect_draft($textXpath->evaluate('string('.$addressNode.'/@Country)')==='643'
+        && $textXpath->evaluate('string('.$addressNode.'/@Address)')===$routeText[$side],
+        'The whole '.$side.' address is encoded once, including quotes and ampersands');
+    expect_draft(!in_array($side.'Zip',workspace_trip_etrn_diadoc_required($textAddress),true)
+        && $textXpath->evaluate('count(//'.$tag.'/@Comment)')===0.0,'Text parts are neither sent nor required');
+}
+if ($schema) expect_draft($textDocument->schemaValidate($schema),'Published UserDataXsd allows Russian free-text addresses');
+$fullAddresses=array_replace($f,$routeText,['originAddressCode'=>$garCode,'destinationAddressCode'=>$garCode]);
+expect_draft(workspace_trip_etrn_address_modes($fullAddresses)===['origin'=>'code','destination'=>'code'],
+    'Existing address evidence still enters readiness separately from the XML format');
+$fullAddressDocument=new DOMDocument();
+expect_draft($fullAddressDocument->loadXML(workspace_trip_etrn_diadoc_xml($fullAddresses)),'Full route XML');
+$fullAddressXpath=new DOMXPath($fullAddressDocument);
+foreach (['origin'=>'ActualLoadingAddress','destination'=>'DeliveryAddres'] as $side=>$tag) {
+    $addressNode='//'.$tag.'/AddressLogisticsWaybill';
+    expect_draft($fullAddressXpath->evaluate('count('.$addressNode.'/*)')===1.0
+        && $fullAddressXpath->evaluate('string('.$addressNode.'/ForeignAddress/@Country)')==='643'
+        && $fullAddressXpath->evaluate('string('.$addressNode.'/ForeignAddress/@Address)')===$routeText[$side]
+        && $fullAddressXpath->evaluate('count(//'.$tag.'/@Comment)')===0.0,
+        'A complete '.$side.' route is sent as one address line even with a GAR code and full structured address');
+}
+if ($schema) expect_draft($fullAddressDocument->schemaValidate($schema),'Published UserDataXsd allows text for both addresses');
+$routeOnlyFields=array_fill_keys(array_keys(array_intersect_key($textAddress,array_flip([
+    'origin','destination','originZip','originRegion','originCity','originStreet','originBuilding',
+    'destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding',
+]))),[]);
+$routeReadiness=static fn(array $values): int=>workspace_trip_etrn_readiness(
+    array_map(static fn(string $value): array=>['value'=>$value],array_intersect_key($values,$routeOnlyFields)),$values
+);
+expect_draft($routeReadiness($textAddress)===100,
+    'Both full address lines cover their structured parts and count towards draft availability');
+foreach (['','порожний','г. Тест, ул. Складская, д. 1 +79990000001',"г. Тест, д. 1\nг. Тест, д. 2"] as $invalidLine) {
+    $invalidAddress=array_replace($textAddress,['destination'=>$invalidLine]);
+    expect_draft(workspace_trip_etrn_address_mode($invalidAddress,'destination')==='structured'
+        && $routeReadiness($invalidAddress)<100,
+        'A blank address, transport note, contact or multiple lines do not count as one textual delivery address');
+}
+
 $phoneDocument=new DOMDocument();
 expect_draft($phoneDocument->loadXML(workspace_trip_etrn_diadoc_xml($withoutPhones)),'Valid XML with phone defaults');
 $phoneXpath=new DOMXPath($phoneDocument);
@@ -79,16 +159,16 @@ $draft='00000000-0000-4000-8000-000000000002';
 $entity='00000000-0000-4000-8000-000000000003';
 $stored=['phase'=>'linked','diadoc_box_id'=>$box,'diadoc_message_id'=>$draft,'diadoc_entity_id'=>$entity,
     'updated_at'=>'2026-12-13 12:00:00'];
-expect_draft(workspace_trip_etrn_stage($stored,'dltk')['label']==='Создан черновик в Диадоке',
-    'A confirmed Diadoc draft retains its distinct status after reopening');
+expect_draft(workspace_trip_etrn_stage($stored)['label']==='Черновик · Т1',
+    'A confirmed Diadoc draft retains its draft status after reopening');
 $konturStored=['phase'=>'linked','document_id'=>$box,'title_id'=>$draft,'transportation_id'=>$box,
     'provider_snapshot'=>null,'document_input'=>wjson(['draftProvider'=>'kontur']),'updated_at'=>'2026-12-13 12:00:00',
     'mirror'=>['state'=>'new','titles'=>[],'updatedAt'=>'2026-12-13T12:00:00Z']];
 expect_draft(workspace_trip_etrn_kontur_saved($konturStored)
-    && workspace_trip_etrn_stage($konturStored,'dltk')['label']==='Создан черновик в Контур.Логистике',
-    'An active draft retains its Logistics label with synced data');
+    && workspace_trip_etrn_stage($konturStored)['label']==='Черновик · Т1',
+    'An active draft retains its draft status with synced data');
 $signedKontur=['mirror'=>['state'=>'on-the-way','titles'=>[],'updatedAt'=>'2026-12-13T12:05:00Z']]+$konturStored;
-expect_draft(workspace_trip_etrn_stage($signedKontur,'dltk')['label']==='Ждём получателя · Т3',
+expect_draft(workspace_trip_etrn_stage($signedKontur)['label']==='Ждём получателя · Т3',
     'A signed Logistics draft follows the synced stage');
 $fileId='ON_TRNACLGROT_0_'.$f['consignorEdo'].'_0_20261213_'.$draft;
 $generated='<Файл ИдФайл="'.$fileId.'" ВерсФорм="5.01"><Документ КНД="1110339"><СодИнфГО><СвГО>'

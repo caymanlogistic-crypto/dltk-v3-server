@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTripEtrnStatusCatalog.php';
+
 function workspace_trip_etrn_cell_label(array $stage,bool $canOpen,bool $cancelled,string $owner,bool $canChooseIssuer): string {
     if ($stage['label']!=='') return $stage['label'];
     if ($cancelled) return 'Рейс отменён';
@@ -12,67 +14,89 @@ function workspace_trip_etrn_cell_label(array $stage,bool $canOpen,bool $cancell
     };
 }
 
-function workspace_trip_etrn_cell_status(string $label,array $entries,bool $external=false): array {
-    $entry=$entries[vitrine_catalog_key($label)]??null;
-    $stageName=$label;
-    if (preg_match('/^(.*) · (Т[1-7])$/uD',$label,$parts)) {
-        $stageName=$parts[1];
-        if (!$entry) {
-            $entry=$entries[vitrine_catalog_key($stageName)]??null;
-            if ($entry) $entry['name'].=' · '.$parts[2];
-        }
-    }
-    $colorGroup=match ($stageName) {
-        'Черновик ДЛТК','Локальный черновик','Создан черновик в Контур.Логистике','Создан черновик в Диадоке'=>'Жёлтый',
-        'Ожидает подтверждения'=>'Оранжевый',
-        'Передано перевозчику','Ждём перевозчика'=>'Синий',
-        'Завершена'=>'Зелёный',
-        'Отказ в приёме','Отказ в приёмке','Ошибка подписи'=>'Красный',
-        default=>null,
-    };
-    $fill=$external ? workspace_directory_color('Серый')
-        : ($colorGroup!==null ? workspace_directory_color($colorGroup) : (string)($entry['color']??''));
-    return ['label'=>$entry['name']??$label,
-        'fill'=>preg_match('/^#[0-9a-f]{6}$/iD',$fill) ? $fill : ''];
+function workspace_trip_etrn_cell_status(string $label,array $entries,array $stage=[]): array {
+    return isset($stage['code']) ? workspace_trip_etrn_status_display($stage['code'],$stage['displayTitle']??'',$entries)
+        : ['label'=>$label,'fill'=>''];
 }
 
 function workspace_trip_etrn_status(array $snapshot): array {
     $state=$snapshot['state']??'';
     $titles=$snapshot['titles']??[];
-    $stage=match ($state) {
-        'new', 'r-wait-storekeeper', 'r-wait-consignor-sign'=>['Черновик ДЛТК · Т1','Т1','ДЛТК'],
-        'wait-mintrans-api', 'r-consignor-signed'=>['На проверке · Т1','Т1','ГИС ЭПД'],
-        'r-wait-driver-approve'=>['Ждём водителя · Т2','Т2','Водитель'],
-        'r-wait-carrier-sign'=>['Ждём перевозчика · Т2','Т2','Перевозчик'],
-        'r-carrier-signed'=>['На проверке · Т2','Т2','ГИС ЭПД'],
-        'r-rejected'=>['Отказ в приёме · Т2','Т2','Перевозчик'],
+    $current=$snapshot['currentTitles']??$titles;
+    [$code,$title,$actor]=match ($state) {
+        'new', 'r-wait-storekeeper', 'r-wait-consignor-sign'=>['draft','Т1','Грузоотправитель'],
+        'wait-mintrans-api', 'r-consignor-signed'=>['checking','Т1','ГИС ЭПД'],
+        'r-wait-driver-approve'=>['waiting-driver','Т2','Водитель'],
+        'r-wait-carrier-sign'=>['waiting-carrier','Т2','Перевозчик'],
+        'r-carrier-signed'=>['checking','Т2','ГИС ЭПД'],
+        'r-rejected'=>['reception-rejected','Т2','Перевозчик'],
         'on-the-way', 'd-wait-storekeeper', 'd-wait-consignee-sign', 'pd-wait-storekeeper', 'pd-wait-consignee-sign'
-            =>['Ждём получателя · Т3','Т3','Грузополучатель'],
-        'd-consingee-singed', 'pd-consingee-singed'=>['На проверке · Т3','Т3','ГИС ЭПД'],
-        'd-wait-driver-approve', 'pd-wait-driver-approve'=>['Ждём водителя · Т4','Т4','Водитель'],
-        'd-wait-carrier-sign', 'pd-wait-carrier-sign'=>['Ждём перевозчика · Т4','Т4','Перевозчик'],
-        'd-carrier-signed', 'pd-carrier-signed'=>['На проверке · Т4','Т4','ГИС ЭПД'],
-        'pd-wait-carrier-readdress-sign', 'pd-on-the-way'=>['Переадресовка · Т7','Т7','Перевозчик'],
-        'completed'=>['Завершена','Т4','Перевозчик'],
-        'revoked'=>['Аннулирована','',''],
-        'draft-deleted'=>['Черновик удалён в Контур.Логистике','',''],
-        default=>['Статус уточняется','',''],
+            =>['waiting-consignee','Т3','Грузополучатель'],
+        'd-consingee-singed', 'pd-consingee-singed'=>['checking','Т3','ГИС ЭПД'],
+        'd-wait-driver-approve', 'pd-wait-driver-approve'=>['waiting-driver','Т4','Водитель'],
+        'd-wait-carrier-sign', 'pd-wait-carrier-sign'=>['waiting-carrier','Т4','Перевозчик'],
+        'd-carrier-signed', 'pd-carrier-signed'=>['checking','Т4','ГИС ЭПД'],
+        'pd-wait-carrier-readdress-sign', 'pd-on-the-way'=>['readdressing','Т7','Перевозчик'],
+        'completed'=>['completed','Т4','Перевозчик'],
+        'revoked'=>['revoked','',''],
+        'draft-deleted'=>['draft-deleted','',''],
+        default=>['observed','',''],
     };
-    $draftOnly=$stage[1]==='Т1' && in_array($state,['new','r-wait-storekeeper','r-wait-consignor-sign'],true);
-    $latest=$titles ? $titles[array_key_last($titles)] : [];
-    if ($draftOnly && array_filter($titles,static fn(array $t): bool=>$t['title']==='Т1' && $t['status']==='sent')) {
-        $stage=['На проверке · Т1','Т1','ГИС ЭПД'];
-        $draftOnly=false;
+    $latest=$current ? $current[array_key_last($current)] : [];
+    if (!in_array($code,['revoked','draft-deleted'],true)) {
+        if (($latest['status']??'')==='signature-error') {
+            [$code,$title,$actor]=['signature-error',$latest['title'],$latest['actor']];
+        } elseif (($latest['status']??'')==='verifying'
+            || $code==='draft' && array_filter($current,static fn(array $t): bool=>$t['title']==='Т1' && $t['status']==='sent')) {
+            [$code,$title,$actor]=['checking',$latest['title']??'Т1','ГИС ЭПД'];
+        } elseif (str_starts_with($state,'pd-') && ($snapshot['acceptance']??'')==='rejected') {
+            [$code,$title,$actor]=['delivery-rejected','Т3','Грузополучатель'];
+        } elseif (str_starts_with($state,'pd-') && ($snapshot['acceptance']??'')==='partial') {
+            [$code,$title,$actor]=['partial','Т3','Грузополучатель'];
+        }
     }
-    if (($latest['status']??'')==='signature-error') {
-        $stage=['Ошибка подписи · '.$latest['title'],$latest['title'],$latest['actor']];
-        $draftOnly=false;
-    } elseif (str_starts_with($state,'pd-') && !in_array($state,['pd-wait-carrier-readdress-sign','pd-on-the-way'],true)) {
-        if (($snapshot['acceptance']??'')==='rejected') $stage=['Отказ в приёмке · Т3','Т3','Грузополучатель'];
-        if (($snapshot['acceptance']??'')==='partial') $stage=['Частичная приёмка · Т3','Т3','Грузополучатель'];
-    }
-    return ['label'=>$stage[0],'title'=>$stage[1],'actor'=>$stage[2],'draft'=>$draftOnly,
+    $displayTitle=$code==='completed' ? '' : $title;
+    $label=WORKSPACE_ETRN_STATUS_DEFAULTS[$code][0].($displayTitle!=='' ? ' · '.$displayTitle : '');
+    return ['code'=>$code,'label'=>$label,'title'=>$title,'displayTitle'=>$displayTitle,'actor'=>$actor,'draft'=>$code==='draft',
         'history'=>$titles,'updatedAt'=>$snapshot['updatedAt']??null,'unconfirmed'=>!empty($snapshot['unconfirmed'])];
+}
+
+function workspace_trip_etrn_event_key(array $event): string {
+    $id=$event['id']??$event['entity']??null;
+    return $id!==null ? $id.'|'.$event['status']
+        : implode('|',[$event['title'],$event['actor'],$event['at']??'',$event['status']]);
+}
+
+function workspace_trip_etrn_confirmed_snapshot(array $snapshot,?array $previous): array {
+    if (!$previous) return $snapshot;
+    if (isset($snapshot['transportationId'],$previous['transportationId'])
+        && $snapshot['transportationId']!==$previous['transportationId']) return $previous;
+    $incomingAt=array_key_exists('sourceAt',$snapshot) ? $snapshot['sourceAt'] : ($snapshot['updatedAt']??null);
+    $previousAt=array_key_exists('sourceAt',$previous) ? $previous['sourceAt'] : ($previous['updatedAt']??null);
+    $incomingAt=$incomingAt===null ? null : new DateTimeImmutable($incomingAt);
+    $previousAt=$previousAt===null ? null : new DateTimeImmutable($previousAt);
+    if ($previousAt && (!$incomingAt || $incomingAt<$previousAt)) return $previous;
+
+    $code=workspace_trip_etrn_status($snapshot)['code'];
+    $previousCode=workspace_trip_etrn_status($previous)['code'];
+    if ($code==='observed' && $previousCode!=='observed') return array_replace($previous,['unconfirmed'=>true]);
+    if ($previousAt && $incomingAt && $incomingAt==$previousAt
+        && isset($snapshot['transportationId'],$previous['transportationId'])
+        && $code!==$previousCode && $previousCode!=='observed') return $previous;
+
+    if ($previousCode!=='draft' && isset($snapshot['initialTitleId'],$previous['initialTitleId'])
+        && $snapshot['initialTitleId']!==$previous['initialTitleId']) return $previous;
+
+    $snapshot['currentTitles']=$snapshot['currentTitles']??$snapshot['titles']??[];
+    $events=[];
+    foreach (array_merge($previous['titles']??[],$snapshot['titles']??[]) as $event) {
+        $key=workspace_trip_etrn_event_key($event);
+        // Keep when this stage was first seen, even when the provider later repeats the event.
+        $events[$key]=isset($events[$key]) ? array_replace($event,['at'=>$events[$key]['at']??$event['at']??null]) : $event;
+    }
+    uasort($events,static fn(array $a,array $b): int=>(strtotime($a['at']??'')?:0)<=>(strtotime($b['at']??'')?:0));
+    $snapshot['titles']=array_values($events);
+    return $snapshot;
 }
 
 function workspace_trip_etrn_uuid(mixed $value): bool {
@@ -85,13 +109,14 @@ function workspace_trip_etrn_from_kontur(array $detail,array $link,array $record
     $initial=array_values(array_filter($titles,static fn(array $t): bool=>
         strcasecmp((string)($t['type']??''),'consignorReceptionTitle')===0 && ($t['id']??null)===$link['title_id']));
     if (!$initial && !empty($link['konturDraftBound'])) {
-        $initial=array_filter($titles,static fn(array $title): bool=>
+        $initial=array_values(array_filter($titles,static fn(array $title): bool=>
             strcasecmp((string)($title['type']??''),'consignorReceptionTitle')===0
-            && strcasecmp((string)($title['status']??''),'signed')===0);
+            && workspace_trip_etrn_uuid($title['id']??null)
+            && in_array(lcfirst($title['status']??''),['signed','signatureVerifying','invalidSignature'],true)));
     }
     $uid=$info['mintransStatus']['id']??null;
     if (($info['id']??null)!==$link['transportation_id'] || $link['document_id']!==$link['transportation_id']
-        || !$initial || ($link['etrn_uid']!==null && (!is_string($uid) || strcasecmp($link['etrn_uid'],$uid)!==0))) return null;
+        || count($initial)!==1 || ($link['etrn_uid']!==null && (!is_string($uid) || strcasecmp($link['etrn_uid'],$uid)!==0))) return null;
     $state=match(lcfirst($info['status']??'')) {
         'newTransportation', 'waybillReceptionWaitConsignorConfirmation', 'waybillReceptionWaitConsignorSignature'=>'new',
         'requestingMintransId'=>'wait-mintrans-api',
@@ -110,6 +135,8 @@ function workspace_trip_etrn_from_kontur(array $detail,array $link,array $record
         'transferredToAnotherConsignee'=>'pd-on-the-way',
         'completed'=>'completed',
         'revoked'=>'revoked',
+        'waybillReceptionRejected'=>'r-rejected',
+        'draftDeleted'=>'draft-deleted',
         default=>'',
     };
     $acceptance=match(lcfirst($info['status']??'')) {
@@ -134,15 +161,13 @@ function workspace_trip_etrn_from_kontur(array $detail,array $link,array $record
             'signed'=>['sent','Подписан'], 'invalidSignature'=>['signature-error','Ошибка подписи'],
             default=>['unknown','Статус уточняется'],
         };
-        $event=['title'=>$title,'actor'=>$actor,'status'=>$status,'label'=>$label,'at'=>$item['createdAt']??null,
+        $event=['title'=>$title,'actor'=>$actor,'status'=>$status,'label'=>$label,
+            'at'=>$item['lastModified']??$item['createdAt']??null,
             'reason'=>'','id'=>workspace_trip_etrn_uuid($item['id']??null) ? $item['id'] : null];
         if ($status==='signature-error' && is_string($item['signingOperationInfo']['result']??null)) {
             $event['reason']=$item['signingOperationInfo']['result'];
         }
-        if (in_array('superadmin',workspace_current_role_codes(),true)) {
-            $event['href']=app_url_path('/kontur-data?tab=etrn&id='.(int)$record['id']);
-        }
-        $history[]=$event;
+        $history[workspace_trip_etrn_event_key($event)]=$event;
     }
     usort($history,static fn(array $a,array $b): int=>(strtotime($a['at']??'')?:0)<=>(strtotime($b['at']??'')?:0));
     if ($acceptance!==null) {
@@ -151,7 +176,32 @@ function workspace_trip_etrn_from_kontur(array $detail,array $link,array $record
             $history[end($recipientTitles)]['label']=$acceptance==='partial' ? 'Частичная приёмка' : 'Отказ в приёмке';
         }
     }
-    return ['state'=>$state,'titles'=>$history,'acceptance'=>$acceptance,'updatedAt'=>utc_iso($record['source_modified'])];
+    return ['state'=>$state,'titles'=>$history,'acceptance'=>$acceptance,'updatedAt'=>utc_iso($record['source_modified']),
+        'transportationId'=>$link['transportation_id'],'initialTitleId'=>$initial[0]['id']];
+}
+
+function workspace_trip_etrn_mirror_snapshot(string $id,string $modified,?array $detail,?array $old): ?array {
+    $previous=json_decode($old['etrn_status_snapshot']??'null',true,64,JSON_THROW_ON_ERROR);
+    if (!$previous && !empty($old['detail'])) {
+        $previous=workspace_trip_etrn_mirror_snapshot($id,$old['source_modified'],
+            json_decode($old['detail'],true,64,JSON_THROW_ON_ERROR),null);
+    }
+    if ($detail===null) {
+        return $previous ? workspace_trip_etrn_confirmed_snapshot(['state'=>'draft-deleted','titles'=>[],
+            'updatedAt'=>utc_iso($modified),'transportationId'=>$id,'initialTitleId'=>$previous['initialTitleId']],$previous) : null;
+    }
+    $initialId=$previous['initialTitleId']??null;
+    if ($initialId===null) {
+        $initial=array_values(array_filter($detail['docflow']['titles']??[],static fn(array $title): bool=>
+            lcfirst($title['type']??'')==='consignorReceptionTitle' && workspace_trip_etrn_uuid($title['id']??null)));
+        if (count($initial)!==1) return null;
+        $initialId=$initial[0]['id'];
+    }
+    $next=workspace_trip_etrn_from_kontur($detail,['transportation_id'=>$id,'document_id'=>$id,
+        'title_id'=>$initialId,'etrn_uid'=>null,'konturDraftBound'=>$previous && workspace_trip_etrn_status($previous)['draft']],
+        ['source_modified'=>$modified]);
+    return $next ? workspace_trip_etrn_confirmed_snapshot($next,$previous)
+        : ($previous ? array_replace($previous,['unconfirmed'=>true]) : null);
 }
 
 function workspace_trip_etrn_operation_id(): string {

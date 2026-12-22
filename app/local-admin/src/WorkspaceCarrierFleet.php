@@ -1,11 +1,11 @@
 <?php
 declare(strict_types=1);
 
-function workspace_carrier_fleet_entry(int $catalogId, int $entryId): array {
+function workspace_carrier_fleet_entry(int $catalogId,int $entryId,bool $lock=false): array {
     workspace_require('catalog',(string)$catalogId,'view');
     $entry=wquery("SELECT e.id,e.name,e.active FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
         WHERE e.id=? AND e.catalog_id=? AND c.kind='carriers' AND NOT EXISTS (
-            SELECT 1 FROM workspace_meta m WHERE m.`key`=CONCAT('catalog_deleted_client_',e.id))",
+            SELECT 1 FROM workspace_meta m WHERE m.`key`=CONCAT('catalog_deleted_client_',e.id))".($lock ? ' FOR UPDATE OF e' : ''),
         [$entryId,$catalogId])->fetch();
     if (!$entry) throw new ApiError('not_found','Запись справочника не найдена.',404);
     return $entry;
@@ -99,9 +99,9 @@ function workspace_carrier_fleet_save(array $body): array {
     if (!workspace_carrier_fleet_can_edit($catalogId)) throw new ApiError('forbidden','Для этого действия нет доступа.',403);
     workspace_begin();
     try {
-        $entry=workspace_carrier_fleet_entry($catalogId,$entryId);
+        $entry=workspace_carrier_fleet_entry($catalogId,$entryId,true);
         if (!$entry['active']) throw new ApiError('forbidden','Запись доступна только для просмотра.',403);
-        $state=workspace_client_catalog_metadata('carrier_fleet_'.$entryId);
+        $state=workspace_client_catalog_metadata('carrier_fleet_'.$entryId,true);
         $revision=(int)($state['revision']??0);
         if (($body['revision']??null)!==$revision) workspace_directory_conflict();
         $previous=workspace_carrier_fleet_lists($state);

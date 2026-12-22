@@ -275,7 +275,7 @@ function workspace_role_matrix_status(string $directory): ?string {
         'income-color-statuses'=>'status.income', 'expense-color-statuses'=>'status.expense',
         'orderer-color-statuses'=>'status.orderer', 'consignee-color-statuses'=>'status.consignee',
         'flight-statuses'=>'status.trips', 'assignment-statuses'=>'status.assignment',
-        'etrn-statuses'=>'status.etrn', 'etrn-signing-statuses'=>'status.etrn-signing',
+        'etrn-statuses'=>'status.etrn', 'etrn-auto-statuses'=>'status.etrn', 'etrn-signing-statuses'=>'status.etrn-signing',
         'ezz-statuses'=>'status.ezz',
     ][$directory]??null;
 }

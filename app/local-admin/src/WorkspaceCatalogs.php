@@ -15,6 +15,7 @@ require_once __DIR__.'/WorkspaceMarginRules.php';
 require_once __DIR__.'/WorkspaceContainerTypeRules.php';
 require_once __DIR__.'/WorkspaceTerminalStorage.php';
 require_once __DIR__.'/WorkspaceEzzStatusCatalog.php';
+require_once __DIR__.'/WorkspaceTripEtrnStatusCatalog.php';
 
 const WORKSPACE_TECHNICAL_CATALOG_KINDS = ['edo-operators','container-types','trip-customs-modes'];
 const WORKSPACE_TERMINAL_DIRECTORY_TITLE = 'Терминалы';
@@ -24,6 +25,7 @@ function workspace_catalog_display_title(string $kind,string $title): string {
         'terminals-main'=>WORKSPACE_TERMINAL_DIRECTORY_TITLE,
         'trip-customs-modes'=>'Режим',
         WORKSPACE_EZZ_STATUS_CATALOG=>WORKSPACE_EZZ_STATUS_TITLE,
+        WORKSPACE_ETRN_STATUS_CATALOG=>WORKSPACE_ETRN_STATUS_TITLE,
         default=>$title,
     };
 }
@@ -80,7 +82,7 @@ function workspace_catalogs(): array {
 }
 function workspace_palette(): array {return [['name'=>'Красный','fill'=>'#F4D9DA'],['name'=>'Оранжевый','fill'=>'#F7E1CB'],['name'=>'Жёлтый','fill'=>'#F7F2D2'],['name'=>'Зелёный','fill'=>'#DCEAD4'],['name'=>'Бирюзовый','fill'=>'#CFE9E4'],['name'=>'Синий','fill'=>'#D8E6F4'],['name'=>'Фиолетовый','fill'=>'#DFDBF1'],['name'=>'Розовый','fill'=>'#EFD9E8'],['name'=>'Серый','fill'=>'#E7E7E7']];}
 function workspace_is_document_status_catalog(string $kind): bool {
-    return in_array($kind,['assignment-statuses','etrn-statuses','etrn-signing-statuses','ezz-statuses'],true);
+    return in_array($kind,['assignment-statuses','etrn-statuses','etrn-signing-statuses',WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG],true);
 }
 function workspace_catalog_has_palette(string $kind): bool {
     return in_array($kind,['status','terminals-main','international-order-statuses'],true) || workspace_is_document_status_catalog($kind);
@@ -168,16 +170,16 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
             throw new ApiError('invalid_action','Откройте справочник для редактирования записи.');
         }
         $active=array_key_exists('active',$b)?(bool)$b['active']:true;
-        $fixedEzzStatus=$catalog['kind']==='ezz-statuses';
-        if ($fixedEzzStatus && (!$old || !$active || $deleteReason!==null)) {
-            throw new ApiError('invalid_action','В справочнике ЭЗЗ редактируются подпись и цвет статуса.',403);
+        $fixedStatus=in_array($catalog['kind'],[WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG],true);
+        if ($fixedStatus && (!$old || !$active || $deleteReason!==null)) {
+            throw new ApiError('invalid_action','В этом справочнике редактируются подпись и цвет статуса.',403);
         }
         if ($old && $catalog['kind']==='status') {
             workspace_trip_require_delivered_status_entry($old,['name'=>$name,'active'=>$active]);
         }
         $edoOperator=$catalog['kind']==='edo-operators';
         $norm=$edoOperator ? strtolower(workspace_edo_operator_code($b['operatorCode']??$old['normalized']??''))
-            : (($profileCatalog || $fixedEzzStatus) ? $old['normalized'] : mb_strtolower($name));
+            : (($profileCatalog || $fixedStatus) ? $old['normalized'] : mb_strtolower($name));
         $beforeRule=[];
         if ($catalog['kind']==='margin-rules') {
             if (array_key_exists('marginRule',$b)) {
@@ -237,6 +239,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
         if ($carrierDetails!==null) {
             $carrierDetails['C']=$beforeCarrier['C']; // Preserve the archived source text.
             $carrierDetails['kpp']=$carrierDetails['B']===$beforeCarrier['B'] ? ($confirmedCarrierKpp??$beforeCarrier['kpp']) : '';
+            if (!array_key_exists('phone',$b['carrierDetails'])) $carrierDetails['phone']=$beforeCarrier['phone'];
         }
         $carrierChanged=$carrierDetails!==null && $beforeCarrier!==$carrierDetails;
         $ruleChanged=$marginRule!==null && $marginRule!==$beforeRule;

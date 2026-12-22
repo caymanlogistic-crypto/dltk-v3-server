@@ -352,6 +352,13 @@ function workspace_trip_etrn_gar_component_key(string $value): string {
     $value=preg_replace('/^(?:р-н|район)\.?\h+(.+)$/ui','$1 район',trim($value));
     $value=preg_replace('/^(?:квартал)(?=\h)/ui','кв-л',$value);
     $value=preg_replace('/^Москва\h+г\.?$/ui','Москва',$value);
+    foreach (['шоссе'=>'ш(?:оссе)?','улица'=>'ул(?:ица)?','переулок'=>'пер(?:еулок)?',
+        'проспект'=>'проспект|пр-кт|пр-т','проезд'=>'проезд|пр-д','набережная'=>'наб(?:ережная)?',
+        'бульвар'=>'бульвар|б-р','площадь'=>'пл(?:ощадь)?'] as $label=>$spelling) {
+        $type='(?:'.$spelling.')';
+        $value=preg_replace('/^'.$type.'\.?\h+(.+)$/ui',$label.' $1',$value);
+        $value=preg_replace('/^(.+?)\h+'.$type.'\.?$/ui',$label.' $1',$value);
+    }
     foreach (['городской округ'=>'(?:г\.?\h*о\.?|городской\h+округ)',
         'муниципальный округ'=>'(?:м\.?\h*о\.?|муниципальный\h+округ)'] as $label=>$spelling) {
         $value=preg_replace('/^'.$spelling.'\h+(.+)$/ui',$label.' $1',$value);
@@ -372,7 +379,66 @@ function workspace_trip_etrn_gar_building_matches(string $input,string $type,str
         || (in_array($type,['д','дом'],true) && $key===workspace_trip_etrn_gar_building_key($number));
 }
 
-function workspace_trip_etrn_gar_response_code(string $address,array $resolved): string {
+function workspace_trip_etrn_gar_split_address(string $address): array {
+    $address=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
+    $components=array_values(array_filter(array_map('trim',explode(',',$address)),'strlen'));
+    $building=array_pop($components)??'';
+    while ($components && preg_match('/^(?:корп(?:ус)?|к|стр(?:оение)?)\.?\h*\d/ui',$building)
+        && preg_match('/^(?:(?:д(?:ом)?|влд?|владение|корп(?:ус)?|к|стр(?:оение)?)\.?\h*)?\d/ui',end($components))) {
+        $building=array_pop($components).' '.$building;
+    }
+    return [$components,$building];
+}
+
+function workspace_trip_etrn_gar_municipal_context(string $address,array $resolved): ?array {
+    $district=$resolved['MunicipalDistrict']??[];
+    $settlement=$resolved['Settlement']??[];
+    if (!empty($resolved['City']['Name'])
+        || !in_array($district['Abbreviation']??null,['м.о.','муниципальный округ','г.о.','городской округ'],true)
+        || !is_string($district['Name']??null) || $district['Name']===''
+        || !is_string($settlement['Name']??null) || $settlement['Name']==='') return null;
+    [$parts,$building]=workspace_trip_etrn_gar_split_address($address);
+    $settlementKeys=[
+        workspace_trip_etrn_gar_component_key($settlement['Name']),
+        workspace_trip_etrn_gar_component_key(($settlement['Abbreviation']??'').' '.$settlement['Name']),
+    ];
+    $city=null;
+    foreach ($parts as $index=>$part) {
+        if (!preg_match('/^(?:г|город)\.?\h+\p{L}/ui',$part)) continue;
+        if ($city!==null) return null;
+        $city=$index;
+    }
+    if ($city===null || !isset($parts[$city+1])
+        || !in_array(workspace_trip_etrn_gar_component_key($parts[$city+1]),$settlementKeys,true)) return null;
+
+    $cityName=$parts[$city];
+    $districtName=$district['Abbreviation'].' '.$district['Name'];
+    $parts[$city]=$districtName;
+    if (preg_match('/^\s*(\d{6})[\s,]+/u',$address,$zip)) array_unshift($parts,$zip[1]);
+    $parts[]=$building;
+    return ['address'=>implode(', ',$parts),'city'=>$cityName,'municipality'=>$districtName];
+}
+
+function workspace_trip_etrn_gar_municipal_context_matches(array $data,array $candidate,array $context): bool {
+    if (count($data)!==1 || !is_array($data[0]??null)) return false;
+    $data=$data[0];
+    $municipal=$data['divisions']['municipal']??[];
+    $administrative=$data['divisions']['administrative']??[];
+    $city=$administrative['city']['name_with_type']??null;
+    $settlement=$municipal['settlement']['name_with_type']??null;
+    $municipality=$municipal['area']['name_with_type']??null;
+    $region=$data['region_kladr_id']??null;
+    if (!is_string($city) || !is_string($settlement) || !is_string($municipality) || !is_string($region)) return false;
+    $key='workspace_trip_etrn_gar_component_key';
+    return workspace_trip_etrn_gar_id($data['fias_id']??null)===$candidate['konturFiasId']
+        && in_array($data['fias_level']??null,['8',8],true)
+        && substr($region,0,2)===$candidate['parts']['Region']
+        && $key($city)===$key($context['city'])
+        && $key($settlement)===$key($candidate['parts']['City'])
+        && $key($municipality)===$key($context['municipality']);
+}
+
+function workspace_trip_etrn_gar_response_code(string $address,array $resolved,bool $allowMunicipalCityAlias=true): string {
     $code=workspace_trip_etrn_gar_id($resolved['FiasId']??null);
     $house=$resolved['Garhouse']['Number']??'';
     $region=$resolved['RegionCode']??null;
@@ -382,13 +448,7 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
     $houseType=$resolved['Garhouse']['Abbreviation'];
     $foundZip=preg_match('/^\s*(\d{6})(?:\D|$)/u',$address,$zip)===1;
     if ($foundZip && $zip[1]!==($resolved['ZipCode']??null)) return '';
-    $address=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
-    $components=array_values(array_filter(array_map('trim',explode(',',$address)),'strlen'));
-    $building=array_pop($components)??'';
-    while ($components && preg_match('/^(?:корп(?:ус)?|к|стр(?:оение)?)\.?\h*\d/ui',$building)
-        && preg_match('/^(?:(?:д(?:ом)?|влд?|владение|корп(?:ус)?|к|стр(?:оение)?)\.?\h*)?\d/ui',end($components))) {
-        $building=array_pop($components).' '.$building;
-    }
+    [$components,$building]=workspace_trip_etrn_gar_split_address($address);
     // A house, a structure and a plot with the same number are different objects.
     for ($index=1;$index<=2;$index++) {
         $number=$resolved['Garhouse']['AddNumber'.$index]??'';
@@ -406,6 +466,15 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
         if (in_array($name,['City','Settlement','Street','PlanningStructure'],true)) $keys[]=workspace_trip_etrn_gar_component_key($value);
         if ($name==='MunicipalDistrict' && $region==='77' && preg_match('/^муниципальный\h+округ\h+(.+)$/ui',$value,$district)) {
             $keys[]=workspace_trip_etrn_gar_component_key($district[1].' район');
+        }
+        if ($name==='MunicipalDistrict' && empty($resolved['District']['Name'])
+            && in_array($abbr,['м.о.','м.р-н','муниципальный округ','муниципальный район'],true)) {
+            $keys[]=workspace_trip_etrn_gar_component_key($value.' район');
+        }
+        if ($allowMunicipalCityAlias && $name==='MunicipalDistrict' && empty($resolved['City']['Name']) && !empty($resolved['Settlement']['Name'])
+            && in_array($abbr,['м.о.','муниципальный округ'],true)) {
+            // Some address suggestions name the municipality as a city. The separate settlement must still match.
+            $keys[]=workspace_trip_etrn_gar_component_key('г '.$value);
         }
         $parts[$name]=array_unique($keys);
     }
@@ -431,8 +500,8 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
     return $code;
 }
 
-function workspace_trip_etrn_gar_read_address(string $address,?bool $administrative=null): array {
-    $params=['address'=>preg_replace('/^\s*\d{6}[\s,]+/u','',$address)];
+function workspace_trip_etrn_gar_read_address(string $address,?bool $administrative=null,bool $includePostalCode=false): array {
+    $params=['address'=>$includePostalCode ? $address : preg_replace('/^\s*\d{6}[\s,]+/u','',$address)];
     if ($administrative!==null) $params['isAdministrativeDivision']=$administrative ? 'true' : 'false';
     $query=http_build_query($params,'','&',PHP_QUERY_RFC3986);
     $lookup=static function(string $access) use($query): array {
