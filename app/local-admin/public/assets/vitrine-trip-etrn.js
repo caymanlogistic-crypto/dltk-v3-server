@@ -648,14 +648,13 @@
         const issue = !inactive.has(name) && (state.fieldErrors.has(name) || review);
         if (input) {
           const routeAddress = Object.hasOwn(addressLabels,name);
-          const directoryField = !field.readOnly && directoryFields.has(name)
-            && (!inactive.has(name) || name==='driverInn');
-          input.toggleAttribute('data-etrn-missing',mandatory && (!current || routeAddress && issue)
-            || directoryField && current!=='' && issue);
-          input.toggleAttribute('data-etrn-directory-writable',directoryField && (!current || !issue));
+          const directoryField = !field.readOnly && directoryFields.has(name);
+          const directoryError = directoryField && current!=='' && (issue || state.fieldErrors.has(name));
+          input.toggleAttribute('data-etrn-missing',mandatory && (!current || routeAddress && issue) || directoryError);
+          input.toggleAttribute('data-etrn-directory-writable',directoryField && !directoryError);
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
-          if (mandatory && !current || issue || input.hasAttribute('data-etrn-address-failed')) input.setAttribute('aria-invalid','true');
+          if (mandatory && !current || issue || directoryError || input.hasAttribute('data-etrn-address-failed')) input.setAttribute('aria-invalid','true');
           else input.removeAttribute('aria-invalid');
           const label = input.closest('.vitrine-invoice-field').querySelector('label');
           label.textContent = label.dataset.etrnLabel+(mandatory && !field.readOnly ? ' *' : '');
