@@ -580,7 +580,7 @@ function workspace_trip_etrn_validate_draft_field(string $name,string $value): v
 }
 
 function workspace_trip_etrn_readiness(array $fields,array $values,string $ownInn='',?array &$invalidFields=null,
-    ?array &$missingFields=null): int {
+    ?array &$missingFields=null,?array $confirmedAddresses=null): int {
     $rules=workspace_trip_etrn_preparation_rules($fields);
     $addressModes=workspace_trip_etrn_address_modes($values);
     $invalid=[];
@@ -606,17 +606,21 @@ function workspace_trip_etrn_readiness(array $fields,array $values,string $ownIn
         if (isset($rules[$name]) && !$required && empty($field['confirmPartyIdentity'])) continue;
         $required=$required || !empty($field['confirmPartyIdentity']);
         if ($required) $total++;
-        if (trim($field['value'])==='') {
+        $value=trim($field['value']);
+        if ($value==='') {
             if ($required) $missingFields[]=$name;
             continue;
         }
+        $unconfirmedAddress=$confirmedAddresses!==null && in_array($name,['origin','destination'],true)
+            && $value!==($confirmedAddresses[$name]??null);
+        if ($required && $unconfirmedAddress) $missingFields[]=$name;
         if (isset($invalid[$name]) || !empty($field['confirmPartyIdentity'])) {
             $invalidFields[]=$name;
             continue;
         }
         try {
             workspace_trip_etrn_validate_draft_field($name,$field['value']);
-            if ($required) $filled++;
+            if ($required && !$unconfirmedAddress) $filled++;
         } catch (ApiError $error) {
             if ($error->publicCode!=='etrn_field') throw $error;
             $invalidFields[]=$name;
@@ -659,7 +663,7 @@ function workspace_trip_etrn_phone_values(array $values,array $fields): array {
 }
 
 function workspace_trip_etrn_draft_readiness(array $fields,array $effective,array $confirmation,string $ownInn,
-    ?array &$invalidFields=null,?array &$missingFields=null,?bool &$restricted=null): int {
+    ?array &$invalidFields=null,?array &$missingFields=null,?bool &$restricted=null,?array $confirmedAddresses=null): int {
     $visible=$fields;
     $fields+=array_fill_keys(array_keys(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS),[]);
     foreach ($fields as $name=>&$field) {
@@ -667,7 +671,7 @@ function workspace_trip_etrn_draft_readiness(array $fields,array $effective,arra
         $field['confirmPartyIdentity']=isset($confirmation[$name]) && workspace_trip_etrn_pair_active($name,$effective);
     }
     unset($field);
-    $readiness=workspace_trip_etrn_readiness($fields,$effective,$ownInn,$invalidFields,$missing);
+    $readiness=workspace_trip_etrn_readiness($fields,$effective,$ownInn,$invalidFields,$missing,$confirmedAddresses);
     $missingFields=array_values(array_intersect($missing,array_keys($visible)));
     $restricted=count($missingFields)!==count($missing);
     return $readiness;
@@ -703,7 +707,7 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     [$effective,,$confirmation]=workspace_trip_etrn_draft_values($fields,$sources,$manualSources,$draftSources['saved'],
         $draftSources['documentInput'],$edits);
     $readiness=workspace_trip_etrn_draft_readiness($fields,$effective,$confirmation,workspace_trip_etrn_identity()['inn'],
-        $invalidFields,$missingFields,$restricted);
+        $invalidFields,$missingFields,$restricted,$draftSources['confirmedAddresses']);
     if ($invalidEdits) {
         $readiness=min($readiness,99);
         $invalidFields=array_values(array_unique([...$invalidFields,...$invalidEdits]));
@@ -954,6 +958,12 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $draftSources['documentInput']=$documentInput??[];
     $draftSources['addressEntries']=$addressEntries;
     $draftSources['ordinaryAddresses']=$ordinaryAddresses;
+    $confirmedAddresses=[];
+    foreach (array_intersect_key($storedAddresses,$addressEntries,$fields) as $side=>$stored) {
+        $confirmed=workspace_directory_edo_address($ordinaryAddresses[$side],$stored);
+        if ($confirmed!==null) $confirmedAddresses[$side]=$confirmed['address'];
+    }
+    $draftSources['confirmedAddresses']=$confirmedAddresses;
     $edoAddresses=[];
     if ($projection===null && $editable) {
         $links=vitrine_catalog_links($table);
@@ -965,7 +975,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             $edoAddresses[$side]=[
                 'stamp'=>workspace_trip_etrn_address_stamp($entryId,$ordinary,$stored),
                 'originalAddress'=>$ordinary,
-                'confirmedAddress'=>workspace_directory_edo_address($ordinary,$stored)['address']??null,
+                'confirmedAddress'=>$confirmedAddresses[$side]??null,
                 'canCheck'=>workspace_trip_etrn_address_can_edit($table,$side,$catalogId),
             ];
             if (!$fields[$side]['manual'] && $fields[$side]['value']!=='') {
@@ -985,11 +995,12 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $cell=workspace_trip_etrn_cell_status($label,$projection['statuses']??workspace_trip_etrn_status_entries(),$stage);
     if (isset($stage['code'])) $stage['label']=$cell['label'];
     $invalidFields=[];
+    $missingFields=[];
     $readiness=null;
     $restricted=false;
     if ($editable) {
         $readiness=workspace_trip_etrn_draft_readiness($fields,array_intersect_key($values,$fields),$requiredConfirmation,
-            workspace_trip_etrn_identity()['inn'],$invalidFields,restricted:$restricted);
+            workspace_trip_etrn_identity()['inn'],$invalidFields,$missingFields,$restricted,$confirmedAddresses);
     }
     if ($editable && in_array($doc['phase']??null,[null,'discarded'],true)) {
         $cell=['label'=>$readiness.'%','fill'=>null,'readiness'=>$readiness];
@@ -1021,7 +1032,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'stage'=>$stage,'statusLabel'=>isset($stage['code']) || $incomingOnly && $doc===null && !$cancelled ? $cell['label']
             : workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
         'statusCell'=>$cell,
-        'fields'=>(object)$fields,'requiredRules'=>(object)$rules,'invalidFields'=>$invalidFields,'preparationReadiness'=>$readiness,
+        'fields'=>(object)$fields,'requiredRules'=>(object)$rules,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,
+        'preparationReadiness'=>$readiness,
         'preparationRestricted'=>$restricted,'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($values,$fields)),
         'observers'=>array_map(static fn(array $observer): array=>
             array_intersect_key($observer,$publicObserverFields),$observerDetails),
@@ -1328,7 +1340,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             throw new ApiError('etrn_field','Масса нетто превышает массу брутто.',422,['field'=>'net']);
         }
         $readiness=workspace_trip_etrn_draft_readiness($visible,$effective,$pairConfirmation,$identity['inn'],
-            $invalidFields,$missingFields,$restricted);
+            $invalidFields,$missingFields,$restricted,$draftSources['confirmedAddresses']);
         if ($readiness!==100) {
             throw new ApiError('etrn_not_ready','Черновик можно сохранить при 100% готовности. Сейчас '.$readiness.'%.',422,
                 ['readiness'=>$readiness,'field'=>$invalidFields[0]??$missingFields[0]??null,'preparationRestricted'=>$restricted]);

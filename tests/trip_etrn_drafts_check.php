@@ -143,6 +143,23 @@ $draftValues=['cargoPlaces'=>'3','gross'=>''];
 expect_etrn(workspace_trip_etrn_draft_readiness($draftFields,$draftValues,[],'',$bad,$missing,$restricted)<100
     && $bad===[] && $missing===['gross'] && $restricted,
     'Draft validation checks effective values and restricts save without exposing hidden required fields');
+$routeValues=['origin'=>'г. Березовский, ул. Веерная, д. 26','destination'=>'г. Чехов, ул. Складская, д. 1'];
+$routeFields=array_map(static fn(string $value): array=>['value'=>$value],$routeValues);
+foreach ([[[],0,['origin','destination']],[['origin'=>$routeValues['origin']],50,['destination']],[$routeValues,100,[]]]
+    as [$confirmedAddresses,$readiness,$unconfirmedAddresses]) {
+    expect_etrn(workspace_trip_etrn_readiness($routeFields,$routeValues,invalidFields:$bad,missingFields:$missing,
+        confirmedAddresses:$confirmedAddresses)===$readiness && $bad===[] && $missing===$unconfirmedAddresses,
+        'Each address must exactly match a current directory confirmation when the gate is active');
+}
+$changedRoute=array_replace($routeValues,['destination'=>'г. Чехов, ул. Складская, д. 2']);
+expect_etrn(workspace_trip_etrn_readiness(array_map(static fn(string $value): array=>['value'=>$value],$changedRoute),$changedRoute,
+    missingFields:$missing,confirmedAddresses:$routeValues)===50 && $missing===['destination'],
+    'Replacing a confirmed address in the form does not inherit the directory confirmation');
+$unboundRoute=$routeValues+['destinationAddressCode'=>'00000000-0000-4000-8000-000000000033'];
+expect_etrn(workspace_trip_etrn_readiness($routeFields,$unboundRoute,missingFields:$missing,
+    confirmedAddresses:['origin'=>$routeValues['origin']])===50 && $missing===['destination']
+    && workspace_trip_etrn_readiness($routeFields,$unboundRoute)===100,
+    'A free-standing GAR code does not replace the linked directory confirmation or change the legacy readiness helper');
 $tripParties=['consignor'=>'','carrier'=>'7700000001','consignee'=>'7700000002'];
 $mirrorParties=['consignor'=>['7700000003'],'carrier'=>['7700000001'],'consignee'=>['7700000002']];
 expect_etrn(workspace_trip_etrn_mirror_parties_match($tripParties,$mirrorParties,true)

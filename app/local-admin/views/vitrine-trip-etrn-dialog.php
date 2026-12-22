@@ -44,6 +44,7 @@
       <div class="field" data-etrn-address-search>
         <label class="field-label" for="trip-etrn-address-query">Адрес</label>
         <div data-etrn-address-control></div>
+        <span class="vitrine-sr-only" id="trip-etrn-address-verified" role="status"></span>
         <div data-etrn-address-results>
           <p id="trip-etrn-address-message" data-etrn-address-message role="status" hidden></p>
         </div>
