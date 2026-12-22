@@ -41,9 +41,7 @@ function workspace_directory_edo_address(string $source,?array $record): ?array 
     if (($record['source']??null)!==trim($source) || ($record['state']??null)!=='confirmed') return null;
     if (($record['confirmationMethod']??null)==='dadata') {
         $address=$record['verifiedAddress']??null;
-        if (!is_string($address) || !workspace_trip_etrn_address_line_valid($address)
-            || workspace_trip_etrn_gar_id($record['fiasId']??null)===''
-            || !in_array($record['fiasLevel']??null,['8','75'],true)) return null;
+        if (!is_string($address) || !workspace_trip_etrn_address_line_valid($address)) return null;
         return ['address'=>$address,'code'=>'','parts'=>[]];
     }
     $code=workspace_trip_etrn_gar_id($record['konturFiasId']??null);
@@ -132,21 +130,11 @@ function workspace_directory_address_dadata_check(string $address,?callable $loo
     $formatted=workspace_trip_etrn_dadata_suggestion_address($item);
     [$enteredParts,$enteredBuilding]=workspace_trip_etrn_gar_split_address($address);
     [$actualParts,$actualBuilding]=workspace_trip_etrn_gar_split_address($formatted??'');
-    $level=$item['fias_level']??'';
-    if (is_int($level)) $level=(string)$level;
-    if (!in_array($level,['8','75'],true)) {
-        $object=$enteredBuilding!=='' ? ' «'.$enteredBuilding.'»' : '';
-        return $review('ДаДата не подтвердила дом, строение или участок'.$object.'. Выберите точный адрес объекта из подсказок.');
-    }
-    $isPlot=$level==='75';
+    $isPlot=($item['house']??'')==='' && ($item['stead']??'')!=='';
     $type=$item[$isPlot ? 'stead_type' : 'house_type']??null;
     $number=$item[$isPlot ? 'stead' : 'house']??null;
-    $code=workspace_trip_etrn_gar_id($item['fias_id']??null);
-    $objectCode=workspace_trip_etrn_gar_id($item[$isPlot ? 'stead_fias_id' : 'house_fias_id']??null);
-    if ($code==='' || (($isPlot || ($item['house_fias_id']??'')!=='') && $code!==$objectCode)
-        || !is_string($type) || $type==='' || !is_string($number) || $number==='') {
-        return $review($isPlot ? 'ДаДата не подтвердила отдельный код ФИАС участка. Уточните номер участка.'
-            : 'ДаДата не подтвердила отдельный код ФИАС здания. Уточните дом, корпус и строение.');
+    if (!is_string($type) || trim($type)==='' || !is_string($number) || trim($number)==='') {
+        return $review('ДаДата вернула адрес без номера или типа объекта. Уточните дом, строение или участок.');
     }
     if (!in_array($item['fias_actuality_state']??'0',['0',0],true)) {
         return $review('ДаДата нашла устаревший адрес. Выберите действующий адрес из подсказок.');
@@ -220,7 +208,7 @@ function workspace_directory_address_dadata_check(string $address,?callable $loo
         }
         return $review('ДаДата не подтвердила лишнюю часть адреса. Сверьте с вариантом «'.$formatted.'».');
     }
-    return $check+['state'=>'confirmed','verifiedAddress'=>$formatted,'fiasId'=>$code,'fiasLevel'=>$level,'parts'=>[]];
+    return $check+['state'=>'confirmed','verifiedAddress'=>$formatted,'parts'=>[]];
 }
 
 function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabels,?array &$directoryCache=null,

@@ -1076,19 +1076,34 @@ $plotPlace=[
     'country_iso_code'=>'RU','postal_code'=>'142435','region_kladr_id'=>'5000000000000',
     'region'=>'Московская обл','city'=>'г Ногинск','settlement'=>'деревня Тимохово','street'=>'ул Совхозная',
 ];
-$plot=$plotPlace+['address'=>$plotAddress,'stead_type'=>'уч','stead'=>'25','fias_id'=>$fias,'stead_fias_id'=>$fias,'fias_level'=>'75'];
+$plot=$plotPlace+['address'=>$plotAddress,'stead_type'=>'уч','stead'=>'25'];
 expect_etrn(workspace_directory_address_dadata_check($plotAddress,static fn()=>[$plot])['state']==='confirmed',
-    'A plot with its own matching FIAS code and explicit structured number is confirmed');
-$streetOnly=str_replace('уч 25','д 25уч',$plotAddress);
-$streetResult=$plotPlace+['address'=>$streetOnly,'house_type'=>'д','house'=>'25уч','fias_id'=>$fias,'fias_level'=>'7'];
+    'A plot with a matching text address and explicit structured number is confirmed without a FIAS identifier');
+
+$graivorAddress='109518, г Москва, 1-й Грайвороновский пр-д, д 20 стр 3';
+$graivorResult=[
+    'address'=>'109518, г Москва, р-н Текстильщики, 1-й Грайвороновский пр-д, д 20 стр 3',
+    'country_iso_code'=>'RU','postal_code'=>'109518','region_kladr_id'=>'7700000000000',
+    'region'=>'г Москва','city'=>'г Москва','city_district'=>'р-н Текстильщики','street'=>'1-й Грайвороновский пр-д',
+    'house_type'=>'д','house'=>'20','block_type'=>'стр','block'=>'3',
+    'fias_id'=>$fias,'fias_level'=>'7','house_fias_id'=>null,
+];
+$graivorCheck=workspace_directory_address_dadata_check($graivorAddress,static fn()=>[$graivorResult]);
+expect_etrn($graivorCheck['state']==='confirmed' && !isset($graivorCheck['fiasId'])
+    && workspace_directory_edo_address($graivorAddress,$graivorCheck)===['address'=>$graivorAddress,'code'=>'','parts'=>[]],
+    'Match the selected house and building as a single line when DaData supplies only a street FIAS identifier');
+
+$streetOnly='142435, Московская обл, г Ногинск, деревня Тимохово, ул Совхозная';
+$streetResult=$plotPlace+['address'=>$streetOnly,'fias_id'=>$fias,'fias_level'=>'7'];
 foreach ([
-    [$streetOnly,[$streetResult],'25уч'],
-    [$plotAddress,[array_replace($plot,['stead_fias_id'=>null])],'код ФИАС участка'],
+    [$streetOnly.', д 25',[$streetResult],'без номера или типа объекта'],
+    [$graivorAddress,[array_replace($graivorResult,['block'=>'20'])],'д 20 стр 20'],
+    [str_replace('стр 3','стр 20',$graivorAddress),[$graivorResult],'д 20 стр 3'],
+    [$plotAddress,[array_replace($plot,['stead'=>null])],'без номера или типа объекта'],
     [$dadataAddress,[array_replace($dadataHouse,['settlement'=>'деревня Другая'])],'населённый пункт'],
     [$dadataAddress,[array_replace($dadataHouse,['street'=>'ул Другая'])],'улицу'],
     [$dadataAddress,[array_replace($dadataHouse,['region'=>'Тульская обл'])],'регион'],
     [$dadataAddress,[array_replace($dadataHouse,['city'=>['name'=>'г Чехов']])],'населённый пункт'],
-    [$dadataAddress,[array_replace($dadataHouse,['fias_level'=>['8']])],'не подтвердила дом'],
     [str_replace('стр 1','стр 2',$dadataAddress),[$dadataHouse],'влд 1а стр 1'],
     [str_replace('142324','142325',$dadataAddress),[$dadataHouse],'142324 вместо 142325'],
     [str_replace('г Чехов','г Серпухов',$dadataAddress),[$dadataHouse],'г Чехов'],
