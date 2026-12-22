@@ -864,6 +864,15 @@ expect_etrn(array_slice($keys,0,10)===[...WORKSPACE_ETRN_LEGACY_COLUMNS,'DX','P'
 expect_etrn($layout['defaultHiddenColumns']===['U','U2','DC'],'The ETrN layout shows supported trip sources by default');
 expect_etrn(count(array_filter($layout['columns'],static fn(array $column): bool=>$column['readOnly'] && !$column['export']))===13,
     'The ETrN projection is read-only');
+$withEzz=workspace_trip_view_layout(['slug'=>'vyvoz','columns'=>$columns],'etrn',true);
+$statusColumns=array_column($withEzz['columns'],'letter');
+$etrnPosition=array_search('DY',$statusColumns,true);
+expect_etrn($withEzz['ezzInEtrn'] && $statusColumns[$etrnPosition-1]==='EZS'
+    && !in_array('EZS',$withEzz['defaultHiddenColumns'],true),'Show the permitted EZZ status before the ETrN status');
+$oldOrder=workspace_upgrade_grid_order($withEzz,['settings'=>['order'=>['F','DW','DY','S'],'pinned'=>['DW','DY']]]);
+expect_etrn($oldOrder['settings']['pinned']===['DW','EZS','DY'],'Keep the status columns together when ETrN was pinned');
+expect_etrn($oldOrder['settings']['order']===['F','DW','EZS','DY','S'],
+    'Add the new status column before the existing ETrN column in saved layouts');
 $old=workspace_upgrade_grid_preferences($layout,['settings'=>['order'=>['F','DW','H','B','S','DY'],'hidden'=>['B','P','R','DX','DP']]],true);
 expect_etrn($old['settings']['hidden']===['B',...$layout['defaultHiddenColumns']],
     'Older personal layouts show the new sources and retain other visibility decisions');
@@ -876,6 +885,10 @@ expect_etrn(array_column(workspace_project_trip_api_columns($layout['columns']),
     'An open tab with previous assets retains the six-column API response');
 $_GET['tripEtrnAllColumns']='1';
 expect_etrn(workspace_project_trip_api_columns($layout['columns'])===$layout['columns'],'New tabs can connect every offered column');
+expect_etrn(workspace_project_trip_api_columns($withEzz['columns'])===$layout['columns'],
+    'Cached tabs with expanded ETrN columns do not receive an extra cell');
+$_GET['tripEtrnEzzColumn']='1';
+expect_etrn(workspace_project_trip_api_columns($withEzz['columns'])===$withEzz['columns'],'Current tabs receive both status columns');
 $_GET=$query;
 
 $inn='7700000001';

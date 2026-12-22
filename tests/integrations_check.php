@@ -354,6 +354,15 @@ try {
     ],$begin),'The waybill date takes precedence over the time of creation');
     $first=['id'=>'11111111-2222-4333-8444-555555555555'];
     $second=['id'=>'99999999-2222-4333-8444-555555555555'];
+    $deletion=['transportationId'=>$first['id'],'eventType'=>'DraftAction','newStatus'=>'DraftDeleted',
+        'dateTimeUtc'=>'2026-10-02T00:01:00Z','occurredAtUtc'=>'2026-10-02T00:00:00Z',
+        'details'=>['detailsExtended'=>['draftId'=>$second['id'],'draftActionType'=>'Deleted']]];
+    verify(kontur_sync_draft_deletion($deletion)===['id'=>$first['id'],'draftId'=>$second['id'],
+        'status'=>'DraftDeleted','lastModified'=>$deletion['occurredAtUtc']],
+        'A deletion event identifies the transportation and its draft and uses the occurrence time');
+    verify(kontur_sync_draft_deletion(['newStatus'=>'OnTheWay']+$deletion)===null
+        && kontur_sync_draft_deletion(['details'=>['detailsExtended'=>['draftActionType'=>'Deleted']]]+$deletion)===null,
+        'An ongoing transportation or an event without a draft ID is not a confirmed deletion');
     $skips=[];
     $pageTransport=static function(string $service,string $url) use ($first,$second,&$skips): array {
         parse_str(parse_url($url,PHP_URL_QUERY),$query);

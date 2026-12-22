@@ -286,7 +286,7 @@
     if (result.stage.code && result.statusCell.fill) window.VitrineDisplay?.paint(statusLabel,result.statusCell.fill);
     state.issuerPicker = null;
     if (result.stage.updatedAt) status.append(node('small',' · '+eventDate(result.stage.updatedAt),'cell-muted'));
-    if (result.draftLocked) status.append(node('small',' · Для правки откатите черновик.','cell-muted'));
+    if (result.draftLocked && !result.konturDraft) status.append(node('small',' · Для правки откатите черновик.','cell-muted'));
     if (result.stage.unconfirmed) status.append(node('small',' · новое состояние уточняется','cell-muted'));
     if (result.diadocUnavailable && !state.issuerOnly) status.append(node('small',' · Диадок не отвечает','cell-muted'));
     if (result.konturDraft && !state.issuerOnly) {
@@ -295,6 +295,7 @@
       link.target = '_blank';
       link.rel = 'noopener';
       status.append(' · ',link);
+      status.append(node('small',' · Для отката удалите черновик в Контуре. После синхронизации нажмите «Сбросить привязку».','cell-muted'));
     }
     if (result.diadocPartial && !state.issuerOnly) {
       const service = result.konturDraft ? 'Контур.Логистике' : 'Диадоке';
@@ -373,7 +374,8 @@
     const confirming = Boolean(state.confirmSign);
     konturPlaceholder.hidden = true;
     trialSign.hidden = trialConfirm.hidden = true;
-    const primary = Boolean(state.issuerPicker || state.result.canRetry);
+    const konturDraftAction = state.result.editable && state.result.draftService==='Контур.Логистика';
+    const primary = Boolean(state.issuerPicker || state.result.canRetry || konturDraftAction);
     save.classList.toggle('btn-primary',primary);
     save.classList.toggle('btn-secondary',!primary);
     if (state.issuerOnly || state.issuerPicker) {
@@ -385,8 +387,9 @@
       return;
     }
     close.textContent = confirming ? 'Отмена' : 'Закрыть';
-    save.textContent = state.result.canRetry ? 'Проверить создание' : 'Черновик';
-    konturPlaceholder.hidden = confirming || !(state.result.editable || state.result.draftLocked);
+    save.textContent = state.result.canRetry ? 'Проверить создание'
+      : konturDraftAction ? 'Сохранить черновик в Контуре' : 'Черновик';
+    konturPlaceholder.hidden = confirming || !state.result.trial || !(state.result.editable || state.result.draftLocked);
     konturPlaceholder.disabled = !state.result.trial || state.busy
       || (state.result.draftLocked && state.preparationReadiness!==100);
     const externalDraft = state.result.diadocDraft;
@@ -509,7 +512,7 @@
     const deletedInKontur = state.result.konturDraftDeleted;
     discardTitle.textContent = deletedInKontur ? 'Сбросить привязку?' : 'Откатить черновик?';
     discardQuestion.textContent = deletedInKontur
-      ? 'Черновик уже удалён из Контур.Логистики. ЛК сбросит привязку к рейсу.'
+      ? 'Черновик уже удалён из Контур.Логистики. После сброса данные останутся в форме и будут доступны для редактирования.'
       : state.result.diadocDraft ? 'Неподписанный черновик будет удалён из Диадока.'
         : state.result.phase==='local' ? 'Черновик будет удалён из ЛК.' : 'Учебный черновик будет удалён.';
     discardConfirm.textContent = deletedInKontur ? 'Сбросить' : 'Откатить';
@@ -1383,7 +1386,8 @@
     renderDraftAvailability(state);
     try {
       const {record,revision,sourceRevision} = state.result;
-      const intent = state.result.canRetry ? 'recover' : 'saveDraft';
+      const intent = state.result.canRetry ? 'recover'
+        : state.result.draftService==='Контур.Логистика' ? 'saveKonturDraft' : 'saveDraft';
       const result = await getResult(state,{record,revision,sourceRevision,intent,fields:updates,
         contractSelection:state.contractSelection});
       if (active!==state) return;

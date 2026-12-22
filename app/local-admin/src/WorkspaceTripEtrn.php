@@ -770,7 +770,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
     $observerSources=$sentEzzFields=$draftDefaults=$addressEntries=$selectedAddresses=$storedAddresses=$sourceCatalogs=[];
     $trial=workspace_trip_etrn_identity()['demo'];
-    $draftLocked=$canDraft && ($doc['phase']??null)==='local';
+    $stage=workspace_trip_etrn_stage($doc);
+    $konturDraft=$stage['draft'] && workspace_trip_etrn_kontur_saved($doc);
+    $draftLocked=$canDraft && (($doc['phase']??null)==='local' || $konturDraft);
     $documentInput=$canDraft ? json_decode($doc['document_input']??'null',true,32,JSON_THROW_ON_ERROR) : null;
     $draftSnapshot=$draftLocked && is_array($documentInput['fields']??null) ? $documentInput['fields'] : [];
     $container=workspace_string($trip['H']??'');
@@ -1016,7 +1018,6 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             $edoAddresses[$side]['confirmedAddress']=$address;
         }
     }
-    $stage=workspace_trip_etrn_stage($doc);
     $label=$incomingOnly && !$cancelled && $doc===null ? WORKSPACE_ETRN_INCOMING_ONLY
         : workspace_trip_etrn_cell_label($stage,true,$cancelled,$owner,$issuerEditable);
     $cell=workspace_trip_etrn_cell_status($label,$projection['statuses']??workspace_trip_etrn_status_entries(),$stage);
@@ -1081,9 +1082,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'trial'=>$trial,'diadoc'=>$diadoc,'diadocUnavailable'=>$diadocUnavailable,
         'draftService'=>$kontur ? 'Контур.Логистика' : ($diadoc ? 'Диадок' : null),
         'diadocDraft'=>workspace_trip_etrn_diadoc_is_linked($doc),
-        'konturDraft'=>workspace_trip_etrn_kontur_saved($doc) && $stage['draft'],
+        'konturDraft'=>$konturDraft,
         'konturDraftDeleted'=>($stage['state']??null)==='draft-deleted',
-        'diadocPartial'=>($stage['draft'] && workspace_trip_etrn_kontur_saved($doc) || workspace_trip_etrn_diadoc_is_linked($doc))
+        'diadocPartial'=>($konturDraft || workspace_trip_etrn_diadoc_is_linked($doc))
             && !empty($documentInput['diadocPartial'])];
 }
 
@@ -1141,7 +1142,7 @@ function workspace_trip_etrn_discard(array $table,array $record,array $current):
         wquery('DELETE FROM trip_etrn_trial_responses WHERE operation_id=? AND box_id=?',
             [$current['operation_id'],$current['box_id']]);
     }
-    $keepPreparation=$current['phase']==='local';
+    $keepPreparation=$current['phase']==='local' || workspace_trip_etrn_kontur_saved($current);
     wquery("UPDATE trip_etrn_drafts SET phase='discarded',operation_id=?,revision=revision+1,fields=?,
         document_id=NULL,title_id=NULL,transportation_id=NULL,etrn_uid=NULL,document_input=?,provider_snapshot=NULL,
         diadoc_box_id=NULL,diadoc_message_id=NULL,diadoc_entity_id=NULL
@@ -1291,9 +1292,12 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
     $edits=$body['fields']??null;
     $intent=$body['intent']??'save';
     if (!is_int($revision) || !is_array($edits) || count($edits)>count($definitions)
-        || !in_array($intent,['save','saveDraft','recover','discard'],true) || !in_array($intent,['save','saveDraft'],true) && $edits
+        || !in_array($intent,['save','saveDraft','saveKonturDraft','recover','discard'],true) || !in_array($intent,['save','saveDraft','saveKonturDraft'],true) && $edits
         || $intent==='discard' && ($body['confirmed']??null)!==true) {
         throw new ApiError('etrn_data','Проверьте данные черновика.',422);
+    }
+    if ($intent==='saveKonturDraft' && !$kontur) {
+        throw new ApiError('etrn_kontur_disabled','Создание черновиков в Контур.Логистике отключено.',409);
     }
     $id=(int)$record['id'];
     [$doc,$record]=workspace_transaction(static function() use($id,$table,$identity,$revision,$edits,$body,$intent,$diadoc,$kontur,$definitions): array {
@@ -1304,7 +1308,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         if (workspace_trip_etrn_incoming_only($table,$fresh)) {
             throw new ApiError('etrn_client_incoming_only','Для этого клиента работаем с входящей ЭТрН.',409);
         }
-        $form=workspace_trip_etrn_view($table,$fresh,$draftSources,loadContracts:in_array($intent,['save','saveDraft'],true));
+        $form=workspace_trip_etrn_view($table,$fresh,$draftSources,loadContracts:in_array($intent,['save','saveDraft','saveKonturDraft'],true));
         [$sources,$manualSources,$observerDetails]=$draftSources;
         if (($body['record']??null)!==$id) throw new ApiError('etrn_revision','Рейс изменился. Откройте актуальную строку.',409);
         $current=workspace_trip_etrn_document($id);
@@ -1322,7 +1326,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             workspace_trip_etrn_discard($table,$fresh,$current);
             return [[], $fresh];
         }
-        if ($form['draftLocked'] && ($intent==='saveDraft' || $edits || ($body['contractSelection']??null)!==null)) {
+        if ($form['draftLocked'] && (in_array($intent,['saveDraft','saveKonturDraft'],true) || $edits || ($body['contractSelection']??null)!==null)) {
             throw new ApiError('etrn_draft_locked','Откатите черновик, чтобы изменить поля.',409,['reviewSources'=>true]);
         }
         $submitSavedDraft=$form['draftLocked'] && $intent==='save';
@@ -1395,7 +1399,8 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         }
         $unconfirmedParty=array_filter(array_keys($pairConfirmation),
             static fn(string $field): bool=>workspace_trip_etrn_pair_active($field,$effective));
-        $konturReady=$intent==='save' && $kontur && !$unconfirmedParty && ($effective['consignorInn']??'')!=='' && $identity['inn']!=='';
+        $konturReady=in_array($intent,['save','saveKonturDraft'],true) && $kontur && !$unconfirmedParty
+            && ($effective['consignorInn']??'')!=='' && $identity['inn']!=='';
         if ($kontur && ($effective['consignorEdo']??'')==='') {
             $unconfirmedParty[]='consignorEdo';
             $konturReady=false;
@@ -1411,6 +1416,11 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
                 if (isset($visible[$field])) $unconfirmedParty[]=$field;
                 $konturReady=false;
             }
+        }
+        if ($intent==='saveKonturDraft' && !$konturReady) {
+            $field=reset($unconfirmedParty) ?: 'consignorInn';
+            throw new ApiError('etrn_field',$draftIssue??'Сверьте реквизиты отправителя для сохранения черновика в Контуре.',
+                422,['field'=>$field]);
         }
         $next=$konturReady || ($intent==='save' && $identity['demo'] && !$missing) ? 'pending' : 'local';
         $actor=(int)workspace_current_user()['id'];
@@ -1805,7 +1815,8 @@ function workspace_trip_etrn_verify_edo_address(string $address,?callable $read,
         ?? WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Сверьте регион, населённый пункт, улицу и номер дома.'];
 }
 
-function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $suggestAddress=null,?callable $findAddressByFias=null): never {
+function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $suggestAddress=null,?callable $findAddressByFias=null,
+    ?callable $diadocRequest=null,?callable $konturRequest=null): never {
     require_once __DIR__.'/Vitrine.php';
     $table=workspace_table('vyvoz');
     workspace_trip_etrn_require($table);
@@ -1847,6 +1858,6 @@ function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $
         'syncParties'=>workspace_trip_etrn_sync_parties($table,$record,$body),
         'setIssuer'=>workspace_trip_etrn_set_issuer($table,$record,$body),
         'trialSign'=>workspace_trip_etrn_trial_sign($table,$record,$body),
-        default=>workspace_trip_etrn_save($table,$record,$body),
+        default=>workspace_trip_etrn_save($table,$record,$body,$diadocRequest,$konturRequest),
     }));
 }
