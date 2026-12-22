@@ -398,6 +398,7 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
     if ($fields['vehicle']==='') return [];
     $rawVehicle=trim(workspace_string($values['O']??''));
     $carrierCatalog=$links['S']['id']??null;
+    $assignedCarrier=$carrierId;
     $brands=[];
     $savedBrands=[];
     $trailerType='';
@@ -415,6 +416,10 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
             $fleet=workspace_trip_transport_options(wjson(workspace_client_catalog_metadata('carrier_fleet_'.$carrierId)));
             $tractorKey=workspace_fleet_plate_key($fields['vehicle']);
             $trailerKey=workspace_fleet_plate_key($fields['trailer']);
+            if ($assignedCarrier) {
+                if (isset($fleet['tractors'][$tractorKey])) $sourceCatalogs['vehicle']='Транспорт перевозчика';
+                if (isset($fleet['trailers'][$trailerKey])) $sourceCatalogs['trailer']='Транспорт перевозчика';
+            }
             $brands+=['Марка тягача'=>$fleet['tractors'][$tractorKey]['brand']??'',
                 'Марка полуприцепа'=>$fleet['trailers'][$trailerKey]['brand']??''];
             if (isset($fleet['trailers'][$trailerKey])) {
