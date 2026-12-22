@@ -190,6 +190,9 @@ function workspace_trip_etrn_directory_changes(array $table,array $record,array 
             [$id,$table['id']])->fetch() : $record;
         if (!$fresh) throw new ApiError('not_found','Рейс больше не доступен.',404);
         $form=workspace_trip_etrn_view($table,$fresh,$draft,loadDirectoryFields:false);
+        if (!$apply && $form['trial'] && $form['draftLocked'] && ($body['fields']??null)===[]) {
+            return ['changes'=>[]];
+        }
         if (!$form['editable'] || !workspace_trip_etrn_identity()['demo']) {
             throw new ApiError('forbidden','Обновление справочников перед передачей доступно в учебном контуре.',403);
         }

@@ -265,7 +265,8 @@
     fieldHelp.close();
     for (const {calendar} of state.inputs?.values() ?? []) calendar?.close();
     state.result = result;
-    dialog.toggleAttribute('data-etrn-status-view',!result.editable && !state.issuerOnly);
+    const showDraftFields = result.editable || result.draftLocked;
+    dialog.toggleAttribute('data-etrn-status-view',!showDraftFields && !state.issuerOnly);
     state.preparationReadiness = result.preparationReadiness;
     state.preparationRestricted = result.preparationRestricted;
     state.preparationFailed = false;
@@ -285,6 +286,7 @@
     if (result.stage.code && result.statusCell.fill) window.VitrineDisplay?.paint(statusLabel,result.statusCell.fill);
     state.issuerPicker = null;
     if (result.stage.updatedAt) status.append(node('small',' · '+eventDate(result.stage.updatedAt),'cell-muted'));
+    if (result.draftLocked) status.append(node('small',' · Для правки откатите черновик.','cell-muted'));
     if (result.stage.unconfirmed) status.append(node('small',' · новое состояние уточняется','cell-muted'));
     if (result.diadocUnavailable && !state.issuerOnly) status.append(node('small',' · Диадок не отвечает','cell-muted'));
     if (result.konturDraft && !state.issuerOnly) {
@@ -323,8 +325,7 @@
       save.disabled = state.issuerPicker ? !state.issuerPicker.resolveValue() : false;
       return;
     }
-    if (!result.editable) {
-      if (result.phase==='local' && !result.trial) status.textContent += ' · внешний черновик недоступен';
+    if (!showDraftFields) {
       if (result.stage.code==='checking') {
         const title = result.stage.displayTitle;
         fields.append(node('p',result.stage.actor==='ГИС ЭПД'
@@ -347,11 +348,7 @@
   function renderDraftAvailability(state) {
     const issuerAction = state.issuerPicker || state.issuerOnly;
     if (!issuerAction) {
-      const changed = state.result.phase==='local' && (state.contractSelection?.chosen
-        || Array.from(state.inputs.values()).some(({input,initial,value})=>!input.disabled && initial!==value()));
-      const needsSave = state.result.editable
-        && (state.result.phase!=='local' || changed);
-      save.hidden = Boolean(state.confirmSign) || !(state.result.canRetry || needsSave);
+      save.hidden = Boolean(state.confirmSign) || !(state.result.canRetry || state.result.editable);
     }
     const editable = !save.hidden && state.result.editable && !issuerAction;
     draftReadiness.hidden = !editable || state.busy || state.preparationReadiness===100;
@@ -388,10 +385,10 @@
       return;
     }
     close.textContent = confirming ? 'Отмена' : 'Закрыть';
-    save.textContent = state.result.canRetry ? 'Проверить создание'
-      : state.result.phase==='local' ? 'Сохранить изменения' : 'Черновик';
-    konturPlaceholder.hidden = confirming || !state.result.editable;
-    konturPlaceholder.disabled = !state.result.trial || state.busy;
+    save.textContent = state.result.canRetry ? 'Проверить создание' : 'Черновик';
+    konturPlaceholder.hidden = confirming || !(state.result.editable || state.result.draftLocked);
+    konturPlaceholder.disabled = !state.result.trial || state.busy
+      || (state.result.draftLocked && state.preparationReadiness!==100);
     const externalDraft = state.result.diadocDraft;
     discard.textContent = externalDraft ? 'Откатить создание'
       : state.result.konturDraftDeleted ? 'Сбросить привязку' : 'Откатить черновик';
@@ -414,7 +411,7 @@
 
   konturPlaceholder.addEventListener('click',async ()=>{
     const state = active;
-    if (!state?.result?.trial || !state.result.editable || state.busy) return;
+    if (!state?.result?.trial || konturPlaceholder.hidden || konturPlaceholder.disabled || state.busy) return;
     const edits = preparationEdits(state);
     state.busy = close.disabled = true;
     konturPlaceholder.disabled = true;
@@ -729,8 +726,13 @@
   function renderAddress(state,side,field) {
     const label = addressLabels[side];
     const wrap = renderField(state,side,field,label);
-    if (!state.result.editable) return wrap;
     const input = wrap.querySelector('input');
+    if (!state.result.editable) {
+      const confirmed = Boolean(field.value) && field.value===state.result.edoAddresses?.[side]?.confirmedAddress;
+      input.toggleAttribute('data-etrn-address-confirmed',confirmed);
+      input.toggleAttribute('data-etrn-address-unconfirmed',!confirmed);
+      return wrap;
+    }
     const search = node('button','Подобрать и проверить','btn btn-secondary');
     search.type = 'button';
     search.setAttribute('aria-label','Подобрать и проверить — '+label.toLowerCase());
@@ -1037,7 +1039,7 @@
     label.htmlFor = input.id;
     const help = helpForField(name,displayLabel,input.id,state,field);
     wrap.append(label,window.VitrineFieldHelp.control(control,help),note);
-    const calendar = ['date','datetime-local'].includes(input.type)
+    const calendar = !field.readOnly && ['date','datetime-local'].includes(input.type)
       ? window.VitrineCalendar?.attach(dialog,input,{required:field.required,canOpen:()=>!fields.inert && !input.readOnly})
       : null;
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
