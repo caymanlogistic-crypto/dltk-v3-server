@@ -55,12 +55,15 @@
       source:actual || source,
       get text() {
         const directory = state?.result.directorySources?.[name];
-        const preset = !state?.pendingSourceFields?.has(name) && state?.result.editableDefaultFields?.includes(name);
+        const sourcePending = state?.pendingSourceFields?.has(name);
+        const preset = !sourcePending && state?.result.editableDefaultFields?.includes(name);
+        const prefilled = !sourcePending && state?.result.prefilledFields?.includes(name);
         return [
           actual && source && actual!==source && 'Правило заполнения — '+source+'.',
           text,
           directory && 'Справочник для записи — «'+directory+'». Изменение можно отметить перед передачей.',
           preset && 'Новое значение для следующих ЭТрН можно отметить перед передачей.',
+          prefilled && 'ЛК подставил это значение для текущего рейса.',
         ].filter(Boolean).join(' ');
       },
     },id);
@@ -642,7 +645,7 @@
 
   function updateProgress(state) {
     const directoryFields = new Set(state.result.directorySourceFields);
-    const defaultFields = new Set(state.result.editableDefaultFields);
+    const prefilledFields = new Set([...(state.result.editableDefaultFields ?? []),...(state.result.prefilledFields ?? [])]);
     const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
     if (state.contractPicker) refreshContracts(state,value);
     for (const [role,element] of state.partyNames) element.title = element.textContent = value(role);
@@ -683,13 +686,13 @@
         const issue = !inactive.has(name) && (state.fieldErrors.has(name) || review);
         if (input) {
           const invalid = mandatory && !current || issue || state.fieldErrors.has(name) && (
-            directoryFields.has(name) || defaultFields.has(name) || Boolean(state.result.directorySources?.[name])
+            directoryFields.has(name) || prefilledFields.has(name) || Boolean(state.result.directorySources?.[name])
           );
           const addressStatus = input.hasAttribute('data-etrn-address-confirmed') || input.hasAttribute('data-etrn-address-failed');
           const sourceKnown = current!=='' && !invalid && !addressStatus && !state.pendingSourceFields.has(name);
           input.toggleAttribute('data-etrn-missing',invalid);
           input.toggleAttribute('data-etrn-directory-source',sourceKnown && directoryFields.has(name));
-          input.toggleAttribute('data-etrn-editable-default',sourceKnown && !field.readOnly && defaultFields.has(name) && !directoryFields.has(name));
+          input.toggleAttribute('data-etrn-editable-default',sourceKnown && !field.readOnly && prefilledFields.has(name) && !directoryFields.has(name));
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
           if (invalid || input.hasAttribute('data-etrn-address-failed')) input.setAttribute('aria-invalid','true');
@@ -1162,6 +1165,7 @@
           state.result.directorySources = result.directorySources;
           state.result.directorySourceFields = result.directorySourceFields;
           state.result.editableDefaultFields = result.editableDefaultFields;
+          state.result.prefilledFields = result.prefilledFields;
           state.pendingSourceFields.clear();
           state.fieldErrors = new Set([...result.invalidFields,...result.missingFields]);
         }

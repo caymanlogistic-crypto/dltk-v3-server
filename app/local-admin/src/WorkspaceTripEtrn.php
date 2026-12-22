@@ -715,9 +715,10 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     $directorySources=$view['trial'] ? workspace_trip_etrn_directory_field_sources($table,$record,$fields,$draftSources,$effective) : [];
     $catalogFields=workspace_trip_etrn_matching_field_sources($draftSources['catalogSourceValues'],$effective,$edits);
     $defaultFields=workspace_trip_etrn_matching_field_sources($draftSources['editableDefaults'],$effective,$edits);
+    $prefilledFields=$view['trial'] ? workspace_trip_etrn_prefilled_fields($fields,$sources,$effective,$edits) : [];
     return ['readiness'=>$readiness,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,'preparationRestricted'=>$restricted,
         'directoryWritableFields'=>array_keys($directorySources),'directorySources'=>(object)$directorySources,
-        'directorySourceFields'=>$catalogFields,'editableDefaultFields'=>$defaultFields,
+        'directorySourceFields'=>$catalogFields,'editableDefaultFields'=>$defaultFields,'prefilledFields'=>$prefilledFields,
         'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($effective,$fields)),
         'transportCapacities'=>(object)$capacities,'transportValues'=>(object)$transportValues,'phoneValues'=>(object)$phones];
 }
@@ -725,6 +726,15 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
 function workspace_trip_etrn_matching_field_sources(array $sources,array $values,array $manual=[]): array {
     return array_keys(array_filter(array_diff_key($sources,$manual),static fn(string $name): bool=>
         $sources[$name]!=='' && $sources[$name]===($values[$name]??null),ARRAY_FILTER_USE_KEY));
+}
+
+function workspace_trip_etrn_prefilled_fields(array $fields,array $sources,array $values,array $edits=[]): array {
+    $prefilled=array_intersect_key($sources,array_fill_keys(['forwarder','loaderMode','loadingOwnerMode'],true));
+    foreach (WORKSPACE_ETRN_PHONE_FIELDS as $name) {
+        if (($values[$name]??null)===WORKSPACE_ETRN_PHONE_NOT_SPECIFIED) $prefilled[$name]=WORKSPACE_ETRN_PHONE_NOT_SPECIFIED;
+    }
+    $eligible=array_filter($fields,static fn(array $field): bool=>!$field['readOnly'] && !$field['manual']);
+    return workspace_trip_etrn_matching_field_sources(array_intersect_key($prefilled,$eligible),$values,$edits);
 }
 
 function workspace_trip_etrn_view(array $table,array $record,?array &$draftSources=null,bool $refreshParties=false,?array $projection=null,
@@ -1021,6 +1031,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'directoryWritableFields'=>array_keys($directorySources),'directorySources'=>(object)$directorySources,
         'directorySourceFields'=>workspace_trip_etrn_matching_field_sources($catalogSourceValues,$values),
         'editableDefaultFields'=>workspace_trip_etrn_matching_field_sources($editableDefaults,$values),
+        'prefilledFields'=>$trial && $editable ? workspace_trip_etrn_prefilled_fields($fields,$sources,$values) : [],
         'carrierNameLookup'=>$carrierNameLookup,
         'trialSigning'=>$projection===null && !$cancelled ? workspace_trip_etrn_trial_signing_info($doc,$incomingOnly) : null,
         'contractChoices'=>$contractChoices,'canChooseContract'=>$canChooseContract,
