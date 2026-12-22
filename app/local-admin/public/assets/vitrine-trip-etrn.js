@@ -30,6 +30,7 @@
   const addressTitle = addressDialog.querySelector('#trip-etrn-address-title');
   const addressOriginal = addressDialog.querySelector('[data-etrn-address-original]');
   const addressSearch = addressDialog.querySelector('[data-etrn-address-search]');
+  const addressSaveNote = addressDialog.querySelector('[data-etrn-address-save-note]');
   const addressMessage = addressDialog.querySelector('[data-etrn-address-message]');
   const addressCancel = addressDialog.querySelector('[data-etrn-address-cancel]');
   const addressSubmit = addressDialog.querySelector('[data-etrn-address-submit]');
@@ -432,7 +433,7 @@
     const usesDefaults = response.changes.some(change=>change.kind==='default');
     directoryTitle.textContent = usesDefaults ? 'Сохранить выбранные изменения?' : 'Добавить/обновить информацию в справочниках?';
     directoryIntro.textContent = usesDefaults
-      ? 'Отметьте, что сохранить. Новые значения по умолчанию будут использоваться в следующих ЭТрН.'
+      ? 'Отметьте, что сохранить. Выбранные значения по умолчанию станут общими для всех менеджеров в новых ЭТрН.'
       : 'Отметьте изменения, которые нужно сохранить.';
     directoryList.replaceChildren();
     directoryError.hidden = true;
@@ -828,11 +829,14 @@
     field.id = 'trip-etrn-address-query';
     field.maxLength = state.inputs.get(side).input.maxLength;
     field.placeholder = 'Населённый пункт, улица, дом';
-    field.setAttribute('aria-describedby',addressMessage.id);
+    field.setAttribute('aria-describedby',[binding?.canCheck ? addressSaveNote.id : null,addressMessage.id].filter(Boolean).join(' '));
     addressSearch.append(select.element);
     addressTitle.textContent = addressLabels[side];
     addressOriginal.hidden = !binding?.originalAddress || binding.originalAddress===initial;
     addressOriginal.textContent = addressOriginal.hidden ? '' : 'В справочнике — '+binding.originalAddress;
+    addressSaveNote.hidden = !binding?.canCheck;
+    addressSaveNote.textContent = addressSaveNote.hidden ? '' : 'После подтверждения адрес и код ФИАС сохранятся в справочнике '
+      +(side==='origin' ? '«Терминалы».' : '«Точки выгрузки».');
     addressSubmit.textContent = binding?.canCheck ? 'Проверить в Контуре' : 'Применить к рейсу';
     const priorError = state.addressErrors.get(side);
     const failed = priorError?.value===initial;
