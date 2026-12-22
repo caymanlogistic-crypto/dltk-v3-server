@@ -283,6 +283,27 @@ expect_etrn(workspace_trip_etrn_address_details($address,[$building])===['Zip'=>
     'City'=>'г Москва','Street'=>'ул Учебная','Building'=>'7 стр 2'],'Resolve an exact normalized address');
 $withDistrict=['address'=>'127000, город Москва, Учебный район, улица Учебная, дом 7 строение 2',
     'city_district'=>'Учебный район']+$building;
+expect_etrn(workspace_trip_etrn_dadata_suggestion_address([
+    'address'=>'127000, г Москва, Очаково-Матвеевское р-н, ул Учебная, д 7 стр 2, кв. 6',
+    'city_district'=>'р-н Очаково-Матвеевское','flat'=>'6',
+]+$building)==='127000, г Москва, ул Учебная, д 7 стр 2',
+    'Moscow ETRN suggestions keep the building and remove the named district and matched apartment.');
+expect_etrn(workspace_trip_etrn_dadata_suggestion_address([
+    'address'=>'127000, г Москва, р-н Кунцево, ул Учебная, д 7, корп 2',
+    'city_district'=>'Кунцево район',
+]+$building)==='127000, г Москва, ул Учебная, д 7, корп 2',
+    'Moscow ETRN suggestions recognize the other district spelling and preserve a separate block.');
+foreach (['50'=>'Московская обл','40'=>'Калужская обл'] as $region=>$label) {
+    $regional='143999, '.$label.', Учебный р-н, г Учебный, ул Учебная, д 7, кв 6';
+    expect_etrn(workspace_trip_etrn_dadata_suggestion_address([
+        'address'=>$regional,'city'=>'г Учебный','region_kladr_id'=>$region.'00000000000',
+        'city_district'=>'Учебный р-н','flat'=>'6',
+    ]+$building)===$regional,'ETRN suggestions preserve regional districts and other address parts outside Moscow.');
+}
+$differentApartment='127000, г Москва, р-н Другой, ул Учебная, д 7, кв. 8';
+expect_etrn(workspace_trip_etrn_dadata_suggestion_address([
+    'address'=>$differentApartment,'city_district'=>'Кунцево район','flat'=>'6',
+]+$building)===$differentApartment,'Only a district and an apartment backed by the structured suggestion may be removed.');
 expect_etrn(workspace_trip_etrn_address_details($address,[$withDistrict])===workspace_trip_etrn_address_details($address,[$building]),
     'DaData may add a separately identified administrative district');
 expect_etrn(workspace_trip_etrn_address_details(str_replace('Москва,','Москва, Другой район,',$address),[$withDistrict])===[],

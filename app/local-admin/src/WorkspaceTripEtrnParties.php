@@ -423,6 +423,11 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
             && in_array($abbr,['м.о.','м.р-н','муниципальный округ','муниципальный район'],true)) {
             $keys[]=workspace_trip_etrn_gar_component_key($value.' район');
         }
+        if ($name==='MunicipalDistrict' && empty($resolved['City']['Name']) && !empty($resolved['Settlement']['Name'])
+            && in_array($abbr,['м.о.','муниципальный округ'],true)) {
+            // Some address suggestions name the municipality as a city. The separate settlement must still match.
+            $keys[]=workspace_trip_etrn_gar_component_key('г '.$value);
+        }
         $parts[$name]=array_unique($keys);
     }
     if ($region==='77') $parts['City']??=['москва'];

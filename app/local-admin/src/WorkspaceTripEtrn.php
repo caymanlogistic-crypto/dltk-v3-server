@@ -1553,6 +1553,41 @@ function workspace_trip_etrn_edo_address_binding(array $table,array $record,stri
     return [$entryId,$catalogId,$sources['ordinaryAddresses'][$side]];
 }
 
+function workspace_trip_etrn_dadata_suggestion_address(array $item): ?string {
+    if (!is_string($item['address']??null)) return null;
+    $address=trim($item['address']);
+    foreach (['house','street','region_kladr_id','city','city_district','flat'] as $name) {
+        if (isset($item[$name]) && !is_string($item[$name])) return $address;
+    }
+    $house=trim($item['house']??'');
+    $street=workspace_trip_etrn_gar_component_key($item['street']??'');
+    if ($house==='' || $street==='' || !preg_match('/^77[0-9]*$/D',$item['region_kladr_id']??'')
+        || workspace_trip_etrn_gar_component_key($item['city']??'')!=='москва') return $address;
+
+    $parts=array_map('trim',explode(',',$address));
+    $keys=array_map('workspace_trip_etrn_gar_component_key',$parts);
+    $cityIndex=array_search('москва',$keys,true);
+    $streetIndex=array_search($street,$keys,true);
+    if ($cityIndex===false || $streetIndex===false || $streetIndex<=$cityIndex) return $address;
+    $housePattern='~^(?:д(?:ом)?|зд(?:ание)?|влд?|владение|домовладение)\.?\h*'.preg_quote($house,'~').'(?=\h|$)~ui';
+    if (!preg_grep($housePattern,array_slice($parts,$streetIndex+1))) return $address;
+
+    $district=workspace_trip_etrn_gar_component_key($item['city_district']??'');
+    $remove=[];
+    foreach (array_slice($parts,0,$streetIndex,true) as $index=>$part) {
+        if ($district!=='' && $keys[$index]===$district
+            && preg_match('/^(?:район|р-н)\.?\h+|\h+(?:район|р-н)\.?$/uiD',$part)) {
+            $remove[$index]=true;
+        }
+    }
+    $flat=trim($item['flat']??'');
+    $tail=array_key_last($parts);
+    if ($flat!=='' && preg_match('~^(?:кв|квартира)\.?\h+(?:№\h*)?'.preg_quote($flat,'~').'$~uiD',$parts[$tail])) {
+        $remove[$tail]=true;
+    }
+    return $remove ? implode(', ',array_diff_key($parts,$remove)) : $address;
+}
+
 function workspace_trip_etrn_suggest_edo_address(array $table,array $record,array $body,?callable $suggest=null): array {
     workspace_role_matrix_require('trip.etrn.prepare');
     $side=$body['side']??null;
@@ -1583,10 +1618,8 @@ function workspace_trip_etrn_suggest_edo_address(array $table,array $record,arra
     workspace_trip_etrn_edo_address_binding($table,$fresh,$side,$stamp);
     $addresses=[];
     foreach ($results as $item) {
-        $address=$item['address']??null;
-        if (!is_string($address)) continue;
-        $address=trim($address);
-        if (!workspace_trip_etrn_address_line_valid($address)) continue;
+        $address=is_array($item) ? workspace_trip_etrn_dadata_suggestion_address($item) : null;
+        if ($address===null || !workspace_trip_etrn_address_line_valid($address)) continue;
         $addresses[mb_strtolower($address,'UTF-8')]??=$address;
         if (count($addresses)===$limit) break;
     }

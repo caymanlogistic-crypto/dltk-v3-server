@@ -56,6 +56,30 @@ $withoutPhones=array_replace($f,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,WORK
     'loadingOwnerMode'=>'2','loadingOwnerName'=>'Учебный владелец','loadingOwnerInn'=>'7721581040',
 ]);
 $garCode='00000000-0000-4000-8000-000000000001';
+$municipalSettlementAddress='142324, Московская обл, г Чехов, деревня Люторецкое, тер Промзона Люторецкое, влд 1а стр 1';
+$municipalSettlementGar=[
+    'FiasId'=>$garCode,'ZipCode'=>'142324','RegionCode'=>'50',
+    'MunicipalDistrict'=>['Abbreviation'=>'м.о.','Name'=>'Чехов'],
+    'Settlement'=>['Abbreviation'=>'д.','Name'=>'Люторецкое'],
+    'PlanningStructure'=>['Abbreviation'=>'тер.','Name'=>'Промзона Люторецкое'],
+    'Garhouse'=>['Abbreviation'=>'влд','Number'=>'1а','AddAbbreviation1'=>'стр','AddNumber1'=>'1'],
+];
+expect_draft(workspace_trip_etrn_gar_response_code($municipalSettlementAddress,$municipalSettlementGar)===$garCode,
+    'A matching municipal district can explain a city label when GAR identifies the separate settlement');
+foreach ([
+    ['г Чехов','г Серпухов'],['г Чехов','Чехов'],['деревня Люторецкое, ',''],
+    ['деревня Люторецкое','деревня Другая'],['тер Промзона Люторецкое','тер Складская'],
+    ['влд 1а','д 1а'],['влд 1а','влд 2а'],['стр 1','стр 2'],['142324','142325'],['Московская обл','Московская обл, г Москва'],
+] as [$from,$to]) {
+    expect_draft(workspace_trip_etrn_gar_response_code(str_replace($from,$to,$municipalSettlementAddress),$municipalSettlementGar)==='',
+        'The municipal alias does not accept a missing or conflicting address component: '.$from.' → '.$to);
+}
+expect_draft(workspace_trip_etrn_gar_response_code($municipalSettlementAddress,
+    ['Settlement'=>[]]+$municipalSettlementGar)===''
+    && workspace_trip_etrn_gar_response_code($municipalSettlementAddress,
+        ['City'=>['Abbreviation'=>'г.','Name'=>'Другой город']]+$municipalSettlementGar)==='',
+    'The municipal alias requires a separate settlement and does not stand in for an explicit GAR city');
+
 $mixedAddress=array_replace($f,['destinationAddressCode'=>$garCode,'destinationZip'=>'','destinationBuilding'=>'']);
 $mixedDocument=new DOMDocument();
 expect_draft($mixedDocument->loadXML(workspace_trip_etrn_diadoc_xml($mixedAddress)),'Mixed address XML');
