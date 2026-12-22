@@ -156,8 +156,7 @@ function workspace_trip_etrn_xml_party(DOMElement $parent,string $tag,array $fie
     return $node;
 }
 
-function workspace_trip_etrn_xml_address(DOMElement $parent,string $tag,array $fields,string $name): void {
-    $mode=workspace_trip_etrn_address_mode($fields,$name);
+function workspace_trip_etrn_xml_address(DOMElement $parent,string $tag,array $fields,string $name,string $mode): void {
     $node=workspace_trip_etrn_xml_node($parent,$tag,$mode==='text' ? [] : ['Comment'=>$fields[$name]]);
     $node=workspace_trip_etrn_xml_node($node,'AddressLogisticsWaybill');
     if ($mode==='code') {
@@ -187,8 +186,12 @@ function workspace_trip_etrn_xml_name(string $text): array {
 function workspace_trip_etrn_diadoc_xml(array $f): string {
     $f+=array_fill_keys(array_keys(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS),'')+['container'=>''];
     $values=$f;
+    $addressModes=[];
     foreach (['origin','destination'] as $side) {
-        if (workspace_trip_etrn_address_mode($f,$side)==='structured') continue;
+        $mode=workspace_trip_etrn_address_line_valid($f[$side]) ? 'text' : workspace_trip_etrn_address_mode($f,$side);
+        $addressModes[$side]=$mode;
+        if ($mode==='structured') continue;
+        if ($mode==='text') unset($values[$side.'AddressCode']);
         foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) unset($values[$side.$part]);
     }
     foreach ($values as $name=>$value) workspace_trip_etrn_diadoc_validate($name,$value);
@@ -217,7 +220,7 @@ function workspace_trip_etrn_diadoc_xml(array $f): string {
     }
     $consignee=workspace_trip_etrn_xml_node($waybill,'ConsigneeInfo');
     workspace_trip_etrn_xml_party($consignee,'Consignee',$f,'consignee');
-    workspace_trip_etrn_xml_address($consignee,'DeliveryAddres',$f,'destination');
+    workspace_trip_etrn_xml_address($consignee,'DeliveryAddres',$f,'destination',$addressModes['destination']);
     $cargo=workspace_trip_etrn_xml_node($waybill,'CargoInfo');
     $descriptions=workspace_trip_etrn_xml_node($cargo,'ItemDescriptions');
     $item=workspace_trip_etrn_xml_node($descriptions,'ItemDescription',['Name'=>$f['cargoName'],'Condition'=>$f['cargoCondition'],
@@ -255,7 +258,7 @@ function workspace_trip_etrn_diadoc_xml(array $f): string {
     }
     $loading=workspace_trip_etrn_xml_node($waybill,'LoadingInfo',$times+[
         'GrossWeight'=>$mass($f['gross']),'NumberOfPlaces'=>$f['loadingPlaces'],'WeighingMethod'=>$f['weightMethod']]);
-    workspace_trip_etrn_xml_address($loading,'ActualLoadingAddress',$f,'origin');
+    workspace_trip_etrn_xml_address($loading,'ActualLoadingAddress',$f,'origin',$addressModes['origin']);
     $party=workspace_trip_etrn_xml_node($loading,'LoadingPartyDetails',['MatchingShipper'=>$f['loaderMode']]);
     $owner=workspace_trip_etrn_xml_node($loading,'LoadingOwnerDetails',['Type'=>$f['loadingOwnerMode'],
         'OwnerInfoAbsenceReason'=>$f['loadingOwnerMode']==='3' ? $f['loadingOwnerReason'] : '']);

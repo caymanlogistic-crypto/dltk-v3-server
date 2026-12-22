@@ -4984,10 +4984,11 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:8px;
 }
 #trip-etrn-dialog .vitrine-etrn-address-line > .btn { min-block-size:var(--control-h); }
-:is(#trip-etrn-dialog,#trip-etrn-address-picker) [data-etrn-address-confirmed] {
+:is(#trip-etrn-dialog,#trip-etrn-address-picker) [data-etrn-address-confirmed],
+#directory-address-card [data-address-tone="success"] {
   background:var(--vitrine-preset-green); color:var(--vitrine-preset-green-ink,var(--text-main));
 }
-#trip-etrn-dialog [data-etrn-address-failed] {
+#trip-etrn-dialog [data-etrn-address-failed], #directory-address-card [data-address-tone="error"] {
   background:var(--vitrine-preset-red); color:var(--vitrine-preset-red-ink,var(--text-main));
 }
 .vitrine #trip-etrn-address-picker { width:min(660px,calc(100vw - 24px)); }

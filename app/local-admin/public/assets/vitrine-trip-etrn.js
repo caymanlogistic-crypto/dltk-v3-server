@@ -748,17 +748,23 @@
     return wrap;
   }
 
+  function addressFailure(state,side,value) {
+    const failure = state.addressErrors.get(side);
+    if (failure?.value===value) return failure.message;
+    const binding = state.result.edoAddresses?.[side];
+    return value===binding?.originalAddress ? (binding.confirmationIssue ?? '') : '';
+  }
+
   function paintAddress(state,side) {
     const {input,search,feedback,describedBy} = state.addressControls.get(side);
     const value = input.value.trim();
-    const failure = state.addressErrors.get(side);
-    const failed = failure?.value===value;
+    const failed = Boolean(addressFailure(state,side,value));
     const binding = state.result.edoAddresses?.[side];
     const confirmed = !failed && Boolean(value) && value===binding?.confirmedAddress;
     input.toggleAttribute('data-etrn-address-confirmed',confirmed);
     input.toggleAttribute('data-etrn-address-failed',failed);
-    const addressStatus = confirmed ? 'Контур подтвердил адрес для ЭДО.'
-      : failed ? 'Контур не подтвердил адрес для ЭДО. Причина в окне подбора.' : '';
+    const addressStatus = confirmed ? 'Адрес для ЭДО подтверждён.'
+      : failed ? 'Адрес для ЭДО не подтверждён. Причина в окне подбора.' : '';
     if (feedback.textContent!==addressStatus) feedback.textContent = addressStatus;
     const descriptions = [describedBy,addressStatus ? feedback.id : null].filter(Boolean).join(' ');
     if (descriptions) input.setAttribute('aria-describedby',descriptions);
@@ -778,9 +784,9 @@
   function updateAddressAction(picker) {
     const field = picker.select.field;
     const address = field.value.trim();
-    const confirmed = Boolean(address) && address===picker.binding?.confirmedAddress;
+    const confirmed = !field.hasAttribute('data-etrn-address-error') && Boolean(address) && address===picker.binding?.confirmedAddress;
     field.toggleAttribute('data-etrn-address-confirmed',confirmed);
-    const message = confirmed ? 'Контур подтвердил адрес для ЭДО.' : '';
+    const message = confirmed ? 'Адрес для ЭДО подтверждён.' : '';
     if (addressVerified.textContent!==message) addressVerified.textContent = message;
     addressSubmit.disabled = picker.pending || !address || confirmed;
   }
@@ -817,7 +823,7 @@
         if (!current()) return;
         if (!suggestions.length) {
           if (!addressMessage.hasAttribute('data-etrn-address-error')) {
-            showAddressMessage('Вариантов нет. Допишите адрес и проверьте его в Контуре.');
+            showAddressMessage('Вариантов нет. Уточните адрес и проверьте его.');
           }
           return;
         }
@@ -825,7 +831,7 @@
         if (document.activeElement===field && !addressMessage.hasAttribute('data-etrn-address-error')) picker.select.open();
       } catch {
         if (current() && !addressMessage.hasAttribute('data-etrn-address-error')) {
-          showAddressMessage('Подсказки недоступны. Можно ввести адрес и проверить его в Контуре.');
+          showAddressMessage('Подсказки недоступны. Введите адрес вручную.');
         }
       } finally {
         if (picker.request===controller) {
@@ -847,8 +853,7 @@
     const select = window.VitrineSelect.create([],initial,{
       searchable:true,highlightOnOpen:false,
       onSelect() {
-        showAddressMessage();
-        updateAddressAction(picker);
+        refreshAddressMessage();
       }
     });
     const picker = {state,side,binding,select,returnTo:state.addressControls.get(side).search};
@@ -866,15 +871,16 @@
     addressOriginal.hidden = !binding?.originalAddress;
     addressOriginal.textContent = addressOriginal.hidden ? '' : 'Запись в справочнике — '+binding.originalAddress;
     addressDialog.toggleAttribute('data-etrn-address-can-check',Boolean(binding?.canCheck));
-    addressSubmitLabel.textContent = binding?.canCheck ? 'Проверить в Контуре' : 'Применить к рейсу';
+    addressSubmitLabel.textContent = binding?.canCheck ? 'Проверить адрес' : 'Применить к рейсу';
     addressSubmit.setAttribute('aria-busy','false');
-    const priorError = state.addressErrors.get(side);
-    const failed = priorError?.value===initial;
-    showAddressMessage(limitation || (failed ? priorError.message : ''),!limitation && failed);
-    updateAddressAction(picker);
-    field.addEventListener('input',()=>{
-      showAddressMessage(limitation);
+    function refreshAddressMessage() {
+      const priorError = addressFailure(state,side,field.value.trim());
+      showAddressMessage(limitation || priorError,!limitation && Boolean(priorError));
       updateAddressAction(picker);
+    }
+    refreshAddressMessage();
+    field.addEventListener('input',()=>{
+      refreshAddressMessage();
       searchAddresses(picker);
     });
     addressDialog.showModal();
@@ -920,11 +926,18 @@
     picker.pending = state.busy = addressSubmit.disabled = addressCancel.disabled = true;
     addressSubmit.setAttribute('aria-busy','true');
     select.element.inert = true;
-    showAddressMessage('Проверяем адрес в Контуре…');
+    showAddressMessage('Проверяем адрес…');
     try {
       const result = await getResult(state,{intent:'checkEdoAddress',side,address,stamp:binding.stamp});
       if (active!==state || addressPicker!==picker) return;
-      if (!result.confirmed) throw new Error(result.message);
+      if (!result.confirmed) {
+        if (result.form) {
+          picker.binding = result.form.edoAddresses?.[side] ?? binding;
+          reviewSources(state,result.form,updates,true);
+          updateRow(state,result.form);
+        }
+        throw new Error(result.message);
+      }
       state.addressErrors.delete(side);
       delete updates[side];
       state.busy = false;
@@ -933,7 +946,7 @@
       addressDialog.close();
     } catch (problem) {
       if (active===state && addressPicker===picker) {
-        const message = problem.message || 'Не удалось проверить адрес в Контуре.';
+        const message = problem.message || 'Не удалось проверить адрес.';
         state.addressErrors.set(side,{value:address,message});
         showAddressMessage(message,true);
       }

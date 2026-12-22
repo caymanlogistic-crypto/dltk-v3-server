@@ -1054,6 +1054,63 @@ $normalized=workspace_trip_etrn_enrich_addresses(['destination'=>$raw],$labels,$
 expect_etrn($normalized['destination']===$expected && $normalized['destinationZip']==='142143',
     'An in-progress T1 retains the exact address snapshot on retry');
 
+$dadataAddress='142324, Московская обл, г Чехов, деревня Люторецкое, тер Промзона Люторецкое, влд 1а стр 1';
+$dadataHouse=[
+    'address'=>$dadataAddress,'fias_id'=>$fias,'house_fias_id'=>$fias,'fias_level'=>'8',
+    'country_iso_code'=>'RU','postal_code'=>'142324','region_kladr_id'=>'5000000000000',
+    'region'=>'Московская обл','city'=>'г Чехов','settlement'=>'тер Промзона Люторецкое (деревня Люторецкое)',
+    'house_type'=>'влд','house'=>'1а','block_type'=>'стр','block'=>'1',
+];
+$calls=0;
+$dadataCheck=workspace_directory_address_dadata_check($dadataAddress,static function(string $query,int $limit) use($dadataAddress,$dadataHouse,&$calls): array {
+    expect_etrn($query===$dadataAddress && $limit===1,'Verify the exact selected address with a single DaData result');
+    ++$calls;
+    return [$dadataHouse];
+});
+expect_etrn($calls===1 && $dadataCheck['state']==='confirmed' && $dadataCheck['confirmationMethod']==='dadata'
+    && $dadataCheck['checkedAt']!=='' && workspace_directory_edo_address($dadataAddress,$dadataCheck)
+    ===['address'=>$dadataAddress,'code'=>'','parts'=>[]],'A fully confirmed house gives its normalized address line without a structured address override');
+
+$plotAddress='142435, Московская обл, г Ногинск, деревня Тимохово, ул Совхозная, уч 25';
+$plotPlace=[
+    'country_iso_code'=>'RU','postal_code'=>'142435','region_kladr_id'=>'5000000000000',
+    'region'=>'Московская обл','city'=>'г Ногинск','settlement'=>'деревня Тимохово','street'=>'ул Совхозная',
+];
+$plot=$plotPlace+['address'=>$plotAddress,'stead_type'=>'уч','stead'=>'25','fias_id'=>$fias,'stead_fias_id'=>$fias,'fias_level'=>'75'];
+expect_etrn(workspace_directory_address_dadata_check($plotAddress,static fn()=>[$plot])['state']==='confirmed',
+    'A plot with its own matching FIAS code and explicit structured number is confirmed');
+$streetOnly=str_replace('уч 25','д 25уч',$plotAddress);
+$streetResult=$plotPlace+['address'=>$streetOnly,'house_type'=>'д','house'=>'25уч','fias_id'=>$fias,'fias_level'=>'7'];
+foreach ([
+    [$streetOnly,[$streetResult],'25уч'],
+    [$plotAddress,[array_replace($plot,['stead_fias_id'=>null])],'код ФИАС участка'],
+    [$dadataAddress,[array_replace($dadataHouse,['settlement'=>'деревня Другая'])],'населённый пункт'],
+    [$dadataAddress,[array_replace($dadataHouse,['street'=>'ул Другая'])],'улицу'],
+    [$dadataAddress,[array_replace($dadataHouse,['region'=>'Тульская обл'])],'регион'],
+    [$dadataAddress,[array_replace($dadataHouse,['city'=>['name'=>'г Чехов']])],'населённый пункт'],
+    [$dadataAddress,[array_replace($dadataHouse,['fias_level'=>['8']])],'не подтвердила дом'],
+    [str_replace('стр 1','стр 2',$dadataAddress),[$dadataHouse],'влд 1а стр 1'],
+    [str_replace('142324','142325',$dadataAddress),[$dadataHouse],'142324 вместо 142325'],
+    [str_replace('г Чехов','г Серпухов',$dadataAddress),[$dadataHouse],'г Чехов'],
+    [$dadataAddress,[$dadataHouse,$dadataHouse],'один точный адрес'],
+] as [$query,$suggestions,$hint]) {
+    $review=workspace_directory_address_dadata_check($query,static fn()=>$suggestions);
+    expect_etrn($review['state']==='review' && str_contains($review['reason'],$hint)
+        && workspace_directory_edo_address($query,$review)===null,'Refuse uncertain DaData evidence with a concrete reason: '.$hint);
+}
+$withContact=$dadataAddress.', support@example.invalid';
+$contactReview=workspace_directory_address_dadata_check($withContact,static fn()=>throw new LogicException('Contact must not reach DaData'));
+expect_etrn($contactReview['state']==='review','A point with contacts can be stored without sending them to DaData');
+$_SESSION['directoryAddressChoices']['qa-dadata']=['scope'=>$directoryScope,'record'=>$dadataCheck,'revision'=>29,'until'=>time()+60];
+expect_etrn(workspace_directory_address_card_selection('qa-dadata',$directoryScope,$dadataAddress,29)===$dadataCheck,
+    'A verified directory choice remains bound to its entry revision');
+try {
+    workspace_directory_address_card_selection('qa-dadata',$directoryScope,$dadataAddress,30);
+    throw new RuntimeException('An outdated directory choice can replace the newer address confirmation');
+} catch (ApiError $error) {
+    expect_etrn($error->httpStatus===409,'Reject a directory choice after another route changed the address');
+}
+
 $transportation='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 $t1='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 $t3='cccccccc-cccc-4ccc-8ccc-cccccccccccc';

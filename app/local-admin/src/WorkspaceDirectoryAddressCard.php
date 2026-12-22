@@ -49,24 +49,35 @@ function workspace_directory_address_card_endpoint(?callable $dadata=null,?calla
     }
     $scope=[$catalogId,$entryId,$clientId,$fromClient];
     if ($method==='GET') {
-        $normalized=workspace_directory_address_card_result($address,$entryId);
+        $normalized=workspace_directory_address_card_result($address,$entryId,$stored);
+        $verified=workspace_directory_edo_address($address,$normalized);
         json_response(['kind'=>$kind,'entryId'=>$entryId,'revision'=>(int)$entry['revision'],
-            'address'=>$address,'clientId'=>$clientId,'confirmed'=>workspace_trip_etrn_gar_id($normalized['konturFiasId']??null)!=='']);
+            'address'=>$address,'clientId'=>$clientId,'confirmed'=>$verified!==null,'confirmedAddress'=>$verified['address']??null,
+            'confirmationMethod'=>$verified===null ? null : ($normalized['confirmationMethod']??'kontur'),
+            'confirmationIssue'=>$verified===null ? workspace_directory_address_confirmation_issue($address,$stored) : null]);
     }
     $newAddress=trim($terminal ? workspace_terminal_address_input($body['address']??null) : workspace_unload_text($body['address']??null,6000,true));
     $action=$body['action']??'';
-    if ($action==='check') json_response(workspace_directory_address_card_check($scope,$newAddress,$entryId,$dadata,$kontur,$yandex));
-    if ($action==='verify') json_response(workspace_directory_address_card_verify($body['choice']??'',$scope,$newAddress,$kontur,
-        acceptedZip:is_string($body['acceptedZip']??null) ? $body['acceptedZip'] : '',dadata:$dadata,yandex:$yandex));
+    if ($action==='check') json_response(workspace_directory_address_card_check($scope,$newAddress,$entryId,$dadata,$address,(int)$entry['revision']));
+    if ($action==='verify') {
+        $token=$body['choice']??null;
+        if (!is_string($token)) throw new ApiError('address_choice','Выберите адрес для ЭДО.');
+        $choice=workspace_directory_address_card_selection($token,$scope,$newAddress,(int)$entry['revision']);
+        $verified=workspace_directory_edo_address($newAddress,$choice);
+        if ($verified===null) throw new ApiError('address_unconfirmed','Сначала проверьте адрес.',422);
+        json_response(['confirmed'=>true,'address'=>$verified['address'],'parts'=>$verified['parts'],
+            'konturFiasId'=>$choice['konturFiasId']??'','confirmationMethod'=>$choice['confirmationMethod']??'kontur',
+            'message'=>'Адрес подтверждён.']);
+    }
     if ($action!=='save') throw new ApiError('invalid_action','Проверьте действие.');
     $revision=$body['revision']??null;
     if (!is_int($revision) || $revision!==(int)$entry['revision']) workspace_directory_conflict();
     $choice=$body['choice']??'';
     if (!is_string($choice)) throw new ApiError('address_choice','Выберите адрес для ЭДО.');
-    $normalized=$choice==='' ? null : workspace_directory_address_card_selection($choice,$scope,$newAddress);
+    $normalized=$choice==='' ? null : workspace_directory_address_card_selection($choice,$scope,$newAddress,$revision);
     $confirmation=$normalized ?? ($newAddress===$address ? workspace_directory_address_card_result($address,$entryId) : null);
-    if (workspace_trip_etrn_gar_id($confirmation['konturFiasId']??null)==='') {
-        throw new ApiError('address_unconfirmed','Сначала получите подтверждение адреса в Контуре.',422);
+    if (workspace_directory_edo_address($newAddress,$confirmation)===null) {
+        throw new ApiError('address_unconfirmed','Сначала проверьте адрес.',422);
     }
     $result=workspace_transaction(static function() use($terminal,$catalogId,$entryId,$revision,$clientId,$fromClient,$entry,$newAddress,$normalized): array {
         if ($terminal) {
@@ -87,18 +98,18 @@ function workspace_directory_address_card_endpoint(?callable $dadata=null,?calla
     json_response(['id'=>$result['id'],'revision'=>$result['revision']]);
 }
 
-function workspace_directory_address_card_result(string $address,int $entryId): ?array {
+function workspace_directory_address_card_result(string $address,int $entryId,?array &$stored=null): ?array {
     if ($address==='') return null;
     $key=workspace_directory_address_key($address);
     $entryKey=workspace_directory_address_entry_key($entryId);
     $records=workspace_directory_address_records($entryId ? [$entryKey,$key] : [$key]);
-    $entry=$records[$entryKey]??null;
-    $record=($entry['source']??null)===$address ? $entry : ($records[$key]??null);
-    return ($record['source']??null)===$address && ($record['state']??null)==='confirmed' ? $record : null;
+    $stored=$records[$entryKey]??null;
+    $record=($stored['source']??null)===$address ? $stored : ($records[$key]??null);
+    return workspace_directory_edo_address($address,$record)!==null ? $record : null;
 }
 
 function workspace_directory_address_card_check(array $scope,string $address,int $entryId,?callable $lookup=null,
-    ?callable $kontur=null,?callable $yandex=null): array {
+    ?string $ordinary=null,?int $revision=null): array {
     if (($issue=workspace_directory_address_input_issue($address))!==null) {
         $advice=match($issue) {
             'В строке адреса содержатся контакты'=>'Уберите телефон и почту, затем повторите проверку.',
@@ -107,10 +118,20 @@ function workspace_directory_address_card_check(array $scope,string $address,int
         };
         return ['choices'=>[],'notice'=>$issue.'. '.$advice,'automatic'=>false];
     }
-    $record=workspace_directory_address_card_result($address,$entryId);
-    if (workspace_trip_etrn_gar_id($record['konturFiasId']??null)==='') {
-        $read=$kontur ?? static fn(string $query): array=>workspace_trip_etrn_gar_read_address($query,false,includePostalCode:true);
-        $record=workspace_directory_address_card_resolve($address,$read,$lookup,$yandex);
+    // A provisional edit can be offered for saving but cannot update the existing entry on refusal.
+    $record=$ordinary===null || $address===$ordinary ? workspace_directory_address_card_result($address,$entryId) : null;
+    $record??=workspace_directory_address_dadata_check($address,$lookup);
+    if ($record['state']==='review' && $address===$ordinary && $revision!==null) {
+        workspace_transaction(static function() use($scope,$entryId,$revision,$address,$record): void {
+            $current=wquery('SELECT revision FROM catalog_entries WHERE catalog_id=? AND id=? AND active=1 FOR UPDATE',
+                [$scope[0],$entryId])->fetchColumn();
+            if ($current===false || (int)$current!==$revision || workspace_row_deleted('catalog_deleted_client_',$entryId)) {
+                workspace_directory_conflict();
+            }
+            if (workspace_directory_address_store_review($entryId,$address,$record)) {
+                workspace_event('directory.changed',['key'=>$scope[0]]);
+            }
+        });
     }
     $choices=$record['state']==='confirmed' ? [$record] : [];
     $result=[];
@@ -120,9 +141,11 @@ function workspace_directory_address_card_check(array $scope,string $address,int
     $stored=array_filter($_SESSION['directoryAddressChoices']??[],static fn(array $item): bool=>$item['until']>$now);
     foreach ($choices as $candidate) {
         $token=bin2hex(random_bytes(16));
-        $stored[$token]=['scope'=>$scope,'record'=>$candidate,'until'=>$now+1800];
-        $result[]=['token'=>$token,'parts'=>$candidate['parts'],'fiasId'=>$candidate['fiasId'],
-            'konturFiasId'=>$candidate['konturFiasId']??''];
+        $stored[$token]=['scope'=>$scope,'record'=>$candidate,'revision'=>$revision,'until'=>$now+1800];
+        $verified=workspace_directory_edo_address($address,$candidate);
+        $result[]=['token'=>$token,'parts'=>$verified['parts'],'fiasId'=>$candidate['fiasId']??$verified['code'],
+            'konturFiasId'=>$candidate['konturFiasId']??'','confirmed'=>true,'address'=>$verified['address'],
+            'confirmationMethod'=>$candidate['confirmationMethod']??'kontur'];
     }
     $_SESSION['directoryAddressChoices']=array_slice($stored,-30,null,true);
     if ($reopened) session_write_close();
@@ -312,6 +335,11 @@ function workspace_directory_address_card_verify(mixed $token,array $scope,strin
     string $acceptedZip='',?callable $dadata=null,?callable $yandex=null): array {
     if (!is_string($token)) throw new ApiError('address_choice','Выберите адрес для ЭДО.');
     $record=workspace_directory_address_card_selection($token,$scope,$address);
+    if (($verified=workspace_directory_edo_address($address,$record))!==null) {
+        return ['confirmed'=>true,'address'=>$verified['address'],'parts'=>$verified['parts'],
+            'konturFiasId'=>$record['konturFiasId']??'','confirmationMethod'=>$record['confirmationMethod']??'kontur',
+            'message'=>'Адрес подтверждён.'];
+    }
     $parts=$record['parts'];
     $object=implode(', ',[$parts['City'],$parts['Street'],$parts['Building']]);
     $source=preg_replace('/^\s*\d{6}[\s,]+/u','',$record['formatted']??$address);
@@ -379,9 +407,10 @@ function workspace_directory_address_card_verify(mixed $token,array $scope,strin
     return ['confirmed'=>true,'konturFiasId'=>$code,'parts'=>$parts,'message'=>'Контур подтвердил формат адреса.'];
 }
 
-function workspace_directory_address_card_selection(string $token,array $scope,string $address): array {
+function workspace_directory_address_card_selection(string $token,array $scope,string $address,?int $revision=null): array {
     $choice=$_SESSION['directoryAddressChoices'][$token]??null;
-    if (($choice['scope']??null)!==$scope || ($choice['until']??0)<=time() || ($choice['record']['source']??null)!==$address) {
+    if (($choice['scope']??null)!==$scope || ($choice['until']??0)<=time() || ($choice['record']['source']??null)!==$address
+        || ($revision!==null && ($choice['revision']??null)!==$revision)) {
         throw new ApiError('address_choice','Адрес или карточка изменились. Проверьте адрес ещё раз.',409);
     }
     return $choice['record'];

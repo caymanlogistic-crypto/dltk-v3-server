@@ -80,7 +80,9 @@ expect_draft(workspace_trip_etrn_gar_response_code($municipalSettlementAddress,
         ['City'=>['Abbreviation'=>'г.','Name'=>'Другой город']]+$municipalSettlementGar)==='',
     'The municipal alias requires a separate settlement and does not stand in for an explicit GAR city');
 
-$mixedAddress=array_replace($f,['destinationAddressCode'=>$garCode,'destinationZip'=>'','destinationBuilding'=>'']);
+$mixedAddress=array_replace($f,[
+    'origin'=>'','destination'=>'','destinationAddressCode'=>$garCode,'destinationZip'=>'','destinationBuilding'=>'',
+]);
 $mixedDocument=new DOMDocument();
 expect_draft($mixedDocument->loadXML(workspace_trip_etrn_diadoc_xml($mixedAddress)),'Mixed address XML');
 $mixedXpath=new DOMXPath($mixedDocument);
@@ -88,7 +90,7 @@ expect_draft($mixedXpath->evaluate('string(//DeliveryAddres/AddressLogisticsWayb
     && $mixedXpath->evaluate('count(//ActualLoadingAddress/AddressLogisticsWaybill/RussianAddress)')===1.0
     && !in_array('destinationZip',workspace_trip_etrn_diadoc_required($mixedAddress),true)
     && in_array('originZip',workspace_trip_etrn_diadoc_required($mixedAddress),true),
-    'The code replaces only the matching side of the address');
+    'Older inputs without address lines retain the GAR code and structured-address alternatives');
 if ($schema) expect_draft($mixedDocument->schemaValidate($schema),'Published UserDataXsd allows mixed GAR and structured addresses');
 
 $textAddress=$f;
@@ -113,9 +115,21 @@ foreach (['origin'=>'ActualLoadingAddress','destination'=>'DeliveryAddres'] as $
         && $textXpath->evaluate('count(//'.$tag.'/@Comment)')===0.0,'Text parts are neither sent nor required');
 }
 if ($schema) expect_draft($textDocument->schemaValidate($schema),'Published UserDataXsd allows Russian free-text addresses');
-$withTextAndCode=array_replace($textAddress,['destinationAddressCode'=>$garCode]);
-expect_draft(workspace_trip_etrn_address_modes($withTextAndCode)===['origin'=>'text','destination'=>'code'],
-    'The text address can be used alongside a GAR code');
+$fullAddresses=array_replace($f,$routeText,['originAddressCode'=>$garCode,'destinationAddressCode'=>$garCode]);
+expect_draft(workspace_trip_etrn_address_modes($fullAddresses)===['origin'=>'code','destination'=>'code'],
+    'Existing address evidence still enters readiness separately from the XML format');
+$fullAddressDocument=new DOMDocument();
+expect_draft($fullAddressDocument->loadXML(workspace_trip_etrn_diadoc_xml($fullAddresses)),'Full route XML');
+$fullAddressXpath=new DOMXPath($fullAddressDocument);
+foreach (['origin'=>'ActualLoadingAddress','destination'=>'DeliveryAddres'] as $side=>$tag) {
+    $addressNode='//'.$tag.'/AddressLogisticsWaybill';
+    expect_draft($fullAddressXpath->evaluate('count('.$addressNode.'/*)')===1.0
+        && $fullAddressXpath->evaluate('string('.$addressNode.'/ForeignAddress/@Country)')==='643'
+        && $fullAddressXpath->evaluate('string('.$addressNode.'/ForeignAddress/@Address)')===$routeText[$side]
+        && $fullAddressXpath->evaluate('count(//'.$tag.'/@Comment)')===0.0,
+        'A complete '.$side.' route is sent as one address line even with a GAR code and full structured address');
+}
+if ($schema) expect_draft($fullAddressDocument->schemaValidate($schema),'Published UserDataXsd allows text for both addresses');
 $routeOnlyFields=array_fill_keys(array_keys(array_intersect_key($textAddress,array_flip([
     'origin','destination','originZip','originRegion','originCity','originStreet','originBuilding',
     'destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding',

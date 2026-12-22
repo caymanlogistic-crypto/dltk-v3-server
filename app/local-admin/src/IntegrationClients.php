@@ -227,11 +227,14 @@ function integration_dadata_suggest_addresses(string $apiKey, string $address, i
         }
         $result=['address'=>$formatted];
         foreach ([
-            'postal_code'=>'postal_code','country'=>'country','region'=>'region_with_type','city'=>'city_with_type',
+            'postal_code'=>'postal_code','country'=>'country','country_iso_code'=>'country_iso_code',
+            'region'=>'region_with_type','city'=>'city_with_type',
             'area'=>'area_with_type','city_area'=>'city_area','city_district'=>'city_district_with_type',
             'settlement'=>'settlement_with_type','street'=>'street_with_type',
-            'house'=>'house','block'=>'block','block_type'=>'block_type','flat'=>'flat',
+            'house'=>'house','house_type'=>'house_type','block'=>'block','block_type'=>'block_type','flat'=>'flat',
+            'stead'=>'stead','stead_type'=>'stead_type','stead_fias_id'=>'stead_fias_id',
             'house_fias_id'=>'house_fias_id','fias_id'=>'fias_id','fias_level'=>'fias_level',
+            'fias_actuality_state'=>'fias_actuality_state',
             'region_kladr_id'=>'region_kladr_id','settlement_area'=>'planning_structure_with_type',
             'latitude'=>'geo_lat','longitude'=>'geo_lon',
         ] as $key=>$field) {

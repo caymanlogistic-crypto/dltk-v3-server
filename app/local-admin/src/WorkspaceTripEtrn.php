@@ -976,6 +976,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
                 'stamp'=>workspace_trip_etrn_address_stamp($entryId,$ordinary,$stored),
                 'originalAddress'=>$ordinary,
                 'confirmedAddress'=>$confirmedAddresses[$side]??null,
+                'confirmationIssue'=>workspace_directory_address_confirmation_issue($ordinary,$stored),
                 'canCheck'=>workspace_trip_etrn_address_can_edit($table,$side,$catalogId),
             ];
             if (!$fields[$side]['manual'] && $fields[$side]['value']!=='') {
@@ -1565,41 +1566,6 @@ function workspace_trip_etrn_edo_address_binding(array $table,array $record,stri
     return [$entryId,$catalogId,$sources['ordinaryAddresses'][$side]];
 }
 
-function workspace_trip_etrn_dadata_suggestion_address(array $item): ?string {
-    if (!is_string($item['address']??null)) return null;
-    $address=trim($item['address']);
-    foreach (['house','street','region_kladr_id','city','city_district','flat'] as $name) {
-        if (isset($item[$name]) && !is_string($item[$name])) return $address;
-    }
-    $house=trim($item['house']??'');
-    $street=workspace_trip_etrn_gar_component_key($item['street']??'');
-    if ($house==='' || $street==='' || !preg_match('/^77[0-9]*$/D',$item['region_kladr_id']??'')
-        || workspace_trip_etrn_gar_component_key($item['city']??'')!=='москва') return $address;
-
-    $parts=array_map('trim',explode(',',$address));
-    $keys=array_map('workspace_trip_etrn_gar_component_key',$parts);
-    $cityIndex=array_search('москва',$keys,true);
-    $streetIndex=array_search($street,$keys,true);
-    if ($cityIndex===false || $streetIndex===false || $streetIndex<=$cityIndex) return $address;
-    $housePattern='~^(?:д(?:ом)?|зд(?:ание)?|влд?|владение|домовладение)\.?\h*'.preg_quote($house,'~').'(?=\h|$)~ui';
-    if (!preg_grep($housePattern,array_slice($parts,$streetIndex+1))) return $address;
-
-    $district=workspace_trip_etrn_gar_component_key($item['city_district']??'');
-    $remove=[];
-    foreach (array_slice($parts,0,$streetIndex,true) as $index=>$part) {
-        if ($district!=='' && $keys[$index]===$district
-            && preg_match('/^(?:район|р-н)\.?\h+|\h+(?:район|р-н)\.?$/uiD',$part)) {
-            $remove[$index]=true;
-        }
-    }
-    $flat=trim($item['flat']??'');
-    $tail=array_key_last($parts);
-    if ($flat!=='' && preg_match('~^(?:кв|квартира)\.?\h+(?:№\h*)?'.preg_quote($flat,'~').'$~uiD',$parts[$tail])) {
-        $remove[$tail]=true;
-    }
-    return $remove ? implode(', ',array_diff_key($parts,$remove)) : $address;
-}
-
 function workspace_trip_etrn_dadata_fias_house(string $address,?callable $suggest): string {
     try {
         $results=$suggest!==null ? $suggest($address,1)
@@ -1683,12 +1649,14 @@ function workspace_trip_etrn_check_edo_address(array $table,array $record,array 
     }
     $stamp=$body['stamp']??null;
     [$entryId,$catalogId,$ordinary]=workspace_trip_etrn_edo_address_binding($table,$record,$side,$stamp);
-    $result=workspace_trip_etrn_verify_edo_address($address,$read,$suggest,$findAddressByFias);
-    if (isset($result['message'])) return ['confirmed'=>false]+$result;
+    $result=workspace_directory_address_dadata_check($address,$suggest);
+    $confirmed=$result['state']==='confirmed';
+    if (!$confirmed && $address!==$ordinary) return ['confirmed'=>false,'message'=>$result['reason']];
+    $result['checkedAddress']=$address;
     $result['source']=$ordinary;
     $verified=workspace_directory_edo_address($ordinary,$result);
 
-    $fresh=workspace_transaction(static function() use($table,$record,$side,$entryId,$catalogId,$stamp,$result): array {
+    [$fresh,$changed]=workspace_transaction(static function() use($table,$record,$side,$entryId,$catalogId,$stamp,$result,$confirmed): array {
         $fresh=wquery('SELECT * FROM records WHERE id=? AND table_id=? AND archived=0 FOR UPDATE',
             [$record['id'],$table['id']])->fetch();
         $entry=wquery('SELECT id FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1 FOR UPDATE',[$entryId,$catalogId])->fetch();
@@ -1700,11 +1668,18 @@ function workspace_trip_etrn_check_edo_address(array $table,array $record,array 
             throw new ApiError('address_changed','Адрес или точка в рейсе изменились. Откройте карточку заново.',409);
         }
         if (!$currentBinding['canCheck']) throw new ApiError('forbidden','Нет права сохранять адрес для ЭДО в этом справочнике.',403);
-        if (workspace_directory_address_store_entry($entryId,$result)) {
+        $changed=$confirmed ? workspace_directory_address_store_entry($entryId,$result)
+            : workspace_directory_address_store_review($entryId,$result['source'],$result);
+        if ($changed) {
+            if ($confirmed) wquery('UPDATE catalog_entries SET revision=revision+1 WHERE id=?',[$entryId]);
             workspace_event('directory.changed',['key'=>$catalogId]);
         }
-        return $fresh;
+        return [$fresh,$changed];
     });
+    if (!$confirmed) {
+        return ['confirmed'=>false,'message'=>$result['reason']]
+            + ($changed ? ['form'=>workspace_trip_etrn_view($table,$fresh)] : []);
+    }
     return ['confirmed'=>true,'address'=>$verified['address'],'form'=>workspace_trip_etrn_view($table,$fresh)];
 }
 
