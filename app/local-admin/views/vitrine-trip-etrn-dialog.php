@@ -11,28 +11,37 @@
     <div class="modal-body">
       <p data-etrn-stage role="status" tabindex="-1" hidden></p>
       <p class="vitrine-editor-error" data-etrn-error role="alert" tabindex="-1" hidden></p>
-      <p id="trip-etrn-discard-question" data-etrn-discard-question hidden>Удалить черновик Т1? Рейс снова будет доступен для подготовки. Введённые в черновике значения будут удалены.</p>
       <p data-etrn-trial-question id="trip-etrn-trial-question" hidden></p>
       <div data-etrn-fields></div>
-      <ol data-etrn-history aria-label="История титулов" hidden></ol>
-      <section data-etrn-title-detail aria-labelledby="trip-etrn-detail-title" hidden>
-        <h3 id="trip-etrn-detail-title" tabindex="-1"></h3>
-        <dl></dl>
-        <a class="vitrine-tariff-back" tabindex="0" target="_blank" rel="noopener" hidden></a>
+      <section data-etrn-history aria-labelledby="trip-etrn-history-title" hidden>
+        <h3 id="trip-etrn-history-title">История титулов</h3>
+        <ol></ol>
       </section>
     </div>
     <footer class="modal-foot">
       <small id="trip-etrn-draft-readiness" class="cell-muted" data-etrn-draft-readiness role="status" hidden></small>
-      <button type="button" class="btn btn-secondary" data-etrn-back hidden>К истории</button>
       <button type="button" class="btn btn-secondary" data-cell-history-close autofocus>Закрыть</button>
       <button type="button" class="btn btn-danger" data-etrn-discard hidden>Откатить черновик</button>
       <button type="submit" class="btn btn-secondary" data-etrn-save hidden>Черновик</button>
       <button type="button" class="btn btn-primary" data-etrn-kontur-placeholder disabled hidden>Передать в Контур.Логистику</button>
       <button type="button" class="btn btn-primary" data-etrn-trial-sign hidden>Учебная подпись</button>
       <button type="button" class="btn btn-primary" data-etrn-trial-confirm aria-describedby="trip-etrn-trial-question" hidden>Подтвердить учебную подпись</button>
-      <button type="button" class="btn btn-danger" data-etrn-discard-confirm aria-describedby="trip-etrn-discard-question" hidden>Удалить</button>
     </footer>
   </form>
+</dialog>
+<dialog class="vitrine-catalog-dialog" id="trip-etrn-discard-dialog"
+        aria-labelledby="trip-etrn-discard-title" aria-describedby="trip-etrn-discard-question">
+  <header class="modal-head">
+    <h2 class="modal-title" id="trip-etrn-discard-title">Откатить черновик?</h2>
+  </header>
+  <div class="modal-body">
+    <p id="trip-etrn-discard-question"></p>
+    <p class="vitrine-editor-error" data-etrn-discard-error role="alert" tabindex="-1" hidden></p>
+  </div>
+  <footer class="modal-foot">
+    <button type="button" class="btn btn-secondary" data-etrn-discard-cancel autofocus>Отмена</button>
+    <button type="button" class="btn btn-danger" data-etrn-discard-confirm>Откатить</button>
+  </footer>
 </dialog>
 <dialog class="vitrine-catalog-dialog" id="trip-etrn-address-picker" aria-labelledby="trip-etrn-address-title">
   <form novalidate>

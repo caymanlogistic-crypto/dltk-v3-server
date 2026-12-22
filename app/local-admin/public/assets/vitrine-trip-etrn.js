@@ -10,11 +10,7 @@
   const summary = dialog.querySelector('[data-etrn-summary]');
   const fields = dialog.querySelector('[data-etrn-fields]');
   const history = dialog.querySelector('[data-etrn-history]');
-  const detail = dialog.querySelector('[data-etrn-title-detail]');
-  const detailTitle = detail.querySelector('h3');
-  const detailFacts = detail.querySelector('dl');
-  const detailLink = detail.querySelector('a');
-  const back = dialog.querySelector('[data-etrn-back]');
+  const historyList = history.querySelector('ol');
   const error = dialog.querySelector('[data-etrn-error]');
   const save = dialog.querySelector('[data-etrn-save]');
   const draftReadiness = dialog.querySelector('[data-etrn-draft-readiness]');
@@ -36,8 +32,12 @@
   const addressSubmit = addressDialog.querySelector('[data-etrn-address-submit]');
   const addressSubmitLabel = addressSubmit.querySelector('[data-etrn-address-submit-label]');
   const discard = dialog.querySelector('[data-etrn-discard]');
-  const discardQuestion = dialog.querySelector('[data-etrn-discard-question]');
-  const discardConfirm = dialog.querySelector('[data-etrn-discard-confirm]');
+  const discardDialog = document.getElementById('trip-etrn-discard-dialog');
+  const discardTitle = discardDialog.querySelector('#trip-etrn-discard-title');
+  const discardQuestion = discardDialog.querySelector('#trip-etrn-discard-question');
+  const discardError = discardDialog.querySelector('[data-etrn-discard-error]');
+  const discardCancel = discardDialog.querySelector('[data-etrn-discard-cancel]');
+  const discardConfirm = discardDialog.querySelector('[data-etrn-discard-confirm]');
   const trialSign = dialog.querySelector('[data-etrn-trial-sign]');
   const trialConfirm = dialog.querySelector('[data-etrn-trial-confirm]');
   const trialQuestion = dialog.querySelector('[data-etrn-trial-question]');
@@ -227,28 +227,37 @@
     return new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(date);
   }
 
-  function renderTitle(state) {
-    const event = state.result.stage.history.find(event=>eventKey(event)===state.titleKey);
-    detail.hidden = !event;
-    back.hidden = !event;
-    history.hidden = Boolean(event) || !state.result.stage.history.length;
-    if (!event) return;
-    detailTitle.textContent = 'Титул '+event.title;
-    detailFacts.replaceChildren();
-    const facts = [['Участник',event.actor],['Статус',event.label],['Дата и время',eventDate(event.at)],['Причина',event.reason]];
-    for (const [label,value] of facts) if (value) detailFacts.append(node('dt',label),node('dd',value));
-    const href = event.href ? new URL(event.href,location.href) : null;
-    const allowed = href && (href.origin===location.origin && href.pathname.endsWith('/kontur-data')
-      || href.protocol==='https:' && ['logistika.kontur.ru','diadoc.kontur.ru'].includes(href.hostname));
-    detailLink.hidden = !allowed;
-    if (allowed) {
-      detailLink.href = href.href;
-      detailLink.textContent = href.origin===location.origin ? 'Открыть в данных подключений' : 'Открыть в Контуре';
-    } else detailLink.removeAttribute('href');
-  }
-
-  function eventKey(event) {
-    return [event.id ?? event.entity ?? [event.title,event.actor,event.at].join('|'),event.status].join('|');
+  function renderHistory(events) {
+    history.hidden = !events.length;
+    historyList.replaceChildren();
+    const linked = new Set();
+    for (const event of events) {
+      const item = node('li');
+      const heading = node('div',null,'vitrine-etrn-history-heading');
+      heading.append(node('strong',[event.title,event.label].filter(Boolean).join(' · ')));
+      const date = eventDate(event.at);
+      if (date) {
+        const time = node('time',date,'cell-muted');
+        time.dateTime = event.at;
+        heading.append(time);
+      }
+      item.append(heading);
+      if (event.actor) item.append(node('span',event.actor,'cell-muted'));
+      if (event.reason) item.append(node('span',event.reason));
+      historyList.append(item);
+      if (!event.href) continue;
+      let href;
+      try { href = new URL(event.href,location.href); } catch { continue; }
+      if (!linked.has(href.href) && (href.origin===location.origin && href.pathname.endsWith('/kontur-data')
+        || href.protocol==='https:' && ['logistika.kontur.ru','diadoc.kontur.ru'].includes(href.hostname))) {
+        const link = node('a',href.origin===location.origin ? 'Открыть в данных подключений' : 'Открыть в Контуре');
+        link.href = href.href;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        item.append(link);
+        linked.add(href.href);
+      }
+    }
   }
 
   function render(state, result) {
@@ -256,6 +265,7 @@
     fieldHelp.close();
     for (const {calendar} of state.inputs?.values() ?? []) calendar?.close();
     state.result = result;
+    dialog.toggleAttribute('data-etrn-status-view',!result.editable && !state.issuerOnly);
     state.preparationReadiness = result.preparationReadiness;
     state.preparationRestricted = result.preparationRestricted;
     state.preparationFailed = false;
@@ -293,25 +303,7 @@
     const existing = fields.querySelectorAll('details[data-etrn-group]');
     const expanded = existing.length ? Array.from(existing).find(section=>section.open)?.dataset.etrnGroup : groups[0][0];
     fields.replaceChildren();
-    history.replaceChildren();
-    for (const event of result.stage.history) {
-      const line = [event.title,event.actor,event.label,event.reason].filter(Boolean).join(' · ');
-      const item = node('li',line);
-      const date = eventDate(event.at);
-      if (date) {
-        const time = node('time',' · '+date);
-        time.dateTime = event.at;
-        item.append(time);
-      }
-      if (event.title) {
-        const button = node('button','Просмотреть '+event.title,'btn btn-secondary');
-        button.type = 'button';
-        button.dataset.etrnTitleKey = eventKey(event);
-        item.append(' ',button);
-      }
-      history.append(item);
-    }
-    renderTitle(state);
+    renderHistory(state.issuerOnly ? [] : result.stage.history);
     if (state.issuerOnly || result.owner==='unknown' && result.issuerEditable) {
       if (result.issuerEditable) {
         const initial = issuerOptions.some(option=>option.value===result.owner) ? result.owner : '';
@@ -333,9 +325,15 @@
     }
     if (!result.editable) {
       if (result.phase==='local' && !result.trial) status.textContent += ' · внешний черновик недоступен';
+      if (result.stage.code==='checking') {
+        const title = result.stage.displayTitle;
+        fields.append(node('p',result.stage.actor==='ГИС ЭПД'
+          ? 'ГИС ЭПД проверяет '+(title ? 'титул '+title : 'документ')+'.'
+          : (title ? 'Титул '+title : 'Документ')+' передан на проверку.'));
+      }
       const cargo = [['Мест',result.mirroredCargo?.cargoPlaces],
         ['Брутто, кг',result.mirroredCargo?.gross],['Нетто, кг',result.mirroredCargo?.net]].filter(item=>item[1]);
-      if (cargo.length) fields.append(disclosureList('Груз по Т1',cargo));
+      if (cargo.length) fields.append(node('p',cargo.map(([label,value])=>label+': '+value).join(' · ')));
       return;
     }
     renderFields(state,result,expanded);
@@ -347,7 +345,15 @@
   }
 
   function renderDraftAvailability(state) {
-    const editable = !save.hidden && state.result.editable && !state.issuerPicker && !state.issuerOnly;
+    const issuerAction = state.issuerPicker || state.issuerOnly;
+    if (!issuerAction) {
+      const changed = state.result.phase==='local' && (state.contractSelection?.chosen
+        || Array.from(state.inputs.values()).some(({input,initial,value})=>!input.disabled && initial!==value()));
+      const needsSave = state.result.editable
+        && (state.result.phase!=='local' || changed);
+      save.hidden = Boolean(state.confirmSign) || !(state.result.canRetry || needsSave);
+    }
+    const editable = !save.hidden && state.result.editable && !issuerAction;
     draftReadiness.hidden = !editable || state.busy || state.preparationReadiness===100;
     if (draftReadiness.hidden) save.removeAttribute('aria-describedby');
     else {
@@ -359,15 +365,15 @@
           : state.preparationRestricted ? 'Часть обязательных полей недоступна с вашей ролью.'
           : 'Готовность '+(state.preparationReadiness ?? 0)+'%. '+(badAddress
             ? 'Укажите адрес '+(badAddress==='origin' ? 'погрузки' : 'выгрузки')+' одной строкой, без контактов.'
-            : 'Черновик доступен при 100%.');
+            : 'Сохранение черновика доступно при 100%.');
     }
-    if (!state.issuerPicker && !state.issuerOnly) {
+    if (!issuerAction) {
       save.disabled = state.busy || (editable && (Boolean(state.preparationValidation) || state.preparationReadiness!==100));
     }
   }
 
   function renderActions(state) {
-    const confirming = Boolean(state.confirmDiscard || state.confirmSign);
+    const confirming = Boolean(state.confirmSign);
     konturPlaceholder.hidden = true;
     trialSign.hidden = trialConfirm.hidden = true;
     const primary = Boolean(state.issuerPicker || state.result.canRetry);
@@ -377,20 +383,19 @@
       close.textContent = state.issuerPicker ? 'Отмена' : 'Закрыть';
       save.textContent = 'Сохранить оформителя';
       save.hidden = !state.issuerPicker;
-      discard.hidden = discardConfirm.hidden = true;
+      discard.hidden = true;
       renderDraftAvailability(state);
       return;
     }
     close.textContent = confirming ? 'Отмена' : 'Закрыть';
-    save.textContent = state.result.canRetry ? 'Проверить создание' : 'Черновик';
-    save.hidden = confirming || !(state.result.canRetry || state.result.editable);
+    save.textContent = state.result.canRetry ? 'Проверить создание'
+      : state.result.phase==='local' ? 'Сохранить изменения' : 'Черновик';
     konturPlaceholder.hidden = confirming || !state.result.editable;
     konturPlaceholder.disabled = !state.result.trial || state.busy;
     const externalDraft = state.result.diadocDraft;
     discard.textContent = externalDraft ? 'Откатить создание'
       : state.result.konturDraftDeleted ? 'Сбросить привязку' : 'Откатить черновик';
     discard.hidden = confirming || !state.result.canDiscard;
-    discardConfirm.hidden = !state.confirmDiscard;
     trialSign.hidden = confirming || !state.result.trialSigning;
     if (state.result.trialSigning) trialSign.textContent = 'Учебно подписать '+state.result.trialSigning.title;
     trialConfirm.hidden = !state.confirmSign;
@@ -402,8 +407,7 @@
     trialQuestion.textContent = open ? 'Подтвердите подпись '+state.result.trialSigning.title+' в учебном контуре.' : '';
     trialQuestion.hidden = !open;
     fields.hidden = open;
-    if (open) history.hidden = detail.hidden = back.hidden = true;
-    else renderTitle(state);
+    history.hidden = open || !state.result.stage.history.length;
     renderActions(state);
     (open ? close : trialSign.hidden ? close : trialSign).focus();
   }
@@ -503,29 +507,32 @@
     }
   },events);
 
-  function confirmDiscard(state, shown) {
-    state.confirmDiscard = shown;
-    const externalDraft = state.result.diadocDraft;
-    discardQuestion.textContent = externalDraft
-      ? 'Откатить создание? Диадок удалит неподписанный черновик. Рейс снова будет доступен для подготовки.'
-      : state.result.konturDraftDeleted ? 'Сбросить привязку удалённого черновика? Рейс снова будет доступен для подготовки.'
-        : state.result.phase==='local' ? 'Откатить черновик Т1? В форме останутся сохранённые значения.'
-          : 'Откатить черновик Т1? Рейс снова будет доступен для подготовки.';
-    discardConfirm.textContent = state.result.konturDraftDeleted ? 'Сбросить' : 'Откатить';
-    discardQuestion.hidden = !shown;
-    fields.hidden = shown;
-    status.hidden = shown || !status.textContent;
-    if (shown) {
-      history.hidden = detail.hidden = back.hidden = true;
-      close.setAttribute('aria-describedby',discardQuestion.id);
-    } else {
-      close.removeAttribute('aria-describedby');
-      renderTitle(state);
-    }
-    renderActions(state);
-    if (!shown && state.preparationReadiness===null) schedulePreparationValidation(state);
-    (shown ? close : discard.hidden ? close : discard).focus();
+  function openDiscard(state) {
+    state.confirmDiscard = true;
+    const deletedInKontur = state.result.konturDraftDeleted;
+    discardTitle.textContent = deletedInKontur ? 'Сбросить привязку?' : 'Откатить черновик?';
+    discardQuestion.textContent = deletedInKontur
+      ? 'Черновик уже удалён из Контур.Логистики. ЛК сбросит привязку к рейсу.'
+      : state.result.diadocDraft ? 'Неподписанный черновик будет удалён из Диадока.'
+        : state.result.phase==='local' ? 'Черновик будет удалён из ЛК.' : 'Учебный черновик будет удалён.';
+    discardConfirm.textContent = deletedInKontur ? 'Сбросить' : 'Откатить';
+    discardError.hidden = true;
+    discardDialog.showModal();
+    discardCancel.focus();
   }
+
+  discardCancel.addEventListener('click',()=>discardDialog.close(),events);
+  discardDialog.addEventListener('cancel',event=>{
+    if (active?.busy) event.preventDefault();
+  },events);
+  discardDialog.addEventListener('close',()=>{
+    const state = active;
+    if (discardDialog.open || !state?.confirmDiscard) return;
+    state.confirmDiscard = false;
+    if (!dialog.open) return;
+    if (state.preparationReadiness===null) schedulePreparationValidation(state);
+    (discard.hidden ? close : discard).focus({preventScroll:true});
+  },events);
 
   function disclosureList(title, rows, grouped=true) {
     const disclosure = node('details',null,'vitrine-invoice-party');
@@ -1124,12 +1131,13 @@
     summary.textContent = 'Рейс '+button.closest('td').dataset.row;
     status.hidden = true;
     error.hidden = true;
-    save.hidden = konturPlaceholder.hidden = history.hidden = detail.hidden = back.hidden = discard.hidden = discardConfirm.hidden = discardQuestion.hidden = true;
+    save.hidden = konturPlaceholder.hidden = history.hidden = discard.hidden = true;
     draftReadiness.hidden = true;
     trialSign.hidden = trialConfirm.hidden = trialQuestion.hidden = true;
     close.removeAttribute('aria-describedby');
     fields.hidden = false;
     fields.replaceChildren();
+    dialog.setAttribute('data-etrn-status-view','');
     delete body.dataset.etrnLoaded;
     close.textContent = 'Закрыть';
     dialog.querySelector('h2').textContent = state.issuerOnly ? 'Оформитель ЭТрН' : 'ЭТрН · Т1';
@@ -1275,20 +1283,6 @@
     }
   },{...events,capture:true});
 
-  history.addEventListener('click',event=>{
-    const button = event.target.closest('[data-etrn-title-key]');
-    if (!button || !active) return;
-    active.titleKey = button.dataset.etrnTitleKey;
-    renderTitle(active);
-    detailTitle.focus();
-  });
-  back.addEventListener('click',()=>{
-    const key = active.titleKey;
-    active.titleKey = null;
-    renderTitle(active);
-    const button = Array.from(history.querySelectorAll('button')).find(button=>button.dataset.etrnTitleKey===key);
-    (button ?? status).focus();
-  });
   dialog.addEventListener('keydown',event=>{
     if (event.key!=='Tab' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
     const stops = Array.from(dialog.querySelectorAll('button,input,select,textarea,a[href],summary,[tabindex]'))
@@ -1335,15 +1329,13 @@
           || JSON.stringify(current.stage)===JSON.stringify(previous.stage)
           && current.statusCell.label===previous.statusCell.label && current.statusCell.fill===previous.statusCell.fill
           && current.canDiscard===previous.canDiscard) return;
-      const focusedTitle = document.activeElement?.dataset.etrnTitleKey;
-      const focusedDetail = detail.contains(document.activeElement) || document.activeElement===back;
+      const historyHref = history.contains(document.activeElement) ? document.activeElement.href : null;
       render(state,current);
       updateRow(state,current);
-      if (focusedTitle) {
-        const next = Array.from(history.querySelectorAll('button')).find(button=>button.dataset.etrnTitleKey===focusedTitle);
+      if (historyHref) {
+        const next = Array.from(history.querySelectorAll('a[href]')).find(link=>link.href===historyHref);
         (next ?? status).focus();
-      } else if (focusedDetail && detail.hidden) status.focus();
-      else if (focusedDetail && document.activeElement===document.body) detailTitle.focus();
+      }
     } catch { /* Leave the last confirmed state visible until the next successful read. */ }
   },15000);
 
@@ -1465,11 +1457,11 @@
   });
   discard.addEventListener('click',()=>{
     const state = active;
-    if (!state?.result?.canDiscard || state.busy) return;
+    if (!state?.result?.canDiscard || state.busy || discardDialog.open) return;
     clearPreparationValidation(state);
     updateProgress(state);
     error.hidden = true;
-    confirmDiscard(state,true);
+    openDiscard(state);
   });
   trialSign.addEventListener('click',()=>{
     if (active?.result?.trialSigning && !active.busy) confirmTrialSign(active,true);
@@ -1501,15 +1493,18 @@
   });
   discardConfirm.addEventListener('click',async ()=>{
     const state = active;
-    if (!state?.confirmDiscard || !state.result.canDiscard || state.busy) return;
-    error.hidden = true;
-    const restoreStatus = showWorking(state,'Откатываем черновик…');
-    state.busy = close.disabled = discardConfirm.disabled = true;
+    if (!state?.confirmDiscard || !discardDialog.open || !state.result.canDiscard || state.busy) return;
+    discardError.hidden = true;
+    const label = discardConfirm.textContent;
+    discardConfirm.textContent = state.result.konturDraftDeleted ? 'Сбрасываем…' : 'Откатываем…';
+    state.busy = discardCancel.disabled = discardConfirm.disabled = true;
     try {
       const {record,revision} = state.result;
       const result = await getResult(state,{record,revision,intent:'discard',confirmed:true,fields:{}});
       if (active!==state) return;
       updateRow(state,result);
+      state.confirmDiscard = false;
+      discardDialog.close();
       dialog.close();
       const message = state.result.diadocDraft ? 'Черновик удалён из Диадока.'
         : state.result.konturDraftDeleted ? 'Привязка черновика сброшена.' : 'Черновик Т1 удалён.';
@@ -1520,31 +1515,31 @@
         try {
           const current = await getResult(state);
           if (active!==state) return;
-          restoreStatus();
           if (current.revision!==state.result.revision || !current.canDiscard) {
-            const updates = {};
-            for (const [name,input] of state.inputs) {
-              const value = input.value();
-              if (input.explicitEdit || value!==input.initial) updates[name]=value;
-            }
-            confirmDiscard(state,false);
+            const updates = preparationEdits(state);
+            state.confirmDiscard = false;
+            discardDialog.close();
             reviewSources(state,current,updates);
             updateRow(state,current);
+            showError(problem.message);
+            return;
           }
         } catch { /* Leave the last confirmed state visible until the next successful read. */ }
       }
-      restoreStatus();
-      showError(problem.message);
+      discardError.textContent = problem.message;
+      discardError.hidden = false;
+      discardError.focus();
     } finally {
-      state.busy = close.disabled = discardConfirm.disabled = false;
-      restoreStatus();
+      state.busy = discardCancel.disabled = discardConfirm.disabled = false;
+      discardConfirm.textContent = label;
+      if (active===state && dialog.open && !discardDialog.open) {
+        renderActions(state);
+        if (state.preparationReadiness===null) schedulePreparationValidation(state);
+      }
     }
   });
   close.addEventListener('click',()=>{
-    if (active?.confirmDiscard) {
-      error.hidden = true;
-      confirmDiscard(active,false);
-    } else if (active?.confirmSign) {
+    if (active?.confirmSign) {
       error.hidden = true;
       confirmTrialSign(active,false);
     } else dialog.close();
@@ -1557,6 +1552,7 @@
   });
   dialog.addEventListener('close',()=>{
     if (dialog.open) return;
+    if (discardDialog.open) discardDialog.close();
     const state = active;
     active = null;
     if (!state) return;
