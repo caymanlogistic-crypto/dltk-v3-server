@@ -368,6 +368,8 @@
       const shown=color(green);
       table.style.setProperty('--vitrine-preset-green',shown);
       table.style.setProperty('--vitrine-preset-green-ink',ink(shown));
+      document.body.style.setProperty('--vitrine-preset-green',shown);
+      document.body.style.setProperty('--vitrine-preset-green-ink',ink(shown));
     }
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
     const paletteScope=table.closest('[data-carrier-registers]')??table;

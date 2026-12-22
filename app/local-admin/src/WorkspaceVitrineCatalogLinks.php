@@ -255,7 +255,7 @@ function vitrine_require_manual_field(array $table,string $column): void {
     if ($table['slug']===WORKSPACE_INTERNATIONAL_REQUESTS && in_array($column,WORKSPACE_INTERNATIONAL_REQUEST_DERIVED_FIELDS,true)) {
         throw new ApiError('derived_field','Поле заполняется автоматически.',403);
     }
-    if ($table['slug']==='vyvoz' && in_array($column,[WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,WORKSPACE_TRIP_UNLOAD_EDO_COLUMN],true)) {
+    if ($table['slug']==='vyvoz' && $column===WORKSPACE_TRIP_OBSERVER_EDO_COLUMN) {
         throw new ApiError('derived_field','Данные берутся из справочника. Эту ячейку нельзя редактировать.',403);
     }
     if ($table['slug']==='vyvoz' && (in_array($column,WORKSPACE_TRIP_INVOICE_COLUMNS,true) || $column===WORKSPACE_TRIP_IDLE_INVOICE_COLUMN || isset(WORKSPACE_TRIP_INVOICE_MARGIN_FIELDS[$column]))) {

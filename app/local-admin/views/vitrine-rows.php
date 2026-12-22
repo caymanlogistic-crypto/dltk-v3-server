@@ -111,7 +111,6 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
             ?>
             <td data-edit-cell data-row="<?= (int)$row['rowIndex'] ?>" data-column="<?= $escape($letter) ?>"
                 data-kind="text" data-label="<?= $escape($column['label']) ?>" aria-readonly="true" data-readonly-cell=""
-                <?php if ($letter===WORKSPACE_TRIP_UNLOAD_EDO_COLUMN && $value!==''): ?>title="<?= $escape($value) ?>"<?php endif; ?>
                 class="<?= trim($columnClass($column)) ?><?= $etrnColor!=='' ? ' has-status-color' : '' ?>" tabindex="-1"<?= isset($initialColumnHidden[$letter]) ? ' hidden' : '' ?>
                 <?php if ($etrnColor!==''): ?>data-status-color="<?= $escape($etrnColor) ?>"<?php endif; ?><?= $cellStyle!=='' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
               <?php if ($letter==='DY' && !empty($row['tripEtrnAction']) && !$exportTripValues): ?>

@@ -188,8 +188,10 @@ function workspace_directory_address_kontur_result(string $address,array $resolv
     $houseType=in_array($house['Abbreviation'],['д','дом'],true) ? '' : $house['Abbreviation'].' ';
     $building=trim($houseType.$house['Number'].' '.($house['AddAbbreviation1']??'').' '.($house['AddNumber1']??'').' '.
         ($house['AddAbbreviation2']??'').' '.($house['AddNumber2']??''));
-    $parts=['Zip'=>$sourceZip,'Region'=>(string)($resolved['RegionCode']??''),
-        'City'=>$component($resolved['Settlement']??[]) ?: $component($resolved['City']??[]),
+    $region=(string)($resolved['RegionCode']??'');
+    $city=$component($resolved['Settlement']??[]) ?: $component($resolved['City']??[]);
+    if ($city==='' && $region==='77') $city='г Москва';
+    $parts=['Zip'=>$sourceZip,'Region'=>$region,'City'=>$city,
         'Street'=>$component($resolved['Street']??[]) ?: $component($resolved['PlanningStructure']??[]),
         'Building'=>$building];
     return workspace_directory_address_valid_for_t1($parts,verifiedGar:true) ?
@@ -249,13 +251,15 @@ function workspace_directory_address_card_gar_notice(string $address,array $reso
     if ($locality!=='' && isset($explicit['City']) && $localityKey($explicit['City'])!==$localityKey($locality)) {
         return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' В ответе Контура другой населённый пункт — «'.$locality.'». Проверьте населённый пункт в исходном адресе.';
     }
-    if (isset($explicit['Building'])) {
+    [, $last]=workspace_trip_etrn_gar_split_address(rtrim($address,". ,"));
+    $inputBuilding=$explicit['Building']??(preg_match('/^(?:\d|(?:влд?|владение)\.?\h*\d)/ui',$last) ? $last : '');
+    if ($inputBuilding!=='') {
         $parts=$resolved['Garhouse'];
         $type=(string)($parts['Abbreviation']??'');
         $officialHouse=trim($house.' '.($parts['AddAbbreviation1']??'').' '.($parts['AddNumber1']??'').' '.
             ($parts['AddAbbreviation2']??'').' '.($parts['AddNumber2']??''));
-        if ($type!=='' && !workspace_trip_etrn_gar_building_matches($explicit['Building'],$type,$officialHouse)) {
-            return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' В адресе указано «'.$explicit['Building'].
+        if ($type!=='' && !workspace_trip_etrn_gar_building_matches($inputBuilding,$type,$officialHouse)) {
+            return WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' В адресе указано «'.$inputBuilding.
                 '», в ответе Контура — «'.$type.' '.$officialHouse.'». Проверьте дом, корпус и строение.';
         }
     }

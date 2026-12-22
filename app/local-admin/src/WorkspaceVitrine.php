@@ -469,12 +469,6 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     $canChooseUnload=!$projecting && $unloadLink && workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']);
     $unloadPoints=$unloadLink && (!$ezzOnly || workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']))
         ? workspace_unload_points($unloadLink['id']) : [];
-    $unloadEdoAddresses=[];
-    if (!$projecting && isset($visibleFields[WORKSPACE_TRIP_UNLOAD_EDO_COLUMN]) && $unloadPoints
-        && workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id'])) {
-        require_once __DIR__.'/WorkspaceDirectoryAddressNormalization.php';
-        $unloadEdoAddresses=workspace_unload_edo_addresses($unloadPoints);
-    }
     $unloadPhones=isset($visibleFields['L']) && (!$projecting || isset($filterColumns['L']))
         ? workspace_unload_additional_phones($unloadPoints) : [];
     $unloadOptions=$canChooseUnload ? workspace_unload_options_by_client($unloadPoints,$unloadLink['id']) : [];
@@ -773,10 +767,6 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             } elseif ($unloadPoint) {
                 $values['K']=$unloadPoint['address'];
                 if ($readUnloadContacts) $values['L']=workspace_unload_trip_contact($unloadPoint,$unloadPhones[$unloadPoint['id']]??[]);
-            }
-            if ($unloadEdoAddresses) {
-                $selections=$tripUnloadPoints ?: ($unloadPoint ? [['pointId'=>$unloadPoint['id']]] : []);
-                $values[WORKSPACE_TRIP_UNLOAD_EDO_COLUMN]=workspace_unload_edo_cell($selections,$unloadEdoAddresses);
             }
             if ($canChooseUnload) {
                 $clientName=$values['B']??'';

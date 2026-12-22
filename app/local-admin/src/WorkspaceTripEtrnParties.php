@@ -372,6 +372,17 @@ function workspace_trip_etrn_gar_building_matches(string $input,string $type,str
         || (in_array($type,['д','дом'],true) && $key===workspace_trip_etrn_gar_building_key($number));
 }
 
+function workspace_trip_etrn_gar_split_address(string $address): array {
+    $address=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
+    $components=array_values(array_filter(array_map('trim',explode(',',$address)),'strlen'));
+    $building=array_pop($components)??'';
+    while ($components && preg_match('/^(?:корп(?:ус)?|к|стр(?:оение)?)\.?\h*\d/ui',$building)
+        && preg_match('/^(?:(?:д(?:ом)?|влд?|владение|корп(?:ус)?|к|стр(?:оение)?)\.?\h*)?\d/ui',end($components))) {
+        $building=array_pop($components).' '.$building;
+    }
+    return [$components,$building];
+}
+
 function workspace_trip_etrn_gar_response_code(string $address,array $resolved): string {
     $code=workspace_trip_etrn_gar_id($resolved['FiasId']??null);
     $house=$resolved['Garhouse']['Number']??'';
@@ -382,13 +393,7 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
     $houseType=$resolved['Garhouse']['Abbreviation'];
     $foundZip=preg_match('/^\s*(\d{6})(?:\D|$)/u',$address,$zip)===1;
     if ($foundZip && $zip[1]!==($resolved['ZipCode']??null)) return '';
-    $address=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
-    $components=array_values(array_filter(array_map('trim',explode(',',$address)),'strlen'));
-    $building=array_pop($components)??'';
-    while ($components && preg_match('/^(?:корп(?:ус)?|к|стр(?:оение)?)\.?\h*\d/ui',$building)
-        && preg_match('/^(?:(?:д(?:ом)?|влд?|владение|корп(?:ус)?|к|стр(?:оение)?)\.?\h*)?\d/ui',end($components))) {
-        $building=array_pop($components).' '.$building;
-    }
+    [$components,$building]=workspace_trip_etrn_gar_split_address($address);
     // A house, a structure and a plot with the same number are different objects.
     for ($index=1;$index<=2;$index++) {
         $number=$resolved['Garhouse']['AddNumber'.$index]??'';

@@ -304,11 +304,6 @@ function workspace_prune_preference_columns(array $settings,array $columns,strin
             array_splice($settings['order'],$prior!==false ? $prior+1 : $next,0,['U2']);
         }
     }
-    if (in_array(WORKSPACE_TRIP_UNLOAD_EDO_COLUMN,$columns,true) && !empty($settings['order'])
-        && !in_array(WORKSPACE_TRIP_UNLOAD_EDO_COLUMN,$settings['order'],true)) {
-        $unload=array_search('K',$settings['order'],true);
-        if ($unload!==false) array_splice($settings['order'],$unload+1,0,[WORKSPACE_TRIP_UNLOAD_EDO_COLUMN]);
-    }
     if ($ezzInMain && in_array('EZS',$columns,true) && in_array('U2',$columns,true)) {
         foreach (['order','pinned'] as $key) {
             if ($key==='pinned' && !empty($settings['_ezzPinConfigured'])) continue;

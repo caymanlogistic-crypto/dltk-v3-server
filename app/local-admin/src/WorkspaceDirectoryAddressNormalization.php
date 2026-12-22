@@ -46,32 +46,14 @@ function workspace_directory_edo_address(string $source,?array $record): ?array 
     $building=trim($parts['Building']);
     if (preg_match('/^\d/u',$building)) $building='д. '.$building;
     $segments=array_filter(array_map('trim',[$parts['Zip'],$parts['City'],$parts['Street'],$building]));
-    return ['address'=>implode(', ',$segments),'code'=>$code,'parts'=>$parts];
-}
-
-function workspace_unload_edo_addresses(array $points): array {
-    $entries=array_filter($points,static fn(array $point): bool=>$point['active'] && !$point['review_required']);
-    $keys=array_map('workspace_directory_address_entry_key',array_keys($entries));
-    $records=workspace_directory_address_records($keys);
-    $result=[];
-    foreach ($entries as $id=>$point) {
-        $record=$records[workspace_directory_address_entry_key((int)$id)]??null;
-        $address=workspace_directory_edo_address($point['address'],$record);
-        if ($address!==null) $result[$id]=$address['address'];
-    }
-    return $result;
-}
-
-function workspace_unload_edo_cell(array $selections,array $addresses): string {
-    $lines=array_map(static fn(array $point): string=>$addresses[$point['pointId']]??'',$selections);
-    if (!array_filter($lines)) return '';
-    if (count($lines)===1) return $lines[0];
-    return implode("\n",array_map(static fn(int $i,string $line): string=>($i+1).'. '.($line==='' ? '—' : $line),
-        array_keys($lines),$lines));
+    $address=$record['verifiedAddress']??implode(', ',$segments);
+    if (!is_string($address) || !workspace_trip_etrn_address_line_valid($address)) return null;
+    return ['address'=>$address,'code'=>$code,'parts'=>$parts];
 }
 
 function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabels,?array &$directoryCache=null,
-    ?array $pendingSources=null,bool $legacyPending=false,array $addressEntries=[],?array &$selectedAddresses=null): array {
+    ?array $pendingSources=null,bool $legacyPending=false,array $addressEntries=[],?array &$selectedAddresses=null,
+    ?array &$storedAddresses=null): array {
     $keys=[];
     foreach (['origin','destination'] as $side) {
         if (trim($sources[$side]??'')!=='') $keys[$side]=workspace_directory_address_key($sources[$side]);
@@ -88,6 +70,7 @@ function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabel
         $address=trim($sources[$side]);
         $record=$records[$key]??null;
         $selected=$records[$entryKeys[$side]??'']??null;
+        if (isset($entryKeys[$side])) $storedAddresses[$side]=$selected;
         if ($side==='origin' && ($selected['source']??null)===$address && ($selected['state']??null)==='confirmed') {
             $record=$selected;
             $selectedAddresses[$side]=workspace_trip_etrn_gar_id($selected['konturFiasId']??null);
@@ -106,7 +89,7 @@ function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabel
             } else {
                 $confirmed=[];
             }
-        } elseif ($side==='destination' && ($edo=workspace_directory_edo_address($address,$selected))!==null) {
+        } elseif (($edo=workspace_directory_edo_address($address,$selected))!==null) {
             $sources[$side]=$address=$edo['address'];
             $sourceLabels[$side]='Адрес для ЭДО';
             $confirmed=$edo['parts'];

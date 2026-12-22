@@ -473,6 +473,19 @@ $possessionWithTerritory='142999, д. Учебная, тер. промышлен
 $typeNotice=workspace_directory_address_card_gar_notice($possessionWithTerritory,$officialHouseInsteadOfPossession);
 expect_etrn(str_contains($typeNotice??'','влд 4 стр 2') && str_contains($typeNotice??'','д 4 стр 2'),
     'Show a mismatch in the type of the house even when the number matches');
+$moscow='127486, Москва, ул. Учебная, д. 7, стр. 1';
+$moscowGar=['ZipCode'=>'127486','RegionCode'=>'77','FiasId'=>$garCode,'City'=>[],'Settlement'=>[],
+    'Street'=>['Abbreviation'=>'ул','Name'=>'Учебная'],
+    'Garhouse'=>['Abbreviation'=>'д','Number'=>'7','AddAbbreviation1'=>'стр','AddNumber1'=>'1']];
+$checked=workspace_trip_etrn_verify_edo_address($moscow,static fn()=> $moscowGar);
+expect_etrn($checked['konturFiasId']===$garCode && $checked['parts']['City']==='г Москва'
+    && $checked['verifiedAddress']===$moscow,'Confirm a Moscow house whose GAR response identifies only region 77');
+$checked=workspace_trip_etrn_verify_edo_address(str_replace('127486','127400',$moscow),static fn()=> $moscowGar);
+expect_etrn(str_contains($checked['message']??'','127486') && empty($checked['verifiedAddress']),
+    'The trip check reports the official index without storing a mismatched input');
+$checked=workspace_trip_etrn_verify_edo_address(str_replace('д. 7, стр. 1','7 стр 9',$moscow),static fn()=> $moscowGar);
+expect_etrn(str_contains($checked['message']??'','7 стр 9') && str_contains($checked['message']??'','7 стр 1'),
+    'The trip check reports the building discrepancy for a number without a house prefix');
 $garWithDistrict=['District'=>['Abbreviation'=>'р-н','Name'=>'Богородский']]+$garMunicipal;
 foreach (['район Другой','Другой район'] as $label) {
     $wrongDistrictArea=str_replace('Богородский городской округ',$label,$municipalAddress);
@@ -773,9 +786,6 @@ expect_etrn(workspace_directory_edo_address(str_replace('стр 2','стр 3',$r
     && workspace_directory_edo_address($raw,array_replace($verification,['konturFiasId'=>'']))===null
     && workspace_directory_edo_address($raw,array_replace($verification,['officialZip'=>'142184']))===null,
     'Reject a changed structure, a geocoder-only result and an unconfirmed postal code');
-expect_etrn(workspace_unload_edo_cell([['pointId'=>42],['pointId'=>43]],[43=>$expected])==="1. —\n2. ".$expected
-    && workspace_unload_edo_cell([['pointId'=>42]],[])==='',
-    'Maintain the selected points order and leave unconfirmed addresses blank');
 $directoryCache=['normalizedAddresses'=>[
     workspace_directory_address_key($raw)=>null,workspace_directory_address_entry_key(43)=>$verification,
 ]];
@@ -783,7 +793,7 @@ $labels=$selected=[];
 $normalized=workspace_trip_etrn_enrich_addresses(['destination'=>$raw],$labels,$directoryCache,
     addressEntries:['destination'=>43],selectedAddresses:$selected);
 expect_etrn($normalized['destination']===$expected && $normalized['destinationBuilding']==='4 стр 2'
-    && $selected['destination']===$fias,'T1 and the trip grid use the same normalized name and address evidence');
+    && $selected['destination']===$fias,'T1 and the unload directory use the same verified address evidence');
 $rural=workspace_directory_edo_address($raw,array_replace($verification,['parts'=>array_replace($parts,['Street'=>''])]));
 expect_etrn($rural['address']==='142143, д. Валищево, д. 4 стр 2','GAR can confirm a building without a street');
 $invalidCache=$directoryCache;
