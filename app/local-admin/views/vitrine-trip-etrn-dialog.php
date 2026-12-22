@@ -34,3 +34,19 @@
     </footer>
   </form>
 </dialog>
+<dialog class="vitrine-catalog-dialog" id="trip-etrn-directory-review" aria-labelledby="trip-etrn-directory-title">
+  <form novalidate>
+    <header class="modal-head">
+      <h2 class="modal-title" id="trip-etrn-directory-title">Обновить данные в справочниках?</h2>
+    </header>
+    <div class="modal-body">
+      <p data-etrn-directory-note>Отметьте изменения, которые нужно сохранить.</p>
+      <div data-etrn-directory-changes></div>
+      <p class="vitrine-editor-error" data-etrn-directory-error role="alert" hidden></p>
+    </div>
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-secondary" data-etrn-directory-cancel autofocus>Отмена</button>
+      <button type="submit" class="btn btn-primary" data-etrn-directory-continue>Продолжить</button>
+    </footer>
+  </form>
+</dialog>

@@ -3,6 +3,7 @@
   const dialog = document.getElementById('trip-etrn-dialog');
   if (!dialog) return;
   const request = scope?.request ?? window.fetch.bind(window);
+  const events = scope?.signal ? {signal:scope.signal} : undefined;
   const form = dialog.querySelector('form');
   const body = form.querySelector('.modal-body');
   const status = dialog.querySelector('[data-etrn-stage]');
@@ -18,6 +19,12 @@
   const save = dialog.querySelector('[data-etrn-save]');
   const draftReadiness = dialog.querySelector('[data-etrn-draft-readiness]');
   const konturPlaceholder = dialog.querySelector('[data-etrn-kontur-placeholder]');
+  const directoryDialog = document.getElementById('trip-etrn-directory-review');
+  const directoryList = directoryDialog.querySelector('[data-etrn-directory-changes]');
+  const directoryNote = directoryDialog.querySelector('[data-etrn-directory-note]');
+  const directoryError = directoryDialog.querySelector('[data-etrn-directory-error]');
+  const directoryContinue = directoryDialog.querySelector('[data-etrn-directory-continue]');
+  const directoryCancel = directoryDialog.querySelector('[data-etrn-directory-cancel]');
   const discard = dialog.querySelector('[data-etrn-discard]');
   const discardQuestion = dialog.querySelector('[data-etrn-discard-question]');
   const discardConfirm = dialog.querySelector('[data-etrn-discard-confirm]');
@@ -326,8 +333,7 @@
             : 'Черновик доступен при 100%.');
     }
     if (!state.issuerPicker && !state.issuerOnly) {
-      save.disabled = state.busy || state.brandWrites?.size>0
-        || (editable && (Boolean(state.preparationValidation) || state.preparationReadiness!==100));
+      save.disabled = state.busy || (editable && (Boolean(state.preparationValidation) || state.preparationReadiness!==100));
     }
   }
 
@@ -350,6 +356,7 @@
     save.textContent = state.result.canRetry ? 'Проверить создание' : 'Черновик';
     save.hidden = confirming || !(state.result.canRetry || state.result.editable);
     konturPlaceholder.hidden = confirming || !state.result.editable;
+    konturPlaceholder.disabled = !state.result.trial || state.busy;
     const externalDraft = state.result.diadocDraft;
     discard.textContent = externalDraft ? 'Откатить создание'
       : state.result.konturDraftDeleted ? 'Сбросить привязку' : 'Откатить черновик';
@@ -371,6 +378,88 @@
     renderActions(state);
     (open ? close : trialSign.hidden ? close : trialSign).focus();
   }
+
+  konturPlaceholder.addEventListener('click',async ()=>{
+    const state = active;
+    if (!state?.result?.trial || !state.result.editable || state.busy) return;
+    const edits = preparationEdits(state);
+    state.busy = close.disabled = true;
+    konturPlaceholder.disabled = true;
+    error.hidden = true;
+    const restoreStatus = showWorking(state,'Собираем изменения для справочников…');
+    renderDraftAvailability(state);
+    let response;
+    try {
+      response = await getResult(state,{intent:'previewDirectoryChanges',fields:edits});
+    } catch (problem) {
+      if (active===state) showError(problem.message);
+    } finally {
+      restoreStatus();
+      state.busy = close.disabled = false;
+      if (active===state) renderActions(state);
+    }
+    if (active!==state || !response) return;
+    state.directoryReview = {stamp:response.stamp,edits};
+    directoryList.replaceChildren();
+    directoryError.hidden = true;
+    directoryNote.textContent = response.changes.length
+      ? 'Отметьте изменения, которые нужно сохранить.' : 'Изменений для справочников нет.';
+    for (const change of response.changes) {
+      const label = node('label',null,'checkbox-inline');
+      const box = node('input',null,'ui-checkbox');
+      box.type = 'checkbox';
+      box.value = change.field;
+      const description = node('small',change.directory+' · '+(change.before || 'Пусто')+' → '+change.after,'cell-muted');
+      description.id = 'trip-etrn-directory-'+change.field;
+      box.setAttribute('aria-describedby',description.id);
+      label.append(box,node('strong',change.label+' · '+change.record));
+      const item = node('div',null,'field');
+      item.append(label,description);
+      directoryList.append(item);
+    }
+    directoryDialog.showModal();
+  },events);
+
+  directoryCancel.addEventListener('click',()=>directoryDialog.close(),events);
+  directoryDialog.addEventListener('cancel',event=>{
+    if (directoryContinue.disabled) event.preventDefault();
+  },events);
+  directoryDialog.addEventListener('close',()=>{
+    if (active) {
+      active.directoryReview = null;
+      if (!konturPlaceholder.hidden && !konturPlaceholder.disabled) konturPlaceholder.focus({preventScroll:true});
+    }
+  },events);
+  directoryDialog.querySelector('form').addEventListener('submit',async event=>{
+    event.preventDefault();
+    const state = active;
+    const review = state?.directoryReview;
+    if (!review || directoryContinue.disabled) return;
+    const options = [...directoryList.querySelectorAll('input[type="checkbox"]')];
+    const selected = options.filter(input=>input.checked).map(input=>input.value);
+    directoryContinue.disabled = directoryCancel.disabled = true;
+    options.forEach(input=>{ input.disabled = true; });
+    directoryError.hidden = true;
+    try {
+      const response = await getResult(state,{intent:'applyDirectoryChanges',fields:review.edits,stamp:review.stamp,selected});
+      if (active!==state) return;
+      const edits = {...review.edits};
+      for (const name of response.updated) {
+        if (response.form.fields[name]?.value) delete edits[name];
+      }
+      reviewSources(state,response.form,edits,true);
+      updateRow(state,response.form);
+      directoryDialog.close();
+      window.PlanexNotifications?.show({tone:'success',message:response.updated.length
+        ? 'Отмеченные изменения сохранены. Учебная проверка завершена.' : 'Учебная проверка завершена без изменений в справочниках.'});
+    } catch (problem) {
+      directoryError.textContent = problem.message;
+      directoryError.hidden = false;
+    } finally {
+      directoryContinue.disabled = directoryCancel.disabled = false;
+      options.forEach(input=>{ input.disabled = false; });
+    }
+  },events);
 
   function confirmDiscard(state, shown) {
     state.confirmDiscard = shown;
@@ -624,7 +713,7 @@
     const descriptions = [describedBy,feedback.hidden ? null : feedback.id].filter(Boolean).join(' ');
     if (descriptions) input.setAttribute('aria-describedby',descriptions);
     else input.removeAttribute('aria-describedby');
-    check.disabled = state.busy || state.brandWrites?.size>0 || !value || confirmed || denied;
+    check.disabled = state.busy || !value || confirmed || denied;
   }
 
   async function checkAddress(state,side) {
@@ -738,18 +827,6 @@
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
     if (!field.readOnly && !mirror) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
       trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name)});
-    if (state.brandWrites?.has(name)) {
-      input.readOnly = true;
-      input.setAttribute('aria-busy','true');
-    }
-    if (state.result.transportBrandKeys?.[name]) {
-      input.addEventListener('blur',()=>rememberTransportBrand(state,name));
-      input.addEventListener('keydown',event=>{
-        if (event.key!=='Enter' || event.isComposing) return;
-        event.preventDefault();
-        rememberTransportBrand(state,name);
-      });
-    }
     return wrap;
   }
 
@@ -827,58 +904,6 @@
     return {changed,target};
   }
 
-  function rememberTransportBrand(state,name) {
-    if (active!==state || !dialog.open || state.busy) return;
-    const stamp = state.result.transportBrandKeys?.[name];
-    const control = state.inputs.get(name);
-    const brand = control?.value().trim();
-    if (!stamp || !brand || brand===control.initial.trim() || state.brandWrites?.has(name)) return;
-    const plate = name==='trailerModel' ? 'trailer' : 'vehicle';
-    const matchesTrip = [plate,'carrier','carrierInn'].every(field=>!state.inputs.has(field)
-      || state.inputs.get(field).value().trim()===state.result.fields[field]?.value.trim());
-    if (!matchesTrip) return;
-    state.brandWrites ??= new Set();
-    state.brandWrites.add(name);
-    const pendingInput = control.input;
-    pendingInput.readOnly = true;
-    pendingInput.setAttribute('aria-busy','true');
-    updateProgress(state);
-    renderDraftAvailability(state);
-    state.brandQueue = (state.brandQueue ?? Promise.resolve()).then(async ()=>{
-      try {
-        const answer = await getResult(state,{intent:'rememberTransportBrand',field:name,brand,stamp},null);
-        if (active===state && !state.busy) {
-          const updates = preparationEdits(state);
-          if (updates[name]?.trim()===brand) delete updates[name];
-          const focused = document.activeElement;
-          const focusedGroup = focused?.closest('[data-etrn-group]')?.dataset.etrnGroup;
-          reviewSources(state,answer.form,updates,answer.sourceRevisionBefore===state.result.sourceRevision);
-          if (focused && !focused.isConnected) {
-            const heading = [...fields.querySelectorAll('[data-etrn-group]')].find(block=>block.dataset.etrnGroup===focusedGroup)
-              ?.querySelector('summary');
-            (document.getElementById(focused.id) ?? heading)?.focus({preventScroll:true});
-          }
-          updateRow(state,answer.form);
-        }
-        window.PlanexNotifications?.show({tone:'success',message:name==='trailerModel'
-          ? 'Марка прицепа сохранена в справочнике перевозчика.' : 'Марка тягача сохранена в справочнике перевозчика.'});
-      } catch (problem) {
-        window.PlanexNotifications?.show({tone:'warning',message:problem.message});
-      } finally {
-        state.brandWrites.delete(name);
-        if (active===state) {
-          const input = state.inputs.get(name)?.input;
-          if (input) {
-            input.readOnly = false;
-            input.removeAttribute('aria-busy');
-          }
-          updateProgress(state);
-          renderDraftAvailability(state);
-        }
-      }
-    });
-  }
-
   async function open(button) {
     active?.controller.abort();
     const state = {recordId:button.dataset.tripEtrnRecord,issuerOnly:button.hasAttribute('data-trip-etrn-issuer'),
@@ -922,7 +947,6 @@
     }
   }
 
-  const events = scope?.signal ? {signal:scope.signal} : undefined;
   function clearPreparationValidation(state) {
     const validation = state.preparationValidation;
     if (!validation) return;
@@ -1001,7 +1025,6 @@
       }
       event.target.title = event.target.value.length>35 ? event.target.value : '';
       schedulePreparationValidation(active,name);
-      if (event.type==='change' && active.result.transportBrandKeys?.[name]) rememberTransportBrand(active,name);
     }
     if (active.progress?.length) updateProgress(active);
   }

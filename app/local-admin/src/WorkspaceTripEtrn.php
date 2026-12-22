@@ -8,6 +8,7 @@ require_once __DIR__.'/WorkspaceTripEtrnParties.php';
 require_once __DIR__.'/WorkspaceTripEtrnStatus.php';
 require_once __DIR__.'/WorkspaceTripEtrnXml.php';
 require_once __DIR__.'/WorkspaceDirectoryAddressNormalization.php';
+require_once __DIR__.'/WorkspaceTripEtrnDirectoryChanges.php';
 require_once __DIR__.'/WorkspaceTripEtrnDiadoc.php';
 require_once __DIR__.'/WorkspaceTripEtrnKontur.php';
 require_once __DIR__.'/WorkspaceTripEtrnSigning.php';
@@ -943,15 +944,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $carrierNameLookup=$editable && $projection===null && $carrierCard && $carrierCard['official']===''
         && workspace_carrier_fleet_can_edit($carrierCard['catalogId'])
         ? ['id'=>$carrierCard['id'],'inn'=>$carrierCard['inn']] : null;
-    $transportTargets=$editable && $projection===null
-        ? workspace_trip_etrn_transport_targets($table,$record,$sources,$values) : null;
-    $draftSources['transportTargets']=$transportTargets;
-    $brandKeys=[];
-    foreach (($transportTargets['fields']??[]) as $name=>$target) {
-        if (isset($fields[$name]) && !$fields[$name]['readOnly']) {
-            $brandKeys[$name]=hash('sha256',wjson([$transportTargets['carrier'],$transportTargets['assignment'],$target['plate']]));
-        }
-    }
+    $draftSources['partyCards']=$partyCards;
+    $draftSources['partyOperators']=$operators;
     $sourceInputs=[$sources,$manualSources,$observerDetails,$routeDetails];
     // Saving a manual value changes the draft, without changing its trip sources.
     $tripTransportDefaults=workspace_trip_etrn_default_transport($sources,[]);
@@ -970,7 +964,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'route'=>$routeDetails,'edoAddresses'=>(object)$edoAddresses,'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
         'editable'=>$editable,'cancelled'=>$cancelled,'incomingOnly'=>$incomingOnly,'partySyncKey'=>$partySyncKey,
-        'carrierNameLookup'=>$carrierNameLookup,'transportBrandKeys'=>(object)$brandKeys,
+        'carrierNameLookup'=>$carrierNameLookup,
         'trialSigning'=>$projection===null && !$cancelled ? workspace_trip_etrn_trial_signing_info($doc,$incomingOnly) : null,
         'contractChoices'=>$contractChoices,'canChooseContract'=>$canChooseContract,
         'canRetry'=>$canDraft && ($doc['phase']??null)==='pending',
@@ -1062,11 +1056,11 @@ function workspace_trip_etrn_save(array $table,array $record,array $body,?callab
     }
 }
 
-function workspace_trip_etrn_transport_targets(array $table,array $record,array $sources,array $effective): ?array {
+function workspace_trip_etrn_transport_targets(array $table,array $record,array $sources,array $effective,bool $includeKnown=false): ?array {
     $fields=[];
     foreach (['vehicle'=>['vehicleModel','tractors'],'trailer'=>['trailerModel','trailers']] as $type=>[$field,$list]) {
         $assigned=workspace_fleet_plate_format($sources[$type]??'',$type==='trailer');
-        if (($sources[$field]??'')!=='' || $assigned===null
+        if ((!$includeKnown && ($sources[$field]??'')!=='') || $assigned===null
             || workspace_fleet_plate_key($assigned)!==workspace_fleet_plate_key($effective[$type]??'')) continue;
         $fields[$field]=['list'=>$list,'plate'=>$assigned];
     }
@@ -1133,10 +1127,13 @@ function workspace_trip_etrn_store_transport_brands(array $table,int $recordId,a
         $key=workspace_fleet_plate_key($model['plate']);
         $matches=array_keys(array_filter($lists[$type],static fn(array $item): bool=>workspace_fleet_plate_key($item['plate'])===$key));
         if (count($matches)>1) continue;
-        if (!$matches && count($lists[$type])<1000) {
+        if (!$matches && count($lists[$type])<1000 && ($model['expected']??'')==='') {
+            unset($model['expected']);
             $lists[$type][]=array_replace($model,['brand'=>mb_strtoupper($model['brand'])]);
-        } elseif ($matches && trim($lists[$type][$matches[0]]['brand'])==='') {
+        } elseif ($matches && trim($lists[$type][$matches[0]]['brand'])===($model['expected']??'')) {
             $lists[$type][$matches[0]]['brand']=mb_strtoupper($model['brand']);
+        } elseif (array_key_exists('expected',$model)) {
+            workspace_directory_conflict();
         }
     }
     if ($lists===$previous) return false;
@@ -1145,56 +1142,25 @@ function workspace_trip_etrn_store_transport_brands(array $table,int $recordId,a
 }
 
 function workspace_trip_etrn_restamp_transport_manuals(array $table,int $recordId,array $input,?string $stamp,
-    ?string $clearBrand=null): void {
+    array $clearBrands=[]): void {
     $manualSources=$input['manualSources']??[];
-    if ($clearBrand!==null) unset($manualSources[$clearBrand]);
+    $manualSources=array_diff_key($manualSources,array_fill_keys($clearBrands,true));
     $restamp=$stamp===null ? [] : array_filter($manualSources,static fn(string $manualStamp): bool=>$manualStamp===$stamp);
     if ($restamp) {
         $fresh=workspace_trip_etrn_record($table,$recordId,true);
         workspace_trip_etrn_view($table,$fresh,$updatedSources,loadContracts:false);
         $manualSources=array_replace($manualSources,array_intersect_key($updatedSources[1],$restamp));
     }
-    if ($clearBrand!==null) {
-        wquery("UPDATE trip_etrn_drafts SET fields=JSON_REMOVE(fields,?),
+    if ($clearBrands) {
+        $paths=implode(',',array_fill(0,count($clearBrands),'?'));
+        wquery("UPDATE trip_etrn_drafts SET fields=JSON_REMOVE(fields,$paths),
             document_input=JSON_SET(document_input,'$.manualSources',CAST(? AS JSON))
-            WHERE record_id=?",['$.'.$clearBrand,wjson((object)$manualSources),$recordId]);
+            WHERE record_id=?",[...array_map(static fn(string $name): string=>'$.'.$name,$clearBrands),
+                wjson((object)$manualSources),$recordId]);
     } elseif ($restamp) {
         wquery("UPDATE trip_etrn_drafts SET document_input=JSON_SET(document_input,'$.manualSources',CAST(? AS JSON))
             WHERE record_id=?",[wjson($manualSources),$recordId]);
     }
-}
-
-function workspace_trip_etrn_remember_transport_brand(array $table,array $record,array $body): array {
-    workspace_role_matrix_require('trip.etrn.prepare');
-    $name=$body['field']??null;
-    $brand=is_string($body['brand']??null) ? trim($body['brand']) : '';
-    if (!in_array($name,['vehicleModel','trailerModel'],true) || $brand==='' || mb_strlen($brand)>160
-        || preg_match('/[\p{Cc}\x{2028}\x{2029}]/u',$brand)) {
-        throw new ApiError('etrn_brand','Укажите марку длиной до 160 символов одной строкой.',422);
-    }
-    $id=(int)$record['id'];
-    $stamp=$body['stamp']??null;
-    return workspace_transaction(static function() use($table,$id,$name,$brand,$stamp): array {
-        $fresh=wquery('SELECT * FROM records WHERE id=? AND table_id=? AND archived=0 FOR UPDATE',[$id,$table['id']])->fetch();
-        if (!$fresh) throw new ApiError('not_found','Рейс больше не доступен.',404);
-        $before=workspace_trip_etrn_view($table,$fresh,$sources);
-        if (!$before['editable'] || !workspace_trip_transport_can_edit($table,vitrine_catalog_links($table))) {
-            throw new ApiError('forbidden','Нет доступа к изменению транспорта рейса.',403);
-        }
-        $key=$before['transportBrandKeys']->{$name}??null;
-        if ($key===null || $key!==$stamp) {
-            throw new ApiError('etrn_transport_changed','Назначение или марка транспорта уже изменились. Откройте карточку заново.',409);
-        }
-        $transport=$sources['transportTargets'];
-        $target=$transport['fields'][$name];
-        $transport['models']=[$target['list']=>['plate'=>$target['plate'],'brand'=>$brand]];
-        if (!workspace_trip_etrn_store_transport_brands($table,$id,$transport)) {
-            throw new ApiError('etrn_brand_not_saved','Марка не записалась в справочник. Проверьте карточку транспорта перевозчика.',409);
-        }
-        workspace_trip_etrn_restamp_transport_manuals($table,$id,$sources['documentInput'],$sources[1][$name]??null,
-            array_key_exists($name,$sources['saved']) ? $name : null);
-        return ['sourceRevisionBefore'=>$before['sourceRevision'],'form'=>workspace_trip_etrn_view($table,$fresh)];
-    });
 }
 
 function workspace_trip_etrn_lock_preparation_record(array $input,int $recordId): void {
@@ -1361,13 +1327,6 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             $documentInput['contractChoice']=$choice['choice'];
             $documentInput['contractChoiceExpected']=$choice['expected'];
         }
-        $brands=$manual;
-        foreach (['tractors'=>'vehicleModel','trailers'=>'trailerModel'] as $type=>$name) {
-            $queued=$previousInput['transportBrands']['models'][$type]['brand']??null;
-            if ($queued!==null && ($effective[$name]??null)===$queued && ($stored[$name]??null)===$queued) $brands[$name]=$queued;
-        }
-        $brandSelection=workspace_trip_etrn_transport_brands($table,$fresh,$sources,$effective,$brands);
-        if ($brandSelection) $documentInput['transportBrands']=$brandSelection+['manualSource'=>$manualSources['vehicleModel']];
         $remember=$documentInput;
         $documentInput=wjson($documentInput);
         if ($form['issuer']==='' && $form['issuerEditable']) {
@@ -1616,7 +1575,8 @@ function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null): never {
     }
     json_response(workspace_with_access_snapshot(static fn()=>match($body['intent']??null) {
         'validatePreparation'=>workspace_trip_etrn_validate_preparation($table,$record,$body),
-        'rememberTransportBrand'=>workspace_trip_etrn_remember_transport_brand($table,$record,$body),
+        'previewDirectoryChanges'=>workspace_trip_etrn_directory_changes($table,$record,$body),
+        'applyDirectoryChanges'=>workspace_trip_etrn_directory_changes($table,$record,$body,apply:true),
         'checkEdoAddress'=>workspace_trip_etrn_check_edo_address($table,$record,$body,$readEdoAddress),
         'contractChoices'=>workspace_trip_etrn_contract_lookup($table,$record,$body),
         'syncParties'=>workspace_trip_etrn_sync_parties($table,$record,$body),
