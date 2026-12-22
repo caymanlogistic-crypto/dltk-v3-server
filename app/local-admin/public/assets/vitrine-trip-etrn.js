@@ -24,6 +24,13 @@
   const directoryError = directoryDialog.querySelector('[data-etrn-directory-error]');
   const directoryContinue = directoryDialog.querySelector('[data-etrn-directory-continue]');
   const directoryCancel = directoryDialog.querySelector('[data-etrn-directory-cancel]');
+  const addressDialog = document.getElementById('trip-etrn-address-picker');
+  const addressTitle = addressDialog.querySelector('#trip-etrn-address-title');
+  const addressOriginal = addressDialog.querySelector('[data-etrn-address-original]');
+  const addressSearch = addressDialog.querySelector('[data-etrn-address-search]');
+  const addressMessage = addressDialog.querySelector('[data-etrn-address-message]');
+  const addressCancel = addressDialog.querySelector('[data-etrn-address-cancel]');
+  const addressSubmit = addressDialog.querySelector('[data-etrn-address-submit]');
   const discard = dialog.querySelector('[data-etrn-discard]');
   const discardQuestion = dialog.querySelector('[data-etrn-discard-question]');
   const discardConfirm = dialog.querySelector('[data-etrn-discard-confirm]');
@@ -34,13 +41,24 @@
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const fieldHelp = window.VitrineFieldHelp.create(dialog);
   const fieldTips = JSON.parse(dialog.dataset.etrnHelp || '{}');
-  let active;
+  let active, addressPicker;
 
-  function helpForField(name,label,id) {
+  function helpForField(name,label,id,state,field) {
     const tip = fieldTips[name];
     if (!tip) return null;
     const [source,text] = tip;
-    return fieldHelp.field(label,{source,text},id);
+    const actual = field?.actualSource;
+    return fieldHelp.field(label,{
+      source:actual || source,
+      get text() {
+        const directory = state?.result.directorySources?.[name];
+        return [
+          actual && source && actual!==source && 'Правило заполнения — '+source+'.',
+          text,
+          directory && 'Справочник для записи — «'+directory+'». Изменение можно отметить перед передачей.',
+        ].filter(Boolean).join(' ');
+      },
+    },id);
   }
 
   const partyRoles = {
@@ -52,7 +70,6 @@
     ...(role==='customer' ? ['customerContract'] : []),
   ]);
   const addressLabels = {origin:'Адрес погрузки',destination:'Адрес выгрузки'};
-  const addressDetailsTitle = 'Реквизиты адресов';
   const groups = [
     ['Стороны',['consignor','carrier','consignee','customer','forwarder']],
     ['Маршрут',['origin','destination']],
@@ -61,7 +78,6 @@
     ['Реквизиты сторон',partyRequisites],
     ['Дополнительные реквизиты',['number','waybillDate','deliveryDate','orderNumber','orderDate','loadingParty',
       'cargoCondition','package','seal','weightMethod']],
-    [addressDetailsTitle,['origin','destination']],
     ['Погрузка и реквизиты Т1',['driverPhone','driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate',
       'mark','containerCode','loadingArrival','loadingDeparture','loadingPlaces','loadingTimezone',
       'loaderMode','loaderName','loaderInn','loaderPhone','loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
@@ -512,13 +528,13 @@
       progress.dataset.etrnProgress = '';
       heading.append(' ',progress);
       const partyDetails = names===partyRequisites;
-      const addressDetails = title===addressDetailsTitle;
+      const routeGroup = names.includes('origin');
       const block = node('div',null,partyDetails ? null : 'vitrine-invoice-party-fields');
       section.append(heading);
       const visible = names.filter(name=>result.fields[name]);
       section.append(block);
       if (partyDetails) renderPartyRequisites(state,block,visible,result.fields);
-      else if (addressDetails) {
+      else if (routeGroup) {
         block.dataset.etrnRoute = '';
         for (const name of visible) block.append(renderAddress(state,name,result.fields[name]));
       } else for (const name of visible) block.append(renderField(state,name,result.fields[name]));
@@ -533,7 +549,7 @@
         section.append(observerField);
       }
       if (visible.length) {
-        state.progress.push({names:visible,element:progress,addressDetails});
+        state.progress.push({names:visible,element:progress});
         fields.append(section);
       }
     }
@@ -637,10 +653,10 @@
         && !wrapper.contains(document.activeElement);
     }
     for (const side of state.addressControls.keys()) paintAddress(state,side);
-    for (const {names,element,addressDetails} of state.progress) {
+    for (const {names,element} of state.progress) {
       let total = 0, filled = 0, invalidOptional = false;
       for (const name of names) {
-        const input = document.getElementById((addressDetails ? 'trip-etrn-edo-' : 'trip-etrn-')+name);
+        const input = document.getElementById('trip-etrn-'+name);
         const field = state.result.fields[name];
         const current = value(name);
         const mandatory = !inactive.has(name) && required(name);
@@ -676,99 +692,217 @@
 
   function renderAddress(state,side,field) {
     const label = addressLabels[side];
-    const wrap = renderField(state,side,{...field,label},label,{mirror:true});
+    const wrap = renderField(state,side,field,label);
     if (!state.result.editable) return wrap;
     const input = wrap.querySelector('input');
-    input.dataset.etrnAddressSide = side;
-    const check = node('button','Проверить в Контуре','btn btn-secondary');
-    check.type = 'button';
-    check.setAttribute('aria-label','Проверить в Контуре — '+label.toLowerCase());
+    const search = node('button','Подобрать и проверить','btn btn-secondary');
+    search.type = 'button';
+    search.setAttribute('aria-label','Подобрать и проверить — '+label.toLowerCase());
+    search.setAttribute('aria-haspopup','dialog');
+    search.setAttribute('aria-controls',addressDialog.id);
     const feedback = node('small',null,'vitrine-invoice-difference');
     feedback.id = input.id+'-verification';
     feedback.setAttribute('role','status');
     const controls = input.closest('.vitrine-ezz-field-control');
     const line = node('div',null,'vitrine-etrn-address-line');
     controls.replaceWith(line);
-    line.append(controls,check);
+    line.append(controls,search);
     wrap.append(feedback);
-    state.addressControls.set(side,{input,check,feedback,describedBy:input.getAttribute('aria-describedby')});
-    check.addEventListener('click',()=>checkAddress(state,side));
+    state.addressControls.set(side,{input,search,feedback,describedBy:input.getAttribute('aria-describedby')});
+    search.addEventListener('click',()=>openAddressPicker(state,side));
     input.addEventListener('keydown',event=>{
       if (event.key!=='Enter' || event.isComposing) return;
       event.preventDefault();
-      if (!check.disabled) check.click();
+      if (!search.disabled) search.click();
     });
     return wrap;
   }
 
   function paintAddress(state,side) {
-    const {input,check,feedback,describedBy} = state.addressControls.get(side);
-    const route = state.inputs.get(side);
-    const routeValue = route.value();
-    if (input.value!==routeValue) input.value = routeValue;
-    route.input.title = input.title = routeValue.length>35 ? routeValue : '';
-    const value = routeValue.trim();
+    const {input,search,feedback,describedBy} = state.addressControls.get(side);
+    const value = input.value.trim();
     const failure = state.addressErrors.get(side);
     const failed = failure?.value===value;
     const binding = state.result.edoAddresses?.[side];
-    const denied = binding?.canCheck===false;
     const confirmed = !failed && Boolean(value) && value===binding?.confirmedAddress;
     input.toggleAttribute('data-etrn-address-confirmed',confirmed);
     input.toggleAttribute('data-etrn-address-failed',failed);
-    feedback.textContent = failed ? failure.message : confirmed ? 'Контур подтвердил адрес для ЭДО.'
-      : denied ? 'Нет права сохранять адрес для ЭДО в этом справочнике.' : '';
+    feedback.textContent = failed ? failure.message : confirmed ? 'Контур подтвердил адрес для ЭДО.' : '';
     feedback.hidden = !feedback.textContent;
     const descriptions = [describedBy,feedback.hidden ? null : feedback.id].filter(Boolean).join(' ');
     if (descriptions) input.setAttribute('aria-describedby',descriptions);
     else input.removeAttribute('aria-describedby');
-    check.disabled = state.busy || !value || confirmed || denied;
+    search.disabled = state.busy;
   }
 
-  async function checkAddress(state,side) {
+  function showAddressMessage(message='',failed=false) {
+    addressMessage.textContent = message;
+    addressMessage.hidden = !message;
+    addressMessage.toggleAttribute('data-etrn-address-error',failed);
+    addressPicker.select.field.toggleAttribute('data-etrn-address-error',failed);
+    if (failed) addressPicker.select.field.setAttribute('aria-invalid','true');
+    else addressPicker.select.field.removeAttribute('aria-invalid');
+  }
+
+  function updateAddressAction(picker) {
+    const address = picker.select.field.value.trim();
+    addressSubmit.disabled = picker.pending || !address || address===picker.binding?.confirmedAddress;
+  }
+
+  function cancelAddressSearch(picker) {
+    clearTimeout(picker.timer);
+    picker.request?.abort();
+  }
+
+  function searchAddresses(picker) {
+    cancelAddressSearch(picker);
+    picker.select.replaceOptions([]);
+    const field = picker.select.field;
+    field.placeholder = 'Населённый пункт, улица, дом';
+    const query = field.value.trim();
+    if (!picker.binding?.canCheck || query.length<3 || query===picker.binding.confirmedAddress) return;
+    const controller = new AbortController();
+    picker.request = controller;
+    picker.timer = setTimeout(async ()=>{
+      const current = ()=>addressPicker===picker && addressDialog.open && !controller.signal.aborted;
+      try {
+        const {suggestions} = await getResult(picker.state,{
+          intent:'suggestEdoAddress',side:picker.side,query,stamp:picker.binding.stamp,
+        },controller.signal);
+        if (!current()) return;
+        if (!suggestions.length) {
+          if (!addressMessage.hasAttribute('data-etrn-address-error')) {
+            showAddressMessage('Вариантов нет. Допишите адрес и проверьте его в Контуре.');
+          }
+          return;
+        }
+        picker.select.replaceOptions(suggestions.map(value=>({value,search:query})));
+        if (document.activeElement===field) picker.select.open();
+      } catch {
+        if (current() && !addressMessage.hasAttribute('data-etrn-address-error')) {
+          showAddressMessage('Подсказки недоступны. Можно ввести адрес и проверить его в Контуре.');
+        }
+      }
+    },280);
+  }
+
+  function openAddressPicker(state,side) {
+    if (active!==state || state.busy || addressDialog.open) return;
+    const binding = state.result.edoAddresses?.[side];
+    const initial = state.inputs.get(side).value().trim();
+    const limitation = !binding ? (side==='origin'
+      ? 'Выберите в рейсе терминал с одним адресом погрузки, чтобы проверить адрес для ЭДО.'
+      : 'Выберите в рейсе одну точку выгрузки из справочника, чтобы проверить адрес для ЭДО.')
+      : !binding.canCheck ? 'Нет права сохранять адрес для ЭДО в этом справочнике.' : '';
+    const select = window.VitrineSelect.create([],initial,{
+      searchable:true,floating:true,floatingBoundary:addressDialog,preferBelow:true,highlightOnOpen:false,
+      onSelect() {
+        showAddressMessage();
+        updateAddressAction(picker);
+      }
+    });
+    const picker = {state,side,binding,select,returnTo:state.addressControls.get(side).search};
+    addressPicker = picker;
+    const field = select.field;
+    field.id = 'trip-etrn-address-query';
+    field.maxLength = state.inputs.get(side).input.maxLength;
+    field.placeholder = 'Населённый пункт, улица, дом';
+    field.setAttribute('aria-describedby',addressMessage.id);
+    addressSearch.append(select.element);
+    addressTitle.textContent = addressLabels[side];
+    addressOriginal.hidden = !binding?.originalAddress || binding.originalAddress===initial;
+    addressOriginal.textContent = addressOriginal.hidden ? '' : 'В справочнике — '+binding.originalAddress;
+    addressSubmit.textContent = binding?.canCheck ? 'Проверить в Контуре' : 'Применить к рейсу';
+    const priorError = state.addressErrors.get(side);
+    const failed = priorError?.value===initial;
+    showAddressMessage(limitation || (failed ? priorError.message : initial && initial===binding?.confirmedAddress
+      ? 'Контур подтвердил адрес для ЭДО.' : ''),!limitation && failed);
+    updateAddressAction(picker);
+    field.addEventListener('input',()=>{
+      showAddressMessage(limitation);
+      updateAddressAction(picker);
+      searchAddresses(picker);
+    });
+    addressDialog.showModal();
+    field.focus();
+    searchAddresses(picker);
+  }
+
+  addressCancel.addEventListener('click',()=>addressDialog.close(),events);
+  addressDialog.addEventListener('cancel',event=>{
+    if (addressPicker?.pending) event.preventDefault();
+  },events);
+  addressDialog.addEventListener('close',()=>{
+    const picker = addressPicker;
+    if (!picker || addressDialog.open) return;
+    addressPicker = null;
+    cancelAddressSearch(picker);
+    picker.select.element.remove();
+    if (active===picker.state) {
+      (picker.state.addressControls.get(picker.side)?.search ?? picker.returnTo).focus({preventScroll:true});
+    }
+  },events);
+  scope?.signal?.addEventListener('abort',()=>{
+    if (addressPicker) cancelAddressSearch(addressPicker);
+  },{once:true});
+
+  addressDialog.querySelector('form').addEventListener('submit',async event=>{
+    event.preventDefault();
+    const picker = addressPicker;
+    if (!picker || addressSubmit.disabled) return;
+    const {state,side,binding,select} = picker;
     if (active!==state || state.busy) return;
-    const address = state.inputs.get(side).value().trim();
-    const stamp = state.result.edoAddresses?.[side]?.stamp;
+    const address = select.field.value.trim();
+    if (!binding?.canCheck) {
+      const control = state.inputs.get(side);
+      control.set(address);
+      control.input.dispatchEvent(new Event('input',{bubbles:true}));
+      addressDialog.close();
+      return;
+    }
+    cancelAddressSearch(picker);
     const updates = preparationEdits(state);
     clearPreparationValidation(state);
-    state.busy = close.disabled = discard.disabled = true;
-    const restoreStatus = showWorking(state,'Проверяем адрес в Контуре…');
-    renderDraftAvailability(state);
+    picker.pending = state.busy = addressSubmit.disabled = addressCancel.disabled = true;
+    select.element.inert = true;
+    showAddressMessage('Проверяем адрес в Контуре…');
     try {
-      const result = await getResult(state,{intent:'checkEdoAddress',side,address,stamp});
-      if (active!==state) return;
-      if (result.confirmed) {
-        state.addressErrors.delete(side);
-        delete updates[side];
-        restoreStatus();
-        reviewSources(state,result.form,updates);
-        const updated = state.inputs.get(side);
-        if (updated && updated.value()!==result.address) updated.set(result.address);
-        updateRow(state,result.form);
-      } else {
-        state.addressErrors.set(side,{value:address,message:result.message});
-      }
+      const result = await getResult(state,{intent:'checkEdoAddress',side,address,stamp:binding.stamp});
+      if (active!==state || addressPicker!==picker) return;
+      if (!result.confirmed) throw new Error(result.message);
+      state.addressErrors.delete(side);
+      delete updates[side];
+      state.busy = false;
+      reviewSources(state,result.form,updates);
+      updateRow(state,result.form);
+      addressDialog.close();
     } catch (problem) {
-      if (active===state) state.addressErrors.set(side,{value:address,message:problem.message});
+      if (active===state && addressPicker===picker) {
+        const message = problem.message || 'Не удалось проверить адрес в Контуре.';
+        state.addressErrors.set(side,{value:address,message});
+        showAddressMessage(message,true);
+      }
     } finally {
-      if (active===state) {
-        restoreStatus();
-        state.busy = close.disabled = discard.disabled = false;
+      picker.pending = state.busy = addressCancel.disabled = false;
+      select.element.inert = false;
+      if (active===state && addressPicker===picker && addressDialog.open) {
+        updateAddressAction(picker);
         if (Object.keys(preparationEdits(state)).length) schedulePreparationValidation(state);
         else renderDraftAvailability(state);
         updateProgress(state);
-        focusControl(state.addressControls.get(side)?.input);
+        select.field.focus({preventScroll:true});
       }
     }
-  }
+  },events);
 
-  function renderField(state,name,field,displayLabel=fieldLabels[name] ?? field.label,{mirror=false}={}) {
+  function renderField(state,name,field,displayLabel=fieldLabels[name] ?? field.label) {
     const wrap = node('div',null,'vitrine-invoice-field');
     const label = node('label',displayLabel,'field-label');
     label.dataset.etrnLabel = displayLabel;
     label.title = field.label;
     const note = node('small',null,'vitrine-invoice-difference');
     const changed = state.changedFields?.has(name);
-    if (changed && field.source && !mirror) note.append('Обновлено из «'+field.source+'». ');
+    if (changed && field.source) note.append('Обновлено из «'+field.source+'». ');
     if (state.oldEdits?.has(name)) note.append('До обновления введено: '+(state.oldEdits.get(name) || 'пусто')+'. ');
     if (Object.hasOwn(field,'previousManual')) {
       note.append('Ранее введено вручную: '+(field.previousManual || 'пусто')+'. Сверьте с '+(field.source ? '«'+field.source+'»' : 'текущими данными')+'. ');
@@ -820,20 +954,20 @@
         input.addEventListener('change',()=>{ input.value = value(); });
       }
     }
-    input.id = (mirror ? 'trip-etrn-edo-' : 'trip-etrn-')+name;
+    input.id = 'trip-etrn-'+name;
     input.setAttribute('aria-label',field.label);
     if (input.value.length>35) input.title = input.value;
     note.hidden = !note.textContent;
     note.id = input.id+'-hint';
     if (!note.hidden) input.setAttribute('aria-describedby',note.id);
     label.htmlFor = input.id;
-    const help = helpForField(name,displayLabel,input.id);
+    const help = helpForField(name,displayLabel,input.id,state,field);
     wrap.append(label,window.VitrineFieldHelp.control(control,help),note);
     const calendar = ['date','datetime-local'].includes(input.type)
       ? window.VitrineCalendar?.attach(dialog,input,{required:field.required,canOpen:()=>!fields.inert && !input.readOnly})
       : null;
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
-    if (!field.readOnly && !mirror) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
+    if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
       trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name)});
     return wrap;
   }
@@ -1001,6 +1135,7 @@
           state.preparationReadiness = result.readiness;
           state.preparationRestricted = result.preparationRestricted;
           state.result.directoryWritableFields = result.directoryWritableFields;
+          state.result.directorySources = result.directorySources;
           state.fieldErrors = new Set([...result.invalidFields,...result.missingFields]);
         }
       } catch {
@@ -1020,11 +1155,9 @@
     if (event.target===active.issuerPicker?.field) {
       save.disabled = !active.issuerPicker.resolveValue();
     }
-    const addressSide = event.target.dataset.etrnAddressSide;
-    const name = addressSide ?? event.target.id?.replace(/^trip-etrn-/,'');
+    const name = event.target.id?.replace(/^trip-etrn-/,'');
     const control = active.inputs?.get(name);
     if (control) {
-      if (addressSide) control.set(event.target.value);
       if (control.trackExplicitEdit) control.explicitEdit = true;
       const current = control.value().trim();
       if (active.addressErrors.get(name)?.value!==current) active.addressErrors.delete(name);

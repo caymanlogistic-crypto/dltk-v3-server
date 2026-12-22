@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceFleetPhones.php';
+
+const WORKSPACE_CARRIER_PHONE_COLUMN='K';
 const WORKSPACE_CARRIER_REQUISITE_LABELS=[
     'G'=>'Официальное наименование','H'=>'Рабочее название','J'=>'КПП',
 ];
@@ -21,6 +24,7 @@ function workspace_carrier_details(mixed $values): array {
         throw new ApiError('invalid_carrier','КПП перевозчика должен содержать 9 цифр.');
     }
     $details['kpp']=$kpp;
+    $details['phone']=workspace_phone_storage($values['phone']??'');
     return $details;
 }
 
@@ -49,7 +53,8 @@ function workspace_carrier_official_name(array $details,array $fleet): string {
 function workspace_carrier_values(array $details,string $logist='',array $fleet=[]): array {
     return ['B'=>$details['B']??'', 'C'=>$details['edoId']??'',
         'D'=>workspace_carrier_edo_operator($details['edoId']??''), 'E'=>$logist,
-        'G'=>workspace_carrier_official_name($details,$fleet), 'H'=>trim($fleet['workingName']??'')];
+        'G'=>workspace_carrier_official_name($details,$fleet), 'H'=>trim($fleet['workingName']??''),
+        WORKSPACE_CARRIER_PHONE_COLUMN=>workspace_phone_display($details['phone']??'')];
 }
 
 function workspace_carrier_entry_details(int $entryId): array {

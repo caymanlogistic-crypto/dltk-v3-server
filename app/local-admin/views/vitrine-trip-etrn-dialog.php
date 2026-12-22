@@ -34,6 +34,24 @@
     </footer>
   </form>
 </dialog>
+<dialog class="vitrine-catalog-dialog" id="trip-etrn-address-picker" aria-labelledby="trip-etrn-address-title">
+  <form novalidate>
+    <header class="modal-head">
+      <h2 class="modal-title" id="trip-etrn-address-title"></h2>
+    </header>
+    <div class="modal-body">
+      <p data-etrn-address-original hidden></p>
+      <div class="field" data-etrn-address-search>
+        <label class="field-label" for="trip-etrn-address-query">Адрес</label>
+      </div>
+      <p id="trip-etrn-address-message" data-etrn-address-message role="status" hidden></p>
+    </div>
+    <footer class="modal-foot">
+      <button type="button" class="btn btn-secondary" data-etrn-address-cancel>Отмена</button>
+      <button type="submit" class="btn btn-primary" data-etrn-address-submit>Проверить в Контуре</button>
+    </footer>
+  </form>
+</dialog>
 <dialog class="vitrine-catalog-dialog" id="trip-etrn-directory-review" aria-labelledby="trip-etrn-directory-title">
   <form novalidate>
     <header class="modal-head">

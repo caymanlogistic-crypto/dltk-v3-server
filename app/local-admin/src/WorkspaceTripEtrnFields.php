@@ -328,18 +328,22 @@ function workspace_trip_etrn_carrier_operator(int $catalogId,int $carrierId,stri
     return count($codes)===1 ? strtoupper((string)array_key_first($codes)) : '';
 }
 
+function workspace_trip_etrn_driver_reference(int $recordId,?int $reference=null): int {
+    $reference??=(int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='P'",[$recordId])->fetchColumn();
+    return $reference ?: (int)wquery("SELECT o.entry_id FROM fleet_trip_origins o
+        WHERE o.record_id=? AND o.field_key='P' AND NOT EXISTS
+        (SELECT 1 FROM cell_versions v WHERE v.record_id=o.record_id AND v.field_key='P' AND v.active=TRUE)",[$recordId])->fetchColumn();
+}
+
 function workspace_trip_etrn_driver_sources(array $table,int $recordId,int $catalogId,int $reference,
-    string $name,string $tripPhone,string $legacyDocuments): array {
+    string $name,string $tripPhone,string $legacyDocuments,?array &$sourceLabels=null): array {
     $sources=['driverPhone'=>workspace_trip_etrn_contact_phone($tripPhone)];
+    $sourceLabels['driverPhone']='Q «Телефон» в рейсе';
     $tableId=$table['id'];
     if (!$catalogId || $name==='' || !workspace_can('catalog',(string)$catalogId,'view',$tableId)) return $sources;
-    if (!$reference) {
-        $reference=(int)wquery("SELECT o.entry_id FROM fleet_trip_origins o
-            WHERE o.record_id=? AND o.field_key='P' AND NOT EXISTS
-            (SELECT 1 FROM cell_versions v WHERE v.record_id=o.record_id AND v.field_key='P' AND v.active=TRUE)",[$recordId])->fetchColumn();
-    }
-    $reference=$reference ?: (int)(vitrine_find_trip_driver($catalogId,$name)['id']??0);
-    $driver=$reference ? wquery("SELECT e.name,p.phone FROM catalog_entries e JOIN fleet_driver_profiles p ON p.entry_id=e.id
+    $linked=workspace_trip_etrn_driver_reference($recordId,$reference);
+    $reference=$linked ?: (int)(vitrine_find_trip_driver($catalogId,$name)['id']??0);
+    $driver=$reference ? wquery("SELECT e.name,p.phone,p.additional_phone FROM catalog_entries e JOIN fleet_driver_profiles p ON p.entry_id=e.id
         WHERE e.id=? AND e.catalog_id=? AND e.active=1 AND NOT EXISTS
         (SELECT 1 FROM workspace_meta m WHERE m.key=CONCAT('catalog_deleted_client_',e.id))",[$reference,$catalogId])->fetch() : false;
     $matched=$driver && in_array(vitrine_catalog_key($name),[
@@ -347,8 +351,11 @@ function workspace_trip_etrn_driver_sources(array $table,int $recordId,int $cata
     ],true);
     if ($matched) {
         $sources['driver']=$driver['name'];
-        if ($sources['driverPhone']==='' && workspace_can('field','Q','view',$tableId)) {
-            $sources['driverPhone']=workspace_trip_etrn_contact_phone($driver['phone']);
+        if (($linked || $sources['driverPhone']==='') && workspace_can('field','Q','view',$tableId)) {
+            [$primary,$additional]=workspace_fleet_phone_pair($driver['phone'],$driver['additional_phone']);
+            $sources['driverPhone']=workspace_trip_etrn_contact_phone(workspace_phone_display($primary))
+                ?: workspace_trip_etrn_contact_phone(workspace_phone_display($additional));
+            $sourceLabels['driverPhone']='Водители · телефон карточки, выбранной в P «ФИО»';
         }
     }
     if (!workspace_fleet_trip_documents_can_view($tableId)) return $sources;
@@ -484,6 +491,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $carrier['inn']=$entry['B'] ?: $carrier['inn'];
             $carrier['kpp']=$entry['kpp'] ?: $carrier['kpp'];
             $carrier['edo']=$entry['edoId'];
+            $carrier['phone']=workspace_trip_etrn_contact_phone(workspace_phone_display($entry['phone']));
             $operators['carrier']=$carrier['edo']==='' ? workspace_trip_etrn_carrier_operator($carrierCatalog,$carrierId,$entry['C']) : '';
             if ($entry['B']!=='') {
                 $partyCards['carrier']=['id'=>$carrierId,'catalogId'=>$carrierCatalog,'kind'=>'carriers',
@@ -505,7 +513,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $pointView=workspace_trip_unload_view($selections,$points,[],false);
             if ($pointView['details']) $deliveries=array_column($pointView['details'],'address');
             if (count($selections)>1 && count($deliveries)<count($selections)) $deliveries=[];
-            $point=$points[$pointView['pointId']]??null;
+            $point=$points[(int)($pointView['pointId']??0)]??null;
             if (count($selections)===1 && count($deliveries)===1 && $point && $point['active'] && !$point['review_required']) {
                 $addressEntries['destination']=(int)$point['id'];
             }
@@ -633,7 +641,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             foreach (['loaderMode','loaderName','loaderInn'] as $name) $sourceLabels[$name]='Погрузку выполняет ДЛТК';
         }
         $fields=array_replace($fields,workspace_trip_etrn_driver_sources($table,(int)$record['id'],(int)($links['P']['id']??0),
-            (int)($references['P']??0),$fields['driver'],$read('Q'),$read('R')));
+            (int)($references['P']??0),$fields['driver'],$read('Q'),$read('R'),$sourceLabels));
         $fields+=workspace_trip_etrn_vehicle_sources($table,$values,$links,$fields,$carrierId);
         $fields['loadingTimezone']='+03:00';
         $sourceLabels['loadingTimezone']='Московское время';
@@ -645,6 +653,9 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $phone=$parties[$role]['phone']??'';
             if ($phone==='' || !empty($fields[$role.'Phone'])) continue;
             $draftDefaults[$role.'Phone']=[$phone,'Контрагенты ЭДО · K «Телефон»'];
+        }
+        if (!empty($carrier['phone'])) {
+            $draftDefaults['carrierPhone']=[$carrier['phone'],'Перевозчики · '.WORKSPACE_CARRIER_PHONE_COLUMN.' «Телефон»'];
         }
         if (vitrine_container_input($fields['number'])) {
             $draftDefaults['containerCode']=['CN','Номер контейнера · H'];

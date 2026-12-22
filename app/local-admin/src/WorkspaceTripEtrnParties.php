@@ -352,6 +352,13 @@ function workspace_trip_etrn_gar_component_key(string $value): string {
     $value=preg_replace('/^(?:р-н|район)\.?\h+(.+)$/ui','$1 район',trim($value));
     $value=preg_replace('/^(?:квартал)(?=\h)/ui','кв-л',$value);
     $value=preg_replace('/^Москва\h+г\.?$/ui','Москва',$value);
+    foreach (['шоссе'=>'ш(?:оссе)?','улица'=>'ул(?:ица)?','переулок'=>'пер(?:еулок)?',
+        'проспект'=>'проспект|пр-кт|пр-т','проезд'=>'проезд|пр-д','набережная'=>'наб(?:ережная)?',
+        'бульвар'=>'бульвар|б-р','площадь'=>'пл(?:ощадь)?'] as $label=>$spelling) {
+        $type='(?:'.$spelling.')';
+        $value=preg_replace('/^'.$type.'\.?\h+(.+)$/ui',$label.' $1',$value);
+        $value=preg_replace('/^(.+?)\h+'.$type.'\.?$/ui',$label.' $1',$value);
+    }
     foreach (['городской округ'=>'(?:г\.?\h*о\.?|городской\h+округ)',
         'муниципальный округ'=>'(?:м\.?\h*о\.?|муниципальный\h+округ)'] as $label=>$spelling) {
         $value=preg_replace('/^'.$spelling.'\h+(.+)$/ui',$label.' $1',$value);
@@ -411,6 +418,10 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
         if (in_array($name,['City','Settlement','Street','PlanningStructure'],true)) $keys[]=workspace_trip_etrn_gar_component_key($value);
         if ($name==='MunicipalDistrict' && $region==='77' && preg_match('/^муниципальный\h+округ\h+(.+)$/ui',$value,$district)) {
             $keys[]=workspace_trip_etrn_gar_component_key($district[1].' район');
+        }
+        if ($name==='MunicipalDistrict' && empty($resolved['District']['Name'])
+            && in_array($abbr,['м.о.','м.р-н','муниципальный округ','муниципальный район'],true)) {
+            $keys[]=workspace_trip_etrn_gar_component_key($value.' район');
         }
         $parts[$name]=array_unique($keys);
     }

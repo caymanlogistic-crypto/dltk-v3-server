@@ -4985,6 +4985,13 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   background:var(--vitrine-preset-red); color:var(--vitrine-preset-red-ink,var(--text-main));
 }
 #trip-etrn-dialog .vitrine-invoice-field:has([data-etrn-address-failed]) [id$="-verification"] { color:var(--p-error); }
+.vitrine #trip-etrn-address-picker { width:min(660px,calc(100vw - 24px)); overflow:visible; }
+#trip-etrn-address-picker .modal-body { overflow:visible; }
+#trip-etrn-address-picker .cs-value { white-space:normal; overflow-wrap:anywhere; }
+#trip-etrn-address-picker .modal-body p[data-etrn-address-error] { color:var(--p-error); }
+#trip-etrn-address-picker input[data-etrn-address-error] {
+  background:var(--vitrine-preset-red); color:var(--vitrine-preset-red-ink,var(--text-main));
+}
 #trip-etrn-directory-review { inline-size:min(660px,calc(100% - 24px)); }
 #trip-etrn-directory-review .checkbox-inline {
   display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start;

@@ -388,6 +388,20 @@ expect_etrn(($parsedKontur['parts']['Building']??null)==='1А стр 2' && ($par
     'GAR can confirm a directory address independently of DaData');
 expect_etrn(workspace_directory_address_kontur_result(str_replace('стр 2','стр 3',$quarterAddress),$garQuarter)===null,
     'The directory address cannot acquire the GAR code of another structure');
+$suburbanAddress='249999, Калужская обл, г Учебный, Складское шоссе, д 64';
+$garSuburban=['FiasId'=>$garCode,'ZipCode'=>'249999','RegionCode'=>'40',
+    'City'=>['Abbreviation'=>'г.','Name'=>'Учебный'],
+    'Street'=>['Abbreviation'=>'ш.','Name'=>'Складское'],
+    'Garhouse'=>['Abbreviation'=>'д','Number'=>'64']];
+$readSuburban=static fn(string $query): array=>str_contains($query,',') ? $garSuburban
+    : ['RegionCode'=>$query==='Калужская обл' ? '40' : '50'];
+$suburban=workspace_trip_etrn_verify_edo_address($suburbanAddress,$readSuburban);
+expect_etrn(($suburban['konturFiasId']??null)===$garCode && $suburban['verifiedAddress']===$suburbanAddress,
+    'GAR can verify a spelled-out region and a street type with a different word order');
+expect_etrn(isset(workspace_trip_etrn_verify_edo_address(str_replace('Калужская','Московская',$suburbanAddress),$readSuburban)['message'])
+    && isset(workspace_trip_etrn_verify_edo_address(str_replace('Складское шоссе','Складская улица',$suburbanAddress),$readSuburban)['message'])
+    && isset(workspace_trip_etrn_verify_edo_address(str_replace('249999','249998',$suburbanAddress),$readSuburban)['message']),
+    'A different region, street type or postcode must still be rejected');
 $namedTerritory='142999, д. Учебная, промышленного парка Тестовый, 4 стр 2';
 $garTerritory=['FiasId'=>$garCode,'ZipCode'=>'142999','RegionCode'=>'50',
     'Settlement'=>['Abbreviation'=>'д','Name'=>'Учебная'],

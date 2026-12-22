@@ -712,8 +712,9 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     $transportValues=array_intersect_key($effective,$transportKeys)+array_fill_keys(array_keys($transportKeys),'');
     $capacities=array_intersect_key($transportValues,['vehicleCapacity'=>true,'trailerCapacity'=>true]);
     $phones=array_intersect_key($effective,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,true));
+    $directorySources=$view['trial'] ? workspace_trip_etrn_directory_field_sources($table,$record,$fields,$draftSources,$effective) : [];
     return ['readiness'=>$readiness,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,'preparationRestricted'=>$restricted,
-        'directoryWritableFields'=>$view['trial'] ? workspace_trip_etrn_directory_fields($table,$record,$fields,$draftSources,$effective) : [],
+        'directoryWritableFields'=>array_keys($directorySources),'directorySources'=>(object)$directorySources,
         'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($effective,$fields)),
         'transportCapacities'=>(object)$capacities,'transportValues'=>(object)$transportValues,'phoneValues'=>(object)$phones];
 }
@@ -887,6 +888,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             'manual'=>array_key_exists($name,$saved) && !$stale && !$fixedTractor,
             'readOnly'=>$fixedTractor || (in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)
                 && (!$diadoc || !in_array($name,['number','orderNumber','orderDate'],true)))];
+        $actualSource=$fields[$name]['manual'] ? 'Введено в черновике'
+            : ($fixedTractor ? $source : ($sourceLabels[$name]??null));
+        if ($actualSource!==null && $fields[$name]['value']!=='') $fields[$name]['actualSource']=$actualSource;
         if ($stale) $fields[$name]['previousManual']=$previous[$name];
         if ($editable && in_array($name,WORKSPACE_ETRN_PHONE_FIELDS,true)) {
             $fields[$name]['emptyValue']=WORKSPACE_ETRN_PHONE_NOT_SPECIFIED;
@@ -918,9 +922,17 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             $ordinary=$ordinaryAddresses[$side];
             $edoAddresses[$side]=[
                 'stamp'=>workspace_trip_etrn_address_stamp($entryId,$ordinary,$stored),
+                'originalAddress'=>$ordinary,
                 'confirmedAddress'=>workspace_directory_edo_address($ordinary,$stored)['address']??null,
                 'canCheck'=>workspace_trip_etrn_address_can_edit($table,$side,$catalogId),
             ];
+            if (!$fields[$side]['manual'] && $fields[$side]['value']!=='') {
+                $directory=$side==='origin' ? 'Терминалы' : 'Точки выгрузки';
+                $addressColumn=$fields[$side]['value']===$edoAddresses[$side]['confirmedAddress']
+                    ? ($side==='origin' ? 'I' : 'E').' «Адрес для ЭДО»'
+                    : ($side==='origin' ? 'E «Адрес загрузки»' : 'B «Адрес»');
+                $fields[$side]['actualSource']='«'.$directory.'» · '.$addressColumn;
+            }
             $draftSources['addressCatalogs'][$side]=$catalogId;
         }
     }
@@ -953,6 +965,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     if ($tripTransportDefaults) $sourceInputs[]=$tripTransportDefaults;
     if ($fixTractor) $sourceInputs[]=WORKSPACE_ETRN_FIXED_TRACTOR;
     $trial=workspace_trip_etrn_identity()['demo'];
+    $directorySources=$trial && $loadDirectoryFields && $editable && $projection===null
+        ? workspace_trip_etrn_directory_field_sources($table,$record,$fields,$draftSources,$values) : [];
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson($sourceInputs)),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
@@ -966,8 +980,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'route'=>$routeDetails,'edoAddresses'=>(object)$edoAddresses,'mirroredCargo'=>(object)$mirroredCargo,
         'container'=>workspace_string($trip['H']??''),'date'=>workspace_trip_date_key($trip['F']??''),
         'editable'=>$editable,'cancelled'=>$cancelled,'incomingOnly'=>$incomingOnly,'partySyncKey'=>$partySyncKey,
-        'directoryWritableFields'=>$trial && $loadDirectoryFields && $editable && $projection===null
-            ? workspace_trip_etrn_directory_fields($table,$record,$fields,$draftSources,$values) : [],
+        'directoryWritableFields'=>array_keys($directorySources),'directorySources'=>(object)$directorySources,
         'carrierNameLookup'=>$carrierNameLookup,
         'trialSigning'=>$projection===null && !$cancelled ? workspace_trip_etrn_trial_signing_info($doc,$incomingOnly) : null,
         'contractChoices'=>$contractChoices,'canChooseContract'=>$canChooseContract,
@@ -1464,6 +1477,70 @@ function workspace_trip_etrn_address_can_edit(array $table,string $side,int $cat
         && (!$terminal || workspace_role_matrix_can('terminal.main'));
 }
 
+function workspace_trip_etrn_edo_address_binding(array $table,array $record,string $side,mixed $stamp): array {
+    $view=workspace_trip_etrn_view($table,$record,$sources,loadContracts:false,loadDirectoryFields:false);
+    if (!$view['editable'] || !isset($view['fields']->{$side})) {
+        throw new ApiError('forbidden','Изменение адреса для этой ЭТрН недоступно.',403);
+    }
+    $binding=((array)$view['edoAddresses'])[$side]??null;
+    if ($binding===null) {
+        throw new ApiError('address_directory_entry',$side==='origin'
+            ? 'Выберите в рейсе терминал с одним адресом погрузки.'
+            : 'Выберите в рейсе одну точку выгрузки из справочника.',422);
+    }
+    if (!$binding['canCheck']) throw new ApiError('forbidden','Нет права сохранять адрес для ЭДО в этом справочнике.',403);
+    if ($stamp!==$binding['stamp']) {
+        throw new ApiError('address_changed','Адрес или точка в рейсе изменились. Откройте карточку заново.',409);
+    }
+    $entryId=$sources['addressEntries'][$side];
+    $catalogId=$sources['addressCatalogs'][$side];
+    if (!wquery('SELECT id FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',[$entryId,$catalogId])->fetchColumn()
+        || workspace_row_deleted('catalog_deleted_client_',$entryId)) {
+        throw new ApiError('address_directory_entry','Запись справочника больше недоступна. Выберите её в рейсе заново.',409);
+    }
+    return [$entryId,$catalogId,$sources['ordinaryAddresses'][$side]];
+}
+
+function workspace_trip_etrn_suggest_edo_address(array $table,array $record,array $body,?callable $suggest=null): array {
+    workspace_role_matrix_require('trip.etrn.prepare');
+    $side=$body['side']??null;
+    $query=$body['query']??null;
+    if (!in_array($side,['origin','destination'],true) || !is_string($query) || !mb_check_encoding($query,'UTF-8')
+        || preg_match('/[\p{Cc}\x{2028}\x{2029}]/u',$query)) {
+        throw new ApiError('invalid_address','Введите адрес одной строкой.',422);
+    }
+    $query=trim($query);
+    $length=mb_strlen($query,'UTF-8');
+    if ($length<3 || $length>300 || (!workspace_trip_etrn_address_line_valid($query) && !preg_match('/^\d{3,6}$/D',$query))) {
+        throw new ApiError('invalid_address','Введите от 3 до 300 символов адреса или начните с индекса.',422);
+    }
+    $stamp=$body['stamp']??null;
+    workspace_trip_etrn_edo_address_binding($table,$record,$side,$stamp);
+    $limit=5;
+    try {
+        if ($suggest===null) {
+            $keys=integrations_enabled_keys('dadata');
+            $results=integration_dadata_suggest_addresses($keys['apiKey']??'',$query,$limit);
+        } else {
+            $results=$suggest($query);
+        }
+    } catch (ApiError | IntegrationServiceError) {
+        throw new ApiError('address_suggestions_unavailable','Подсказки адреса недоступны. Введите адрес вручную.',503);
+    }
+    $fresh=workspace_trip_etrn_record($table,(int)$record['id'],true);
+    workspace_trip_etrn_edo_address_binding($table,$fresh,$side,$stamp);
+    $addresses=[];
+    foreach ($results as $item) {
+        $address=$item['address']??null;
+        if (!is_string($address)) continue;
+        $address=trim($address);
+        if (!workspace_trip_etrn_address_line_valid($address)) continue;
+        $addresses[mb_strtolower($address,'UTF-8')]??=$address;
+        if (count($addresses)===$limit) break;
+    }
+    return ['suggestions'=>array_values($addresses)];
+}
+
 function workspace_trip_etrn_check_edo_address(array $table,array $record,array $body,?callable $read=null): array {
     require_once __DIR__.'/WorkspaceDirectoryAddressCard.php';
     workspace_role_matrix_require('trip.etrn.prepare');
@@ -1476,28 +1553,8 @@ function workspace_trip_etrn_check_edo_address(array $table,array $record,array 
     if (!workspace_trip_etrn_address_line_valid($address)) {
         throw new ApiError('invalid_address','Введите адрес с населённым пунктом и номером дома одной строкой.',422);
     }
-    $view=workspace_trip_etrn_view($table,$record,$sources,loadContracts:false);
-    if (!$view['editable'] || !isset($view['fields']->{$side})) {
-        throw new ApiError('forbidden','Изменение адреса для этой ЭТрН недоступно.',403);
-    }
-    $binding=((array)$view['edoAddresses'])[$side]??null;
-    if ($binding===null) {
-        throw new ApiError('address_directory_entry',$side==='origin'
-            ? 'Выберите в рейсе терминал с одним адресом погрузки.'
-            : 'Выберите в рейсе одну точку выгрузки из справочника.',422);
-    }
-    if (!$binding['canCheck']) throw new ApiError('forbidden','Нет права сохранять адрес для ЭДО в этом справочнике.',403);
     $stamp=$body['stamp']??null;
-    if ($stamp!==$binding['stamp']) {
-        throw new ApiError('address_changed','Адрес или точка в рейсе изменились. Откройте карточку заново.',409);
-    }
-    $entryId=$sources['addressEntries'][$side];
-    $catalogId=$sources['addressCatalogs'][$side];
-    if (!wquery('SELECT id FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',[$entryId,$catalogId])->fetchColumn()
-        || workspace_row_deleted('catalog_deleted_client_',$entryId)) {
-        throw new ApiError('address_directory_entry','Запись справочника больше недоступна. Выберите её в рейсе заново.',409);
-    }
-    $ordinary=$sources['ordinaryAddresses'][$side];
+    [$entryId,$catalogId,$ordinary]=workspace_trip_etrn_edo_address_binding($table,$record,$side,$stamp);
     $result=workspace_trip_etrn_verify_edo_address($address,$read);
     if (isset($result['message'])) return ['confirmed'=>false]+$result;
     $result['source']=$ordinary;
@@ -1539,6 +1596,23 @@ function workspace_trip_etrn_verify_edo_address(string $address,?callable $read)
         if (!empty($resolved['Garhouse']['Number'])) break;
     }
     $exact=workspace_directory_address_kontur_result($address,$resolved);
+    // GAR returns the region code without its name. Resolve the named region separately
+    // only when the rest of the address already matches the same building.
+    if ($exact===null && preg_match('/^(?<zip>\d{6}[\s,]+)?(?<region>[^,]+(?:обл(?:асть)?\.?|край|округ|республика)|(?:респ(?:ублика)?\.?\h+[^,]+))\h*,\h*(?<rest>.+)$/uiD',
+        $address,$parts)) {
+        $candidate=workspace_directory_address_kontur_result(($parts['zip']??'').$parts['rest'],$resolved);
+        if ($candidate!==null) {
+            try {
+                $region=$read(trim($parts['region']));
+            } catch (IntegrationServiceError|ApiError) {
+                return ['message'=>'Контур не смог проверить регион. Повторите проверку позже.'];
+            }
+            if (($region['RegionCode']??null)!==($resolved['RegionCode']??null)) {
+                return ['message'=>WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Проверьте регион «'.trim($parts['region']).'».'];
+            }
+            $exact=$candidate;
+        }
+    }
     if ($exact!==null) {
         if ($exact['konturFiasId']==='') return ['message'=>'Контур подтвердил дом, но указал индекс '.
             $exact['officialZip'].'. Исправьте индекс и проверьте снова.'];
@@ -1548,7 +1622,7 @@ function workspace_trip_etrn_verify_edo_address(string $address,?callable $read)
         ?? WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Сверьте регион, населённый пункт, улицу и номер дома.'];
 }
 
-function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null): never {
+function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $suggestAddress=null): never {
     require_once __DIR__.'/Vitrine.php';
     $table=workspace_table('vyvoz');
     workspace_trip_etrn_require($table);
@@ -1584,6 +1658,7 @@ function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null): never {
         'validatePreparation'=>workspace_trip_etrn_validate_preparation($table,$record,$body),
         'previewDirectoryChanges'=>workspace_trip_etrn_directory_changes($table,$record,$body),
         'applyDirectoryChanges'=>workspace_trip_etrn_directory_changes($table,$record,$body,apply:true),
+        'suggestEdoAddress'=>workspace_trip_etrn_suggest_edo_address($table,$record,$body,$suggestAddress),
         'checkEdoAddress'=>workspace_trip_etrn_check_edo_address($table,$record,$body,$readEdoAddress),
         'contractChoices'=>workspace_trip_etrn_contract_lookup($table,$record,$body),
         'syncParties'=>workspace_trip_etrn_sync_parties($table,$record,$body),

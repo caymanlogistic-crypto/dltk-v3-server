@@ -245,6 +245,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
         if ($carrierDetails!==null) {
             $carrierDetails['C']=$beforeCarrier['C']; // Preserve the archived source text.
             $carrierDetails['kpp']=$carrierDetails['B']===$beforeCarrier['B'] ? ($confirmedCarrierKpp??$beforeCarrier['kpp']) : '';
+            if (!array_key_exists('phone',$b['carrierDetails'])) $carrierDetails['phone']=$beforeCarrier['phone'];
         }
         $carrierChanged=$carrierDetails!==null && $beforeCarrier!==$carrierDetails;
         $ruleChanged=$marginRule!==null && $marginRule!==$beforeRule;

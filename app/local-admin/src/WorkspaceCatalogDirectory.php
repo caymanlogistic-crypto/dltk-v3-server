@@ -109,7 +109,7 @@ function workspace_catalog_directory_model(): array {
     $labels = match ($catalog['kind']) {
         'clients'=>['A'=>'Клиент','B'=>'Менеджер']+WORKSPACE_CLIENT_REQUISITE_LABELS,
         'carriers'=>['A'=>'Перевозчик','B'=>'ИНН','C'=>'Идентификатор ЭДО','D'=>'Оператор ЭДО','E'=>'Логист','F'=>'Транспорт перевозчика']+
-            WORKSPACE_CARRIER_REQUISITE_LABELS,
+            WORKSPACE_CARRIER_REQUISITE_LABELS+[WORKSPACE_CARRIER_PHONE_COLUMN=>'Телефон'],
         'edo-operators'=>['A'=>'Код','B'=>'Оператор ЭДО'],
         'edo-counterparties'=>['A'=>'Название','B'=>'ИНН','C'=>'КПП','D'=>'ОГРН','E'=>'Оператор ЭДО','F'=>'ID ЭДО']
             +workspace_edo_party_roles()+[WORKSPACE_EDO_PARTY_PHONE_COLUMN=>'Телефон'],
@@ -142,6 +142,7 @@ function workspace_catalog_directory_model(): array {
         }
         if ($kind==='unload-points' && $letter==='C') $column['kind']='unload-contacts';
         if (($kind==='managers' && $letter==='E') ||
+            ($kind==='carriers' && $letter===WORKSPACE_CARRIER_PHONE_COLUMN) ||
             ($kind==='edo-counterparties' && $letter===WORKSPACE_EDO_PARTY_PHONE_COLUMN) ||
             (in_array($kind,WORKSPACE_FLEET_KINDS,true) && in_array($letter,workspace_fleet_phone_columns($kind),true))) {
             $column['compactInput']='phone';
@@ -669,12 +670,17 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         $catalogStyle=['catalogFill'=>$payload['color']];
     }
     elseif (workspace_catalog_has_palette($kind)) $payload['color'] = $fill = workspace_directory_color($value);
-    elseif ($kind==='carriers' && in_array($column,['B','C'],true)) {
+    elseif ($kind==='carriers' && in_array($column,['B','C',WORKSPACE_CARRIER_PHONE_COLUMN],true)) {
         $details=workspace_carrier_entry_details((int)$entry['id']);
-        $field=$column==='C' ? 'edoId' : 'B';
+        $field=match ($column) {
+            'C'=>'edoId',
+            WORKSPACE_CARRIER_PHONE_COLUMN=>'phone',
+            default=>'B',
+        };
         $details[$field]=$value;
         $payload['carrierDetails']=workspace_carrier_details($details);
         $value=$payload['carrierDetails'][$field];
+        if ($field==='phone') $value=workspace_phone_display($value);
         if ($column==='C') $updatedValues=['D'=>workspace_carrier_edo_operator($value)];
     } elseif ($kind==='clients' && isset(WORKSPACE_CLIENT_REQUISITE_LABELS[$column])) {
         $payload['clientRequisites']=workspace_client_validate_requisites([$column=>$value]);
