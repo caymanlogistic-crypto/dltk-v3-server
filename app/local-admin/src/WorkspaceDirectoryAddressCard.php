@@ -175,13 +175,13 @@ function workspace_directory_address_card_resolve(string $address,callable $read
     }
 }
 
-function workspace_directory_address_kontur_result(string $address,array $resolved): ?array {
+function workspace_directory_address_kontur_result(string $address,array $resolved,bool $allowMunicipalCityAlias=true): ?array {
     $officialZip=(string)($resolved['ZipCode']??'');
     if (!preg_match('/^[0-9]{6}$/D',$officialZip)) return null;
     preg_match('/^\s*(\d{6})[\s,]+/u',$address,$inputZip);
     $sourceZip=$inputZip[1]??$officialZip;
     $comparison=$inputZip ? preg_replace('/^\s*\d{6}/u',$officialZip,$address) : $address;
-    $code=workspace_trip_etrn_gar_response_code($comparison,$resolved);
+    $code=workspace_trip_etrn_gar_response_code($comparison,$resolved,$allowMunicipalCityAlias);
     if ($code==='') return null;
     $component=static fn(array $item): string=>trim(($item['Abbreviation']??'').' '.($item['Name']??''));
     $house=$resolved['Garhouse'];

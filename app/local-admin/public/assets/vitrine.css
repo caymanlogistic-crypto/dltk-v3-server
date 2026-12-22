@@ -4994,13 +4994,18 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 #trip-etrn-address-picker form { display:flex; flex-direction:column; max-block-size:calc(100dvh - 26px); }
 #trip-etrn-address-picker :is(.modal-head,.modal-foot) { flex-shrink:0; }
 #trip-etrn-address-picker .modal-foot { flex-wrap:wrap; }
-#trip-etrn-address-picker [data-etrn-address-submit] { position:relative; }
 #trip-etrn-address-picker :is([data-etrn-address-submit],.vitrine-select) > .ui-spinner {
-  display:none; position:absolute; inset-block:0; margin-block:auto; box-sizing:border-box; pointer-events:none;
+  display:none; box-sizing:border-box; pointer-events:none;
 }
-#trip-etrn-address-picker [data-etrn-address-submit][aria-busy="true"] { opacity:1; }
-#trip-etrn-address-picker [data-etrn-address-submit][aria-busy="true"] > .ui-spinner { display:block; inset-inline-end:2px; }
-#trip-etrn-address-picker [data-etrn-address-suggesting] > .ui-spinner { display:block; inset-inline-end:9px; }
+#trip-etrn-address-picker [data-etrn-address-submit][aria-busy="true"] {
+  opacity:1;
+  /* The 14px spinner and 5px gap take space from the usual 32px of button padding. */
+  padding-inline:6.5px;
+}
+#trip-etrn-address-picker [data-etrn-address-submit][aria-busy="true"] > .ui-spinner { display:block; flex:none; }
+#trip-etrn-address-picker [data-etrn-address-suggesting] > .ui-spinner {
+  display:block; position:absolute; inset-block:0; inset-inline-end:9px; margin-block:auto;
+}
 #trip-etrn-address-picker [data-etrn-address-suggesting] > .vitrine-select-chevron { visibility:hidden; }
 #trip-etrn-address-picker [data-etrn-address-search] {
   --etrn-address-results-height:clamp(72px,23dvh,104px);

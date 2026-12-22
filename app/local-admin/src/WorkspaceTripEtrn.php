@@ -1668,7 +1668,8 @@ function workspace_trip_etrn_suggest_edo_address(array $table,array $record,arra
     return ['suggestions'=>array_values($addresses)];
 }
 
-function workspace_trip_etrn_check_edo_address(array $table,array $record,array $body,?callable $read=null,?callable $suggest=null): array {
+function workspace_trip_etrn_check_edo_address(array $table,array $record,array $body,?callable $read=null,?callable $suggest=null,
+    ?callable $findAddressByFias=null): array {
     require_once __DIR__.'/WorkspaceDirectoryAddressCard.php';
     workspace_role_matrix_require('trip.etrn.prepare');
     $side=$body['side']??null;
@@ -1682,7 +1683,7 @@ function workspace_trip_etrn_check_edo_address(array $table,array $record,array 
     }
     $stamp=$body['stamp']??null;
     [$entryId,$catalogId,$ordinary]=workspace_trip_etrn_edo_address_binding($table,$record,$side,$stamp);
-    $result=workspace_trip_etrn_verify_edo_address($address,$read,$suggest);
+    $result=workspace_trip_etrn_verify_edo_address($address,$read,$suggest,$findAddressByFias);
     if (isset($result['message'])) return ['confirmed'=>false]+$result;
     $result['source']=$ordinary;
     $verified=workspace_directory_edo_address($ordinary,$result);
@@ -1707,8 +1708,12 @@ function workspace_trip_etrn_check_edo_address(array $table,array $record,array 
     return ['confirmed'=>true,'address'=>$verified['address'],'form'=>workspace_trip_etrn_view($table,$fresh)];
 }
 
-function workspace_trip_etrn_verify_edo_address(string $address,?callable $read,?callable $suggest=null): array {
+function workspace_trip_etrn_verify_edo_address(string $address,?callable $read,?callable $suggest=null,?callable $findAddressByFias=null): array {
     $code=$read===null || $suggest!==null ? workspace_trip_etrn_dadata_fias_house($address,$suggest) : '';
+    if ($read===null && $findAddressByFias===null) {
+        $findAddressByFias=static fn(string $id): array=>integration_dadata_find_address_by_fias(
+            integrations_enabled_keys('dadata')['apiKey']??'',$id);
+    }
     $read??=static fn(string $query): array=>workspace_trip_etrn_gar_read_address($query,false,true);
     $withoutZip=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
     $resolved=[];
@@ -1732,11 +1737,26 @@ function workspace_trip_etrn_verify_edo_address(string $address,?callable $read,
             return ['message'=>'По коду ФИАС выбранного адреса Контур вернул другой объект. Проверьте адрес.'];
         }
     }
-    $exact=workspace_directory_address_kontur_result($address,$resolved);
+    $exact=workspace_directory_address_kontur_result($address,$resolved,allowMunicipalCityAlias:false);
+    if ($exact===null && ($context=workspace_trip_etrn_gar_municipal_context($address,$resolved))!==null) {
+        $candidate=workspace_directory_address_kontur_result($context['address'],$resolved,allowMunicipalCityAlias:false);
+        if ($candidate!==null && $candidate['konturFiasId']!=='') {
+            // GAR may omit an administrative city. Read it by the confirmed building ID, without sending the typed city.
+            try {
+                $official=$findAddressByFias===null ? [] : $findAddressByFias($candidate['konturFiasId']);
+            } catch (IntegrationServiceError|ApiError) {
+                return ['message'=>'Не удалось проверить город по коду ФИАС здания. Повторите проверку позже.'];
+            }
+            if (!workspace_trip_etrn_gar_municipal_context_matches($official,$candidate,$context)) {
+                return ['message'=>'ЛК не подтвердил, что «'.$context['city'].'» относится к адресу по коду ФИАС. Проверьте город.'];
+            }
+            $exact=$candidate;
+        }
+    }
     // Resolve the first named part separately only when the rest matches the same building.
     if ($exact===null && preg_match('/^(?<zip>\d{6}[\h,]+)?\h*(?<region>[^,]*\p{L}[^,]*)\h*,\h*(?<rest>.+)$/uD',
         $address,$parts)) {
-        $candidate=workspace_directory_address_kontur_result(($parts['zip']??'').$parts['rest'],$resolved);
+        $candidate=workspace_directory_address_kontur_result(($parts['zip']??'').$parts['rest'],$resolved,allowMunicipalCityAlias:false);
         if ($candidate!==null) {
             // Report the index mismatch without a second lookup.
             if ($candidate['konturFiasId']!=='') {
@@ -1773,7 +1793,7 @@ function workspace_trip_etrn_verify_edo_address(string $address,?callable $read,
         ?? WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Сверьте регион, населённый пункт, улицу и номер дома.'];
 }
 
-function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $suggestAddress=null): never {
+function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $suggestAddress=null,?callable $findAddressByFias=null): never {
     require_once __DIR__.'/Vitrine.php';
     $table=workspace_table('vyvoz');
     workspace_trip_etrn_require($table);
@@ -1810,7 +1830,7 @@ function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $
         'previewDirectoryChanges'=>workspace_trip_etrn_directory_changes($table,$record,$body),
         'applyDirectoryChanges'=>workspace_trip_etrn_directory_changes($table,$record,$body,apply:true),
         'suggestEdoAddress'=>workspace_trip_etrn_suggest_edo_address($table,$record,$body,$suggestAddress),
-        'checkEdoAddress'=>workspace_trip_etrn_check_edo_address($table,$record,$body,$readEdoAddress,$suggestAddress),
+        'checkEdoAddress'=>workspace_trip_etrn_check_edo_address($table,$record,$body,$readEdoAddress,$suggestAddress,$findAddressByFias),
         'contractChoices'=>workspace_trip_etrn_contract_lookup($table,$record,$body),
         'syncParties'=>workspace_trip_etrn_sync_parties($table,$record,$body),
         'setIssuer'=>workspace_trip_etrn_set_issuer($table,$record,$body),

@@ -169,7 +169,7 @@ function integration_max_send_message(string $token, int $chatId, string $text, 
 }
 
 function integration_dadata_suggestions(string $apiKey, string $method, array $query, ?callable $transport): array {
-    if (!in_array($method,['findById/party','suggest/address'],true)) throw new LogicException('Unsupported DaData operation.');
+    if (!in_array($method,['findById/party','findById/address','suggest/address'],true)) throw new LogicException('Unsupported DaData operation.');
     if (!integration_key_valid('apiKey',$apiKey)) throw new IntegrationServiceError('credentials','Проверьте API-ключ DaData.');
     $transport??='integration_http_json';
     $payload=$transport('DaData','https://suggestions.dadata.ru/suggestions/api/4_1/rs/'.$method,$query,
@@ -240,6 +240,14 @@ function integration_dadata_suggest_addresses(string $apiKey, string $address, i
         $addresses[]=$result;
     }
     return $addresses;
+}
+
+function integration_dadata_find_address_by_fias(string $apiKey,string $code,?callable $transport=null): array {
+    if (!preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD',$code)) {
+        throw new IntegrationServiceError('input','Проверьте код ФИАС.');
+    }
+    return array_values(array_filter(array_column(
+        integration_dadata_suggestions($apiKey,'findById/address',['query'=>$code],$transport),'data'),'is_array'));
 }
 
 function integration_yandex_geocoder_houses(string $apiKey,string $address,?callable $transport=null): array {

@@ -571,6 +571,64 @@ $confirmedPossession=workspace_directory_address_kontur_result($possession,$garP
 expect_etrn(($confirmedPossession['konturFiasId']??'')===$garCode && $confirmedPossession['parts']['Street']===''
     && workspace_directory_address_kontur_result(str_replace('стр 1','стр 2',$possession),$garPossession)===null,
     'An exact GAR possession can lack a street while a different building is refused');
+$cityPossession=str_replace('м.о. Дмитровский','г Дмитров',$possession);
+$possessionQueries=[];
+$possessionSuggestion=static fn(string $query): array=>[['address'=>$query,'house'=>'112','fias_id'=>$garCode,'fias_level'=>'8']];
+$readPossession=static function(string $query) use(&$possessionQueries,$garPossession): array {
+    $possessionQueries[]=$query;
+    return $garPossession;
+};
+$dadataPossession=['fias_id'=>$garCode,'fias_level'=>'8','region_kladr_id'=>'5000000000000','divisions'=>[
+    'administrative'=>['city'=>['name_with_type'=>'г Дмитров']],
+    'municipal'=>['area'=>['name_with_type'=>'м.о. Дмитровский'],'settlement'=>['name_with_type'=>'село Белый Раст']],
+]];
+$possessionFiasQueries=[];
+$findPossession=static function(string $id) use(&$possessionFiasQueries,$dadataPossession): array {
+    $possessionFiasQueries[]=$id;
+    return [$dadataPossession];
+};
+$possessed=workspace_trip_etrn_verify_edo_address($cityPossession,$readPossession,$possessionSuggestion,$findPossession);
+expect_etrn(($possessed['konturFiasId']??'')===$garCode && $possessed['verifiedAddress']===$cityPossession
+    && $possessionQueries===[$garCode] && $possessionFiasQueries===[$garCode],
+    'Confirm the extra city against the administrative address returned by the building ID, not against the submitted text');
+foreach (['г Яхрома','г Димтров'] as $wrongCity) {
+    $possessionQueries=$possessionFiasQueries=[];
+    $wrongAddress=str_replace('г Дмитров',$wrongCity,$cityPossession);
+    $conflicting=workspace_trip_etrn_verify_edo_address($wrongAddress,$readPossession,$possessionSuggestion,$findPossession);
+    expect_etrn(!isset($conflicting['konturFiasId']) && str_contains($conflicting['message']??'',$wrongCity)
+        && $possessionQueries===[$garCode] && $possessionFiasQueries===[$garCode],
+        'Reject another city or typo even when GAR returns the same valid building and the text suggestions claim a match');
+}
+foreach ([
+    ['fias_id'=>$regionGarId]+$dadataPossession,
+    ['region_kladr_id'=>'7700000000000']+$dadataPossession,
+    ['divisions'=>array_replace_recursive($dadataPossession['divisions'],
+        ['municipal'=>['area'=>['name_with_type'=>'м.о. Другой']]])]+$dadataPossession,
+    ['divisions'=>array_replace_recursive($dadataPossession['divisions'],
+        ['municipal'=>['settlement'=>['name_with_type'=>'село Другое']]])]+$dadataPossession,
+] as $conflictingFias) {
+    $conflicting=workspace_trip_etrn_verify_edo_address($cityPossession,$readPossession,$possessionSuggestion,
+        static fn(): array=>[$conflictingFias]);
+    expect_etrn(!isset($conflicting['konturFiasId']),'Reject an official record with a different GUID, region, municipality or settlement');
+}
+$possessionQueries=$possessionFiasQueries=[];
+$directPossession=workspace_trip_etrn_verify_edo_address($cityPossession,$readPossession,findAddressByFias:$findPossession);
+expect_etrn(($directPossession['konturFiasId']??'')===$garCode && $possessionQueries===[$cityPossession]
+    && $possessionFiasQueries===[$garCode],
+    'In manual mode the official administrative address also comes from the building ID');
+expect_etrn(isset(workspace_trip_etrn_verify_edo_address($cityPossession,$readPossession)['message']),
+    'Without independent proof, a complete GAR response does not validate the extra city');
+$sameNameMunicipality=['MunicipalDistrict'=>['Abbreviation'=>'м.о.','Name'=>'Дмитров']]+$garPossession;
+$readSameNameMunicipality=static fn(): array=>$sameNameMunicipality;
+expect_etrn(isset(workspace_trip_etrn_verify_edo_address($cityPossession,$readSameNameMunicipality,$possessionSuggestion)['message'])
+    && isset(workspace_trip_etrn_verify_edo_address($cityPossession,$readSameNameMunicipality,$possessionSuggestion,$findPossession)['message']),
+    'Even with the same name as the extra city, a municipality cannot confirm the address without independent proof');
+$dadataSameNameMunicipality=array_replace_recursive($dadataPossession,[
+    'divisions'=>['municipal'=>['area'=>['name_with_type'=>'м.о. Дмитров']]],
+]);
+$withProof=workspace_trip_etrn_verify_edo_address($cityPossession,$readSameNameMunicipality,$possessionSuggestion,
+    static fn(): array=>[$dadataSameNameMunicipality]);
+expect_etrn(($withProof['konturFiasId']??'')===$garCode,'An independently verified city can have the same name as its municipality');
 $geoFeature=static fn(string $accuracy,string $label,?string $zip): array=>['GeoObject'=>['metaDataProperty'=>[
     'GeocoderMetaData'=>['kind'=>'house','precision'=>$accuracy,'Address'=>[
         'country_code'=>'RU','formatted'=>$label,'postal_code'=>$zip]]]]];
@@ -749,6 +807,14 @@ $proof=['FullId'=>$profile['fullId'],'StartAt'=>['Ticks'=>10],'ExpireAt'=>['Tick
 expect_etrn(workspace_trip_etrn_mchd_signer($proof,$profile,20)===['signer'=>'Иванов Иван','signerPosition'=>'Диспетчер'],
     'The dedicated T1 profile uses the representative of the confirmed power of attorney');
 expect_etrn(workspace_trip_etrn_mchd_signer($proof,$profile,30)===[], 'An expired power of attorney does not propose a signer');
+$demoSigner=['signer'=>'Учебный Подписант','signerPosition'=>'Учебная должность'];
+$demoAuthority=$demoSigner+['issuerInn'=>'0000000000','validUntil'=>30];
+expect_etrn(workspace_trip_etrn_demo_mchd_signer($demoAuthority,'0000000000',20)===$demoSigner,
+    'A currently valid demo profile provides only the two display fields');
+expect_etrn(workspace_trip_etrn_demo_mchd_signer($demoAuthority,'1111111111',20)===[]
+    && workspace_trip_etrn_demo_mchd_signer($demoAuthority,'0000000000',30)===[]
+    && workspace_trip_etrn_demo_mchd_signer(['signerPosition'=>'']+$demoAuthority,'0000000000',20)===[],
+    'A demo profile must match the issuer and contain two nonempty fields within its validity');
 $proof['PermissionsInfo']['Permissions'][0]['MachineReadablePermission'][0]['Restrictions'][0]['Code']='LIM_02';
 expect_etrn(workspace_trip_etrn_mchd_signer($proof,$profile,20)===[], 'An unrecognized authority restriction does not propose a signer');
 $tripRow=['values_json'=>wjson(['F'=>'12.12.26','H'=>'TSTU0000001','E'=>'Учебный терминал','K'=>'Учебная выгрузка'])];

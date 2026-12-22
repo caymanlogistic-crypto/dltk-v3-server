@@ -37,10 +37,17 @@ function workspace_trip_etrn_mchd_signer(array $authority,array $profile,int $no
 
 function workspace_trip_etrn_signer_defaults(string $inn,bool $refresh): array {
     $identity=workspace_trip_etrn_identity();
+    if ($inn==='' || $inn!==$identity['inn']) return [];
     $runtime=runtime_config();
+    if ($identity['demo']) {
+        if (($runtime['TRIP_ETRN_DEMO_MCHD_PREFILL']??null)!=='1') return [];
+        $stored=@file_get_contents(private_dir().'/etrn-demo-mchd-prefill.json',false,null,0,4096);
+        $snapshot=json_decode($stored===false ? '' : $stored,true);
+        return is_array($snapshot) ? workspace_trip_etrn_demo_mchd_signer($snapshot,$inn,time()) : [];
+    }
     $message=workspace_ezz_archive_guid($runtime['TRIP_ETRN_MCHD_MESSAGE_ID']??null);
     $entity=workspace_ezz_archive_guid($runtime['TRIP_ETRN_MCHD_ENTITY_ID']??null);
-    if ($identity['demo'] || $inn==='' || $inn!==$identity['inn'] || !$message || !$entity) return [];
+    if (!$message || !$entity) return [];
     $sender=workspace_ezz_sender();
     $box=workspace_ezz_archive_guid($sender['boxId']??null);
     if (!$box || ($sender['inn']??null)!==$inn) return [];
@@ -70,6 +77,19 @@ function workspace_trip_etrn_signer_defaults(string $inn,bool $refresh): array {
         });
     $result=json_decode($cached,true);
     return ($result['validUntil']??0)>(time()+62135596800)*10000000 ? $result['fields'] : [];
+}
+
+function workspace_trip_etrn_demo_mchd_signer(array $snapshot,string $inn,int $now): array {
+    if ($inn==='' || ($snapshot['issuerInn']??null)!==$inn
+        || !is_int($snapshot['validUntil']??null) || $snapshot['validUntil']<=$now) return [];
+    $values=[];
+    foreach (['signer','signerPosition'] as $name) {
+        if (!is_string($snapshot[$name]??null)) return [];
+        $value=trim($snapshot[$name]);
+        if ($value==='' || mb_strlen($value)>255 || preg_match('/[\x00-\x1f\x7f]/',$value)) return [];
+        $values[$name]=$value;
+    }
+    return $values;
 }
 
 function workspace_trip_etrn_signing_action(array $response,array $identity,bool $incomingOnly,string $phase): ?array {
