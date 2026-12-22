@@ -4988,7 +4988,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 #directory-address-card [data-address-tone="success"] {
   background:var(--vitrine-preset-green); color:var(--vitrine-preset-green-ink,var(--text-main));
 }
-#trip-etrn-dialog [data-etrn-address-failed], #directory-address-card [data-address-tone="error"] {
+#trip-etrn-dialog [data-etrn-address-unconfirmed], #directory-address-card [data-address-tone="error"] {
   background:var(--vitrine-preset-red); color:var(--vitrine-preset-red-ink,var(--text-main));
 }
 .vitrine #trip-etrn-address-picker { width:min(660px,calc(100vw - 24px)); }

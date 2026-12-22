@@ -691,14 +691,13 @@
           const invalid = mandatory && !current || issue || state.fieldErrors.has(name) && (
             directoryFields.has(name) || prefilledFields.has(name) || Boolean(state.result.directorySources?.[name])
           );
-          const addressStatus = input.hasAttribute('data-etrn-address-confirmed') || input.hasAttribute('data-etrn-address-failed');
-          const sourceKnown = current!=='' && !invalid && !addressStatus && !state.pendingSourceFields.has(name);
+          const sourceKnown = current!=='' && !invalid && !route && !state.pendingSourceFields.has(name);
           input.toggleAttribute('data-etrn-missing',invalid);
           input.toggleAttribute('data-etrn-directory-source',sourceKnown && directoryFields.has(name));
           input.toggleAttribute('data-etrn-editable-default',sourceKnown && !field.readOnly && prefilledFields.has(name) && !directoryFields.has(name));
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
-          if (invalid || input.hasAttribute('data-etrn-address-failed')) input.setAttribute('aria-invalid','true');
+          if (invalid || input.hasAttribute('data-etrn-address-unconfirmed')) input.setAttribute('aria-invalid','true');
           else input.removeAttribute('aria-invalid');
           const label = input.closest('.vitrine-invoice-field').querySelector('label');
           label.textContent = label.dataset.etrnLabel+(mandatory && !field.readOnly ? ' *' : '');
@@ -762,13 +761,11 @@
     const binding = state.result.edoAddresses?.[side];
     const confirmed = !failed && Boolean(value) && value===binding?.confirmedAddress;
     input.toggleAttribute('data-etrn-address-confirmed',confirmed);
-    input.toggleAttribute('data-etrn-address-failed',failed);
+    input.toggleAttribute('data-etrn-address-unconfirmed',!confirmed);
     const addressStatus = confirmed ? 'Адрес для ЭДО подтверждён.'
-      : failed ? 'Адрес для ЭДО не подтверждён. Причина в окне подбора.' : '';
+      : failed ? 'Адрес для ЭДО не подтверждён. Причина в окне подбора.' : 'Адрес для ЭДО не подтверждён.';
     if (feedback.textContent!==addressStatus) feedback.textContent = addressStatus;
-    const descriptions = [describedBy,addressStatus ? feedback.id : null].filter(Boolean).join(' ');
-    if (descriptions) input.setAttribute('aria-describedby',descriptions);
-    else input.removeAttribute('aria-describedby');
+    input.setAttribute('aria-describedby',[describedBy,feedback.id].filter(Boolean).join(' '));
     search.disabled = state.busy;
   }
 
