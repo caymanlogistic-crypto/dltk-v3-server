@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTripEtrnDefaults.php';
+
 function workspace_trip_etrn_directory_edits(array $fields,mixed $edits): array {
     if (!is_array($edits) || count($edits)>count($fields)) {
         throw new ApiError('etrn_data','Проверьте поля ЭТрН.',422);
@@ -21,7 +23,8 @@ function workspace_trip_etrn_directory_plan(array $table,array $record,array $fo
     [$sources,$manualSources]=$draft;
     $fields=(array)$form['fields'];
     [$values]=workspace_trip_etrn_draft_values($fields,$sources,$manualSources,$draft['saved'],$draft['documentInput'],$edits);
-    return workspace_trip_etrn_directory_targets($table,$record,$fields,$draft,$values,array_replace($draft['saved'],$edits));
+    return workspace_trip_etrn_directory_targets($table,$record,$fields,$draft,$values,array_replace($draft['saved'],$edits))
+        +workspace_trip_etrn_common_default_plan($fields,$draft,$values,$edits);
 }
 
 function workspace_trip_etrn_directory_field_sources(array $table,array $record,array $fields,array $draft,array $values): array {
@@ -195,7 +198,7 @@ function workspace_trip_etrn_directory_changes(array $table,array $record,array 
         $stamp=hash('sha256',wjson([$id,$form['revision'],$plan]));
         if (!$apply) {
             $changes=[];
-            $displayKeys=array_fill_keys(['label','directory','record','before','after'],true);
+            $displayKeys=array_fill_keys(['kind','label','directory','record','before','after'],true);
             foreach ($plan as $field=>$change) $changes[]=['field'=>$field]+array_intersect_key($change,$displayKeys);
             return ['stamp'=>$stamp,'changes'=>$changes];
         }
@@ -301,6 +304,8 @@ function workspace_trip_etrn_apply_directory_plan(array $table,array $record,arr
             }
         }
     }
+    workspace_trip_etrn_store_common_defaults($table,$record,array_filter($chosen,
+        static fn(array $change): bool=>($change['kind']??null)==='default'));
 }
 
 function workspace_trip_etrn_apply_unload_phone(array $change): void {

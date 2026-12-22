@@ -4966,10 +4966,16 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control:has(:is([data-ezz-missing],[data-etrn-missing])) .vitrine-select-chevron {
   color:var(--vitrine-cell-icon-color);
 }
-#trip-etrn-dialog .vitrine-ezz-field-control:has([data-etrn-directory-writable]) {
+#trip-etrn-dialog .vitrine-ezz-field-control:has([data-etrn-directory-source]) {
+  --vitrine-cell-icon-color:var(--vitrine-preset-blue-ink,var(--text-main));
+}
+#trip-etrn-dialog .vitrine-ezz-field-control [data-etrn-directory-source] {
+  background:var(--vitrine-preset-blue,var(--p-info-fill)); color:var(--vitrine-cell-icon-color);
+}
+#trip-etrn-dialog .vitrine-ezz-field-control:has([data-etrn-editable-default]) {
   --vitrine-cell-icon-color:var(--vitrine-preset-yellow-ink,var(--text-main));
 }
-#trip-etrn-dialog .vitrine-ezz-field-control [data-etrn-directory-writable] {
+#trip-etrn-dialog .vitrine-ezz-field-control [data-etrn-editable-default] {
   background:var(--vitrine-preset-yellow,var(--p-warning-fill)); color:var(--vitrine-cell-icon-color);
 }
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control > .field-input { padding-inline-end:39px; }

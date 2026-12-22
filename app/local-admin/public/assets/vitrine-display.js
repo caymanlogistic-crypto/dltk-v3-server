@@ -245,6 +245,7 @@
   const red = palette.find(item=>item.name==='Красный')?.fill;
   const green = palette.find(item=>item.name==='Зелёный')?.fill;
   const yellow = palette.find(item=>item.name==='Жёлтый')?.fill;
+  const blue = palette.find(item=>item.name==='Синий')?.fill;
   const internationalColumnFills = {green,yellow};
   const internationalAlertStatus = !document.body.hasAttribute('data-vitrine-catalog') && {
     international:/^жд[её]м место$/iu,
@@ -375,6 +376,12 @@
       const shown=color(yellow);
       document.body.style.setProperty('--vitrine-preset-yellow',shown);
       document.body.style.setProperty('--vitrine-preset-yellow-ink',ink(shown));
+    }
+    const etrnDialog = document.getElementById('trip-etrn-dialog');
+    if (blue && etrnDialog) {
+      const shown=color(blue);
+      etrnDialog.style.setProperty('--vitrine-preset-blue',shown);
+      etrnDialog.style.setProperty('--vitrine-preset-blue-ink',ink(shown));
     }
     if (gray) table.style.setProperty('--vitrine-preset-gray',color(gray));
     const paletteScope=table.closest('[data-carrier-registers]')??table;

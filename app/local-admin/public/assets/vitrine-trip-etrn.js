@@ -20,6 +20,8 @@
   const draftReadiness = dialog.querySelector('[data-etrn-draft-readiness]');
   const konturPlaceholder = dialog.querySelector('[data-etrn-kontur-placeholder]');
   const directoryDialog = document.getElementById('trip-etrn-directory-review');
+  const directoryTitle = directoryDialog.querySelector('#trip-etrn-directory-title');
+  const directoryIntro = directoryDialog.querySelector('[data-etrn-directory-intro]');
   const directoryList = directoryDialog.querySelector('[data-etrn-directory-changes]');
   const directoryError = directoryDialog.querySelector('[data-etrn-directory-error]');
   const directoryContinue = directoryDialog.querySelector('[data-etrn-directory-continue]');
@@ -52,10 +54,12 @@
       source:actual || source,
       get text() {
         const directory = state?.result.directorySources?.[name];
+        const preset = !state?.pendingSourceFields?.has(name) && state?.result.editableDefaultFields?.includes(name);
         return [
           actual && source && actual!==source && 'Правило заполнения — '+source+'.',
           text,
           directory && 'Справочник для записи — «'+directory+'». Изменение можно отметить перед передачей.',
+          preset && 'Новое значение для следующих ЭТрН можно отметить перед передачей.',
         ].filter(Boolean).join(' ');
       },
     },id);
@@ -70,6 +74,10 @@
     ...(role==='customer' ? ['customerContract'] : []),
   ]);
   const addressLabels = {origin:'Адрес погрузки',destination:'Адрес выгрузки'};
+  const sourceSelectors = new Set([
+    ...Object.keys(partyRoles),...Object.keys(partyRoles).flatMap(role=>[role+'Inn',role+'Kpp']),
+    ...Object.keys(addressLabels),'driver','vehicle','trailer','number','containerType','loaderMode','loadingOwnerMode','forwarder',
+  ]);
   const groups = [
     ['Стороны',['consignor','carrier','consignee','customer','forwarder']],
     ['Маршрут',['origin','destination']],
@@ -250,6 +258,7 @@
     state.addressControls = new Map();
     state.addressErrors ??= new Map();
     state.fieldErrors = new Set(result.invalidFields ?? []);
+    state.pendingSourceFields = new Set();
     state.contractSelection = state.contractPicker = null;
     state.progress = [];
     state.partyNames = new Map();
@@ -401,7 +410,7 @@
     state.busy = close.disabled = true;
     konturPlaceholder.disabled = true;
     error.hidden = true;
-    const restoreStatus = showWorking(state,'Собираем изменения для справочников…');
+    const restoreStatus = showWorking(state,'Собираем изменения…');
     renderDraftAvailability(state);
     let response;
     try {
@@ -420,6 +429,11 @@
       return;
     }
     state.directoryReview = {stamp:response.stamp,edits};
+    const usesDefaults = response.changes.some(change=>change.kind==='default');
+    directoryTitle.textContent = usesDefaults ? 'Сохранить выбранные изменения?' : 'Добавить/обновить информацию в справочниках?';
+    directoryIntro.textContent = usesDefaults
+      ? 'Отметьте, что сохранить. Новые значения по умолчанию будут использоваться в следующих ЭТрН.'
+      : 'Отметьте изменения, которые нужно сохранить.';
     directoryList.replaceChildren();
     directoryError.hidden = true;
     for (const change of response.changes) {
@@ -427,11 +441,14 @@
       const box = node('input',null,'ui-checkbox');
       box.type = 'checkbox';
       box.value = change.field;
-      const target = change.directory+' · '+change.record;
-      label.title = target;
-      box.setAttribute('aria-description',target);
-      const text = node('span',change.label+' : ');
-      text.append(node('strong',(change.before || 'Пусто')+' → '+change.after));
+      const isDefault = change.kind==='default';
+      if (!isDefault) {
+        const target = change.directory+' · '+change.record;
+        label.title = target;
+        box.setAttribute('aria-description',target);
+      }
+      const text = node('span',(isDefault ? 'Заменить значение по умолчанию · ' : '')+change.label+' : ');
+      text.append(node('strong',(String(change.before ?? '') || 'Пусто')+' → '+change.after));
       label.append(box,text);
       const item = node('div',null,'field');
       item.append(label);
@@ -471,7 +488,7 @@
       updateRow(state,response.form);
       directoryDialog.close();
       window.PlanexNotifications?.show({tone:'success',message:response.updated.length
-        ? 'Отмеченные изменения сохранены. Учебная проверка завершена.' : 'Учебная проверка завершена без изменений в справочниках.'});
+        ? 'Отмеченные изменения сохранены. Учебная проверка завершена.' : 'Учебная проверка завершена без сохранения изменений.'});
     } catch (problem) {
       directoryError.textContent = problem.message;
       directoryError.hidden = false;
@@ -623,7 +640,8 @@
   }
 
   function updateProgress(state) {
-    const directoryFields = new Set(state.result.directoryWritableFields);
+    const directoryFields = new Set(state.result.directorySourceFields);
+    const defaultFields = new Set(state.result.editableDefaultFields);
     const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
     if (state.contractPicker) refreshContracts(state,value);
     for (const [role,element] of state.partyNames) element.title = element.textContent = value(role);
@@ -663,14 +681,17 @@
         const review = Boolean(field.confirmPartyIdentity) && (current===field.value || !current);
         const issue = !inactive.has(name) && (state.fieldErrors.has(name) || review);
         if (input) {
-          const routeAddress = Object.hasOwn(addressLabels,name);
-          const directoryField = !field.readOnly && directoryFields.has(name);
-          const directoryError = directoryField && current!=='' && (issue || state.fieldErrors.has(name));
-          input.toggleAttribute('data-etrn-missing',mandatory && (!current || routeAddress && issue) || directoryError);
-          input.toggleAttribute('data-etrn-directory-writable',directoryField && !directoryError);
+          const invalid = mandatory && !current || issue || state.fieldErrors.has(name) && (
+            directoryFields.has(name) || defaultFields.has(name) || Boolean(state.result.directorySources?.[name])
+          );
+          const addressStatus = input.hasAttribute('data-etrn-address-confirmed') || input.hasAttribute('data-etrn-address-failed');
+          const sourceKnown = current!=='' && !invalid && !addressStatus && !state.pendingSourceFields.has(name);
+          input.toggleAttribute('data-etrn-missing',invalid);
+          input.toggleAttribute('data-etrn-directory-source',sourceKnown && directoryFields.has(name));
+          input.toggleAttribute('data-etrn-editable-default',sourceKnown && !field.readOnly && defaultFields.has(name) && !directoryFields.has(name));
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
-          if (mandatory && !current || issue || directoryError || input.hasAttribute('data-etrn-address-failed')) input.setAttribute('aria-invalid','true');
+          if (invalid || input.hasAttribute('data-etrn-address-failed')) input.setAttribute('aria-invalid','true');
           else input.removeAttribute('aria-invalid');
           const label = input.closest('.vitrine-invoice-field').querySelector('label');
           label.textContent = label.dataset.etrnLabel+(mandatory && !field.readOnly ? ' *' : '');
@@ -1134,8 +1155,10 @@
           }
           state.preparationReadiness = result.readiness;
           state.preparationRestricted = result.preparationRestricted;
-          state.result.directoryWritableFields = result.directoryWritableFields;
           state.result.directorySources = result.directorySources;
+          state.result.directorySourceFields = result.directorySourceFields;
+          state.result.editableDefaultFields = result.editableDefaultFields;
+          state.pendingSourceFields.clear();
           state.fieldErrors = new Set([...result.invalidFields,...result.missingFields]);
         }
       } catch {
@@ -1162,6 +1185,9 @@
       const current = control.value().trim();
       if (active.addressErrors.get(name)?.value!==current) active.addressErrors.delete(name);
       active.fieldErrors.delete(name);
+      if (sourceSelectors.has(name)) {
+        active.pendingSourceFields = new Set(Object.keys(active.result.fields));
+      } else active.pendingSourceFields.add(name);
       if (['cargoPlaces','loadingPlaces'].includes(name) && current && !/^[1-9]\d{0,3}$/.test(current)) {
         active.fieldErrors.add(name);
       }
