@@ -36,11 +36,15 @@ function workspace_ezz_main_columns(array $columns): array {
     }
     $position=array_search('U2',$letters,true);
     if ($position===false) $position=array_search('U',$letters,true);
-    array_splice($columns,$position===false ? count($columns) : $position+1,0,[[
+    array_splice($columns,$position===false ? count($columns) : $position+1,0,[workspace_ezz_status_column()]);
+    return $columns;
+}
+
+function workspace_ezz_status_column(): array {
+    return [
         'letter'=>'EZS','label'=>WORKSPACE_EZZ_STATUS_TITLE,'readOnly'=>'Данные электронной заказ-заявки',
         'width'=>172,'filter'=>false,'export'=>false,
-    ]]);
-    return $columns;
+    ];
 }
 
 function workspace_ezz_columns(array $columns,bool $includeAdditional=true): array {
