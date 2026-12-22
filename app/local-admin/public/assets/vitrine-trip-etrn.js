@@ -409,12 +409,14 @@
       const box = node('input',null,'ui-checkbox');
       box.type = 'checkbox';
       box.value = change.field;
-      const description = node('small',change.directory+' · '+(change.before || 'Пусто')+' → '+change.after,'cell-muted');
+      const description = node('small',(change.before || 'Пусто')+' → '+change.after,'cell-muted');
       description.id = 'trip-etrn-directory-'+change.field;
       box.setAttribute('aria-describedby',description.id);
-      label.append(box,node('strong',change.label+' · '+change.record));
+      const title = node('span');
+      title.append(node('strong',change.label),node('small',change.directory+' · '+change.record,'cell-muted'),description);
+      label.append(box,title);
       const item = node('div',null,'field');
-      item.append(label,description);
+      item.append(label);
       directoryList.append(item);
     }
     directoryDialog.showModal();

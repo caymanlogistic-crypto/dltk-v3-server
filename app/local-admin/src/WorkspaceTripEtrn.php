@@ -1126,7 +1126,10 @@ function workspace_trip_etrn_store_transport_brands(array $table,int $recordId,a
     foreach ($transport['models'] as $type=>$model) {
         $key=workspace_fleet_plate_key($model['plate']);
         $matches=array_keys(array_filter($lists[$type],static fn(array $item): bool=>workspace_fleet_plate_key($item['plate'])===$key));
-        if (count($matches)>1) continue;
+        if (count($matches)>1) {
+            if (array_key_exists('expected',$model)) workspace_directory_conflict();
+            continue;
+        }
         if (!$matches && count($lists[$type])<1000 && ($model['expected']??'')==='') {
             unset($model['expected']);
             $lists[$type][]=array_replace($model,['brand'=>mb_strtoupper($model['brand'])]);
