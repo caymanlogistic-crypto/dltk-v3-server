@@ -305,7 +305,7 @@ function workspace_trip_view_columns(array $columns,string $view,bool $includeAd
             $column=match($letter) {
                 'DW'=>['letter'=>'DW','label'=>'Рейс','filter'=>false],
                 'DY'=>isset($byLetter['U']) ? array_replace($byLetter['U'],
-                    ['letter'=>'DY','displayLetter'=>'U','label'=>'Статус ЭТрН','filter'=>false]) : null,
+                    ['letter'=>'DY','displayLetter'=>'U','label'=>WORKSPACE_ETRN_STATUS_TITLE,'filter'=>false]) : null,
                 default=>$byLetter[$letter]??null,
             };
             if ($column===null) continue;
