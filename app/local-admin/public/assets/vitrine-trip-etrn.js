@@ -326,7 +326,8 @@
             : 'Черновик доступен при 100%.');
     }
     if (!state.issuerPicker && !state.issuerOnly) {
-      save.disabled = state.busy || (editable && (Boolean(state.preparationValidation) || state.preparationReadiness!==100));
+      save.disabled = state.busy || state.brandWrites?.size>0
+        || (editable && (Boolean(state.preparationValidation) || state.preparationReadiness!==100));
     }
   }
 
@@ -623,7 +624,7 @@
     const descriptions = [describedBy,feedback.hidden ? null : feedback.id].filter(Boolean).join(' ');
     if (descriptions) input.setAttribute('aria-describedby',descriptions);
     else input.removeAttribute('aria-describedby');
-    check.disabled = state.busy || !value || confirmed || denied;
+    check.disabled = state.busy || state.brandWrites?.size>0 || !value || confirmed || denied;
   }
 
   async function checkAddress(state,side) {
@@ -737,6 +738,18 @@
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
     if (!field.readOnly && !mirror) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
       trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name)});
+    if (state.brandWrites?.has(name)) {
+      input.readOnly = true;
+      input.setAttribute('aria-busy','true');
+    }
+    if (state.result.transportBrandKeys?.[name]) {
+      input.addEventListener('blur',()=>rememberTransportBrand(state,name));
+      input.addEventListener('keydown',event=>{
+        if (event.key!=='Enter' || event.isComposing) return;
+        event.preventDefault();
+        rememberTransportBrand(state,name);
+      });
+    }
     return wrap;
   }
 
@@ -782,10 +795,11 @@
     window.VitrineDisplay?.paintCell(cell);
   }
 
-  function reviewSources(state,current,updates) {
+  function reviewSources(state,current,updates,keepOwnEdits=false) {
     const old = state.result.fields;
     const previousContract = state.contractSelection;
-    state.changedFields = new Set(Object.keys(current.fields).filter(name=>old[name]?.sourceStamp!==current.fields[name].sourceStamp));
+    state.changedFields = new Set(Object.keys(current.fields).filter(name=>old[name]?.sourceStamp!==current.fields[name].sourceStamp
+      && !(keepOwnEdits && Object.hasOwn(updates,name))));
     state.oldEdits = new Map(Object.entries(updates).filter(([name])=>state.changedFields.has(name)));
     render(state,current);
     for (const [name,value] of Object.entries(updates)) {
@@ -811,6 +825,58 @@
     const changed = Array.from(state.changedFields).map(name=>current.fields[name]?.label).filter(Boolean);
     const target = Array.from(state.changedFields).map(name=>state.inputs.get(name)?.input).find(Boolean);
     return {changed,target};
+  }
+
+  function rememberTransportBrand(state,name) {
+    if (active!==state || !dialog.open || state.busy) return;
+    const stamp = state.result.transportBrandKeys?.[name];
+    const control = state.inputs.get(name);
+    const brand = control?.value().trim();
+    if (!stamp || !brand || brand===control.initial.trim() || state.brandWrites?.has(name)) return;
+    const plate = name==='trailerModel' ? 'trailer' : 'vehicle';
+    const matchesTrip = [plate,'carrier','carrierInn'].every(field=>!state.inputs.has(field)
+      || state.inputs.get(field).value().trim()===state.result.fields[field]?.value.trim());
+    if (!matchesTrip) return;
+    state.brandWrites ??= new Set();
+    state.brandWrites.add(name);
+    const pendingInput = control.input;
+    pendingInput.readOnly = true;
+    pendingInput.setAttribute('aria-busy','true');
+    updateProgress(state);
+    renderDraftAvailability(state);
+    state.brandQueue = (state.brandQueue ?? Promise.resolve()).then(async ()=>{
+      try {
+        const answer = await getResult(state,{intent:'rememberTransportBrand',field:name,brand,stamp},null);
+        if (active===state && !state.busy) {
+          const updates = preparationEdits(state);
+          if (updates[name]?.trim()===brand) delete updates[name];
+          const focused = document.activeElement;
+          const focusedGroup = focused?.closest('[data-etrn-group]')?.dataset.etrnGroup;
+          reviewSources(state,answer.form,updates,answer.sourceRevisionBefore===state.result.sourceRevision);
+          if (focused && !focused.isConnected) {
+            const heading = [...fields.querySelectorAll('[data-etrn-group]')].find(block=>block.dataset.etrnGroup===focusedGroup)
+              ?.querySelector('summary');
+            (document.getElementById(focused.id) ?? heading)?.focus({preventScroll:true});
+          }
+          updateRow(state,answer.form);
+        }
+        window.PlanexNotifications?.show({tone:'success',message:name==='trailerModel'
+          ? 'Марка прицепа сохранена в справочнике перевозчика.' : 'Марка тягача сохранена в справочнике перевозчика.'});
+      } catch (problem) {
+        window.PlanexNotifications?.show({tone:'warning',message:problem.message});
+      } finally {
+        state.brandWrites.delete(name);
+        if (active===state) {
+          const input = state.inputs.get(name)?.input;
+          if (input) {
+            input.readOnly = false;
+            input.removeAttribute('aria-busy');
+          }
+          updateProgress(state);
+          renderDraftAvailability(state);
+        }
+      }
+    });
   }
 
   async function open(button) {
@@ -935,6 +1001,7 @@
       }
       event.target.title = event.target.value.length>35 ? event.target.value : '';
       schedulePreparationValidation(active,name);
+      if (event.type==='change' && active.result.transportBrandKeys?.[name]) rememberTransportBrand(active,name);
     }
     if (active.progress?.length) updateProgress(active);
   }
