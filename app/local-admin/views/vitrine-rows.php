@@ -102,7 +102,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
               <?php else: ?><?= $escape($row['values']['DX']??'') ?><?php endif; ?>
             </td>
             <?php continue; endif;
-              if (($data['table']['tripView']??null)==='etrn'):
+              if (($data['table']['tripView']??null)==='etrn' && $letter!=='EZS'):
               $value=$row['values'][$letter]??'';
               $etrnColor=$letter==='DY' && !$exportTripValues ? ($row['catalogFills']['DY']??'') : '';
               $cellStyle=$etrnColor!=='' ? '--status-fill: '.$etrnColor : '';
