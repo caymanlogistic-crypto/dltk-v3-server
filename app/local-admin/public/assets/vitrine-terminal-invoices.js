@@ -167,16 +167,16 @@
         const matches=item.serviceCount>0 && item.serviceCount===item.serviceMatchedCount
           ? node('strong','Полное','vitrine-invoice-recognition-complete') : count;
         let matched='—';
-        if (item.hasTripReview || item.newServiceCount || item.rateState==='posted') {
-          const label=item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
-            ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : 'Проверить рейсы';
+        if (item.hubTripCheck || item.hasTripReview || item.newServiceCount || item.rateState==='posted') {
+          const label=item.hubTripCheck?.label ?? (item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
+            ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}` : 'Проверить рейсы');
           matched=link(label,
             endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope'),services:'matched'},true));
           matched.dataset.diadocInvoiceDocument=item.id;
           matched.dataset.diadocInvoiceTrips=title;
           matched.dataset.diadocInvoiceMatched='';
           matched.setAttribute('aria-haspopup','dialog');
-          window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
+          if (!item.hubTripCheck) window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
         }
         let original=item.archive ? packageLink(item) : '—';
         if (item.archive && !item.rawArchive) {
@@ -188,6 +188,7 @@
         const workflow=item.transferBlockedStatus ? {actionableStatus:item.transferBlockedStatus} : item.workflow;
         const entry=row(index+1,[date(item.date),window.VitrineDiadocWorkflowDocument(source,workflow),item.partyName,item.sellerInn,documentType,
           status,matches,matched,original],[],['A','B','C','D','E','F','H','I','G']);
+        if (item.hubTripCheck) window.VitrineDiadocPaintHubTripCheck(matched,item.hubTripCheck);
         return item.transferRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }
       const trips=node('div','','vitrine-catalog-actions');
