@@ -46,6 +46,7 @@
     ...(role==='customer' ? ['customerContract'] : []),
   ]);
   const addressLabels = {origin:'Адрес погрузки',destination:'Адрес выгрузки'};
+  const addressDetailsTitle = 'Реквизиты адресов';
   const groups = [
     ['Стороны',['consignor','carrier','consignee','customer','forwarder']],
     ['Маршрут',['origin','destination']],
@@ -54,6 +55,7 @@
     ['Реквизиты сторон',partyRequisites],
     ['Дополнительные реквизиты',['number','waybillDate','deliveryDate','orderNumber','orderDate','loadingParty',
       'cargoCondition','package','seal','weightMethod']],
+    [addressDetailsTitle,['origin','destination']],
     ['Погрузка и реквизиты Т1',['driverPhone','driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate',
       'mark','containerCode','loadingArrival','loadingDeparture','loadingPlaces','loadingTimezone',
       'loaderMode','loaderName','loaderInn','loaderPhone','loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
@@ -416,12 +418,13 @@
       progress.dataset.etrnProgress = '';
       heading.append(' ',progress);
       const partyDetails = names===partyRequisites;
+      const addressDetails = title===addressDetailsTitle;
       const block = node('div',null,partyDetails ? null : 'vitrine-invoice-party-fields');
       section.append(heading);
       const visible = names.filter(name=>result.fields[name]);
       section.append(block);
       if (partyDetails) renderPartyRequisites(state,block,visible,result.fields);
-      else if (names.includes('origin')) {
+      else if (addressDetails) {
         block.dataset.etrnRoute = '';
         for (const name of visible) block.append(renderAddress(state,name,result.fields[name]));
       } else for (const name of visible) block.append(renderField(state,name,result.fields[name]));
@@ -436,7 +439,7 @@
         section.append(observerField);
       }
       if (visible.length) {
-        state.progress.push({names:visible,element:progress});
+        state.progress.push({names:visible,element:progress,addressDetails});
         fields.append(section);
       }
     }
@@ -538,10 +541,11 @@
       if (wrapper) wrapper.hidden = inactive.has(name) && (!current || current===state.result.fields[name].emptyValue)
         && !wrapper.contains(document.activeElement);
     }
-    for (const {names,element} of state.progress) {
+    for (const side of state.addressControls.keys()) paintAddress(state,side);
+    for (const {names,element,addressDetails} of state.progress) {
       let total = 0, filled = 0, invalidOptional = false;
       for (const name of names) {
-        const input = document.getElementById('trip-etrn-'+name);
+        const input = document.getElementById((addressDetails ? 'trip-etrn-edo-' : 'trip-etrn-')+name);
         const field = state.result.fields[name];
         const current = value(name);
         const mandatory = !inactive.has(name) && required(name);
@@ -550,7 +554,6 @@
         if (input) {
           const routeAddress = Object.hasOwn(addressLabels,name);
           input.toggleAttribute('data-etrn-missing',mandatory && (!current || routeAddress && issue));
-          if (routeAddress) paintAddress(state,name,current);
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
           if (mandatory && !current || issue || input.hasAttribute('data-etrn-address-failed')) input.setAttribute('aria-invalid','true');
@@ -575,9 +578,10 @@
 
   function renderAddress(state,side,field) {
     const label = addressLabels[side];
-    const wrap = renderField(state,side,{...field,label},label);
+    const wrap = renderField(state,side,{...field,label},label,{mirror:true});
     if (!state.result.editable) return wrap;
-    const input = state.inputs.get(side).input;
+    const input = wrap.querySelector('input');
+    input.dataset.etrnAddressSide = side;
     const check = node('button','Проверить в Контуре','btn btn-secondary');
     check.type = 'button';
     check.setAttribute('aria-label','Проверить в Контуре — '+label.toLowerCase());
@@ -599,10 +603,13 @@
     return wrap;
   }
 
-  function paintAddress(state,side,value) {
-    const control = state.addressControls.get(side);
-    if (!control) return;
-    const {input,check,feedback,describedBy} = control;
+  function paintAddress(state,side) {
+    const {input,check,feedback,describedBy} = state.addressControls.get(side);
+    const route = state.inputs.get(side);
+    const routeValue = route.value();
+    if (input.value!==routeValue) input.value = routeValue;
+    route.input.title = input.title = routeValue.length>35 ? routeValue : '';
+    const value = routeValue.trim();
     const failure = state.addressErrors.get(side);
     const failed = failure?.value===value;
     const binding = state.result.edoAddresses?.[side];
@@ -651,19 +658,19 @@
         if (Object.keys(preparationEdits(state)).length) schedulePreparationValidation(state);
         else renderDraftAvailability(state);
         updateProgress(state);
-        state.inputs.get(side)?.input.focus();
+        focusControl(state.addressControls.get(side)?.input);
       }
     }
   }
 
-  function renderField(state,name,field,displayLabel=fieldLabels[name] ?? field.label) {
+  function renderField(state,name,field,displayLabel=fieldLabels[name] ?? field.label,{mirror=false}={}) {
     const wrap = node('div',null,'vitrine-invoice-field');
     const label = node('label',displayLabel,'field-label');
     label.dataset.etrnLabel = displayLabel;
     label.title = field.label;
     const note = node('small',null,'vitrine-invoice-difference');
     const changed = state.changedFields?.has(name);
-    if (changed && field.source) note.append('Обновлено из «'+field.source+'». ');
+    if (changed && field.source && !mirror) note.append('Обновлено из «'+field.source+'». ');
     if (state.oldEdits?.has(name)) note.append('До обновления введено: '+(state.oldEdits.get(name) || 'пусто')+'. ');
     if (Object.hasOwn(field,'previousManual')) {
       note.append('Ранее введено вручную: '+(field.previousManual || 'пусто')+'. Сверьте с '+(field.source ? '«'+field.source+'»' : 'текущими данными')+'. ');
@@ -715,7 +722,7 @@
         input.addEventListener('change',()=>{ input.value = value(); });
       }
     }
-    input.id = 'trip-etrn-'+name;
+    input.id = (mirror ? 'trip-etrn-edo-' : 'trip-etrn-')+name;
     input.setAttribute('aria-label',field.label);
     if (input.value.length>35) input.title = input.value;
     note.hidden = !note.textContent;
@@ -728,7 +735,7 @@
       ? window.VitrineCalendar?.attach(dialog,input,{required:field.required,canOpen:()=>!fields.inert && !input.readOnly})
       : null;
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
-    if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
+    if (!field.readOnly && !mirror) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
       trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name)});
     return wrap;
   }
@@ -914,9 +921,11 @@
     if (event.target===active.issuerPicker?.field) {
       save.disabled = !active.issuerPicker.resolveValue();
     }
-    const name = event.target.id?.replace(/^trip-etrn-/,'');
+    const addressSide = event.target.dataset.etrnAddressSide;
+    const name = addressSide ?? event.target.id?.replace(/^trip-etrn-/,'');
     const control = active.inputs?.get(name);
     if (control) {
+      if (addressSide) control.set(event.target.value);
       if (control.trackExplicitEdit) control.explicitEdit = true;
       const current = control.value().trim();
       if (active.addressErrors.get(name)?.value!==current) active.addressErrors.delete(name);
