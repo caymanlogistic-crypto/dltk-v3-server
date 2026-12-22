@@ -58,7 +58,8 @@ function workspace_trip_etrn_directory_party_plan(array $fields,array $draft,arr
         $base=['directory'=>$title,'record'=>$values[$role],'party'=>$card];
         $kpp=$values[$role.'Kpp']??'';
         $operator=($draft['partyOperators'][$role]??'') ?: strtoupper(substr($card['edo'],0,3));
-        if (!$carrier && $kpp===$card['kpp'] && ($role!=='consignee' || !isset($draft['addressEntries']['destination']))) {
+        if (!$carrier && $kpp===$card['kpp'] && ($fields[$role.'Phone']['source']??'')!=='Отправленный Т1 ЭЗЗ'
+            && ($role!=='consignee' || !isset($draft['addressEntries']['destination']))) {
             $name=$role.'Phone';
             $profile=workspace_client_catalog_metadata('edo_party_'.$card['id']);
             $old=$profile[WORKSPACE_EDO_PARTY_PHONE_COLUMN]??'';
@@ -117,8 +118,11 @@ function workspace_trip_etrn_directory_contact_plan(array $table,array $record,a
     if (!$driver || workspace_row_deleted('catalog_deleted_client_',(int)$driver['id'])) return $plan;
     $driverId=(int)$driver['id'];
     $identity=['directory'=>'Водители','record'=>$driverName,'driver'=>$driverId,'catalog'=>$catalog,'revision'=>(int)$driver['revision']];
-    $phone=workspace_trip_etrn_directory_phone_values('driverPhone',$driver['phone'],$sources,$values,$manual);
-    if ($phone) $plan['driverPhone']=$phone+$identity+['label'=>'Телефон водителя'];
+    $raw=json_decode($record['values_json'],true,flags:JSON_THROW_ON_ERROR);
+    if (workspace_trip_etrn_contact_phone(workspace_string($raw['Q']??''))==='') {
+        $phone=workspace_trip_etrn_directory_phone_values('driverPhone',$driver['phone'],$sources,$values,$manual);
+        if ($phone) $plan['driverPhone']=$phone+$identity+['label'=>'Телефон водителя'];
+    }
     if (!workspace_fleet_trip_documents_can_view($table['id']) || !workspace_can('field','R','edit',$table['id'])) return $plan;
 
     $documents=workspace_driver_directory_requisites([$driverId])[$driverId]??[];
@@ -193,13 +197,15 @@ function workspace_trip_etrn_directory_changes(array $table,array $record,array 
             }
             $chosen[$field]=$plan[$field];
         }
-        workspace_trip_etrn_apply_directory_plan($table,$id,$draft,$chosen);
-        return ['updated'=>array_keys($chosen),'form'=>workspace_trip_etrn_view($table,$fresh)];
+        workspace_trip_etrn_apply_directory_plan($table,$fresh,$draft,$chosen);
+        $updated=workspace_trip_etrn_record($table,$id,true);
+        return ['updated'=>array_keys($chosen),'form'=>workspace_trip_etrn_view($table,$updated)];
     };
     return $apply ? workspace_transaction($process) : $process();
 }
 
-function workspace_trip_etrn_apply_directory_plan(array $table,int $recordId,array $draft,array $chosen): void {
+function workspace_trip_etrn_apply_directory_plan(array $table,array $record,array $draft,array $chosen): void {
+    $recordId=(int)$record['id'];
     $transport=null;
     $brands=[];
     $parties=[];
@@ -223,6 +229,18 @@ function workspace_trip_etrn_apply_directory_plan(array $table,int $recordId,arr
     }
     if ($transport!==null) {
         if (!workspace_trip_etrn_store_transport_brands($table,$recordId,$transport)) workspace_directory_conflict();
+        $raw=json_decode($record['values_json'],true,flags:JSON_THROW_ON_ERROR);
+        $saved=workspace_trip_transport_saved_brands(['values'=>$raw,'tripVehicleBrands'=>$raw['tripVehicleBrands']??null]);
+        $changes=[];
+        foreach (['tractors'=>'Марка тягача','trailers'=>'Марка полуприцепа'] as $list=>$label) {
+            $model=$transport['models'][$list]??null;
+            if ($model && isset($saved[$label]) && mb_strtoupper(trim($saved[$label]))===mb_strtoupper($model['expected'])) {
+                $changes[$label]=$model['brand'];
+            }
+        }
+        if ($changes) {
+            workspace_trip_transport_store_brands($table,(int)$record['row_num'],$transport['assignment'],array_replace($saved,$changes));
+        }
         workspace_trip_etrn_restamp_transport_manuals($table,$recordId,$draft['documentInput'],$draft[1][$brands[0]]??null,
             array_values(array_intersect($brands,array_keys($draft['saved']))));
     }
