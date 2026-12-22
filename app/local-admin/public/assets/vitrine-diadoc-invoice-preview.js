@@ -93,7 +93,28 @@ function diadocPreviewRow(values,amountColumn=-1) {
   return row;
 }
 
+const diadocHubTripColors={matched:'Зелёный',review:'Жёлтый',different:'Красный'};
+const diadocHubTripAnnouncements={matched:'Рейсы проверены',review:'Требуется проверка'};
+
+window.VitrineDiadocPaintHubTripCheck=(link,result)=>{
+  const color=diadocHubTripColors[result.color];
+  if (!color) return;
+  link.dataset.diadocHubTripCheck=result.color;
+  const cell=link.parentElement;
+  window.VitrineDisplay.paintGroup(cell,color);
+  if (cell.dataset.displayColor) {
+    cell.classList.add('has-status-color');
+    cell.dataset.statusColor=cell.dataset.displayColor;
+    const text='var(--status-display-text, var(--text-main))';
+    link.style.setProperty('--accent',text);
+    link.style.setProperty('--accent-hover',text);
+  }
+  const announcement=result.totalsDiffer ? 'Есть расхождение' : diadocHubTripAnnouncements[result.color];
+  link.setAttribute('aria-label',[link.textContent,announcement].filter(Boolean).join(' · '));
+};
+
 window.VitrineDiadocMarkRateCheck=(link,fullyMatched,hasDifference)=>{
+  if (link.hasAttribute('data-diadoc-hub-trip-check')) return;
   link.classList.toggle('vitrine-invoice-recognition-complete',fullyMatched===true);
   const different=hasDifference===true && fullyMatched!==true;
   link.toggleAttribute('data-diadoc-invoice-difference',different);
