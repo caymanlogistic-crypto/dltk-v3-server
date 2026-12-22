@@ -5043,8 +5043,11 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 #ezz-dialog [data-ezz-contract-picker] .cs-value { white-space:normal; overflow-wrap:anywhere; }
 #trip-etrn-dialog [data-etrn-observers] { margin:0 8px 5px; }
 #trip-etrn-dialog [data-etrn-observers] > .vitrine-field-icon { inset-block-end:auto; block-size:21px; }
-#trip-etrn-dialog [data-etrn-observers] ol { margin:0 10px 4px; padding-inline-start:20px; }
-#trip-etrn-dialog [data-etrn-observers] p { padding:2px 8px 5px; }
+#trip-etrn-dialog [data-etrn-observers] details > :is(ol,p) {
+  margin:0; padding:5px 8px; line-height:1.35; overflow-wrap:anywhere;
+}
+#trip-etrn-dialog [data-etrn-observers] details > ol { padding-inline-start:28px; }
+#trip-etrn-dialog [data-etrn-observers] li + li { margin-block-start:3px; }
 @media(min-width:900px) {
   #ezz-dialog details > [data-ezz-party] { grid-template-columns:repeat(4,minmax(0,1fr)); }
   #ezz-dialog [data-ezz-party] > [data-ezz-wide] { grid-column:span 2; }
