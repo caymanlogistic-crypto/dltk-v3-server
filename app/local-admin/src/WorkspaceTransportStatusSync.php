@@ -26,7 +26,7 @@ function transport_status_etrn_tick(?callable $transport=null): array {
         $key=integrations_enabled_keys(INTEGRATION_KONTUR_PROVIDER)['apiKey'];
         $organization=integration_kontur_organization($key,$transport);
         $box=strtolower($organization['diadocBoxId']);
-        $org=wquery('SELECT synced_through FROM kontur_logistics_organizations WHERE box_id=?',[$box])->fetch();
+        $org=wquery('SELECT synced_through,event_cursor FROM kontur_logistics_organizations WHERE box_id=?',[$box])->fetch();
         $saved=wquery("SELECT synced_through FROM transport_status_cursors WHERE provider='kontur' AND box_id=?",[$box])->fetchColumn();
         $utc=new DateTimeZone('UTC');
         $now=new DateTimeImmutable('now',$utc);
@@ -45,12 +45,17 @@ function transport_status_etrn_tick(?callable $transport=null): array {
         wquery("INSERT INTO transport_status_cursors (provider,box_id,start_day,synced_through)
             VALUES ('kontur',?,?,?) AS fresh ON DUPLICATE KEY UPDATE synced_through=fresh.synced_through",
             [$box,$begin->format('Y-m-d'),$end->format('Y-m-d H:i:s')]);
+        if (wquery("SELECT 1 FROM trip_etrn_drafts WHERE box_id=? AND phase IN ('pending','linked')
+            AND document_input->>'$.draftProvider'='kontur' LIMIT 1",[$box])->fetchColumn()) {
+            // Both synchronization jobs share the same lock and the same complete event stream.
+            $events=0;
+            $cursor=kontur_sync_events($box,$key,$begin,$org['event_cursor']??null,$transport,$events,$count,maxPages:5);
+            wquery('UPDATE kontur_logistics_organizations SET event_cursor=? WHERE box_id=?',[$cursor,$box]);
+        }
         return ['status'=>$end<$now ? 'partial' : 'ok','count'=>$count];
     } finally {
         try {
-            if ($count>0) wquery("INSERT INTO workspace_meta (`key`,value)
-                VALUES ('etrn_status_revision',JSON_QUOTE(CAST(UTC_TIMESTAMP(6) AS CHAR))) AS fresh
-                ON DUPLICATE KEY UPDATE value=fresh.value");
+            if ($count>0) kontur_sync_touch_etrn_status();
         } finally {
             wquery('SELECT RELEASE_LOCK(?)',[$lock]);
         }
