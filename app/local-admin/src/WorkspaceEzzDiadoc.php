@@ -498,7 +498,7 @@ function workspace_ezz_diadoc_reply_entity(array $message,string $t1,string $box
     if ($signer===null) return null;
     foreach ($message['Entities']??[] as $entity) {
         if (($entity['EntityType']??'')==='Signature' && integration_diadoc_id($entity['SignerBoxId']??null)===$signer) {
-            $signed[$entity['ParentEntityId']??'']=true;
+            $signed[$entity['ParentEntityId']??''][]=$entity;
         }
     }
     $replies=array_values(array_filter($message['Entities']??[],static fn(array $entity): bool=>
@@ -507,7 +507,27 @@ function workspace_ezz_diadoc_reply_entity(array $message,string $t1,string $box
         && (str_starts_with((string)($entity['FileName']??''),'ON_ZAKZVPER_') ||
             ($entity['AttachmentType']??'')==='XmlSignatureRejection')));
     if (count($replies)>1) throw new IntegrationServiceError('response','В Контуре получено несколько ответов. Сверьте заявку.');
-    return $replies[0]??null;
+    if (!$replies) return null;
+    $title=$replies[0];
+    $signatures=array_filter($signed[$title['EntityId']],static fn(array $entity): bool=>
+        empty($entity['IsApprovementSignature']) && !empty($entity['EntityId']));
+    $title['carrierSignatureIds']=array_values(array_unique(array_column($signatures,'EntityId')));
+    return $title;
+}
+
+function workspace_ezz_diadoc_signing_time(string $access,string $box,string $message,array $title,
+    ?callable $request=null): ?string {
+    if (count($title['carrierSignatureIds'])!==1) return null;
+    $request??='integration_diadoc_request';
+    try {
+        $info=$request($access,'/GetSignatureInfo',[
+            'boxId'=>$box,'messageId'=>$message,'entityId'=>$title['carrierSignatureIds'][0]]);
+    } catch (IntegrationServiceError) {
+        return null;
+    }
+    $ticks=filter_var($info['SigningTime']['Ticks']??null,FILTER_VALIDATE_INT,[
+        'options'=>['min_range'=>621355968000000000,'max_range'=>3155378975999999999]]);
+    return $ticks===false ? null : gmdate('Y-m-d H:i:s',intdiv($ticks-621355968000000000,10000000));
 }
 
 function workspace_ezz_diadoc_epd_status(array $document): array {
@@ -529,7 +549,8 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
         }
         return;
     }
-    $backfill=$document['state']==='accepted' && workspace_ezz_reply_transport_pending($id,$document['title_id']);
+    $accepted=$document['state']==='accepted';
+    $backfill=$accepted ? workspace_ezz_reply_pending_details($id,$document['title_id']) : [];
     if (!$backfill && !in_array($document['state'],['draft','sent'],true)) return;
     $saved=workspace_ezz_document_version($document);
     $box=$document['box_id'];
@@ -561,11 +582,11 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
             && integration_diadoc_id($entity['SignerBoxId']??null)===integration_diadoc_id($box));
         if (!$sentSignature) return;
         $response=workspace_ezz_diadoc_reply_entity($message,$attachment['EntityId'],$carrier);
-        if ($backfill && (($response['EntityId']??null)!==$document['title_id']
+        if ($accepted && ($response===null || $response['EntityId']!==$document['title_id']
             || $message['MessageId']!==$document['message_id'])) return;
         $reply=null;
         $epd=[];
-        if ($response!==null) {
+        if ($response!==null && (!$accepted || !empty($backfill['transport']))) {
             $xml=integration_diadoc_request($access,'/V4/GetEntityContent',[
                 'boxId'=>$box,'messageId'=>$message['MessageId'],'entityId'=>$response['EntityId']],binary:true);
             $reply=($response['AttachmentType']??'')==='XmlSignatureRejection'
@@ -577,23 +598,26 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
                 if (($epd['NamedId']??'')!=='4000211050' || ($epd['Type']??'')!=='Success') $reply=null;
             }
         }
+        $signedAt=($reply['state']??null)==='accepted' || !empty($backfill['signingTime'])
+            ? workspace_ezz_diadoc_signing_time($access,$box,$message['MessageId'],$response) : null;
     } catch (IntegrationServiceError $error) {
         throw new ApiError('ezz_diadoc','Не удалось получить статус ЭЗЗ. '.workspace_ezz_diadoc_error_message($error),502);
     }
-    workspace_transaction(static function() use ($table,$id,$document,$message,$attachment,$response,$reply,$epd,$backfill): void {
+    workspace_transaction(static function() use ($table,$id,$document,$message,$attachment,$response,$reply,$epd,$accepted,$signedAt): void {
         workspace_current_role_codes(true);
         workspace_role_matrix_state(true);
         workspace_ezz_require($table);
         $trip=workspace_ezz_trips($table,[$id],true,true)[$id]??null;
         $current=workspace_ezz_document($id,true);
         if (empty($trip['mayManage']) || !$current || $current['revision']!==$document['revision'] || $current['pending_json']!==null) return;
-        if ($backfill) {
-            if ($current['state']==='accepted'
-                && $current['title_id']===$document['title_id'] && ($reply['state']??null)==='accepted') {
+        if ($accepted) {
+            if ($current['state']!=='accepted' || $current['title_id']!==$document['title_id']) return;
+            if (($reply['state']??null)==='accepted') {
                 wquery("UPDATE trip_ezz_carrier_replies SET transport_details=? WHERE record_id=? AND title_id=?
                     AND application_status='applied' AND transport_details IS NULL",
                     [wjson((object)($reply['transport']??[])),$id,$current['title_id']]);
             }
+            if ($signedAt!==null) workspace_ezz_reply_store_signature_time($id,$current['title_id'],$signedAt);
             return;
         }
         $provider=$current;
@@ -624,6 +648,7 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
             if ($reply['state']==='accepted') {
                 workspace_ezz_reply_apply($table,$trip,$current,$provider['title_id'],$reply,
                     preg_replace('/\.xml$/i','',$attachment['FileName']),$message['CreatedFromDraftId']??null);
+                if ($signedAt!==null) workspace_ezz_reply_store_signature_time($id,$provider['title_id'],$signedAt);
             }
             workspace_ezz_record_observation($current,$provider);
         }
@@ -639,7 +664,7 @@ function workspace_ezz_observe_live_status(array $table,int $id): void {
     if (!workspace_ezz_diadoc_enabled()) return;
     $document=workspace_ezz_document($id);
     if (!$document || $document['pending_json']!==null) return;
-    $backfill=$document['state']==='accepted' && workspace_ezz_reply_transport_pending($id,$document['title_id']);
+    $backfill=$document['state']==='accepted' && workspace_ezz_reply_pending_details($id,$document['title_id']);
     if (!$backfill && !in_array($document['state'],['draft','sent'],true)) return;
     $lock='ezz-observe-'.$document['operation_id'];
     if (!(bool)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()) return;

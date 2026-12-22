@@ -70,8 +70,31 @@ $message=['Entities'=>[
     ['EntityType'=>'Signature','ParentEntityId'=>'t2','SignerBoxId'=>$sender],
 ]];
 check_ezz_reply(workspace_ezz_diadoc_reply_entity($message,'t1',$carrier)===null,'Ignore a reply signed from a different box.');
-$message['Entities'][1]['SignerBoxId']=$carrier;
-check_ezz_reply(workspace_ezz_diadoc_reply_entity($message,'t1',$carrier)['EntityId']==='t2','Read the signed carrier title.');
+$message['Entities'][1]=['EntityType'=>'Signature','EntityId'=>'carrier-signature','ParentEntityId'=>'t2','SignerBoxId'=>$carrier];
+$message['Entities'][]=['EntityType'=>'Signature','EntityId'=>'sender-signature','ParentEntityId'=>'t1','SignerBoxId'=>$sender];
+$message['Entities'][]=['EntityType'=>'Signature','EntityId'=>'approval','ParentEntityId'=>'t2',
+    'SignerBoxId'=>$carrier,'IsApprovementSignature'=>true];
+$carrierTitle=workspace_ezz_diadoc_reply_entity($message,'t1',$carrier);
+check_ezz_reply($carrierTitle['EntityId']==='t2','Read the signed carrier title.');
+$signingTime=workspace_ezz_diadoc_signing_time('test-access',$sender,'message-1',$carrierTitle,
+    static function (string $access,string $path,array $params) use ($sender): array {
+        check_ezz_reply($path==='/GetSignatureInfo'
+            && $params===['boxId'=>$sender,'messageId'=>'message-1','entityId'=>'carrier-signature'],
+            'Read signing metadata of the exact carrier signature.');
+        return ['SigningTime'=>['Ticks'=>638932562862009225],
+            'SignatureVerificationTime'=>['Ticks'=>638932598860000000]];
+    });
+check_ezz_reply($signingTime==='2025-09-12 06:44:46','Store provider signing time in UTC.');
+check_ezz_reply(workspace_ezz_diadoc_signing_time('test-access',$sender,'message-1',$carrierTitle,
+    static fn(): array=>['SignatureVerificationTime'=>['Ticks'=>638932598860000000]])===null,
+    'Missing signing time must not use verification time.');
+check_ezz_reply(workspace_ezz_diadoc_signing_time('test-access',$sender,'message-1',$carrierTitle,
+    static fn(): never=>throw new IntegrationServiceError('network','Unavailable'))===null,
+    'Unavailable metadata must not block processing a confirmed title.');
+$ambiguousTitle=['carrierSignatureIds'=>['carrier-signature','second-signature']]+$carrierTitle;
+check_ezz_reply(workspace_ezz_diadoc_signing_time('test-access',$sender,'message-1',$ambiguousTitle,
+    static fn(): never=>throw new LogicException('Ambiguous signature lookup'))===null,
+    'An ambiguous signature must not supply a signing time.');
 $epd=workspace_ezz_diadoc_epd_status(['LastOuterDocflows'=>[
     ['OuterDocflow'=>['DocflowNamedId'=>'AnotherFlow','Status'=>['Type'=>'Error']]],
     ['OuterDocflow'=>['DocflowNamedId'=>'KlMt','Status'=>['Type'=>'Success','NamedId'=>'4000211050']]],

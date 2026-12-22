@@ -303,19 +303,27 @@ function workspace_ezz_form_fields(?array $saved,array $sourceFields,bool $edita
 
 function workspace_ezz_history(int $recordId,int $revision): array {
     if (!$revision) return [];
-    $events=wquery('SELECT revision,state,reason,observed_at FROM trip_ezz_transitions
-        WHERE record_id=? AND revision<=? ORDER BY revision',[$recordId,$revision])->fetchAll();
+    $events=wquery("SELECT transition.revision,transition.state,transition.reason,transition.observed_at,reply.signed_at
+        FROM trip_ezz_transitions transition
+        LEFT JOIN trip_ezz_carrier_replies reply ON transition.state='accepted' AND reply.record_id=transition.record_id
+            AND reply.title_id=JSON_UNQUOTE(JSON_EXTRACT(transition.reference_json,'$.titleId'))
+        WHERE transition.record_id=? AND transition.revision<=? ORDER BY transition.revision",[$recordId,$revision])->fetchAll();
     $prior=array_column($events,'state','revision');
-    return array_map(static function (array $event) use ($prior): array {
+    $fixture=workspace_ezz_fixture_enabled();
+    return array_map(static function (array $event) use ($prior,$fixture): array {
         $state=$event['state'];
         $revision=(int)$event['revision'];
-        return ['revision'=>$revision,'title'=>in_array($state,['draft','sent','rolled_back'],true) ? 'Т1' : 'Т2',
+        $item=['revision'=>$revision,'title'=>in_array($state,['draft','sent','rolled_back'],true) ? 'Т1' : 'Т2',
             'label'=>match ($state) {
                 'draft'=>$revision===1 || ($prior[$revision-1]??null)==='rolled_back' ? 'Черновик создан' : 'Сохранена версия черновика',
                 'sent'=>'Заказ-заявка отправлена',
                 'rolled_back'=>'Черновик удалён, данные ЭЗЗ сохранены в ЛК',
                 default=>workspace_ezz_status_label($state)??'',
             },'reason'=>$event['reason'],'observedAt'=>utc_iso($event['observed_at'])];
+        if ($state==='accepted' && !$fixture) {
+            $item['signedAt']=utc_iso($event['signed_at']);
+        }
+        return $item;
     },$events);
 }
 
@@ -445,8 +453,8 @@ function workspace_ezz_endpoint(string $method): never {
     $revision=(int)($document['revision']??0);
     $reply=$state==='accepted' ? wquery("SELECT IF(application_status='applied','',application_message)
         FROM trip_ezz_carrier_replies WHERE record_id=?",[$id])->fetchColumn() : false;
-    $backfillTransport=$state==='accepted' && $mayManage && workspace_ezz_diadoc_enabled()
-        && workspace_ezz_reply_transport_pending($id,$document['title_id']);
+    $backfillReply=$state==='accepted' && $mayManage && workspace_ezz_diadoc_enabled()
+        && workspace_ezz_reply_pending_details($id,$document['title_id']);
     $providerUrl=$document && $state && !$pendingRemote && $reviewKind!=='rejected'
         && !$changes && ($state!=='draft' || !$errors) && $mayManage
         ? workspace_ezz_provider_url($document) : null;
@@ -497,7 +505,7 @@ function workspace_ezz_endpoint(string $method): never {
         'pendingRemote'=>$mayManage && $pendingRemote,
         'pendingSend'=>$mayManage && $pendingSend,
         'remoteReview'=>$reviewDraft!==null,
-        'remoteRefresh'=>$mayManage && workspace_ezz_diadoc_enabled() && ($pendingRemote || $backfillTransport || in_array($state,['draft','sent'],true)),
+        'remoteRefresh'=>$mayManage && workspace_ezz_diadoc_enabled() && ($pendingRemote || $backfillReply || in_array($state,['draft','sent'],true)),
         'canRollback'=>$mayManage && $transport && $state==='draft' && empty($document['pending_json']) && $reviewKind!=='conflict',
         'sendEnabled'=>workspace_ezz_send_enabled(),
         'providerUrl'=>$providerUrl]);
