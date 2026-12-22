@@ -629,6 +629,31 @@ $dadataSameNameMunicipality=array_replace_recursive($dadataPossession,[
 $withProof=workspace_trip_etrn_verify_edo_address($cityPossession,$readSameNameMunicipality,$possessionSuggestion,
     static fn(): array=>[$dadataSameNameMunicipality]);
 expect_etrn(($withProof['konturFiasId']??'')===$garCode,'An independently verified city can have the same name as its municipality');
+$urbanAddress='141104, Московская обл, г Щёлково, деревня Соколово, ул Промышленная, стр 6';
+$urbanFias='e9914db8-153d-4445-b52a-a4959917cd3a';
+$urbanSuggestion=static fn(string $query): array=>[['address'=>$query,'house'=>'6','fias_id'=>$urbanFias,'fias_level'=>'8']];
+$urbanProof=static fn(string $id): array=>$id===$urbanFias ? [[
+    'fias_id'=>$id,'fias_level'=>'8','region_kladr_id'=>'5000000000000','divisions'=>[
+        'administrative'=>['city'=>['name_with_type'=>'г Щёлково']],
+        'municipal'=>['area'=>['name_with_type'=>'г.о. Щёлково'],'settlement'=>['name_with_type'=>'деревня Соколово']],
+    ],
+]] : [];
+foreach (['г.о.','городской округ'] as $districtType) {
+    $readUrban=static fn(): array=>[
+        'FiasId'=>$urbanFias,'ZipCode'=>'141104','RegionCode'=>'50',
+        'MunicipalDistrict'=>['Abbreviation'=>$districtType,'Name'=>'Щёлково'],
+        'Settlement'=>['Abbreviation'=>'д.','Name'=>'Соколово'],
+        'Street'=>['Abbreviation'=>'ул.','Name'=>'Промышленная'],
+        'Garhouse'=>['Abbreviation'=>'стр','Number'=>'6'],
+    ];
+    $urban=workspace_trip_etrn_verify_edo_address($urbanAddress,$readUrban,$urbanSuggestion,$urbanProof);
+    expect_etrn(($urban['konturFiasId']??'')===$urbanFias && $urban['verifiedAddress']===$urbanAddress,
+        'Use the building FIAS to match the administrative city to an urban district');
+    expect_etrn(isset(workspace_trip_etrn_verify_edo_address($urbanAddress,$readUrban,$urbanSuggestion)['message'])
+        && isset(workspace_trip_etrn_verify_edo_address(str_replace('г Щёлково','г Фрязино',$urbanAddress),$readUrban,$urbanSuggestion,$urbanProof)['message'])
+        && isset(workspace_trip_etrn_verify_edo_address(str_replace('стр 6','стр 7',$urbanAddress),$readUrban,$urbanSuggestion,$urbanProof)['message']),
+        'An urban district requires proof and cannot confirm the wrong city or structure');
+}
 $geoFeature=static fn(string $accuracy,string $label,?string $zip): array=>['GeoObject'=>['metaDataProperty'=>[
     'GeocoderMetaData'=>['kind'=>'house','precision'=>$accuracy,'Address'=>[
         'country_code'=>'RU','formatted'=>$label,'postal_code'=>$zip]]]]];

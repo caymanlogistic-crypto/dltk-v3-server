@@ -393,7 +393,8 @@ function workspace_trip_etrn_gar_split_address(string $address): array {
 function workspace_trip_etrn_gar_municipal_context(string $address,array $resolved): ?array {
     $district=$resolved['MunicipalDistrict']??[];
     $settlement=$resolved['Settlement']??[];
-    if (!empty($resolved['City']['Name']) || !in_array($district['Abbreviation']??null,['м.о.','муниципальный округ'],true)
+    if (!empty($resolved['City']['Name'])
+        || !in_array($district['Abbreviation']??null,['м.о.','муниципальный округ','г.о.','городской округ'],true)
         || !is_string($district['Name']??null) || $district['Name']===''
         || !is_string($settlement['Name']??null) || $settlement['Name']==='') return null;
     [$parts,$building]=workspace_trip_etrn_gar_split_address($address);

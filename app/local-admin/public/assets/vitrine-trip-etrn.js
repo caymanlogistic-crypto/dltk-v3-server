@@ -865,6 +865,7 @@
     addressTitle.textContent = addressLabels[side];
     addressOriginal.hidden = !binding?.originalAddress;
     addressOriginal.textContent = addressOriginal.hidden ? '' : 'Запись в справочнике — '+binding.originalAddress;
+    addressDialog.toggleAttribute('data-etrn-address-can-check',Boolean(binding?.canCheck));
     addressSubmitLabel.textContent = binding?.canCheck ? 'Проверить в Контуре' : 'Применить к рейсу';
     addressSubmit.setAttribute('aria-busy','false');
     const priorError = state.addressErrors.get(side);

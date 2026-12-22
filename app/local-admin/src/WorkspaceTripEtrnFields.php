@@ -511,15 +511,18 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     $carrierId=0;
     if ($carrierCatalog && $carrier['name']!=='' && workspace_can('catalog',(string)$carrierCatalog,'view',$table['id'])) {
         $candidateId=(int)($references['S']??0);
-        $revision=$candidateId ? wquery('SELECT revision FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',
-            [$candidateId,$carrierCatalog])->fetchColumn() : false;
-        if ($revision!==false) {
+        $catalogEntry=$candidateId ? wquery('SELECT name,revision FROM catalog_entries WHERE id=? AND catalog_id=? AND active=1',
+            [$candidateId,$carrierCatalog])->fetch() : false;
+        if ($catalogEntry) {
             $carrierId=$candidateId;
             $entry=workspace_carrier_entry_details($carrierId);
             $official=workspace_carrier_official_name($entry,workspace_client_catalog_metadata('carrier_fleet_'.$carrierId));
             if ($official!=='') {
                 $carrier['name']=$official;
                 $sourceLabels['carrier']='Перевозчики · G «Официальное наименование»';
+                $sourceCatalogs['carrier']='Перевозчики';
+            } elseif (vitrine_catalog_key($carrier['name'])===vitrine_catalog_key($catalogEntry['name'])) {
+                $sourceLabels['carrier']='Перевозчики · A «Перевозчик»';
                 $sourceCatalogs['carrier']='Перевозчики';
             }
             $carrier['inn']=$entry['B'] ?: $carrier['inn'];
@@ -532,7 +535,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $operators['carrier']=$carrier['edo']==='' ? workspace_trip_etrn_carrier_operator($carrierCatalog,$carrierId,$entry['C']) : '';
             if ($entry['B']!=='') {
                 $partyCards['carrier']=['id'=>$carrierId,'catalogId'=>$carrierCatalog,'kind'=>'carriers',
-                    'revision'=>(int)$revision,'inn'=>$entry['B'],'kpp'=>$entry['kpp'],'edo'=>$entry['edoId'],'official'=>$official];
+                    'revision'=>(int)$catalogEntry['revision'],'inn'=>$entry['B'],'kpp'=>$entry['kpp'],'edo'=>$entry['edoId'],'official'=>$official];
             }
         }
     }
