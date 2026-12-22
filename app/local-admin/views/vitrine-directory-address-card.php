@@ -12,18 +12,17 @@
     <div class="modal-body registry-ui-modal-grid">
       <section class="registry-ui-modal-grid">
         <div class="registry-ui-modal-address-row">
-          <textarea class="field-input" id="directory-address-source" name="address" rows="2" aria-labelledby="directory-address-title" required></textarea>
-          <button class="btn btn-secondary" type="button" data-address-check>Проверить в Контуре</button>
+          <textarea class="field-input" id="directory-address-source" name="address" rows="2" aria-labelledby="directory-address-title" aria-describedby="directory-address-status" required></textarea>
+          <button class="btn btn-secondary" type="button" data-address-check>Проверить адрес</button>
         </div>
       </section>
       <section class="registry-ui-modal-grid registry-ui-modal-geo">
         <div class="field" data-address-message>
-          <p class="field-msg" role="status">
-            <span data-address-status>Проверьте адрес в Контуре, чтобы сохранить карточку.</span>
-            <b data-address-confirmed hidden>Контур подтвердил формат адреса.</b>
+          <p class="field-msg" id="directory-address-status" role="status">
+            <span data-address-status>Проверьте адрес, чтобы сохранить карточку.</span>
+            <b data-address-confirmed hidden>Адрес для ЭДО подтверждён.</b>
           </p>
         </div>
-        <div data-address-index-action hidden><button class="btn btn-secondary" type="button" data-address-index>Использовать индекс Контура</button></div>
       </section>
     </div>
     <footer class="modal-foot">

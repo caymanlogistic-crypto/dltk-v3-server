@@ -282,6 +282,14 @@ try {
     verify($bounded===[],'Reject the full raw page before filtering invalid records');
     $address=integration_dadata_suggest_addresses($fakeApiKey,'Synthetic address',3,$mock);
     verify(count($address)===1 && $address[0]['fias_id']==='qa','Addresses use normalized fields');
+    $houseId='00000000-0000-4000-8000-000000000001';
+    $officialAddress=integration_dadata_find_address_by_fias($fakeApiKey,$houseId,static function($service,$url,$payload) use($houseId) {
+        verify(str_ends_with($url,'/findById/address') && $payload===['query'=>$houseId],
+            'An official address lookup submits only the building FIAS ID');
+        return ['suggestions'=>[['data'=>['fias_id'=>$houseId,'fias_level'=>'8','divisions'=>['municipal'=>[]]]]]];
+    });
+    verify(($officialAddress[0]['fias_id']??null)===$houseId && isset($officialAddress[0]['divisions']),
+        'The address lookup preserves structured administrative and municipal components');
     $disabled=integrations_save('telegram',1,false,['token'=>'  ']);
     verify($disabled['keys']['token']===$fakeToken && $disabled['lastCheck']['outcome']==='ok','Blank save preserves keys and check result');
     try { integrations_enabled_keys('telegram'); throw new RuntimeException('Disabled integration was returned'); }

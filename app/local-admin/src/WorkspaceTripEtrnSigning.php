@@ -37,10 +37,17 @@ function workspace_trip_etrn_mchd_signer(array $authority,array $profile,int $no
 
 function workspace_trip_etrn_signer_defaults(string $inn,bool $refresh): array {
     $identity=workspace_trip_etrn_identity();
+    if ($inn==='' || $inn!==$identity['inn']) return [];
     $runtime=runtime_config();
+    if ($identity['demo']) {
+        if (($runtime['TRIP_ETRN_DEMO_MCHD_PREFILL']??null)!=='1') return [];
+        $stored=@file_get_contents(private_dir().'/etrn-demo-mchd-prefill.json',false,null,0,4096);
+        $snapshot=json_decode($stored===false ? '' : $stored,true);
+        return is_array($snapshot) ? workspace_trip_etrn_demo_mchd_signer($snapshot,$inn,time()) : [];
+    }
     $message=workspace_ezz_archive_guid($runtime['TRIP_ETRN_MCHD_MESSAGE_ID']??null);
     $entity=workspace_ezz_archive_guid($runtime['TRIP_ETRN_MCHD_ENTITY_ID']??null);
-    if ($identity['demo'] || $inn==='' || $inn!==$identity['inn'] || !$message || !$entity) return [];
+    if (!$message || !$entity) return [];
     $sender=workspace_ezz_sender();
     $box=workspace_ezz_archive_guid($sender['boxId']??null);
     if (!$box || ($sender['inn']??null)!==$inn) return [];
@@ -70,6 +77,19 @@ function workspace_trip_etrn_signer_defaults(string $inn,bool $refresh): array {
         });
     $result=json_decode($cached,true);
     return ($result['validUntil']??0)>(time()+62135596800)*10000000 ? $result['fields'] : [];
+}
+
+function workspace_trip_etrn_demo_mchd_signer(array $snapshot,string $inn,int $now): array {
+    if ($inn==='' || ($snapshot['issuerInn']??null)!==$inn
+        || !is_int($snapshot['validUntil']??null) || $snapshot['validUntil']<=$now) return [];
+    $values=[];
+    foreach (['signer','signerPosition'] as $name) {
+        if (!is_string($snapshot[$name]??null)) return [];
+        $value=trim($snapshot[$name]);
+        if ($value==='' || mb_strlen($value)>255 || preg_match('/[\x00-\x1f\x7f]/',$value)) return [];
+        $values[$name]=$value;
+    }
+    return $values;
 }
 
 function workspace_trip_etrn_signing_action(array $response,array $identity,bool $incomingOnly,string $phase): ?array {
@@ -175,6 +195,7 @@ function workspace_trip_etrn_trial_sign(array $table,array $record,array $input,
         }
         $title=$action['title'];
         $at=gmdate(DATE_ATOM);
+        $previous=$response['snapshot'];
         $response['snapshot']['state']=WORKSPACE_ETRN_SIGNING_TITLES[$title][2];
         $response['snapshot']['updatedAt']=$at;
         $response['snapshot']['titles']=array_values(array_filter($response['snapshot']['titles']??[],
@@ -184,7 +205,7 @@ function workspace_trip_etrn_trial_sign(array $table,array $record,array $input,
         wquery('UPDATE trip_etrn_trial_responses SET response=? WHERE operation_id=? AND box_id=?',
             [wjson($response),$doc['operation_id'],$doc['box_id']]);
         wquery('UPDATE trip_etrn_drafts SET revision=revision+1,provider_snapshot=? WHERE record_id=?',
-            [wjson($response['snapshot']),$doc['record_id']]);
+            [wjson(workspace_trip_etrn_confirmed_snapshot($response['snapshot'],$previous)),$doc['record_id']]);
         workspace_audit(['tableId'=>$table['id'],'recordId'=>$doc['record_id'],'row'=>$fresh['row_num'],'column'=>'DY',
             'label'=>'Учебная подпись ЭТрН','category'=>'trip_etrn','action'=>'trial_sign','after'=>$title]);
         return $fresh;
