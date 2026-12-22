@@ -26,7 +26,10 @@
           || (tripView==='ezz' && path==='/api/workspace/column-filters'))) {
       params.set('tripView',tripView);
       if (tripView==='terminal-expenses' && !tripLayoutEndpoint) params.set('tripExpensesAllColumns','1');
-      if (tripView==='etrn' && !tripLayoutEndpoint) params.set('tripEtrnAllColumns','1');
+      if (tripView==='etrn' && !tripLayoutEndpoint) {
+        params.set('tripEtrnAllColumns','1');
+        params.set('tripEtrnEzzColumn','1');
+      }
       if (tripView==='counterparty-settlements' && !tripLayoutEndpoint) params.set('tripInvoiceColumns','6');
     }
     if (!catalog && tableSlug==='vyvoz' && ['/api/workspace/preferences','/api/vitrine/rows'].includes(path)) {

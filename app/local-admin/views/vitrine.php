@@ -325,7 +325,7 @@ if ($tripViewFragment) ob_start();
   <?php if (in_array($currentTable['catalogKind']??null,['clients','terminals-main','unload-points'],true) || $directory==='clients'): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-address-card.js?v=13')) ?>"></script>
   <?php endif; ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?carrier-columns=1&kontur-tabs=1&diadoc-tabs=1&onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&trip-client-billing=1&invoice-template-layout=2&database-dump-group=1&etrn-columns=1&ezz-filter-scope=1&ezz-main-column=1')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-grid-scope.js?carrier-columns=1&kontur-tabs=1&diadoc-tabs=1&onec-grid=2&idle-invoices=1&v=terminal-requisites&view-mount=1&invoice-actual-margins=1&settlement-margin=1&carrier-fleet=1&audit-v1=1&shared-search=1&ticket-44-client-copy=1&manual-service-amount=1&expense-vat=1&observer-edo=1&trip-client-billing=1&invoice-template-layout=2&database-dump-group=1&etrn-columns=1&ezz-filter-scope=1&ezz-main-column=1&etrn-ezz-column=1')) ?>"></script>
   <script data-src="<?= htmlspecialchars(app_url_path('/assets/workspace-paths.js'),ENT_QUOTES,'UTF-8') ?>"></script><script data-src="<?= htmlspecialchars(app_url_path('/assets/vitrine-notifications.js?v=invoice-overlay-8'),ENT_QUOTES,'UTF-8') ?>"></script>
   <?php if (diadoc_invoice_inbox_available()): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-diadoc-invoice-notices.js?v=15')) ?>"></script>
@@ -589,7 +589,7 @@ if ($tripViewFragment) ob_start();
     if ($showRowDialog) require __DIR__.'/vitrine-directory-row-dialogs.php';
     require __DIR__.'/vitrine-clear-cell-dialog.php';
     require __DIR__.'/vitrine-trip-delivered-dialog.php';
-    if ($ezzView || !empty($currentTable['ezzInMain'])) require __DIR__.'/vitrine-ezz-dialog.php';
+    if ($ezzView || !empty($currentTable['ezzInMain']) || !empty($currentTable['ezzInEtrn'])) require __DIR__.'/vitrine-ezz-dialog.php';
     if (!$ezzView && $isAvtovyvoz) require __DIR__.'/vitrine-trip-order-dialog.php';
     if ($tripView==='etrn' || ($isAvtovyvoz && in_array(true,array_column($columns,'tripEtrnIssuer'),true))) {
         require __DIR__.'/vitrine-trip-etrn-dialog.php';

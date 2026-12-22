@@ -104,6 +104,12 @@ function workspace_upgrade_grid_order(array $grid,array $saved): array {
         if (is_array($saved['settings']['hidden']??null)) {
             $saved['settings']['hidden']=array_values(array_diff($saved['settings']['hidden'],$before));
         }
+        if (!empty($grid['ezzInEtrn']) && $anchor==='DY' && is_array($saved['settings']['pinned']??null)) {
+            $pinned=array_values(array_diff($saved['settings']['pinned'],$before));
+            $position=array_search($anchor,$pinned,true);
+            if ($position!==false) array_splice($pinned,$position,0,$before);
+            $saved['settings']['pinned']=$pinned;
+        }
     }
     if (is_array($order)) foreach ($grid['columnOrderAfter']??[] as $anchor=>$columns) {
         $after=array_values(array_diff(array_intersect($columns,$letters),$order));
@@ -489,14 +495,16 @@ function workspace_preferences(array $grid, ?array $body = null): array {
         if ($staleOrder) unset($submitted['order']);
         $optional=$visibilityVersion!==null && ($body['columnVisibilityVersion']??null)!==$visibilityVersion
             ? workspace_grid_new_hidden_columns($grid,$body['columnVisibilityVersion']??null) : [];
-        if (($grid['tripView']??null)==='etrn' && ($_GET['tripEtrnAllColumns']??null)!=='1') {
-            $optional=array_diff($columns,WORKSPACE_ETRN_LEGACY_COLUMNS);
+        $unavailableEtrnColumns=($grid['tripView']??null)==='etrn'
+            ? array_diff($columns,array_column(workspace_project_trip_api_columns($grid['columns']),'letter')) : [];
+        if ($unavailableEtrnColumns) {
+            $optional=array_unique([...$optional,...$unavailableEtrnColumns]);
             if (is_array($submitted['widths']??null)) {
-                $submitted['widths']=array_diff_key($submitted['widths'],array_fill_keys($optional,true));
+                $submitted['widths']=array_diff_key($submitted['widths'],array_fill_keys($unavailableEtrnColumns,true));
             }
             if ($patch===null) {
                 if (isset($prior['hidden'])) $submitted['hidden']??=$prior['hidden'];
-                $legacyWidths=array_intersect_key($prior['widths']??[],array_fill_keys($optional,true));
+                $legacyWidths=array_intersect_key($prior['widths']??[],array_fill_keys($unavailableEtrnColumns,true));
                 if ($legacyWidths && (!isset($submitted['widths']) || is_array($submitted['widths']))) {
                     $submitted['widths']=($submitted['widths']??[])+$legacyWidths;
                 }

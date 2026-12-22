@@ -39,8 +39,10 @@ function vitrine_apply_trip_view(array $data,?array $ezzTrips=null): array {
         $data['columns']=workspace_trip_view_columns($data['columns'],$data['table']['tripView']??'');
         if (($data['table']['tripView']??null)==='etrn') {
             $data['columns']=array_values(array_filter($data['columns'],static fn(array $column): bool=>
-                workspace_vitrine_field_visible($column,$data['table']['id'])));
+                ($column['letter']!=='EZS' || $data['table']['ezzInEtrn'])
+                && workspace_vitrine_field_visible($column,$data['table']['id'])));
             $data=workspace_trip_etrn_rows($data);
+            if ($data['table']['ezzInEtrn']) $data=workspace_ezz_project_grid($data,$ezzTrips,inline:true);
         } elseif (($data['table']['tripView']??null)==='ezz') $data=workspace_ezz_project_grid($data,$ezzTrips);
         elseif (!empty($data['table']['ezzInMain'])) {
             $data['columns']=workspace_ezz_main_columns($data['columns']);
