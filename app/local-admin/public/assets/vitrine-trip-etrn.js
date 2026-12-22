@@ -33,6 +33,7 @@
   const addressMessage = addressDialog.querySelector('[data-etrn-address-message]');
   const addressCancel = addressDialog.querySelector('[data-etrn-address-cancel]');
   const addressSubmit = addressDialog.querySelector('[data-etrn-address-submit]');
+  const addressSubmitLabel = addressSubmit.querySelector('[data-etrn-address-submit-label]');
   const discard = dialog.querySelector('[data-etrn-discard]');
   const discardQuestion = dialog.querySelector('[data-etrn-discard-question]');
   const discardConfirm = dialog.querySelector('[data-etrn-discard-confirm]');
@@ -836,7 +837,9 @@
     addressTitle.textContent = addressLabels[side];
     addressOriginal.hidden = !binding?.originalAddress;
     addressOriginal.textContent = addressOriginal.hidden ? '' : 'Запись в справочнике — '+binding.originalAddress;
-    addressSubmit.textContent = binding?.canCheck ? 'Проверить в Контуре' : 'Применить к рейсу';
+    addressSubmitLabel.textContent = binding?.canCheck ? 'Проверить в Контуре' : 'Применить к рейсу';
+    addressSubmit.toggleAttribute('data-etrn-address-verification',Boolean(binding?.canCheck));
+    addressSubmit.setAttribute('aria-busy','false');
     const priorError = state.addressErrors.get(side);
     const failed = priorError?.value===initial;
     showAddressMessage(limitation || (failed ? priorError.message : initial && initial===binding?.confirmedAddress
@@ -888,6 +891,7 @@
     const updates = preparationEdits(state);
     clearPreparationValidation(state);
     picker.pending = state.busy = addressSubmit.disabled = addressCancel.disabled = true;
+    addressSubmit.setAttribute('aria-busy','true');
     select.element.inert = true;
     showAddressMessage('Проверяем адрес в Контуре…');
     try {
@@ -908,6 +912,7 @@
       }
     } finally {
       picker.pending = state.busy = addressCancel.disabled = false;
+      addressSubmit.setAttribute('aria-busy','false');
       select.element.inert = false;
       if (active===state && addressPicker===picker && addressDialog.open) {
         updateAddressAction(picker);

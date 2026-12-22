@@ -1588,6 +1588,36 @@ function workspace_trip_etrn_dadata_suggestion_address(array $item): ?string {
     return $remove ? implode(', ',array_diff_key($parts,$remove)) : $address;
 }
 
+function workspace_trip_etrn_dadata_fias_house(string $address,?callable $suggest): string {
+    try {
+        $results=$suggest!==null ? $suggest($address,1)
+            : integration_dadata_suggest_addresses(integrations_enabled_keys('dadata')['apiKey']??'',$address,1);
+    } catch (ApiError|IntegrationServiceError) {
+        return '';
+    }
+
+    $componentKey=static fn(string $part): string=>workspace_trip_etrn_gar_component_key(
+        preg_replace('/[‐‑‒–—−]/u','-',$part));
+    [$parts,$building]=workspace_trip_etrn_gar_split_address($address);
+    $parts=array_map($componentKey,$parts);
+    $building=workspace_trip_etrn_gar_building_key($building);
+    preg_match('/^\d{6}(?=\D|$)/u',$address,$zip);
+    $codes=[];
+    foreach ($results as $item) {
+        if (!is_array($item) || !is_string($item['house']??null) || trim($item['house'])==='') continue;
+        $suggestion=workspace_trip_etrn_dadata_suggestion_address($item);
+        if ($suggestion===null) continue;
+        preg_match('/^\d{6}(?=\D|$)/u',$suggestion,$suggestionZip);
+        if ($zip && $suggestionZip && $zip[0]!==$suggestionZip[0]) continue;
+        [$suggestionParts,$suggestionBuilding]=workspace_trip_etrn_gar_split_address($suggestion);
+        if ($parts!==array_map($componentKey,$suggestionParts) || $building!==workspace_trip_etrn_gar_building_key($suggestionBuilding)) continue;
+        $code=workspace_trip_etrn_gar_id($item['house_fias_id']??null);
+        if ($code==='' && in_array($item['fias_level']??null,[8,'8'],true)) $code=workspace_trip_etrn_gar_id($item['fias_id']??null);
+        if ($code!=='') $codes[$code]=true;
+    }
+    return count($codes)===1 ? array_key_first($codes) : '';
+}
+
 function workspace_trip_etrn_suggest_edo_address(array $table,array $record,array $body,?callable $suggest=null): array {
     workspace_role_matrix_require('trip.etrn.prepare');
     $side=$body['side']??null;
@@ -1609,7 +1639,7 @@ function workspace_trip_etrn_suggest_edo_address(array $table,array $record,arra
             $keys=integrations_enabled_keys('dadata');
             $results=integration_dadata_suggest_addresses($keys['apiKey']??'',$query,$limit);
         } else {
-            $results=$suggest($query);
+            $results=$suggest($query,$limit);
         }
     } catch (ApiError | IntegrationServiceError) {
         throw new ApiError('address_suggestions_unavailable','Подсказки адреса недоступны. Введите адрес вручную.',503);
@@ -1626,7 +1656,7 @@ function workspace_trip_etrn_suggest_edo_address(array $table,array $record,arra
     return ['suggestions'=>array_values($addresses)];
 }
 
-function workspace_trip_etrn_check_edo_address(array $table,array $record,array $body,?callable $read=null): array {
+function workspace_trip_etrn_check_edo_address(array $table,array $record,array $body,?callable $read=null,?callable $suggest=null): array {
     require_once __DIR__.'/WorkspaceDirectoryAddressCard.php';
     workspace_role_matrix_require('trip.etrn.prepare');
     $side=$body['side']??null;
@@ -1640,7 +1670,7 @@ function workspace_trip_etrn_check_edo_address(array $table,array $record,array 
     }
     $stamp=$body['stamp']??null;
     [$entryId,$catalogId,$ordinary]=workspace_trip_etrn_edo_address_binding($table,$record,$side,$stamp);
-    $result=workspace_trip_etrn_verify_edo_address($address,$read);
+    $result=workspace_trip_etrn_verify_edo_address($address,$read,$suggest);
     if (isset($result['message'])) return ['confirmed'=>false]+$result;
     $result['source']=$ordinary;
     $verified=workspace_directory_edo_address($ordinary,$result);
@@ -1665,11 +1695,13 @@ function workspace_trip_etrn_check_edo_address(array $table,array $record,array 
     return ['confirmed'=>true,'address'=>$verified['address'],'form'=>workspace_trip_etrn_view($table,$fresh)];
 }
 
-function workspace_trip_etrn_verify_edo_address(string $address,?callable $read): array {
+function workspace_trip_etrn_verify_edo_address(string $address,?callable $read,?callable $suggest=null): array {
+    $code=$read===null || $suggest!==null ? workspace_trip_etrn_dadata_fias_house($address,$suggest) : '';
     $read??=static fn(string $query): array=>workspace_trip_etrn_gar_read_address($query,false,true);
     $withoutZip=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
     $resolved=[];
-    foreach (array_unique([$address,$withoutZip]) as $query) {
+    $queries=$code!=='' ? [$code] : array_unique([$address,$withoutZip]);
+    foreach ($queries as $query) {
         try {
             $resolved=$read($query);
         } catch (IntegrationServiceError $error) {
@@ -1680,20 +1712,42 @@ function workspace_trip_etrn_verify_edo_address(string $address,?callable $read)
         }
         if (!empty($resolved['Garhouse']['Number'])) break;
     }
+    if ($code!=='') {
+        if (empty($resolved['Garhouse']['Number'])) {
+            return ['message'=>'Контур не вернул здание по коду ФИАС выбранного адреса. Проверьте номер дома и строения.'];
+        }
+        if (workspace_trip_etrn_gar_id($resolved['FiasId']??null)!==$code) {
+            return ['message'=>'По коду ФИАС выбранного адреса Контур вернул другой объект. Проверьте адрес.'];
+        }
+    }
     $exact=workspace_directory_address_kontur_result($address,$resolved);
-    // GAR returns the region code without its name. Resolve the named region separately
-    // only when the rest of the address already matches the same building.
-    if ($exact===null && preg_match('/^(?<zip>\d{6}[\s,]+)?(?<region>[^,]+(?:обл(?:асть)?\.?|край|округ|республика)|(?:респ(?:ублика)?\.?\h+[^,]+))\h*,\h*(?<rest>.+)$/uiD',
+    // Resolve the first named part separately only when the rest matches the same building.
+    if ($exact===null && preg_match('/^(?<zip>\d{6}[\h,]+)?\h*(?<region>[^,]*\p{L}[^,]*)\h*,\h*(?<rest>.+)$/uD',
         $address,$parts)) {
         $candidate=workspace_directory_address_kontur_result(($parts['zip']??'').$parts['rest'],$resolved);
         if ($candidate!==null) {
-            try {
-                $region=$read(trim($parts['region']));
-            } catch (IntegrationServiceError|ApiError) {
-                return ['message'=>'Контур не смог проверить регион. Повторите проверку позже.'];
-            }
-            if (($region['RegionCode']??null)!==($resolved['RegionCode']??null)) {
-                return ['message'=>WORKSPACE_DIRECTORY_ADDRESS_UNCONFIRMED.' Проверьте регион «'.trim($parts['region']).'».'];
+            // Report the index mismatch without a second lookup.
+            if ($candidate['konturFiasId']!=='') {
+                $regionName=trim($parts['region']);
+                try {
+                    $region=$read($regionName);
+                } catch (IntegrationServiceError $error) {
+                    if ($error->httpStatus!==400) return ['message'=>'Контур не смог проверить регион. Повторите проверку позже.'];
+                    $region=[];
+                } catch (ApiError) {
+                    return ['message'=>'Контур не смог проверить регион. Повторите проверку позже.'];
+                }
+                $regionCode=$region['RegionCode']??null;
+                $regionId=workspace_trip_etrn_gar_id($region['FiasId']??null);
+                $otherParts=array_diff_key($region,['RegionCode'=>true,'FiasId'=>true,'DivisionType'=>true]);
+                $otherParts=array_filter($otherParts,static fn(mixed $value): bool=>!in_array($value,[null,'',[]],true));
+                if (!is_string($regionCode) || !preg_match('/^\d{2}$/D',$regionCode) || $regionId===''
+                    || $regionId===$candidate['konturFiasId'] || $otherParts) {
+                    return ['message'=>'ЛК не смог подтвердить, что «'.$regionName.'» — название региона. Проверьте этот фрагмент адреса.'];
+                }
+                if ($regionCode!==$resolved['RegionCode']) {
+                    return ['message'=>'Указанный регион «'.$regionName.'» не совпадает с регионом найденного дома. Проверьте название региона.'];
+                }
             }
             $exact=$candidate;
         }
@@ -1744,7 +1798,7 @@ function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $
         'previewDirectoryChanges'=>workspace_trip_etrn_directory_changes($table,$record,$body),
         'applyDirectoryChanges'=>workspace_trip_etrn_directory_changes($table,$record,$body,apply:true),
         'suggestEdoAddress'=>workspace_trip_etrn_suggest_edo_address($table,$record,$body,$suggestAddress),
-        'checkEdoAddress'=>workspace_trip_etrn_check_edo_address($table,$record,$body,$readEdoAddress),
+        'checkEdoAddress'=>workspace_trip_etrn_check_edo_address($table,$record,$body,$readEdoAddress,$suggestAddress),
         'contractChoices'=>workspace_trip_etrn_contract_lookup($table,$record,$body),
         'syncParties'=>workspace_trip_etrn_sync_parties($table,$record,$body),
         'setIssuer'=>workspace_trip_etrn_set_issuer($table,$record,$body),

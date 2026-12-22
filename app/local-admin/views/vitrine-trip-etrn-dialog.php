@@ -51,7 +51,10 @@
     </div>
     <footer class="modal-foot">
       <button type="button" class="btn btn-secondary" data-etrn-address-cancel>Отмена</button>
-      <button type="submit" class="btn btn-primary" data-etrn-address-submit>Проверить в Контуре</button>
+      <button type="submit" class="btn btn-primary" data-etrn-address-submit aria-busy="false">
+        <span data-etrn-address-submit-label>Проверить в Контуре</span>
+        <span class="ui-spinner" aria-hidden="true"></span>
+      </button>
     </footer>
   </form>
 </dialog>

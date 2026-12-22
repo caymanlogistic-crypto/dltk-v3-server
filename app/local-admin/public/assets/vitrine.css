@@ -4994,6 +4994,12 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 #trip-etrn-address-picker form { display:flex; flex-direction:column; max-block-size:calc(100dvh - 26px); }
 #trip-etrn-address-picker :is(.modal-head,.modal-foot) { flex-shrink:0; }
 #trip-etrn-address-picker .modal-foot { flex-wrap:wrap; }
+#trip-etrn-address-picker [data-etrn-address-submit] > .ui-spinner {
+  display:none; visibility:hidden; flex:none; box-sizing:border-box;
+}
+#trip-etrn-address-picker [data-etrn-address-verification] > .ui-spinner { display:block; }
+#trip-etrn-address-picker [data-etrn-address-submit][aria-busy="true"] { opacity:1; }
+#trip-etrn-address-picker [data-etrn-address-verification][aria-busy="true"] > .ui-spinner { visibility:visible; }
 #trip-etrn-address-picker [data-etrn-address-search] {
   --etrn-address-results-height:clamp(72px,23dvh,104px);
   --etrn-address-message-height:36px;

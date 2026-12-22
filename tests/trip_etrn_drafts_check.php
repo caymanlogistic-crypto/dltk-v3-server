@@ -414,8 +414,9 @@ $garSuburban=['FiasId'=>$garCode,'ZipCode'=>'249999','RegionCode'=>'40',
     'City'=>['Abbreviation'=>'г.','Name'=>'Учебный'],
     'Street'=>['Abbreviation'=>'ш.','Name'=>'Складское'],
     'Garhouse'=>['Abbreviation'=>'д','Number'=>'64']];
+$regionGarId='00000000-0000-4000-8000-000000000002';
 $readSuburban=static fn(string $query): array=>str_contains($query,',') ? $garSuburban
-    : ['RegionCode'=>$query==='Калужская обл' ? '40' : '50'];
+    : ['FiasId'=>$regionGarId,'RegionCode'=>$query==='Калужская обл' ? '40' : '50','DivisionType'=>0];
 $suburban=workspace_trip_etrn_verify_edo_address($suburbanAddress,$readSuburban);
 expect_etrn(($suburban['konturFiasId']??null)===$garCode && $suburban['verifiedAddress']===$suburbanAddress,
     'GAR can verify a spelled-out region and a street type with a different word order');
@@ -423,6 +424,109 @@ expect_etrn(isset(workspace_trip_etrn_verify_edo_address(str_replace('Калуж
     && isset(workspace_trip_etrn_verify_edo_address(str_replace('Складское шоссе','Складская улица',$suburbanAddress),$readSuburban)['message'])
     && isset(workspace_trip_etrn_verify_edo_address(str_replace('249999','249998',$suburbanAddress),$readSuburban)['message']),
     'A different region, street type or postcode must still be rejected');
+$compoundRegion='Кемеровская область - Кузбасс';
+$compoundAddress='652427, '.$compoundRegion.', г Березовский, ул Веерная, д 26, стр 2';
+$garCompound=['FiasId'=>$garCode,'ZipCode'=>'652427','RegionCode'=>'42',
+    'City'=>['Abbreviation'=>'г','Name'=>'Березовский'],
+    'Street'=>['Abbreviation'=>'ул','Name'=>'Веерная'],
+    'Garhouse'=>['Abbreviation'=>'д','Number'=>'26','AddAbbreviation1'=>'стр','AddNumber1'=>'2']];
+$compoundRegionReply=['FiasId'=>$regionGarId,'RegionCode'=>'42','DivisionType'=>0];
+$regionQueries=[];
+$readCompound=static function(string $query) use(&$regionQueries,$garCompound,$compoundRegionReply): array {
+    $regionQueries[]=$query;
+    return str_contains($query,',') ? $garCompound : $compoundRegionReply;
+};
+$compound=workspace_trip_etrn_verify_edo_address($compoundAddress,$readCompound);
+expect_etrn(($compound['konturFiasId']??null)===$garCode && $compound['verifiedAddress']===$compoundAddress
+    && $regionQueries===[$compoundAddress,$compoundRegion],
+    'The compound region name is resolved after the full address while preserving the original string and building ID');
+foreach ([
+    ['RegionCode'=>'50']+$compoundRegionReply,
+    [],
+    ['FiasId'=>$garCode]+$compoundRegionReply,
+    ['FiasId'=>'not-a-fias-id']+$compoundRegionReply,
+    ['City'=>['Name'=>'Кемерово']]+$compoundRegionReply,
+    ['UrbanSettlement'=>['Name'=>'Березовский']]+$compoundRegionReply,
+    ['MunicipalDistrict'=>['Name'=>'Березовский']]+$compoundRegionReply,
+    ['Stead'=>'12']+$compoundRegionReply,
+    ['Garhouse'=>['Number'=>'26']]+$compoundRegionReply,
+] as $reply) {
+    $unconfirmed=workspace_trip_etrn_verify_edo_address($compoundAddress,
+        static fn(string $query): array=>str_contains($query,',') ? $garCompound : $reply);
+    expect_etrn(!isset($unconfirmed['konturFiasId']) && str_contains($unconfirmed['message']??'',$compoundRegion),
+        'Reject unresolved, foreign or non-region objects even with the same region code');
+}
+foreach ([['652427','652428'],['Березовский','Другой'],['Веерная','Другая'],['д 26','д 27'],['стр 2','стр 3']]
+    as [$correct,$incorrect]) {
+    $regionQueries=[];
+    $wrong=str_replace($correct,$incorrect,$compoundAddress);
+    $unconfirmed=workspace_trip_etrn_verify_edo_address($wrong,$readCompound);
+    expect_etrn(!isset($unconfirmed['konturFiasId']) && isset($unconfirmed['message']) && $regionQueries===[$wrong],
+        'Do not look up the region when the postcode, locality, street, building or structure differs');
+}
+$unexpected='652427, г Кемерово, г Березовский, ул Веерная, д 26, стр 2';
+$cityReply=['City'=>['Name'=>'Кемерово']]+$compoundRegionReply;
+$unexpectedResult=workspace_trip_etrn_verify_edo_address($unexpected,
+    static fn(string $query): array=>str_contains($query,',') ? $garCompound : $cityReply);
+expect_etrn(str_contains($unexpectedResult['message']??'','«г Кемерово»'),
+    'An extra non-region segment is not silently stripped');
+$unavailableRegion=workspace_trip_etrn_verify_edo_address($compoundAddress,
+    static fn(string $query): array=>str_contains($query,',') ? $garCompound : throw new IntegrationServiceError('test','Unavailable',503));
+expect_etrn(str_contains($unavailableRegion['message']??'','Повторите проверку позже'),
+    'Preserve the retry message for a region lookup outage');
+
+$dadataHouse=['address'=>$compoundAddress,'house'=>'26','fias_id'=>$garCode,'fias_level'=>'8'];
+$suggestionCalls=$addressCodeCalls=[];
+$suggestHouse=static function(string $query,int $count) use(&$suggestionCalls,$dadataHouse): array {
+    $suggestionCalls[]=[$query,$count];
+    return [$dadataHouse];
+};
+$readByCode=static function(string $query) use(&$addressCodeCalls,$garCode,$garCompound,$compoundRegionReply): array {
+    $addressCodeCalls[]=$query;
+    return $query===$garCode ? $garCompound : $compoundRegionReply;
+};
+$checkedByCode=workspace_trip_etrn_verify_edo_address($compoundAddress,$readByCode,$suggestHouse);
+expect_etrn(($checkedByCode['konturFiasId']??'')===$garCode && $checkedByCode['verifiedAddress']===$compoundAddress
+    && $checkedByCode['parts']['Building']==='26 стр 2'
+    && $suggestionCalls===[[$compoundAddress,1]] && $addressCodeCalls===[$garCode,$compoundRegion],
+    'Verify the house by the exact DaData GUID and resolve the region name only after matching the building');
+$houseFiasCandidate=['house_fias_id'=>$garCode,'fias_level'=>9,'fias_id'=>$regionGarId]+$dadataHouse;
+expect_etrn(workspace_trip_etrn_dadata_fias_house($compoundAddress,static fn(): array=>[$houseFiasCandidate])===$garCode,
+    'Use the explicit house FIAS ID even when DaData returned an apartment-level FIAS ID');
+foreach ([
+    ['FiasId'=>$regionGarId]+$garCompound,
+    ['Garhouse'=>[]]+$garCompound,
+    ['Garhouse'=>['Abbreviation'=>'д','Number'=>'27','AddAbbreviation1'=>'стр','AddNumber1'=>'2']]+$garCompound,
+] as $garMismatch) {
+    $addressCodeCalls=[];
+    $unconfirmed=workspace_trip_etrn_verify_edo_address($compoundAddress,
+        static function(string $query) use(&$addressCodeCalls,$garMismatch): array {
+            $addressCodeCalls[]=$query;
+            return $garMismatch;
+        },$suggestHouse);
+    expect_etrn(isset($unconfirmed['message']) && !isset($unconfirmed['konturFiasId']) && $addressCodeCalls===[$garCode],
+        'Once a precise code is requested, a wrong ID, an incomplete result or a different building cannot be confirmed by direct fallback');
+}
+foreach ([
+    [$dadataHouse,['fias_id'=>$regionGarId]+$dadataHouse],
+    [['address'=>str_replace('д 26','д 27',$compoundAddress)]+$dadataHouse],
+    [['address'=>str_replace('стр 2','стр 3',$compoundAddress)]+$dadataHouse],
+    [['address'=>str_replace('652427','652428',$compoundAddress)]+$dadataHouse],
+    [['fias_level'=>'7']+$dadataHouse],
+    [['house'=>'']+$dadataHouse],
+] as $suggestionsWithoutExactBuilding) {
+    $regionQueries=[];
+    $direct=workspace_trip_etrn_verify_edo_address($compoundAddress,$readCompound,
+        static fn(): array=>$suggestionsWithoutExactBuilding);
+    expect_etrn(($direct['konturFiasId']??'')===$garCode && $regionQueries===[$compoundAddress,$compoundRegion],
+        'An ambiguous, similar or non-building suggestion falls back to strict full text verification');
+}
+$regionQueries=[];
+$direct=workspace_trip_etrn_verify_edo_address($compoundAddress,$readCompound,
+    static fn(): array=>throw new IntegrationServiceError('test','DaData unavailable',503));
+expect_etrn(($direct['konturFiasId']??'')===$garCode && $regionQueries===[$compoundAddress,$compoundRegion],
+    'DaData unavailability does not block full text GAR verification');
+
 $namedTerritory='142999, д. Учебная, промышленного парка Тестовый, 4 стр 2';
 $garTerritory=['FiasId'=>$garCode,'ZipCode'=>'142999','RegionCode'=>'50',
     'Settlement'=>['Abbreviation'=>'д','Name'=>'Учебная'],
