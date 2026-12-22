@@ -48,10 +48,17 @@ function workspace_ezz_reply_vehicle(SimpleXMLElement $vehicle): array {
     return $details;
 }
 
-function workspace_ezz_reply_transport_pending(int $recordId,?string $titleId): bool {
-    return $titleId!==null && (bool)wquery("SELECT 1 FROM trip_ezz_carrier_replies
-        WHERE record_id=? AND title_id=? AND application_status='applied' AND transport_details IS NULL",
-        [$recordId,$titleId])->fetchColumn();
+function workspace_ezz_reply_pending_details(int $recordId,?string $titleId): array {
+    if (!$titleId) return [];
+    $pending=wquery("SELECT application_status='applied' AND transport_details IS NULL AS transport,
+        signed_at IS NULL AS signingTime FROM trip_ezz_carrier_replies WHERE record_id=? AND title_id=?",
+        [$recordId,$titleId])->fetch();
+    return array_filter($pending ?: []);
+}
+
+function workspace_ezz_reply_store_signature_time(int $recordId,string $titleId,string $signedAt): void {
+    wquery('UPDATE trip_ezz_carrier_replies SET signed_at=? WHERE record_id=? AND title_id=? AND signed_at IS NULL',
+        [$signedAt,$recordId,$titleId]);
 }
 
 function workspace_ezz_reply_parse(string $xml,string $senderTitle): array {

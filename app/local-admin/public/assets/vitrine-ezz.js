@@ -166,17 +166,25 @@
 
   function showHistory(dialog, history) {
     const control = controls.get(dialog);
-    const revision = history.at(-1)?.revision ?? 0;
-    if (control.historyRevision === revision) return;
+    const latest = history.at(-1);
+    const revision = latest?.revision ?? 0;
+    if (control.historyRevision === revision && control.historySignedAt === latest?.signedAt) return;
     control.historyRevision = revision;
+    control.historySignedAt = latest?.signedAt;
     const rows = history.map(event => {
       const row = document.createElement('tr');
       row.insertCell().textContent = event.title;
       row.insertCell().textContent = event.reason ? event.label + ' · ' + event.reason : event.label;
-      const when = document.createElement('time');
-      when.dateTime = event.observedAt;
-      when.textContent = eventTime.format(new Date(event.observedAt));
-      row.insertCell().append(when);
+      const cell = row.insertCell();
+      const timestamp = event.signedAt === undefined ? event.observedAt : event.signedAt;
+      if (timestamp) {
+        const time = document.createElement('time');
+        time.dateTime = timestamp;
+        time.textContent = eventTime.format(new Date(timestamp));
+        cell.append(time);
+      } else {
+        cell.textContent = '—';
+      }
       return row;
     });
     dialog.querySelector('[data-ezz-events]').replaceChildren(...rows);
