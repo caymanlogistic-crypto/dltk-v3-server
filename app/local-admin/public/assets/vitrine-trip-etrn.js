@@ -29,8 +29,7 @@
   const addressDialog = document.getElementById('trip-etrn-address-picker');
   const addressTitle = addressDialog.querySelector('#trip-etrn-address-title');
   const addressOriginal = addressDialog.querySelector('[data-etrn-address-original]');
-  const addressSearch = addressDialog.querySelector('[data-etrn-address-search]');
-  const addressSaveNote = addressDialog.querySelector('[data-etrn-address-save-note]');
+  const addressControl = addressDialog.querySelector('[data-etrn-address-control]');
   const addressMessage = addressDialog.querySelector('[data-etrn-address-message]');
   const addressCancel = addressDialog.querySelector('[data-etrn-address-cancel]');
   const addressSubmit = addressDialog.querySelector('[data-etrn-address-submit]');
@@ -752,7 +751,7 @@
     const confirmed = !failed && Boolean(value) && value===binding?.confirmedAddress;
     input.toggleAttribute('data-etrn-address-confirmed',confirmed);
     input.toggleAttribute('data-etrn-address-failed',failed);
-    feedback.textContent = failed ? failure.message : confirmed ? 'Контур подтвердил адрес для ЭДО.' : '';
+    feedback.textContent = confirmed ? 'Контур подтвердил адрес для ЭДО.' : '';
     feedback.hidden = !feedback.textContent;
     const descriptions = [describedBy,feedback.hidden ? null : feedback.id].filter(Boolean).join(' ');
     if (descriptions) input.setAttribute('aria-describedby',descriptions);
@@ -802,7 +801,7 @@
           return;
         }
         picker.select.replaceOptions(suggestions.map(value=>({value,search:query})));
-        if (document.activeElement===field) picker.select.open();
+        if (document.activeElement===field && !addressMessage.hasAttribute('data-etrn-address-error')) picker.select.open();
       } catch {
         if (current() && !addressMessage.hasAttribute('data-etrn-address-error')) {
           showAddressMessage('Подсказки недоступны. Можно ввести адрес и проверить его в Контуре.');
@@ -820,7 +819,7 @@
       : 'Выберите в рейсе одну точку выгрузки из справочника, чтобы проверить адрес для ЭДО.')
       : !binding.canCheck ? 'Нет права сохранять адрес для ЭДО в этом справочнике.' : '';
     const select = window.VitrineSelect.create([],initial,{
-      searchable:true,floating:true,floatingBoundary:addressDialog,preferBelow:true,highlightOnOpen:false,
+      searchable:true,highlightOnOpen:false,
       onSelect() {
         showAddressMessage();
         updateAddressAction(picker);
@@ -832,14 +831,11 @@
     field.id = 'trip-etrn-address-query';
     field.maxLength = state.inputs.get(side).input.maxLength;
     field.placeholder = 'Населённый пункт, улица, дом';
-    field.setAttribute('aria-describedby',[binding?.canCheck ? addressSaveNote.id : null,addressMessage.id].filter(Boolean).join(' '));
-    addressSearch.append(select.element);
+    field.setAttribute('aria-describedby',addressMessage.id);
+    addressControl.append(select.element);
     addressTitle.textContent = addressLabels[side];
     addressOriginal.hidden = !binding?.originalAddress;
     addressOriginal.textContent = addressOriginal.hidden ? '' : 'Запись в справочнике — '+binding.originalAddress;
-    addressSaveNote.hidden = !binding?.canCheck;
-    addressSaveNote.textContent = addressSaveNote.hidden ? '' : 'После подтверждения адрес и код ФИАС сохранятся в справочнике '
-      +(side==='origin' ? '«Терминалы».' : '«Точки выгрузки».');
     addressSubmit.textContent = binding?.canCheck ? 'Проверить в Контуре' : 'Применить к рейсу';
     const priorError = state.addressErrors.get(side);
     const failed = priorError?.value===initial;

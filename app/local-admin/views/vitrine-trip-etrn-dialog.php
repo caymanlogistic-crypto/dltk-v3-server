@@ -43,9 +43,11 @@
       <p data-etrn-address-original hidden></p>
       <div class="field" data-etrn-address-search>
         <label class="field-label" for="trip-etrn-address-query">Адрес</label>
+        <div data-etrn-address-control></div>
+        <div data-etrn-address-results>
+          <p id="trip-etrn-address-message" data-etrn-address-message role="status" hidden></p>
+        </div>
       </div>
-      <p id="trip-etrn-address-save-note" data-etrn-address-save-note hidden></p>
-      <p id="trip-etrn-address-message" data-etrn-address-message role="status" hidden></p>
     </div>
     <footer class="modal-foot">
       <button type="button" class="btn btn-secondary" data-etrn-address-cancel>Отмена</button>
