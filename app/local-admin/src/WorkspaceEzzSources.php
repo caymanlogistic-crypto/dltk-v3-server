@@ -141,7 +141,7 @@ function workspace_ezz_grid_contracts(array $sender,array $carriers,string $date
     foreach ($carriers as $id=>$carrier) {
         $carrierInn=$carrier['B'];
         $kpp=strlen($carrierInn)===10 ? $carrier['kpp'] : '';
-        $parties=workspace_contract_parties('counterparties',$carrierInn,$kpp,$partyRows[$carrierInn]??[]);
+        $parties=workspace_contract_parties('counterparties',$carrierInn,$kpp,$partyRows[$carrierInn]??[],allowBlockedFallback:true);
         if (count($parties)===1) $suppliers[$id]=array_key_first($parties);
     }
     if (!$suppliers) return [];
@@ -187,7 +187,7 @@ function workspace_ezz_onec_contract_choices(array $table,array $trip,array $fie
     $kpp=strlen($carrierInn)===10 ? workspace_carrier_entry_details($carrierId)['kpp'] : '';
     $partyRows=workspace_contract_party_records('counterparties',[$carrierInn],live:true);
     $organizationRows=workspace_contract_party_records('organizations',[$shipperInn],live:true);
-    $suppliers=workspace_contract_parties('counterparties',$carrierInn,$kpp,$partyRows[$carrierInn]??[]);
+    $suppliers=workspace_contract_parties('counterparties',$carrierInn,$kpp,$partyRows[$carrierInn]??[],allowBlockedFallback:true);
     $organizations=workspace_contract_parties('organizations',$shipperInn,$shipperKpp,$organizationRows[$shipperInn]??[]);
     if (count($suppliers)!==1 || count($organizations)!==1) return [];
     $supplier=array_key_first($suppliers);
