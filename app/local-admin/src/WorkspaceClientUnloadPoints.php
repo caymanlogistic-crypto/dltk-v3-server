@@ -55,7 +55,7 @@ function workspace_client_unload_points(int $clientId,?array $body=null): array 
             $address=$point ? $point['address'] : ($body['address']??null);
             if ($point && array_key_exists('address',$body)
                 && workspace_unload_text($body['address'],6000,true)!==$address) {
-                throw new ApiError('address_edit','Чтобы изменить адрес, откройте его и проверьте в Контуре.',422);
+                throw new ApiError('address_edit','Чтобы изменить адрес, откройте его и нажмите «Проверить адрес».',422);
             }
             $contact=workspace_unload_text($body['contact']??'',6000);
             if ($contact==='' && (!$point || workspace_unload_contact_line(workspace_unload_primary($point))!=='')) {

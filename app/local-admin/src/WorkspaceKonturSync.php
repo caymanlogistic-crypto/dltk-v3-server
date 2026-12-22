@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/Integrations.php';
 require_once __DIR__.'/WorkspaceCrone.php';
 require_once __DIR__.'/WorkspaceKonturEpl.php';
+require_once __DIR__.'/WorkspaceTripEtrnStatus.php';
 
 const KONTUR_SYNC_PAGE_SIZE=100;
 const KONTUR_SYNC_MAX_SKIP=9799;
@@ -84,29 +85,47 @@ function kontur_sync_store_transportation(string $box,string $key,mixed $item,?c
     }
     $id=strtolower($item['id']);
     $modified=(new DateTimeImmutable($item['lastModified']))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
-    $old=wquery('SELECT source_modified, summary, archive_present FROM kontur_logistics_transportations
+    $old=wquery('SELECT source_modified, summary, detail, archive_retry_at, etrn_status_snapshot FROM kontur_logistics_transportations
         WHERE box_id=? AND transportation_id=?',[$box,$id])->fetch();
     $summary=wjson($item);
     if ($old && ($old['source_modified']>$modified || ($old['source_modified']===$modified
-        && json_decode($old['summary'],true,64,JSON_THROW_ON_ERROR)==$item))) return false;
+        && json_decode($old['summary'],true,64,JSON_THROW_ON_ERROR)==$item
+        && empty(json_decode($old['etrn_status_snapshot']??'null',true,64,JSON_THROW_ON_ERROR)['unconfirmed'])))) return false;
     $detail=null;
+    $data=null;
     try {
         $data=integration_kontur_get($key,'/v2/transportations/'.$id,$transport);
-        if (!is_array($data['transportationInfo']??null) || !is_array($data['docflow']??null)) {
+        if (!is_array($data['transportationInfo']??null) || ($data['transportationInfo']['id']??null)!==$id
+            || !is_array($data['docflow']??null)) {
             throw new IntegrationServiceError('response','Контур.Логистика вернула неверные сведения о перевозке.',200);
+        }
+        $detailModified=$data['transportationInfo']['lastModified']??null;
+        if (is_string($detailModified) && strtotime($detailModified)!==false
+            && new DateTimeImmutable($detailModified)<new DateTimeImmutable($item['lastModified'])) {
+            throw new IntegrationServiceError('response','Контур.Логистика ещё не обновила карточку перевозки.',200);
         }
         $detail=wjson($data);
     } catch (IntegrationServiceError $error) {
-        if ($item['status']!=='DraftDeleted' || $error->httpStatus!==404) throw $error;
+        if (strcasecmp($item['status'],'DraftDeleted')!==0 || $error->httpStatus!==404) throw $error;
     }
-    $hasTitles=$detail!==null && !empty($data['docflow']['titles']);
-    $archiveModified=$old['archive_present']??null;
-    $retry=$hasTitles ? gmdate('Y-m-d H:i:s') : null;
+    $snapshot=workspace_trip_etrn_mirror_snapshot($id,$modified,$data,$old ?: null);
+    if (!empty($snapshot['unconfirmed'])) $detail=null;
+    $retry=!empty($snapshot['unconfirmed']) ? ($old['archive_retry_at']??null)
+        : ($detail!==null && !empty($data['docflow']['titles']) ? gmdate('Y-m-d H:i:s') : null);
+    // The full import and the scheduled refresh share the MySQL advisory lock.
+    // The clock comparison also protects this UPSERT if two feeds overlap.
     wquery('INSERT INTO kontur_logistics_transportations
-        (box_id, transportation_id, source_modified, summary, detail, archive_present, archive_retry_at)
-        VALUES (?,?,?,?,?,?,?) AS fresh ON DUPLICATE KEY UPDATE source_modified=fresh.source_modified, summary=fresh.summary,
-        detail=COALESCE(fresh.detail,kontur_logistics_transportations.detail), archive_present=fresh.archive_present,
-        archive_retry_at=fresh.archive_retry_at',[$box,$id,$modified,$summary,$detail,$archiveModified,$retry]);
+        (box_id, transportation_id, source_modified, summary, detail, archive_retry_at, etrn_status_snapshot)
+        VALUES (?,?,?,?,?,?,?) AS fresh ON DUPLICATE KEY UPDATE
+        summary=IF(fresh.source_modified>=kontur_logistics_transportations.source_modified,fresh.summary,kontur_logistics_transportations.summary),
+        detail=IF(fresh.source_modified>=kontur_logistics_transportations.source_modified,
+            COALESCE(fresh.detail,kontur_logistics_transportations.detail),kontur_logistics_transportations.detail),
+        archive_retry_at=IF(fresh.source_modified>=kontur_logistics_transportations.source_modified,
+            fresh.archive_retry_at,kontur_logistics_transportations.archive_retry_at),
+        etrn_status_snapshot=IF(fresh.source_modified>=kontur_logistics_transportations.source_modified,
+            COALESCE(fresh.etrn_status_snapshot,kontur_logistics_transportations.etrn_status_snapshot),kontur_logistics_transportations.etrn_status_snapshot),
+        source_modified=GREATEST(fresh.source_modified,kontur_logistics_transportations.source_modified)',
+        [$box,$id,$modified,$summary,$detail,$retry,$snapshot ? wjson($snapshot) : null]);
     return true;
 }
 

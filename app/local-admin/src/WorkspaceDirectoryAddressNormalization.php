@@ -1,6 +1,9 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTripEtrnXml.php';
+require_once __DIR__.'/WorkspaceTripEtrnParties.php';
+
 const WORKSPACE_DIRECTORY_ADDRESS_PREFIX='etrn_directory_address_';
 
 function workspace_directory_address_key(string $address): string {
@@ -34,8 +37,183 @@ function workspace_directory_address_records(array $keys): array {
     return $records;
 }
 
+function workspace_directory_edo_address(string $source,?array $record): ?array {
+    if (($record['source']??null)!==trim($source) || ($record['state']??null)!=='confirmed') return null;
+    if (($record['confirmationMethod']??null)==='dadata') {
+        $address=$record['verifiedAddress']??null;
+        if (!is_string($address) || !workspace_trip_etrn_address_line_valid($address)) return null;
+        return ['address'=>$address,'code'=>'','parts'=>[]];
+    }
+    $code=workspace_trip_etrn_gar_id($record['konturFiasId']??null);
+    $parts=$record['parts']??[];
+    if ($code==='' || !is_array($parts) || array_filter($parts,static fn($part): bool=>!is_string($part))
+        || !workspace_directory_address_valid_for_t1($parts,verifiedGar:true)
+        || isset($record['officialZip']) && $record['officialZip']!==$parts['Zip']) return null;
+    $building=trim($parts['Building']);
+    if (preg_match('/^\d/u',$building)) $building='д. '.$building;
+    $segments=array_filter(array_map('trim',[$parts['Zip'],$parts['City'],$parts['Street'],$building]));
+    $address=$record['verifiedAddress']??implode(', ',$segments);
+    if (!is_string($address) || !workspace_trip_etrn_address_line_valid($address)) return null;
+    return ['address'=>$address,'code'=>$code,'parts'=>$parts];
+}
+
+function workspace_directory_address_confirmation_issue(string $source,?array $record): ?string {
+    $reason=$record['reason']??null;
+    return ($record['source']??null)===trim($source) && ($record['state']??null)==='review'
+        && is_string($reason) && $reason!=='' ? $reason : null;
+}
+
+function workspace_directory_address_store_review(int $entryId,string $ordinary,array $review): bool {
+    if (($review['source']??null)!==$ordinary || ($review['state']??null)!=='review') return false;
+    $key=workspace_directory_address_entry_key($entryId);
+    $legacyKey=workspace_directory_address_key($ordinary);
+    $records=workspace_directory_address_records([$key,$legacyKey]);
+    $current=$records[$key]??null;
+    if (workspace_directory_edo_address($ordinary,$current)!==null
+        || workspace_directory_edo_address($ordinary,$records[$legacyKey]??null)!==null
+        || workspace_directory_address_confirmation_issue($ordinary,$current)===$review['reason']) return false;
+    return workspace_directory_address_store_entry($entryId,$review);
+}
+
+function workspace_trip_etrn_dadata_suggestion_address(array $item): ?string {
+    if (!is_string($item['address']??null)) return null;
+    $address=trim($item['address']);
+    foreach (['house','street','region_kladr_id','city','city_district','flat'] as $name) {
+        if (isset($item[$name]) && !is_string($item[$name])) return $address;
+    }
+    $house=trim($item['house']??'');
+    $street=workspace_trip_etrn_gar_component_key($item['street']??'');
+    if ($house==='' || $street==='' || !preg_match('/^77[0-9]*$/D',$item['region_kladr_id']??'')
+        || workspace_trip_etrn_gar_component_key($item['city']??'')!=='москва') return $address;
+
+    $parts=array_map('trim',explode(',',$address));
+    $keys=array_map('workspace_trip_etrn_gar_component_key',$parts);
+    $cityIndex=array_search('москва',$keys,true);
+    $streetIndex=array_search($street,$keys,true);
+    if ($cityIndex===false || $streetIndex===false || $streetIndex<=$cityIndex) return $address;
+    $housePattern='~^(?:д(?:ом)?|зд(?:ание)?|влд?|владение|домовладение)\.?\h*'.preg_quote($house,'~').'(?=\h|$)~ui';
+    if (!preg_grep($housePattern,array_slice($parts,$streetIndex+1))) return $address;
+
+    $district=workspace_trip_etrn_gar_component_key($item['city_district']??'');
+    $remove=[];
+    foreach (array_slice($parts,0,$streetIndex,true) as $index=>$part) {
+        if ($district!=='' && $keys[$index]===$district
+            && preg_match('/^(?:район|р-н)\.?\h+|\h+(?:район|р-н)\.?$/uiD',$part)) {
+            $remove[$index]=true;
+        }
+    }
+    $flat=trim($item['flat']??'');
+    $tail=array_key_last($parts);
+    if ($flat!=='' && preg_match('~^(?:кв|квартира)\.?\h+(?:№\h*)?'.preg_quote($flat,'~').'$~uiD',$parts[$tail])) {
+        $remove[$tail]=true;
+    }
+    return $remove ? implode(', ',array_diff_key($parts,$remove)) : $address;
+}
+
+function workspace_directory_address_dadata_check(string $address,?callable $lookup=null): array {
+    $check=['source'=>$address,'confirmationMethod'=>'dadata','checkedAt'=>gmdate(DATE_ATOM)];
+    $review=static fn(string $reason): array=>$check+['state'=>'review','reason'=>$reason];
+    if (mb_strlen($address)>300 || !workspace_trip_etrn_address_line_valid($address)) {
+        return $review('Введите адрес одной строкой до 300 символов. Уберите телефон, почту и другие контакты.');
+    }
+    try {
+        $items=$lookup!==null ? $lookup($address,1)
+            : integration_dadata_suggest_addresses(integrations_enabled_keys('dadata')['apiKey']??'',$address,1);
+    } catch (ApiError|IntegrationServiceError) {
+        throw new ApiError('address_verification_unavailable','ДаДата недоступна. Повторите проверку позже.',503);
+    }
+    if (!$items) return $review('ДаДата не нашла этот адрес. Уточните населённый пункт, улицу и номер дома или участка.');
+    if (count($items)!==1 || !is_array($items[0]??null)) {
+        return $review('ДаДата не определила один точный адрес. Выберите конкретный дом, строение или участок.');
+    }
+    $item=$items[0];
+    $formatted=workspace_trip_etrn_dadata_suggestion_address($item);
+    [$enteredParts,$enteredBuilding]=workspace_trip_etrn_gar_split_address($address);
+    [$actualParts,$actualBuilding]=workspace_trip_etrn_gar_split_address($formatted??'');
+    $isPlot=($item['house']??'')==='' && ($item['stead']??'')!=='';
+    $type=$item[$isPlot ? 'stead_type' : 'house_type']??null;
+    $number=$item[$isPlot ? 'stead' : 'house']??null;
+    if (!is_string($type) || trim($type)==='' || !is_string($number) || trim($number)==='') {
+        return $review('ДаДата вернула адрес без номера или типа объекта. Уточните дом, строение или участок.');
+    }
+    if (!in_array($item['fias_actuality_state']??'0',['0',0],true)) {
+        return $review('ДаДата нашла устаревший адрес. Выберите действующий адрес из подсказок.');
+    }
+    $object=$type.' '.$number;
+    if (!$isPlot && ($item['block']??'')!=='') {
+        if (!is_string($item['block_type']??null) || $item['block_type']==='' || !is_string($item['block'])) {
+            return $review('ДаДата не подтвердила тип корпуса или строения. Уточните эту часть адреса.');
+        }
+        $object.=' '.$item['block_type'].' '.$item['block'];
+    }
+    $buildingKey=static fn(string $value): string=>workspace_trip_etrn_gar_building_key(
+        (string)preg_replace('/^(?:земельный\h+участок|участок|уч)(?=\.?\h|\d)\.?\h*/ui','уч ',$value));
+    if (($isPlot && $buildingKey($type.' 1')!=='уч1') || $buildingKey($actualBuilding)!==$buildingKey($object)
+        || ($buildingKey($enteredBuilding)!==$buildingKey($object)
+            && !(!$isPlot && $buildingKey($type)==='д' && ($item['block']??'')==='' && $buildingKey($enteredBuilding)===$buildingKey($number)))) {
+        return $review('ДаДата указала объект «'.$object.'». Сверьте номер и тип дома, корпуса, строения или участка.');
+    }
+    preg_match('/^\d{6}(?=[,\h]|$)/u',$address,$enteredZip);
+    preg_match('/^\d{6}(?=[,\h]|$)/u',$formatted??'',$formattedZip);
+    $postalCode=$item['postal_code']??'';
+    if (!is_string($postalCode) || ($postalCode!=='' && !preg_match('/^\d{6}$/D',$postalCode))) {
+        return $review('ДаДата вернула некорректный индекс. Уточните адрес объекта.');
+    }
+    if (($enteredZip[0]??null)!==null && $enteredZip[0]!==$postalCode) {
+        return $review($postalCode!=='' ? 'ДаДата указала индекс '.$postalCode.' вместо '.$enteredZip[0].'. Уточните индекс.'
+            : 'ДаДата не подтвердила указанный индекс '.$enteredZip[0].'. Уточните индекс.');
+    }
+    $key=static fn(string $value): string=>workspace_trip_etrn_gar_component_key(
+        (string)preg_replace('/[‐‑‒–—−]/u','-',$value));
+    $keepAddressPart=static fn(string $part): bool=>!in_array($key($part),['россия','рф'],true);
+    $enteredKeys=array_values(array_map($key,array_filter($enteredParts,$keepAddressPart)));
+    $actualParts=array_values(array_filter($actualParts,$keepAddressPart));
+    $actualKeys=array_map($key,$actualParts);
+    $region=$item['region_kladr_id']??'';
+    $country=$item['country_iso_code']??'';
+    $city=$item['city']??'';
+    $settlement=$item['settlement']??'';
+    if ($country!=='RU' || !is_string($region) || !preg_match('/^\d{2}\d*$/D',$region)
+        || !is_string($city) || !is_string($settlement) || ($city==='' && $settlement==='')
+        || $formatted===null || !workspace_trip_etrn_address_line_valid($formatted)
+        || ($formattedZip[0]??'')!==$postalCode) {
+        return $review('ДаДата не подтвердила регион и населённый пункт одной строкой. Выберите адрес из подсказок и повторите проверку.');
+    }
+    // The provider can append a locality in parentheses to a street or planning structure.
+    $geography=$actualKeys;
+    foreach ($actualParts as $part) {
+        if (preg_match('/^(.+?)\h+\(([^()]+)\)$/u',$part,$parenthetical)) {
+            $geography[]=$key($parenthetical[1]);
+            $geography[]=$key($parenthetical[2]);
+        }
+    }
+    $matchesGeography=static function(string $value) use($key,$geography): bool {
+        if (in_array($key($value),$geography,true)) return true;
+        return preg_match('/^(.+?)\h+\(([^()]+)\)$/u',$value,$parenthetical)
+            && in_array($key($parenthetical[1]),$geography,true) && in_array($key($parenthetical[2]),$geography,true);
+    };
+    foreach (['region'=>'регион','city'=>'город','settlement'=>'населённый пункт',
+        'street'=>'улицу','settlement_area'=>'территорию'] as $name=>$label) {
+        $structured=$item[$name]??'';
+        if (!is_string($structured) || (($structured!=='' || $name==='region') && !$matchesGeography($structured))) {
+            return $review('В ответе ДаДаты расходятся строка и её части. Уточните '.$label.' и повторите проверку.');
+        }
+    }
+    if ($enteredKeys!==$actualKeys) {
+        foreach (array_keys($enteredKeys+$actualKeys) as $index) {
+            if (($enteredKeys[$index]??null)===($actualKeys[$index]??null)) continue;
+            $part=$actualParts[$index]??'';
+            if ($part!=='') return $review('ДаДата указала «'.$part.'» в этой части адреса. Сверьте с вариантом «'.$formatted.'».');
+            break;
+        }
+        return $review('ДаДата не подтвердила лишнюю часть адреса. Сверьте с вариантом «'.$formatted.'».');
+    }
+    return $check+['state'=>'confirmed','verifiedAddress'=>$formatted,'parts'=>[]];
+}
+
 function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabels,?array &$directoryCache=null,
-    ?array $pendingSources=null,bool $legacyPending=false,array $addressEntries=[],?array &$selectedAddresses=null): array {
+    ?array $pendingSources=null,bool $legacyPending=false,array $addressEntries=[],?array &$selectedAddresses=null,
+    ?array &$storedAddresses=null): array {
     $keys=[];
     foreach (['origin','destination'] as $side) {
         if (trim($sources[$side]??'')!=='') $keys[$side]=workspace_directory_address_key($sources[$side]);
@@ -52,7 +230,8 @@ function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabel
         $address=trim($sources[$side]);
         $record=$records[$key]??null;
         $selected=$records[$entryKeys[$side]??'']??null;
-        if (($selected['source']??null)===$address && ($selected['state']??null)==='confirmed') {
+        if (isset($entryKeys[$side])) $storedAddresses[$side]=$selected;
+        if ($side==='origin' && ($selected['source']??null)===$address && ($selected['state']??null)==='confirmed') {
             $record=$selected;
             $selectedAddresses[$side]=workspace_trip_etrn_gar_id($selected['konturFiasId']??null);
         }
@@ -63,7 +242,18 @@ function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabel
             $rule=workspace_trip_etrn_site_address_parts($address) ? 'address-v3' : 'address-v2';
             $confirmed=json_decode(workspace_trip_etrn_party_lookup('dadata',[$rule,$address],false,static fn(): string=>''),true)??[];
         } elseif ($pendingSources!==null) {
-            $confirmed=($pendingSources[$side]['address']??null)===$address ? $pendingSources[$side]['parts'] : [];
+            $saved=$pendingSources[$side]??[];
+            if (($saved['sourceAddress']??$saved['address']??null)===$address) {
+                $sources[$side]=$address=$saved['address'];
+                $confirmed=$saved['parts']??[];
+            } else {
+                $confirmed=[];
+            }
+        } elseif (($edo=workspace_directory_edo_address($address,$selected))!==null) {
+            $sources[$side]=$address=$edo['address'];
+            $sourceLabels[$side]='Адрес для ЭДО';
+            $confirmed=$edo['parts'];
+            $selectedAddresses[$side]=$edo['code'];
         }
         if (mb_strlen($address)>300 && !$confirmed) continue;
         $parts=$confirmed+workspace_trip_etrn_explicit_address_parts($address);
@@ -81,13 +271,5 @@ function workspace_trip_etrn_enrich_addresses(array $sources,array &$sourceLabel
 }
 
 function workspace_directory_address_valid_for_t1(array $parts,bool $verifiedGar=false): bool {
-    if (array_diff(WORKSPACE_ETRN_ADDRESS_PARTS,array_keys($parts))
-        || !preg_match('/^[0-9]{6}$/D',$parts['Zip']) || !preg_match('/^[0-9]{2}$/D',$parts['Region'])) return false;
-    // Lengths of City, Street and Building in RussianAddressLogisticsWaybill (UserDataXsd 5.01).
-    foreach (['City'=>50,'Street'=>50,'Building'=>20] as $field=>$limit) {
-        if ($field==='Street' && $verifiedGar && $parts[$field]==='') continue;
-        if (trim($parts[$field])==='' || mb_strlen($parts[$field])>$limit
-            || preg_match('/[\x00-\x1F\x7F]/u',$parts[$field])) return false;
-    }
-    return true;
+    return workspace_trip_etrn_structured_address_valid($parts,$verifiedGar);
 }

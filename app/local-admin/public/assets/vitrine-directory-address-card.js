@@ -9,12 +9,10 @@
   const message = card.querySelector('[data-address-message]');
   const status = card.querySelector('[data-address-status]');
   const confirmed = card.querySelector('[data-address-confirmed]');
-  const indexAction = card.querySelector('[data-address-index-action]');
-  const indexButton = card.querySelector('[data-address-index]');
   const actions = card.querySelector('[data-address-actions]');
   const leave = card.querySelector('[data-address-leave]');
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
-  let context, initialAddress, selection, focusBeforeLeave, indexConflict;
+  let context, initialAddress, selection, focusBeforeLeave;
   let storedConfirmation = false;
   let busy = false;
 
@@ -28,6 +26,9 @@
     confirmed.hidden = tone !== 'success';
     message.classList.toggle('is-error',tone === 'error');
     message.classList.toggle('is-success',tone === 'success');
+    source.dataset.addressTone = tone;
+    if (tone === 'error') source.setAttribute('aria-invalid','true');
+    else source.removeAttribute('aria-invalid');
   }
 
   async function request(context, body = null) {
@@ -62,9 +63,7 @@
   function clearCheck() {
     storedConfirmation = false;
     selection = '';
-    indexAction.hidden = true;
-    indexConflict = null;
-    showStatus('Проверьте адрес в Контуре, чтобы сохранить карточку.');
+    showStatus('Проверьте адрес, чтобы сохранить карточку.');
     buttons();
   }
 
@@ -82,6 +81,7 @@
       clearCheck();
       storedConfirmation = result.confirmed;
       if (storedConfirmation) showStatus('', 'success');
+      else if (result.confirmationIssue) showStatus(result.confirmationIssue,'error');
       initialAddress = currentAddress();
       if (firstCharacter!==null) {
         source.value = firstCharacter;
@@ -99,50 +99,21 @@
     }
   }
 
-  async function verify(candidate, address, acceptedZip='') {
-    selection = '';
-    indexAction.hidden = true;
-    indexConflict = null;
-    if (candidate.konturFiasId) {
-      selection = candidate.token;
-      showStatus('', 'success');
-      return;
-    }
-    showStatus('Сверяем выбранный адрес с Контуром…');
-    try {
-      const result = await request(context,{action:'verify',choice:candidate.token,acceptedZip,address});
-      if (currentAddress() !== address) return;
-      if (result.confirmed) {
-        selection = candidate.token;
-        showStatus('', 'success');
-      } else {
-        showStatus(result.message,'error');
-        if (result.officialZip) {
-          indexConflict = {candidate,address,zip:result.officialZip};
-          indexAction.hidden = false;
-          indexButton.focus();
-        }
-      }
-    } catch (error) {
-      if (currentAddress() === address) showStatus(error.message,'error');
-    }
-  }
-
   async function check(address) {
     busy = true;
     storedConfirmation = false;
     selection = '';
-    indexAction.hidden = true;
-    indexConflict = null;
     showStatus('Проверяем адрес…');
     buttons();
     try {
       const result = await request(context,{action:'check',address});
       if (currentAddress() !== address) return;
-      if (result.choices.length===1) {
-        await verify(result.choices[0],address);
+      const choice = result.choices.length===1 ? result.choices[0] : null;
+      if (choice?.confirmed && choice.token) {
+        selection = choice.token;
+        showStatus('', 'success');
       } else {
-        showStatus(result.notice,'error');
+        showStatus(result.notice || 'Точный адрес для ЭДО не подтверждён.','error');
       }
     } catch (error) {
       if (currentAddress() !== address) return;
@@ -155,19 +126,6 @@
   }
 
   checkButton.addEventListener('click',()=>check(currentAddress()));
-  indexButton.addEventListener('click',async()=>{
-    if (busy || !indexConflict) return;
-    const {candidate,address,zip}=indexConflict;
-    busy = true;
-    buttons();
-    try { await verify(candidate,address,zip); }
-    finally {
-      busy = false;
-      buttons();
-      if (selection) saveButton.focus();
-      else if (!card.contains(document.activeElement)) (indexAction.hidden ? checkButton : indexButton).focus();
-    }
-  });
   source.addEventListener('input',clearCheck);
   form.addEventListener('submit',async event=>{
     event.preventDefault();

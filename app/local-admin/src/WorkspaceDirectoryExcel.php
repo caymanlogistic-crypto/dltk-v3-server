@@ -4,7 +4,7 @@ require_once __DIR__.'/DirectoryXlsx.php';
 require_once __DIR__.'/WorkspaceAccessExcel.php';
 
 function workspace_directory_excel_supported(?string $directory,?string $kind=null): bool {
-    return $directory!==null && !in_array($kind,['carrier-register-template','ezz-statuses'],true)
+    return $directory!==null && !in_array($kind,['carrier-register-template',WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG],true)
         && !in_array($directory,['integrations','terminal-discounts'],true);
 }
 
@@ -134,7 +134,7 @@ function workspace_directory_excel_header(array $labels,array $sheet,string $kin
     if ($kind==='terminals-main') $required=array_diff_key($required,WORKSPACE_TERMINAL_REQUISITE_LABELS);
     if ($kind==='carriers') {
         $allowed[]='Исходные реквизиты'; // Accept older exports without using the historical column.
-        $required=array_diff_key($required,['D'=>true]+WORKSPACE_CARRIER_REQUISITE_LABELS);
+        $required=array_diff_key($required,['D'=>true,WORKSPACE_CARRIER_PHONE_COLUMN=>true]+WORKSPACE_CARRIER_REQUISITE_LABELS);
     }
     if ($kind==='edo-counterparties') unset($required['E'],$required[WORKSPACE_EDO_PARTY_PHONE_COLUMN]);
     if ($kind==='unload-points') unset($required['D']);
@@ -191,7 +191,8 @@ function workspace_directory_excel_payload(array $schema,array $values,?array $o
             }
         }
         if ($kind==='carriers') {
-            $payload['carrierDetails']=workspace_carrier_details(['B'=>$values['B'],'edoId'=>$values['C']]);
+            $details=workspace_carrier_details(['B'=>$values['B'],'edoId'=>$values['C'],'phone'=>$values[WORKSPACE_CARRIER_PHONE_COLUMN]??'']);
+            $payload['carrierDetails']=$details;
             if ($values['E']!==($old['values']['E']??'')) {
                 $people=workspace_carrier_logist_people();
                 $current=workspace_carrier_logist_groups($id)[(int)($old['id']??0)]??[];
@@ -303,6 +304,9 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
                 }
             }
             if ($kind==='carriers') {
+                if ($old && !isset($positions[$schema['labels'][WORKSPACE_CARRIER_PHONE_COLUMN]])) {
+                    $values[WORKSPACE_CARRIER_PHONE_COLUMN]=$old['values'][WORKSPACE_CARRIER_PHONE_COLUMN]??'';
+                }
                 foreach (array_intersect_key(WORKSPACE_CARRIER_REQUISITE_LABELS,$schema['labels']) as $column=>$label) {
                     $saved=$old['values'][$column]??'';
                     if (isset($positions[$label]) && $values[$column]!==$saved) {

@@ -169,7 +169,7 @@ function integration_max_send_message(string $token, int $chatId, string $text, 
 }
 
 function integration_dadata_suggestions(string $apiKey, string $method, array $query, ?callable $transport): array {
-    if (!in_array($method,['findById/party','suggest/address'],true)) throw new LogicException('Unsupported DaData operation.');
+    if (!in_array($method,['findById/party','findById/address','suggest/address'],true)) throw new LogicException('Unsupported DaData operation.');
     if (!integration_key_valid('apiKey',$apiKey)) throw new IntegrationServiceError('credentials','Проверьте API-ключ DaData.');
     $transport??='integration_http_json';
     $payload=$transport('DaData','https://suggestions.dadata.ru/suggestions/api/4_1/rs/'.$method,$query,
@@ -227,10 +227,14 @@ function integration_dadata_suggest_addresses(string $apiKey, string $address, i
         }
         $result=['address'=>$formatted];
         foreach ([
-            'postal_code'=>'postal_code','country'=>'country','region'=>'region_with_type','city'=>'city_with_type',
+            'postal_code'=>'postal_code','country'=>'country','country_iso_code'=>'country_iso_code',
+            'region'=>'region_with_type','city'=>'city_with_type',
             'area'=>'area_with_type','city_area'=>'city_area','city_district'=>'city_district_with_type',
             'settlement'=>'settlement_with_type','street'=>'street_with_type',
-            'house'=>'house','block'=>'block','block_type'=>'block_type','flat'=>'flat','fias_id'=>'fias_id','fias_level'=>'fias_level',
+            'house'=>'house','house_type'=>'house_type','block'=>'block','block_type'=>'block_type','flat'=>'flat',
+            'stead'=>'stead','stead_type'=>'stead_type','stead_fias_id'=>'stead_fias_id',
+            'house_fias_id'=>'house_fias_id','fias_id'=>'fias_id','fias_level'=>'fias_level',
+            'fias_actuality_state'=>'fias_actuality_state',
             'region_kladr_id'=>'region_kladr_id','settlement_area'=>'planning_structure_with_type',
             'latitude'=>'geo_lat','longitude'=>'geo_lon',
         ] as $key=>$field) {
@@ -239,6 +243,14 @@ function integration_dadata_suggest_addresses(string $apiKey, string $address, i
         $addresses[]=$result;
     }
     return $addresses;
+}
+
+function integration_dadata_find_address_by_fias(string $apiKey,string $code,?callable $transport=null): array {
+    if (!preg_match('/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iD',$code)) {
+        throw new IntegrationServiceError('input','Проверьте код ФИАС.');
+    }
+    return array_values(array_filter(array_column(
+        integration_dadata_suggestions($apiKey,'findById/address',['query'=>$code],$transport),'data'),'is_array'));
 }
 
 function integration_yandex_geocoder_houses(string $apiKey,string $address,?callable $transport=null): array {

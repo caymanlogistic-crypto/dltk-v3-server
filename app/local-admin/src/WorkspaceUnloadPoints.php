@@ -251,8 +251,28 @@ function workspace_unload_validate_point(array $values,?array $old=null): array 
     throw new ApiError('invalid_unload_client','Выберите клиента из справочника.');
 }
 
-function workspace_unload_save_point(int $catalogId,array $values,?int $entryId=null,?int $revision=null,?int $clientId=null,?string $primaryContact=null): array {
-    return workspace_transaction(static fn()=>workspace_unload_write_point($catalogId,$values,$entryId,$revision,$clientId,$primaryContact));
+function workspace_unload_save_point(int $catalogId,array $values,?int $entryId=null,?int $revision=null,?int $clientId=null,
+    ?string $primaryContact=null,?callable $addressLookup=null): array {
+    $addressCheck=null;
+    if ($entryId===null) {
+        require_once __DIR__.'/WorkspaceDirectoryAddressNormalization.php';
+        workspace_require('catalog',(string)$catalogId,'edit');
+        $address=workspace_unload_text($values['B']??'',6000,true);
+        if ($address==='') throw new ApiError('invalid_unload_address','Укажите адрес выгрузки.');
+        try {
+            $addressCheck=workspace_directory_address_dadata_check($address,$addressLookup);
+        } catch (ApiError $error) {
+            if ($error->publicCode!=='address_verification_unavailable') throw $error;
+        }
+    }
+    return workspace_transaction(static function() use($catalogId,$values,$entryId,$revision,$clientId,$primaryContact,$addressCheck): array {
+        $result=workspace_unload_write_point($catalogId,$values,$entryId,$revision,$clientId,$primaryContact);
+        if ($addressCheck!==null) {
+            workspace_directory_address_store_entry($result['id'],$addressCheck);
+            $result['values']['E']=workspace_directory_edo_address($result['values']['B'],$addressCheck)['address']??'';
+        }
+        return $result;
+    });
 }
 
 function workspace_unload_write_point(int $catalogId,array $values,?int $entryId=null,?int $revision=null,?int $clientId=null,?string $primaryContact=null): array {
