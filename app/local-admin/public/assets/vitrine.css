@@ -4776,10 +4776,12 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .vitrine-table td > .vitrine-cell-link[data-diadoc-invoice-difference] {
   color:var(--p-text); font-weight:700;
 }
-.vitrine .vitrine-table td:has(> [data-diadoc-invoice-difference]:focus-visible) {
+.vitrine .vitrine-table td:has(> [data-diadoc-invoice-difference]:focus-visible),
+.vitrine .vitrine-table td:has(> [data-diadoc-hub-trip-check]:focus-visible) {
   outline:2px solid var(--p-accent); outline-offset:-2px;
 }
-.vitrine .vitrine-table td > [data-diadoc-invoice-difference]:focus-visible { outline:none !important; }
+.vitrine .vitrine-table td > [data-diadoc-invoice-difference]:focus-visible,
+.vitrine .vitrine-table td > [data-diadoc-hub-trip-check]:focus-visible { outline:none !important; }
 .vitrine [data-diadoc-rate-error] { color:var(--p-error); }
 .vitrine a[data-terminal-price-link][data-terminal-price-open]:hover { color:var(--accent-hover); }
 .vitrine [data-terminal-price-link] > span {
