@@ -102,7 +102,7 @@
     origin:'Адрес погрузки',
     destination:'Адрес выгрузки',
     cargoName:'Наименование',
-    cargoPlaces:'Мест в строке',
+    cargoPlaces:'Мест',
     gross:'Брутто, кг', net:'Нетто, кг',
     consignorInn:'ИНН отправителя', consignorKpp:'КПП отправителя', consignorEdo:'ID ЭДО отправителя',
     consignorPhone:'Тел. отправителя', carrierPhone:'Тел. перевозчика',
@@ -329,7 +329,7 @@
     }
     if (!result.editable) {
       if (result.phase==='local' && !result.trial) status.textContent += ' · внешний черновик недоступен';
-      const cargo = [['Мест в строке груза',result.mirroredCargo?.cargoPlaces],
+      const cargo = [['Мест',result.mirroredCargo?.cargoPlaces],
         ['Брутто, кг',result.mirroredCargo?.gross],['Нетто, кг',result.mirroredCargo?.net]].filter(item=>item[1]);
       if (cargo.length) fields.append(disclosureList('Груз по Т1',cargo));
       return;

@@ -28,7 +28,7 @@ const WORKSPACE_TRIP_ETRN_FIELDS=[
     'origin'=>['Откуда · адрес погрузки','E',true], 'destination'=>['Куда · адрес доставки','K',true],
     'driver'=>['Водитель','P',true], 'vehicle'=>['Тягач','O',true], 'trailer'=>['Полуприцеп','O',false],
     'loadingPlan'=>['План подачи','W',true],
-    'cargoName'=>['Отгрузочное наименование','AK',true], 'cargoPlaces'=>['Количество мест','AJ',true],
+    'cargoName'=>['Отгрузочное наименование','AK',true], 'cargoPlaces'=>['Мест','AJ',true],
     'containerType'=>['Тип контейнера','I',false],
     'gross'=>['Масса брутто, кг','AI',true], 'net'=>['Масса нетто, кг','AI',false],
     'cargoCondition'=>['Состояние груза',null,true], 'package'=>['Упаковка',null,true],
@@ -652,6 +652,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         $fields[$role.'Edo']=$party['edo'];
     }
     $fields=array_intersect_key($fields,WORKSPACE_TRIP_ETRN_FIELDS);
+    if ($fields['cargoPlaces']!=='') $sourceLabels['cargoPlaces']='AJ «Места» в рейсе';
     if ($diadoc) {
         if ($terminalOwner && $fields['consignorInn']!=='') {
             $fields['loadingOwnerMode']=$terminalOwner['inn']===$fields['consignorInn'] ? '1' : '2';
