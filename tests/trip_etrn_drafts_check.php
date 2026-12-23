@@ -12,6 +12,14 @@ function expect_etrn(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+$signedFields=['loadingPlan'=>'2026-12-22T09:15','driverLicenseNumber'=>'123456','redirectPhone'=>''];
+expect_etrn(workspace_trip_etrn_kontur_signing_restricted($signedFields,['loadingPlan'=>[]],false),
+    'Signing cannot return a draft containing a hidden driver license number.');
+expect_etrn(!workspace_trip_etrn_kontur_signing_restricted($signedFields,['loadingPlan'=>[],'driverLicenseNumber'=>[]],false),
+    'An empty optional field does not prevent signing.');
+expect_etrn(workspace_trip_etrn_kontur_signing_restricted(['loadingPlan'=>'2026-12-22T09:15'],['loadingPlan'=>[]],true),
+    'Signing cannot return hidden observer details.');
+
 expect_etrn(workspace_trip_etrn_document_containers('5895 / abcu 1234567','ABCU1234567_1')===['ABCU1234567'],
     'Old numbers can embed the same normalized container in the waybill and order.');
 expect_etrn(workspace_trip_etrn_document_containers('ABCU1234567_XYZU7654321')===['ABCU1234567','XYZU7654321'],
