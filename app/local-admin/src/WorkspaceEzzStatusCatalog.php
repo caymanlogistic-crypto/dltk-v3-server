@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 const WORKSPACE_EZZ_STATUS_CATALOG='ezz-statuses';
 const WORKSPACE_EZZ_STATUS_TITLE='ЭЗЗ (А)';
+const WORKSPACE_EZZ_DISCREPANCY_FIELDS=['tractor'=>'Тягач','trailer'=>'ПП','driver'=>'Водитель'];
 const WORKSPACE_EZZ_STATUS_DEFAULTS=[
     'saving'=>['Сохраняем черновик','Жёлтый'],
     'draft'=>['Черновик в Диадоке','Жёлтый'],
@@ -11,6 +12,7 @@ const WORKSPACE_EZZ_STATUS_DEFAULTS=[
     'accepted'=>['Подписана перевозчиком','Зелёный'],
     'rejected'=>['Отклонена перевозчиком','Красный'],
     'replacement'=>['Замена','Красный'],
+    'discrepancy'=>['Расхождение','Оранжевый'],
     'annulled'=>['Аннулирована','Красный'],
     'accepted_partial'=>['Подписана с разногласиями','Оранжевый'],
     'signature_error'=>['Ошибка подписи','Красный'],
@@ -41,6 +43,13 @@ function workspace_ezz_status_entries(): array {
 function workspace_ezz_status_label(?string $code,?array $entries=null): ?string {
     if ($code===null || !isset(WORKSPACE_EZZ_STATUS_DEFAULTS[$code])) return null;
     return ($entries??workspace_ezz_status_entries())[$code]['name']??WORKSPACE_EZZ_STATUS_DEFAULTS[$code][0];
+}
+
+function workspace_ezz_status_caption(?string $code,array $discrepancy=[]): ?string {
+    $label=workspace_ezz_status_label($code);
+    if ($code!=='discrepancy') return $label;
+    $listed=array_intersect_key(WORKSPACE_EZZ_DISCREPANCY_FIELDS,array_fill_keys($discrepancy,true));
+    return $listed ? $label.' · '.implode(', ',$listed) : $label;
 }
 
 function workspace_ezz_status_color(?string $code,?array $archive=null,?array $entries=null): ?string {

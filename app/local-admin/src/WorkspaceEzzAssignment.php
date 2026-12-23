@@ -11,9 +11,14 @@ function workspace_ezz_dispatch(string $driver,string $tractor,?string $trailer)
 }
 
 function workspace_ezz_trip_dispatch(array $trip): array {
+    $values=workspace_ezz_trip_dispatch_values($trip);
+    return workspace_ezz_dispatch($values['driver'],$values['tractor'],$values['trailer']);
+}
+
+function workspace_ezz_trip_dispatch_values(array $trip): array {
     $values=$trip['values'];
     [$tractor,$trailer]=array_pad(explode('/',(string)($values['O']??''),2),2,'');
-    return workspace_ezz_dispatch((string)($values['P']??''),$tractor,$trailer);
+    return ['driver'=>trim((string)($values['P']??'')),'tractor'=>trim($tractor),'trailer'=>trim($trailer)];
 }
 
 function workspace_ezz_archive_title(ZipArchive $zip,array $entities,string $id): ?string {
@@ -81,6 +86,7 @@ function workspace_ezz_archive_assignment(array $source): ?array {
         $parsed=workspace_ezz_reply_parse($xml,(string)$root['ИдФайл']);
         if ($parsed['state']==='accepted') {
             $assignment['dispatch']=workspace_ezz_dispatch($parsed['name'],$parsed['tractor'],$parsed['trailer']);
+            $assignment['dispatchValues']=['driver'=>$parsed['name'],'tractor'=>$parsed['tractor'],'trailer'=>$parsed['trailer']];
         }
         return $assignment;
     } catch (ApiError|IntegrationServiceError) {
@@ -90,22 +96,31 @@ function workspace_ezz_archive_assignment(array $source): ?array {
     }
 }
 
-function workspace_ezz_assignment_match(array $current,?array $previous): ?bool {
-    if (!$previous) return null;
+function workspace_ezz_assignment_differences(array $current,array $previous): ?array {
     if ($current['inn']!=='' && !empty($previous['inn'])) {
-        if ($current['inn']!==$previous['inn']) return false;
+        if ($current['inn']!==$previous['inn']) return ['carrier'];
     } elseif (!empty($current['carrierId']) && !empty($previous['carrierId'])) {
-        if ($current['carrierId']!==$previous['carrierId']) return false;
+        if ($current['carrierId']!==$previous['carrierId']) return ['carrier'];
     } else {
         return null;
     }
     $dispatch=$previous['dispatch']??[];
-    if (!empty($previous['fromTrip'])) return $dispatch==$current['dispatch'];
+    $differences=[];
     foreach (['driver','tractor','trailer'] as $field) {
         $value=$dispatch[$field]??null;
-        if ($value!==null && ($field==='trailer' || $value!=='') && $value!==$current['dispatch'][$field]) return false;
+        $known=$value!==null && (!empty($previous['fromTrip']) || $field==='trailer' || $value!=='');
+        if ($known && $value!==$current['dispatch'][$field]) $differences[]=$field;
     }
-    return !empty($dispatch['driver']) && !empty($dispatch['tractor']) && isset($dispatch['trailer']) ? true : null;
+    return $differences;
+}
+
+function workspace_ezz_assignment_match(array $current,?array $previous): ?bool {
+    $differences=$previous ? workspace_ezz_assignment_differences($current,$previous) : null;
+    if ($differences===null) return null;
+    if ($differences) return false;
+    $dispatch=$previous['dispatch']??[];
+    return !empty($previous['fromTrip']) || (!empty($dispatch['driver']) && !empty($dispatch['tractor'])
+        && isset($dispatch['trailer'])) ? true : null;
 }
 
 function workspace_ezz_candidate_key(array $candidate): string {
