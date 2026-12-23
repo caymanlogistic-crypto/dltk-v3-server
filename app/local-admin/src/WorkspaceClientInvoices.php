@@ -480,6 +480,13 @@ function client_invoice_text(mixed $value,int $limit,string $label): string {
     return trim($value);
 }
 
+function client_invoice_quantity(mixed $value): ?string {
+    if (!is_string($value) || mb_strlen($value)>10) return null;
+    $quantity=str_replace(',','.',trim($value));
+    return preg_match('/^[0-9]{1,6}(?:\.[0-9]{1,3})?$/D',$quantity)
+        && client_invoice_quantity_thousandths($quantity)>0 ? $quantity : null;
+}
+
 function client_invoice_lines(mixed $input,array $existing=[]): array {
     if (!is_array($input) || !array_is_list($input) || count($input)>1000) {
         throw new ApiError('invalid_invoice','В счёте допускается до 1 000 строк.');
@@ -499,8 +506,8 @@ function client_invoice_lines(mixed $input,array $existing=[]): array {
             throw new ApiError('invalid_invoice','Услуга в строке '.($index+1)
                 .' недоступна в 1С. Уберите её или добавьте действующую услугу.',400,['line'=>$index,'field'=>'product']);
         }
-        $quantity=str_replace(',','.',client_invoice_text($line['quantity']??null,10,'Количество'));
-        if (!preg_match('/^[0-9]{1,6}(?:\.[0-9]{1,3})?$/D',$quantity) || (float)$quantity<=0) {
+        $quantity=client_invoice_quantity($line['quantity']??null);
+        if ($quantity===null) {
             throw new ApiError('invalid_invoice','Введите положительное количество в строке '.($index+1).'.',400,
                 ['line'=>$index,'field'=>'quantity']);
         }

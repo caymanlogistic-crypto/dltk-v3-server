@@ -71,8 +71,14 @@ function trip_billing_composition_manual_input(mixed $input): array {
         }
         $key=$record.':'.trip_billing_manual_service($product);
         if (isset($result[$key])) throw new ApiError('invalid_billing','Ручная услуга уже добавлена для этого рейса.');
+        $quantity=client_invoice_quantity(array_key_exists('quantity',$line) ? $line['quantity'] : '1');
+        if ($quantity===null) {
+            throw new ApiError('invalid_billing','Введите положительное количество ручной услуги с точностью до трёх знаков после запятой.');
+        }
         $result[$key]=['record'=>$record,'templateKey'=>$product,'gross'=>workspace_trip_amount_label($gross),
             'sourceKey'=>$sourceKey];
+        // Unit quantities keep the request fingerprint of drafts from before quantity entry.
+        if (client_invoice_quantity_thousandths($quantity)!==1000) $result[$key]['quantity']=$quantity;
     }
     return $result;
 }
@@ -91,10 +97,7 @@ function trip_billing_calculated_quantity(string $service,array $data,array $val
         'BO'=>str_replace(',','.',trim((string)($values['BM']??''))),
         default=>'',
     };
-    if (!preg_match('/^[0-9]{1,6}(?:\.[0-9]{1,3})?$/D',$quantity) || client_invoice_quantity_thousandths($quantity)<1) {
-        return null;
-    }
-    return $quantity;
+    return client_invoice_quantity($quantity);
 }
 
 function trip_billing_price_for_quantity(int $gross,int $vat,?string $sourceQuantity): string {
@@ -211,12 +214,14 @@ function trip_billing_composition_sources(array $chosen,array $manual,array $opt
             $message=$messages ? implode('. ',$messages) : 'Сократите текст ручной услуги до 1 000 знаков';
             throw new ApiError('invalid_billing',$message,409,['row'=>$record]);
         }
-        $line=array_replace($preset,['text'=>$printed['text'],'quantity'=>'1','price'=>
-            workspace_trip_amount_label(workspace_trip_gross_to_net_minor($amount,(int)$preset['vat']))]);
+        $quantity=$spec['quantity']??'1';
+        $line=array_replace($preset,['text'=>$printed['text'],'quantity'=>$quantity,
+            'price'=>trip_billing_price_for_quantity($amount,(int)$preset['vat'],$quantity)]);
         $manualSources[$key]=['record'=>$record,'row'=>$rows[$record]['row'],
             'service'=>$parent===null ? $service : $chosen[$parent]['service'],'group'=>$businessGroup,
             'original'=>$amount,'basis'=>hash('sha256',wjson([$line,$amount,$parent])),
-            'line'=>trip_billing_source_gross_line($line,$amount),'manual'=>true,'splitParent'=>$parent];
+            'sourceQuantity'=>$quantity,'line'=>trip_billing_source_gross_line($line,$amount,$quantity),
+            'manual'=>true,'splitParent'=>$parent];
         if ($parent!==null) $manualSources[$key]['extraClaims']=[$service];
     }
     foreach ($totals as $key=>$subtracted) {
