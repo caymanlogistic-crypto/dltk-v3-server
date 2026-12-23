@@ -629,8 +629,13 @@
     error.hidden = true;
     error.textContent = '';
     showComparison(dialog, comparison);
+    dialog.querySelector('[data-ezz-fields]').hidden=Boolean(comparison);
     if (comparison) {
       setStatus(dialog, '');
+      for (const element of dialog.querySelectorAll('[data-ezz-provider],[data-ezz-history],[data-ezz-save],[data-ezz-send],[data-ezz-rollback],[data-ezz-action-cancel]')) {
+        element.hidden=true;
+      }
+      dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
       showGridState(model);
       return;
     }
@@ -1129,11 +1134,17 @@
     control.checkClient = false;
     control.refreshing = true;
     try {
-      const model = control.model.remoteRefresh && !verifyClient
+      const currentComparison=control.model.discrepancyComparison;
+      const model = control.model.remoteRefresh && !verifyClient && !currentComparison
         ? await request(dialog.dataset.endpoint, {action:'refresh',recordId:Number(control.id)})
         : await request(detailUrl(dialog, control.id));
       if (!dialog.open || controls.get(dialog) !== control || control.saving
         || control.confirmRollback || control.confirmSend) return;
+      if (currentComparison || (model.discrepancyComparison && !control.model.editable)) {
+        if (JSON.stringify(currentComparison)!==JSON.stringify(model.discrepancyComparison)) render(dialog,model);
+        else showGridState(model);
+        return;
+      }
       if (Boolean(model.pendingRemote)!==Boolean(control.model.pendingRemote)
         || Boolean(model.pendingSend)!==Boolean(control.model.pendingSend)
         || Boolean(model.remoteReview)!==Boolean(control.model.remoteReview)

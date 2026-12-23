@@ -152,6 +152,11 @@ function workspace_ezz_discrepancy_comparison(array $trip,array $candidate,array
 function workspace_ezz_replacement_changed(array $trip,array $current,array $candidate): bool {
     $assignment=$candidate['assignment'];
     if (!empty($assignment['fromTrip'])) return true;
+    $different=workspace_ezz_assignment_differences($current,$assignment)??[];
+    $issued=array_intersect_key($candidate['issuedDispatch']??[],array_fill_keys($different,true));
+    if (array_diff_assoc($issued,$current['dispatch'])) return true;
+    $unverified=array_diff($different,array_keys($issued));
+    if (!$unverified) return false;
     $issuedAt=null;
     if (!empty($candidate['own'])) {
         $reference=workspace_ezz_candidate_key($candidate);
@@ -176,7 +181,7 @@ function workspace_ezz_replacement_changed(array $trip,array $current,array $can
     if (isset($original['S']) && vitrine_catalog_key($original['S'])!==vitrine_catalog_key((string)($trip['values']['S']??''))) {
         $changed[]='carrier';
     }
-    return (bool)array_intersect($changed,workspace_ezz_assignment_differences($current,$assignment)??[]);
+    return (bool)array_intersect($changed,$unverified);
 }
 
 function workspace_ezz_supersede(array $document,string $operation,array $initial): void {
