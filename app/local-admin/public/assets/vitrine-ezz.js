@@ -232,14 +232,19 @@
 
   function showState(dialog, model, opening = false) {
     const control = controls.get(dialog);
+    const showHistoryStatus = !model.editable && !model.pendingRemote && !model.pendingSend
+      && ['accepted','sent','discrepancy'].includes(model.statusCode) && model.history.length > 0;
     const label = model.statusCode!=='discrepancy' && (model.state || model.pendingRemote) ? model.label : '';
     const link = dialog.querySelector('[data-ezz-provider]');
     const opensLogistics = model.providerUrl === 'https://logist.kontur.ru/';
     link.hidden = !model.providerUrl || Boolean(control.sourceChanges);
-    const inline = !link.hidden && model.statusCode === 'accepted' && opensLogistics;
+    const inline = !showHistoryStatus && !link.hidden && model.statusCode === 'accepted' && opensLogistics;
     const inlineSlot = dialog.querySelector('[data-ezz-provider-inline]');
+    const close = dialog.querySelector('[data-ezz-close]');
+    const error = dialog.querySelector('[data-ezz-error]');
+    if (showHistoryStatus && link.nextElementSibling !== close) close.before(link);
     if (inline && link.parentElement !== inlineSlot) inlineSlot.append(link);
-    if (!inline && link.parentElement === inlineSlot) dialog.querySelector('[data-ezz-error]').after(link);
+    if (!showHistoryStatus && !inline && link.previousElementSibling !== error) error.after(link);
     if (model.providerUrl) {
       link.href = model.providerUrl;
       link.textContent = model.state === 'archived' ? 'Скачать оригинал из архива'
@@ -251,7 +256,8 @@
     if (opening || !control.sourceChanges || !model.editable) {
       const duplicate = duplicateLabels[model.duplicate] ?? '';
       const detail = [model.reason, model.sourceMessage, duplicate].filter(Boolean).join(' · ');
-      const message = model.preview ? duplicate : [label, inline ? '' : detail].filter(Boolean).join(' · ');
+      const message = showHistoryStatus ? ''
+        : model.preview ? duplicate : [label, inline ? '' : detail].filter(Boolean).join(' · ');
       setStatus(dialog, message, inline ? detail : '');
     }
     showGridState(model);
