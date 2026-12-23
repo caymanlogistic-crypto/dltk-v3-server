@@ -251,10 +251,12 @@ function transport_status_ezz_project(string $box): int {
         $table=wquery("SELECT id FROM table_definitions WHERE slug='vyvoz' AND is_demo=FALSE")->fetchColumn();
         if (!$table) throw new RuntimeException('Live Avtovyvoz table unavailable');
         $trips=[];
+        $activeTrips=[];
         foreach (wquery("SELECT r.id,r.archived,r.values_json->>'$.F' AS day,r.values_json->>'$.H' AS container
             FROM records r LEFT JOIN record_references s ON s.record_id=r.id AND s.field_key='S'
-            LEFT JOIN catalog_entries c ON c.id=s.entry_id WHERE r.table_id=? AND r.values_json->>'$.H' IS NOT NULL
+            LEFT JOIN catalog_entries c ON c.id=s.entry_id WHERE r.table_id=?
             AND LOWER(TRIM(COALESCE(c.name,r.values_json->>'$.S','')))<>'авто клиента'",[$table]) as $row) {
+            if (!$row['archived']) $activeTrips[(int)$row['id']]=true;
             $container=transport_status_ezz_container((string)$row['container']);
             $day=workspace_trip_date_key($row['day']);
             if ($container && $day) $trips[$container][]=['id'=>(int)$row['id'],'day'=>$day,'archived'=>(bool)$row['archived']];
@@ -280,13 +282,26 @@ function transport_status_ezz_project(string $box): int {
                 AND a.document_type='LogisticsOrderRequest' AND a.document_direction='Outbound'
             LEFT JOIN diadoc_messages m ON m.box_id=a.box_id AND m.message_id=a.message_id AND m.pending=0
             WHERE d.box_id=? AND d.container_number IS NOT NULL AND d.state<>'removed'",[$box])->fetchAll();
+        $historical=workspace_ezz_archive_sources()['trips']??[];
         $all=transport_status_ezz_matches($docs,$trips,static function(array $candidate) use (&$assignments): ?array {
             $key=implode(':',[$candidate['box_id'],$candidate['message_id'],$candidate['entity_id'],
                 $candidate['archive_version'],$candidate['state']]);
             return $assignments[$key]??=workspace_ezz_archive_assignment($candidate);
-        },workspace_ezz_local_title_links(),workspace_ezz_archive_sources()['trips']??[]);
+        },workspace_ezz_local_title_links(),$historical);
         foreach ($trips as $records) foreach ($records as $trip) {
             if ($trip['archived']) unset($all[$trip['id']]);
+        }
+        foreach (array_intersect_key($current,$activeTrips) as $id=>$encoded) {
+            $previous=json_decode($encoded,true)??[];
+            $documentId=workspace_ezz_historical_evidence_id($previous);
+            if (!$documentId || $documentId!==(int)($historical[$id]['documentId']??0)
+                || isset($all[$id]['historicalCandidate'])) continue;
+            // The old historical status must not return if the verified candidate disappeared.
+            if (!isset($all[$id])) {
+                $all[$id]=array_replace($previous,['status'=>'needs_review','number'=>'','documentId'=>0,'message'=>null,'entity'=>null]);
+                unset($all[$id]['historicalCandidate'],$all[$id]['candidates']);
+            }
+            $all[$id]['blockedHistoricalArchiveId']=$documentId;
         }
         $count=0;
         foreach ($all as $id=>$evidence) {
