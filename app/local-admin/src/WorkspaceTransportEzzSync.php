@@ -184,7 +184,7 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
                 : abs(strtotime($trip['day'].' UTC')-strtotime($doc['document_day'].' UTC'))<=7*86400) $eligible[]=$trip;
         }
         foreach ($eligible as $trip) {
-            $matches[$trip['id']][]=$doc+['trip'=>$trip,'ambiguous'=>count($bound ?: $eligible)!==1];
+            $matches[$trip['id']][]=$doc+['trip'=>$trip,'bound'=>(bool)$bound,'ambiguous'=>count($bound ?: $eligible)!==1];
         }
     }
     $resolved=[];
@@ -200,8 +200,10 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
             'observedAt'=>gmdate(DATE_ATOM,strtotime($doc['observed_at'].' UTC')),
             'documentId'=>$conflict ? 0 : (int)($doc['archive_id']??0),'externalSync'=>true,
             'message'=>$conflict ? null : $doc['message_id'],'entity'=>$conflict ? null : ($doc['entity_id']??null),'box'=>$doc['box_id']];
-        if ($assignment!==null && $issued && !in_array(true,array_column($issued,'ambiguous'),true)) {
-            foreach ($issued as $candidate) {
+        $exact=array_filter($issued,static fn(array $candidate): bool=>$candidate['bound'] && !$candidate['ambiguous']);
+        $candidates=$exact ? array_filter($issued,static fn(array $candidate): bool=>$candidate['bound'] || !$candidate['ambiguous']) : $issued;
+        if ($assignment!==null && $candidates && !in_array(true,array_column($candidates,'ambiguous'),true)) {
+            foreach ($candidates as $candidate) {
                 $ticks=filter_var($candidate['send_ticks']??null,FILTER_VALIDATE_INT,
                     ['options'=>['min_range'=>621355968000000000,'max_range'=>3155378975999999999]]);
                 $resolved[$id]['candidates'][]=['status'=>$candidate['state'],'shipmentDate'=>$trip['day'],

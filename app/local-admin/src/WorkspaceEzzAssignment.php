@@ -138,6 +138,8 @@ function workspace_ezz_assignment_resolve(array $current,array $candidates): arr
         elseif ($fit===false) $stale[$key]=$candidate;
         else $unknown[$key]=$candidate;
     }
+    $currentOwn=array_filter($matching,static fn(array $candidate): bool=>!empty($candidate['own']) && empty($candidate['superseded']));
+    if (count($currentOwn)===1) return ['current'=>reset($currentOwn)];
     if (count($matching)===1 && !$unknown) return ['current'=>reset($matching)];
     if ($matching || ($stale && $unknown)) return ['review'=>true];
     return $stale && !$unknown ? ['replacement'=>$stale] : [];
