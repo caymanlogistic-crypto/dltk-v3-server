@@ -434,7 +434,9 @@ function workspace_ezz_endpoint(string $method): never {
         $trip=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true)[$id]??null);
         $selection=workspace_ezz_trip_documents([$trip])[$id]??[];
         $replacement=isset($selection['replacement']);
-        if (isset($selection['archive'])) json_response(workspace_ezz_archived_detail($trip,$selection['archive']));
+        $parallel=[];
+        $archive=$selection ? ($selection['archive']??null) : (workspace_ezz_archived_trips([$id],$parallel)[$id]??null);
+        if ($archive!==null) json_response(workspace_ezz_archived_detail($trip,$archive));
         if (!empty($selection['review']) && empty($selection['draft'])) json_response(workspace_ezz_ambiguous_detail($trip));
     }
     $document=workspace_ezz_document($id);
