@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/WorkspaceEzzArchiveFields.php';
 
 function workspace_ezz_archive_sources(): array {
     return workspace_client_catalog_metadata('ezz_verified_archive_v1');
@@ -262,48 +263,76 @@ function workspace_ezz_ambiguous_detail(array $trip): array {
         'container'=>(string)($trip['values']['H']??''),'shipmentDate'=>workspace_trip_date_key($trip['values']['F']??null)]);
 }
 
+function workspace_ezz_archived_original(array $archive): ?array {
+    if (empty($archive['documentId'])) return null;
+    require_once __DIR__.'/WorkspaceDiadocPages.php';
+    $record=diadoc_data_record((int)$archive['documentId'],'LogisticsOrderRequest');
+    if (!$record || $record['document_direction']!=='Outbound' || !is_string($record['archive_version'])) return null;
+    foreach (['box'=>'box_id','message'=>'message_id','entity'=>'entity_id'] as $name=>$column) {
+        if (isset($archive[$name]) && integration_diadoc_id($archive[$name])!==$record[$column]) return null;
+    }
+    // Keep the exact projected snapshot if the mirror has already received a later patch.
+    if (isset($archive['archiveVersion'])) $record['archive_version']=$archive['archiveVersion'];
+    if (!is_string($record['archive_version']) || !preg_match('/^[0-9a-f]{64}$/D',$record['archive_version'])) return null;
+    return $record;
+}
+
+function workspace_ezz_archive_original_history(array $archive,array $original,string $status): array {
+    $payload=json_decode($original['payload'],true);
+    $ticks=filter_var($payload['SendTimestampTicks']??null,FILTER_VALIDATE_INT,
+        ['options'=>['min_range'=>621355968000000000,'max_range'=>3155378975999999999]]);
+    $issuedAt=$archive['issuedAt']??($ticks===false ? null : gmdate(DATE_ATOM,intdiv($ticks-621355968000000000,10000000)));
+    $history=[['revision'=>1,'state'=>'sent','title'=>'Т1','label'=>'Заказ-заявка отправлена','reason'=>'','observedAt'=>$issuedAt]];
+    if (in_array($status,['accepted','rejected','accepted_partial'],true)) {
+        $event=['revision'=>2,'state'=>$status,'title'=>'Т2','label'=>workspace_ezz_status_label($status),'reason'=>'',
+            'observedAt'=>$archive['statusObservedAt']??$archive['observedAt']??null];
+        if ($status==='accepted') {
+            $event['signedAt']=workspace_ezz_archive_signing_time(array_replace($archive,['status'=>$status,
+                'box'=>$original['box_id'],'message'=>$original['message_id'],'entity'=>$original['entity_id'],
+                'archiveVersion'=>$original['archive_version']]));
+        }
+        $history[]=$event;
+    }
+    return $history;
+}
+
 function workspace_ezz_archived_detail(array $trip,array $archive): array {
-    $discrepancy=$archive['discrepancy']??[];
-    $fields=['number'=>$archive['number'],'date'=>$archive['date'],'points'=>[]];
-    $local=workspace_ezz_document((int)$trip['id']);
     $status=workspace_ezz_archive_status($archive);
-    $history=empty($archive['verifiedAssignment']) ? workspace_ezz_history((int)$trip['id'],(int)($local['revision']??0)) : [];
-    if (!empty($archive['verifiedAssignment'])) {
-        if (!empty($archive['observedAt'])) {
-            $history[]=['title'=>'Т2','state'=>$status,'label'=>'Подписание подтверждено Диадоком','reason'=>'','observedAt'=>$archive['observedAt']];
-        }
-        if ($status==='accepted' && !empty($trip['carrier_name']) && workspace_can('field','S','view',workspace_table('vyvoz')['id'])) {
-            $fields['carrierName']=$trip['carrier_name'];
-        }
-    } elseif (!empty($archive['externalSync']) && empty($archive['statusObservedAt'])) {
-        $history[]=['title'=>'Т1','label'=>workspace_ezz_status_label($status),'reason'=>'Контур.Диадок','observedAt'=>$archive['observedAt']];
+    $discrepancy=$archive['discrepancy']??[];
+    $table=workspace_table('vyvoz');
+    $fields=['number'=>$archive['number'],'date'=>$archive['date'],'points'=>[]];
+    $original=workspace_ezz_archived_original($archive);
+    $snapshot=$original ? workspace_ezz_archive_read_t1($original,static function(SimpleXMLElement $root,string $xml,array $message) use ($archive): ?array {
+        $digest=$archive['xmlDigest']??$archive['assignment']['titleXmlDigest']??null;
+        if ($digest!==null && $digest!==hash('sha256',$xml)) return null;
+        return workspace_ezz_archive_title_fields($root,$message);
+    }) : null;
+    if ($snapshot!==null) $fields=workspace_ezz_archive_visible_fields($table,$snapshot+$fields);
+    if ($snapshot!==null && in_array($status,['sent','accepted','rejected','accepted_partial'],true)) {
+        $history=workspace_ezz_archive_original_history($archive,$original,$status);
     } else {
-        $history[]=['title'=>'Т1','label'=>'Отправленный титул сохранён в архиве','reason'=>'','observedAt'=>$archive['observedAt']];
-        if (!empty($archive['externalSync']) && !empty($archive['statusObservedAt'])) {
-            $title=in_array($status,['accepted','rejected','accepted_partial'],true) ? 'Т2' : 'Т1';
-            $history[]=['title'=>$title,'state'=>$status,'label'=>workspace_ezz_status_label($status),
-                'reason'=>'Контур.Диадок','observedAt'=>$archive['statusObservedAt']];
+        $history=[];
+        if (!empty($archive['observedAt'])) {
+            $reply=in_array($status,['accepted','accepted_partial'],true);
+            $observed=['revision'=>1,'state'=>$status,'title'=>$reply ? 'Т2' : 'Т1',
+                'label'=>workspace_ezz_status_label($status),'reason'=>'',
+                'observedAt'=>$reply ? ($archive['statusObservedAt']??$archive['observedAt']) : $archive['observedAt']];
+            if ($reply) $observed['signedAt']=null;
+            $history[]=$observed;
         }
     }
-    usort($history,static fn(array $a,array $b): int=>strtotime($a['observedAt'])<=>strtotime($b['observedAt']));
-    foreach ($history as $index=>&$event) $event['revision']=$index+1;
-    unset($event);
     $url=null;
-    if (!empty($archive['documentId']) && in_array('superadmin',workspace_current_role_codes(),true)) {
-        require_once __DIR__.'/WorkspaceDiadocPages.php';
-        $original=diadoc_data_record((int)$archive['documentId'],'LogisticsOrderRequest');
-        if ($original && $original['archive_version']!==null
-            && is_readable(diadoc_archive_path($original['box_id'],$original['message_id'],$original['archive_version']))) {
-            $url=app_url_path('/diadoc-data/archive?'.http_build_query(['tab'=>'all','id'=>$archive['documentId']]));
-        }
+    if ($original && in_array('superadmin',workspace_current_role_codes(),true)
+        && is_readable(diadoc_archive_path($original['box_id'],$original['message_id'],$original['archive_version']))) {
+        $url=app_url_path('/diadoc-data/archive?'.http_build_query(['tab'=>'all','id'=>$archive['documentId']]));
     }
     $changed=(isset($archive['carrierId']) && (int)$trip['carrier_id']!==$archive['carrierId'])
         || trim((string)($trip['values']['H']??''))!==$archive['container']
         || workspace_trip_date_key($trip['values']['F']??null)!==$archive['shipmentDate'];
     $displayStatus=$discrepancy ? 'discrepancy' : $status;
     if ($discrepancy) {
-        $comparison=workspace_ezz_discrepancy_comparison($trip,$archive,$discrepancy,(int)workspace_table('vyvoz')['id']);
-        $history=workspace_ezz_history_discrepancy($history,$comparison,$archive['observedAt']??null,$archive);
+        $comparison=workspace_ezz_discrepancy_comparison($trip,$archive,$discrepancy,(int)$table['id']);
+        $history=workspace_ezz_history_discrepancy($history,$comparison,$archive['observedAt']??null,$snapshot!==null ? [] : $archive);
     }
     return ['recordId'=>(int)$trip['id'],'rowNumber'=>(int)$trip['row_num'],'state'=>'archived',
         'label'=>workspace_ezz_status_caption($displayStatus,$discrepancy),'statusCode'=>$displayStatus,
