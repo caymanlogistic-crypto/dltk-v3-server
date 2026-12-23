@@ -174,17 +174,21 @@ function workspace_ezz_historical_evidence_id(array $evidence): int {
     return (int)($evidence['historicalCandidate']['documentId']??$evidence['blockedHistoricalArchiveId']??0);
 }
 
-function workspace_ezz_verified_archive_match(array $current,array $archive,array $candidates): ?array {
+function workspace_ezz_verified_archive_titles(array $current,array $archive,array $candidates): array {
     $documentId=(int)($archive['documentId']??0);
     $digest=$archive['xmlDigest']??null;
     if (!$documentId || !$digest || ($archive['status']??null)!=='accepted'
         || empty($archive['shipmentDate']) || empty($archive['container'])
-        || (int)($archive['carrierId']??0)!==$current['carrierId']) return null;
-    $matched=array_filter($candidates,static fn(array $candidate): bool=>
+        || (int)($archive['carrierId']??0)!==$current['carrierId']) return [];
+    return array_filter($candidates,static fn(array $candidate): bool=>
         (int)($candidate['documentId']??0)===$documentId && $candidate['status']==='accepted'
         && ($candidate['shipmentDate']??null)===$archive['shipmentDate'] && ($candidate['container']??null)===$archive['container']
-        && ($candidate['assignment']['titleXmlDigest']??null)===$digest
-        && workspace_ezz_assignment_match($current,$candidate['assignment'])===true);
+        && ($candidate['assignment']['titleXmlDigest']??null)===$digest);
+}
+
+function workspace_ezz_verified_archive_match(array $current,array $archive,array $candidates): ?array {
+    $matched=array_filter(workspace_ezz_verified_archive_titles($current,$archive,$candidates),
+        static fn(array $candidate): bool=>workspace_ezz_assignment_match($current,$candidate['assignment'])===true);
     return count($matched)===1 ? reset($matched) : null;
 }
 
