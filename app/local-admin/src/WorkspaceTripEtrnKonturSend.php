@@ -424,6 +424,10 @@ function workspace_trip_etrn_kontur_recheck_send(array $table,array $record,?cal
         }
         unset($input['konturSendAttempt']);
         wquery('UPDATE trip_etrn_drafts SET document_input=?,revision=revision+1 WHERE record_id=?',[wjson($input),$record['id']]);
-        return ['form'=>workspace_trip_etrn_view($table,$record),'retry'=>true,'loadingTimes'=>(object)($attempt['loadingTimes']??[])];
+        $form=workspace_trip_etrn_view($table,$record);
+        $visibleTimes=array_intersect_key((array)$form['fields'],WORKSPACE_ETRN_KONTUR_TIME_ATTRIBUTES);
+        $editableTimes=array_filter($visibleTimes,static fn(array $field): bool=>!$field['readOnly']);
+        $loadingTimes=array_intersect_key($attempt['loadingTimes']??[],$editableTimes);
+        return ['form'=>$form,'retry'=>true,'loadingTimes'=>(object)$loadingTimes];
     });
 }
