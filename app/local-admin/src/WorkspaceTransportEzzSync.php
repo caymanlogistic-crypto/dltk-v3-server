@@ -254,7 +254,8 @@ function transport_status_ezz_project(string $box): int {
         foreach ($current as $encoded) {
             foreach (json_decode($encoded,true)['candidates']??[] as $candidate) {
                 if (empty($candidate['archiveVersion']) || empty($candidate['assignment'])
-                    || ($candidate['status']==='accepted' && !isset($candidate['assignment']['dispatchValues']))) continue;
+                    || ($candidate['status']==='accepted'
+                        && !isset($candidate['assignment']['dispatchValues'],$candidate['assignment']['titleXmlDigest']))) continue;
                 $assignments[workspace_ezz_candidate_key($candidate).':'.$candidate['archiveVersion'].':'.$candidate['status']]
                     =$candidate['assignment'];
             }
