@@ -24,14 +24,6 @@
   const sendSpinner = sendConfirm.querySelector('.ui-spinner');
   const sendTimes = sendDialog.querySelector('[data-etrn-send-times]');
   const draftReadiness = dialog.querySelector('[data-etrn-draft-readiness]');
-  const konturPlaceholder = dialog.querySelector('[data-etrn-kontur-placeholder]');
-  const directoryDialog = document.getElementById('trip-etrn-directory-review');
-  const directoryTitle = directoryDialog.querySelector('#trip-etrn-directory-title');
-  const directoryIntro = directoryDialog.querySelector('[data-etrn-directory-intro]');
-  const directoryList = directoryDialog.querySelector('[data-etrn-directory-changes]');
-  const directoryError = directoryDialog.querySelector('[data-etrn-directory-error]');
-  const directoryContinue = directoryDialog.querySelector('[data-etrn-directory-continue]');
-  const directoryCancel = directoryDialog.querySelector('[data-etrn-directory-cancel]');
   const addressDialog = document.getElementById('trip-etrn-address-picker');
   const addressTitle = addressDialog.querySelector('#trip-etrn-address-title');
   const addressOriginal = addressDialog.querySelector('[data-etrn-address-original]');
@@ -65,15 +57,11 @@
     return fieldHelp.field(label,{
       source:actual || source,
       get text() {
-        const directory = state?.result.directorySources?.[name];
         const sourcePending = state?.pendingSourceFields?.has(name);
-        const preset = !sourcePending && state?.result.editableDefaultFields?.includes(name);
         const prefilled = !sourcePending && state?.result.prefilledFields?.includes(name);
         return [
           actual && source && actual!==source && 'Правило заполнения — '+source+'.',
           text,
-          directory && 'Справочник для записи — «'+directory+'». Изменение можно отметить перед передачей.',
-          preset && 'Новое значение для следующих ЭТрН можно отметить перед передачей.',
           prefilled && 'ЛК подставил это значение для текущего рейса.',
         ].filter(Boolean).join(' ');
       },
@@ -172,34 +160,6 @@
       throw Object.assign(new Error(result.error?.message ?? 'Не удалось прочитать данные ЭТрН.'),
         {status:response.status,field:result.error?.details?.field,readiness:result.error?.details?.readiness,reopened:result.error?.details?.reopened,
           reviewSources:result.error?.details?.reviewSources,preparationRestricted:result.error?.details?.preparationRestricted});
-    }
-    return result;
-  }
-
-  async function loadForm(state) {
-    let result = await getResult(state);
-    let skipped = false;
-    if (!state.issuerOnly && result.carrierNameLookup && !state.lookupCarrier && active===state) {
-      state.lookupCarrier = true;
-      try {
-        const answer = await getResult(state,{intent:'resolveCarrierName',...result.carrierNameLookup});
-        if (answer.saved && active===state) result = await getResult(state);
-      } catch (problem) {
-        if (problem.status===409 && active===state) result = await getResult(state);
-      }
-    }
-    if (!state.issuerOnly && result.partySyncKey && active===state) {
-      try {
-        const sync = await getResult(state,{intent:'syncParties',key:result.partySyncKey});
-        skipped = Boolean(sync.skipped);
-        result = await getResult(state);
-      } catch (problem) {
-        if (problem.status===409 && active===state) result = await getResult(state);
-        else skipped = true;
-      }
-    }
-    if (skipped && active===state) {
-      window.PlanexNotifications?.show({tone:'warning',message:'Проверьте связанные карточки. Часть реквизитов не записалась в справочник.'});
     }
     return result;
   }
@@ -402,7 +362,6 @@
     send.textContent = state.result.sendT1Pending ? 'Проверить отправку' : 'Подписать и отправить';
     send.classList.toggle('btn-primary-success',!state.result.sendT1Pending);
     send.disabled = state.busy;
-    konturPlaceholder.hidden = true;
     trialSign.hidden = trialConfirm.hidden = true;
     const konturDraftAction = state.result.editable && state.result.draftService==='Контур.Логистика';
     const primary = Boolean(state.issuerPicker || state.result.canRetry || konturDraftAction);
@@ -419,9 +378,6 @@
     close.textContent = confirming ? 'Отмена' : 'Закрыть';
     save.textContent = state.result.canRetry ? 'Проверить создание'
       : konturDraftAction ? 'Сохранить черновик в Контуре' : 'Черновик';
-    konturPlaceholder.hidden = confirming || !state.result.trial || !(state.result.editable || state.result.draftLocked);
-    konturPlaceholder.disabled = !state.result.trial || state.busy
-      || (state.result.draftLocked && state.preparationReadiness!==100);
     const externalDraft = state.result.diadocDraft;
     discard.textContent = externalDraft ? 'Откатить создание'
       : state.result.konturDraftDeleted ? 'Сбросить привязку' : 'Откатить черновик';
@@ -441,101 +397,6 @@
     renderActions(state);
     (open ? close : trialSign.hidden ? close : trialSign).focus();
   }
-
-  konturPlaceholder.addEventListener('click',async ()=>{
-    const state = active;
-    if (!state?.result?.trial || konturPlaceholder.hidden || konturPlaceholder.disabled || state.busy) return;
-    const edits = preparationEdits(state);
-    state.busy = close.disabled = true;
-    konturPlaceholder.disabled = true;
-    error.hidden = true;
-    const restoreStatus = showWorking(state,'Собираем изменения…');
-    renderDraftAvailability(state);
-    let response;
-    try {
-      response = await getResult(state,{intent:'previewDirectoryChanges',fields:edits});
-    } catch (problem) {
-      if (active===state) showError(problem.message);
-    } finally {
-      restoreStatus();
-      state.busy = close.disabled = false;
-      if (active===state) renderActions(state);
-    }
-    if (active!==state || !response) return;
-    if (!response.changes.length) {
-      konturPlaceholder.focus({preventScroll:true});
-      window.PlanexNotifications?.show({tone:'success',message:'Учебная проверка завершена.'});
-      return;
-    }
-    state.directoryReview = {stamp:response.stamp,edits};
-    const usesDefaults = response.changes.some(change=>change.kind==='default');
-    directoryTitle.textContent = usesDefaults ? 'Сохранить выбранные изменения?' : 'Добавить/обновить информацию в справочниках?';
-    directoryIntro.textContent = usesDefaults
-      ? 'Отметьте, что сохранить. Выбранные значения по умолчанию станут общими для всех менеджеров в новых ЭТрН.'
-      : 'Отметьте изменения, которые нужно сохранить.';
-    directoryList.replaceChildren();
-    directoryError.hidden = true;
-    for (const change of response.changes) {
-      const label = node('label',null,'checkbox-inline');
-      const box = node('input',null,'ui-checkbox');
-      box.type = 'checkbox';
-      box.value = change.field;
-      const isDefault = change.kind==='default';
-      if (!isDefault) {
-        const target = change.directory+' · '+change.record;
-        label.title = target;
-        box.setAttribute('aria-description',target);
-      }
-      const text = node('span',(isDefault ? 'Заменить значение по умолчанию · ' : '')+change.label+' : ');
-      text.append(node('strong',(String(change.before ?? '') || 'Пусто')+' → '+change.after));
-      label.append(box,text);
-      const item = node('div',null,'field');
-      item.append(label);
-      directoryList.append(item);
-    }
-    directoryDialog.showModal();
-  },events);
-
-  directoryCancel.addEventListener('click',()=>directoryDialog.close(),events);
-  directoryDialog.addEventListener('cancel',event=>{
-    if (directoryContinue.disabled) event.preventDefault();
-  },events);
-  directoryDialog.addEventListener('close',()=>{
-    if (active) {
-      active.directoryReview = null;
-      if (!konturPlaceholder.hidden && !konturPlaceholder.disabled) konturPlaceholder.focus({preventScroll:true});
-    }
-  },events);
-  directoryDialog.querySelector('form').addEventListener('submit',async event=>{
-    event.preventDefault();
-    const state = active;
-    const review = state?.directoryReview;
-    if (!review || directoryContinue.disabled) return;
-    const options = [...directoryList.querySelectorAll('input[type="checkbox"]')];
-    const selected = options.filter(input=>input.checked).map(input=>input.value);
-    directoryContinue.disabled = directoryCancel.disabled = true;
-    options.forEach(input=>{ input.disabled = true; });
-    directoryError.hidden = true;
-    try {
-      const response = await getResult(state,{intent:'applyDirectoryChanges',fields:review.edits,stamp:review.stamp,selected});
-      if (active!==state) return;
-      const edits = {...review.edits};
-      for (const name of response.updated) {
-        if (response.form.fields[name]?.value) delete edits[name];
-      }
-      reviewSources(state,response.form,edits,true);
-      updateRow(state,response.form);
-      directoryDialog.close();
-      window.PlanexNotifications?.show({tone:'success',message:response.updated.length
-        ? 'Отмеченные изменения сохранены. Учебная проверка завершена.' : 'Учебная проверка завершена без сохранения изменений.'});
-    } catch (problem) {
-      directoryError.textContent = problem.message;
-      directoryError.hidden = false;
-    } finally {
-      directoryContinue.disabled = directoryCancel.disabled = false;
-      options.forEach(input=>{ input.disabled = false; });
-    }
-  },events);
 
   function openDiscard(state) {
     state.confirmDiscard = true;
@@ -682,8 +543,7 @@
   }
 
   function updateProgress(state) {
-    const directoryFields = new Set(state.result.directorySourceFields);
-    const prefilledFields = new Set([...(state.result.editableDefaultFields ?? []),...(state.result.prefilledFields ?? [])]);
+    const prefilledFields = new Set(state.result.prefilledFields);
     const value = name => (state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '').trim();
     if (state.contractPicker) refreshContracts(state,value);
     for (const [role,element] of state.partyNames) element.title = element.textContent = value(role);
@@ -726,16 +586,14 @@
         const review = Boolean(field.confirmPartyIdentity) && (current===field.value || !current);
         const issue = !inactive.has(name) && (signingTimes ? timeErrors.has(name) : state.fieldErrors.has(name) || review);
         if (input) {
-          const invalid = mandatory && !current || issue || state.fieldErrors.has(name) && (
-            directoryFields.has(name) || prefilledFields.has(name) || Boolean(state.result.directorySources?.[name])
-          );
-          const sourceKnown = current!=='' && !invalid && !route && !state.pendingSourceFields.has(name);
-          input.toggleAttribute('data-etrn-missing',invalid);
-          input.toggleAttribute('data-etrn-directory-source',sourceKnown && directoryFields.has(name));
-          input.toggleAttribute('data-etrn-editable-default',sourceKnown && !field.readOnly && prefilledFields.has(name) && !directoryFields.has(name));
+          const missing = mandatory && !current;
+          const prefilled = !route && current!=='' && !state.pendingSourceFields.has(name)
+            && (prefilledFields.has(name) || name==='customerContract' && state.contractSelection?.chosen===false);
+          input.toggleAttribute('data-etrn-missing',!route && missing);
+          input.toggleAttribute('data-etrn-prefilled',prefilled);
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
-          if (invalid || input.hasAttribute('data-etrn-address-unconfirmed')) input.setAttribute('aria-invalid','true');
+          if (missing || issue || input.hasAttribute('data-etrn-address-unconfirmed')) input.setAttribute('aria-invalid','true');
           else input.removeAttribute('aria-invalid');
           const label = input.closest('.vitrine-invoice-field').querySelector('label');
           label.textContent = label.dataset.etrnLabel+(mandatory && !field.readOnly ? ' *' : '');
@@ -1177,7 +1035,7 @@
     summary.textContent = 'Рейс '+button.closest('td').dataset.row;
     status.hidden = true;
     error.hidden = true;
-    save.hidden = send.hidden = konturPlaceholder.hidden = history.hidden = discard.hidden = true;
+    save.hidden = send.hidden = history.hidden = discard.hidden = true;
     draftReadiness.hidden = true;
     trialSign.hidden = trialConfirm.hidden = trialQuestion.hidden = true;
     close.removeAttribute('aria-describedby');
@@ -1192,7 +1050,7 @@
     status.hidden = false;
     status.focus();
     try {
-      const result = await loadForm(state);
+      const result = await getResult(state);
       if (active!==state) return;
       state.recordId = String(result.record);
       delete body.dataset.etrnLoaded;
@@ -1267,9 +1125,6 @@
           }
           state.preparationReadiness = result.readiness;
           state.preparationRestricted = result.preparationRestricted;
-          state.result.directorySources = result.directorySources;
-          state.result.directorySourceFields = result.directorySourceFields;
-          state.result.editableDefaultFields = result.editableDefaultFields;
           state.result.prefilledFields = result.prefilledFields;
           state.pendingSourceFields.clear();
           state.fieldErrors = new Set([...result.invalidFields,
@@ -1418,7 +1273,7 @@
       try {
         await getResult(state,{intent:'setIssuer',issuer,previous:state.result.issuer});
         if (active!==state) return;
-        const result = await loadForm(state);
+        const result = await getResult(state);
         if (active!==state) return;
         updateRow(state,result);
         if (state.issuerOnly) dialog.close();

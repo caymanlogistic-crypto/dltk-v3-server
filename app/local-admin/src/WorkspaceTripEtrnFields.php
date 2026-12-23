@@ -769,7 +769,6 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $canView=static fn(string $column): bool=>workspace_can('field',$column,'view',$table['id']);
             [$confirmed,$changed]=workspace_trip_etrn_signed_dispatch_fields($signed,$fields,$canView('P'),$canView('O'),
                 $canView('Q'),workspace_fleet_trip_documents_can_view($table['id']));
-            if (in_array('driverLicenseDate',$changed,true)) $sourceLabels['_signedEzzDriverChanged']=true;
             // Reuse trip values only while they describe the same driver or vehicle.
             foreach ($changed as $name) unset($fields[$name],$sourceLabels[$name],$sourceCatalogs[$name]);
             if (array_intersect(['vehicleModel','trailerModel'],$changed)) {

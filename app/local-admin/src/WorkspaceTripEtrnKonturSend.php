@@ -17,7 +17,7 @@ function workspace_trip_etrn_kontur_sendable(array $table,array $record,mixed $r
     if (!workspace_trip_etrn_kontur_send_enabled()) {
         throw new ApiError('etrn_send','Отправка ЭТрН из ЛК отключена.',403);
     }
-    $form=workspace_trip_etrn_view($table,$record,loadContracts:false,loadDirectoryFields:false);
+    $form=workspace_trip_etrn_view($table,$record,loadContracts:false);
     if ($form['signingRestricted']) {
         throw new ApiError('forbidden','Для подписи Т1 нужен доступ ко всем заполненным полям документа.',403);
     }
@@ -326,7 +326,7 @@ function workspace_trip_etrn_kontur_recheck_send(array $table,array $record,?cal
     workspace_role_matrix_require('trip.etrn.prepare');
     $request??='workspace_trip_etrn_kontur_send_request';
     return workspace_trip_etrn_with_document_lock((int)$record['id'],static function() use($table,$record,$request): array {
-        $form=workspace_trip_etrn_view($table,$record,loadContracts:false,loadDirectoryFields:false);
+        $form=workspace_trip_etrn_view($table,$record,loadContracts:false);
         $doc=workspace_trip_etrn_document((int)$record['id']);
         if (!$doc || !workspace_trip_etrn_kontur_send_enabled() || $form['incomingOnly']
             || $form['owner']!=='dltk' || $form['cancelled']) {
