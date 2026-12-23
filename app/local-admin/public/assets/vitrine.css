@@ -4863,16 +4863,13 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine :is(#ezz-dialog,#trip-etrn-dialog):not([open])::backdrop { pointer-events:none; }
 .vitrine :is(#ezz-dialog,#trip-etrn-dialog) :is([data-ezz-form],[data-etrn-form]) { max-block-size:calc(100dvh - var(--ezz-top) - 14px); }
 .vitrine :is(#ezz-dialog,#trip-etrn-dialog) .modal-body { scrollbar-gutter:stable; }
-.vitrine :is(#trip-etrn-dialog[data-etrn-status-view],#ezz-dialog[data-ezz-compare]) {
+.vitrine #trip-etrn-dialog[data-etrn-status-view] {
   width:min(660px,calc(100vw - 24px));
   inset:0;
   margin:auto;
   max-block-size:calc(100dvh - 24px);
 }
 .vitrine #trip-etrn-dialog[data-etrn-status-view] [data-etrn-form] { max-block-size:calc(100dvh - 26px); }
-.vitrine #ezz-dialog[data-ezz-compare] [data-ezz-form] { max-block-size:calc(100dvh - 26px); }
-.vitrine [data-ezz-comparison] .ws-table :is(th,td) { white-space:normal; overflow-wrap:anywhere; }
-.vitrine [data-ezz-comparison] thead th:first-child { width:20%; }
 .vitrine #trip-etrn-dialog[data-etrn-status-view] .modal-body { scrollbar-gutter:auto; }
 #trip-etrn-dialog [data-etrn-fields] > p { margin:0 0 8px; }
 #trip-etrn-dialog [data-etrn-history] h3 { margin:8px 0 4px; font-size:inherit; }
@@ -4925,6 +4922,11 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) .modal-foot { padding-block:8px; }
 .vitrine :is(#trip-etrn-dialog,#ezz-dialog) .modal-body { gap:6px; padding-block:6px; }
 #ezz-dialog [data-ezz-fields]:not(:empty) + [data-ezz-history] { margin-block-start:8px; }
+#ezz-dialog [data-ezz-history-discrepancy] { color:var(--danger-text); font-weight:700; }
+#ezz-dialog [data-ezz-history] tr:has([data-ezz-history-discrepancy]) td { vertical-align:top; white-space:normal; overflow-wrap:anywhere; }
+#ezz-dialog [data-ezz-history] td:has([data-ezz-history-discrepancy]) > div { margin-block-start:3px; }
+#ezz-dialog [data-ezz-history] table:has([data-ezz-history-discrepancy]) th:first-child { width:10%; }
+#ezz-dialog [data-ezz-history] table:has([data-ezz-history-discrepancy]) th:last-child { width:25%; }
 #ezz-dialog [data-ezz-provider-inline]:not(:has(> a:not([hidden]))) { display:none; }
 #ezz-dialog [data-ezz-provider-inline] > a { font-weight:700; text-decoration:none; }
 :is(#trip-etrn-dialog,#ezz-dialog) :is([data-etrn-fields],[data-ezz-fields]) { --control-h:28px; }

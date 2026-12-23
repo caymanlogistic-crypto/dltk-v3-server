@@ -148,7 +148,7 @@ function workspace_ezz_discrepancy_comparison(array $trip,array $candidate,array
         $before=$fromIssue && $issued[$field]!==$currentKeys[$field] ? $issued[$field] : $current[$field];
         $rows[]=['field'=>$label,'assigned'=>$before,'confirmed'=>$confirmed[$field]??''];
     }
-    return ['fromIssue'=>$fromIssue,'rows'=>$rows];
+    return $rows;
 }
 
 function workspace_ezz_replacement_changed(array $trip,array $current,array $candidate): bool {
