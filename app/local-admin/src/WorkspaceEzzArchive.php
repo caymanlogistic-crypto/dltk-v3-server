@@ -237,10 +237,7 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
         $history[]=['title'=>'Т2','state'=>$status,'label'=>workspace_ezz_status_label($status),'reason'=>'','observedAt'=>$archive['statusObservedAt']];
     }
     usort($history,static fn(array $a,array $b): int=>strtotime($a['observedAt'])<=>strtotime($b['observedAt']));
-    foreach ($history as $index=>&$event) {
-        $event['revision']=$index+1;
-        if ($discrepancy && ($event['state']??null)==='accepted') $event['signedAt']??=null;
-    }
+    foreach ($history as $index=>&$event) $event['revision']=$index+1;
     unset($event);
     $url=null;
     if (!empty($archive['documentId']) && in_array('superadmin',workspace_current_role_codes(),true)) {

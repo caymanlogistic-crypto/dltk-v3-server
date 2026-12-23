@@ -357,6 +357,7 @@ function workspace_ezz_history_discrepancy(array $history,?array $comparison,?st
     }
     $history[$signed]['label']='Подписано с расхождениями';
     $history[$signed]['comparison']=$comparison;
+    $history[$signed]['signedAt']??=null;
     return $history;
 }
 

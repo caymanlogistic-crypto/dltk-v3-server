@@ -316,5 +316,9 @@ check_ezz_reply($history[0]===$sentEvent && count($history)===2 && $history[1]['
 $history=workspace_ezz_history_discrepancy([$sentEvent],$comparison,'2026-12-23T00:00:00Z');
 check_ezz_reply($history[1]['title']==='Т2' && $history[1]['comparison']===$comparison && $history[1]['signedAt']===null,
     'A verified external T2 is shown without a signing time when only its observation time is known.');
+$observedEvent=array_diff_key($signedEvent,['signedAt'=>true])+['observedAt'=>'2026-12-23T00:00:00Z'];
+$history=workspace_ezz_history_discrepancy([$sentEvent,$observedEvent],$comparison,null);
+check_ezz_reply(count($history)===2 && $history[1]['signedAt']===null,
+    'The time a known T2 was observed is not shown as its signing time.');
 
 echo "EZZ carrier reply checks passed\n";
