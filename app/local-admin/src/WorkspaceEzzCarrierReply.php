@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTripExpenseVat.php';
+
 function workspace_ezz_trip_snapshot(array $trip): string {
     $values=$trip['values'];
     $cells=wquery("SELECT field_key,revision FROM cell_versions WHERE record_id=?

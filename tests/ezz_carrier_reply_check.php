@@ -2,7 +2,6 @@
 declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceEzz.php';
-require_once __DIR__.'/../app/local-admin/src/WorkspaceTripExpenseVat.php';
 
 function check_ezz_reply(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
