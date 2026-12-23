@@ -204,7 +204,9 @@ function workspace_trip_etrn_diadoc_xml(array $f): string {
         foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) unset($values[$side.$part]);
     }
     foreach ($values as $name=>$value) workspace_trip_etrn_diadoc_validate($name,$value);
-    if ($f['loadingArrival']!=='' && $f['loadingDeparture']!=='' && $f['loadingDeparture']<$f['loadingArrival']) {
+    $arrival=workspace_trip_etrn_loading_timestamp($f['loadingArrival']);
+    $departure=workspace_trip_etrn_loading_timestamp($f['loadingDeparture']);
+    if ($arrival!==null && $departure!==null && $departure<$arrival) {
         throw new ApiError('etrn_field','Убытие с погрузки раньше прибытия.',422,['field'=>'loadingDeparture']);
     }
     $date=static fn(string $value): string=>$value==='' ? '' : (new DateTimeImmutable($value))->format('d.m.Y');

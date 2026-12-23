@@ -372,7 +372,27 @@
     if (!issuerAction) {
       save.disabled = state.busy || (editable && (Boolean(state.preparationValidation) || state.preparationReadiness!==100));
     }
-    if (state.result.canPrepareAndSignT1) send.disabled = save.disabled;
+    renderSigningAvailability(state);
+  }
+
+  function signingTimeErrors(state) {
+    const times = loadingTimeFields.map(name=>state.inputs.get(name)?.value() ?? state.result.fields[name]?.value ?? '');
+    const errors = new Set(loadingTimeFields.filter((name,index)=>{
+      const value = times[index];
+      if (!/^20\d{2}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(value)) return true;
+      const time = new Date(value+'Z');
+      return !Number.isFinite(time.getTime()) || time.toISOString().slice(0,16)!==value.slice(0,16);
+    }));
+    const [,arrival,departure] = loadingTimeFields;
+    const withSeconds = value=>value.length===16 ? value+':00' : value;
+    if (!errors.has(arrival) && !errors.has(departure) && withSeconds(times[2])<withSeconds(times[1])) errors.add(departure);
+    return errors;
+  }
+
+  function renderSigningAvailability(state,errors = signingTimeErrors(state)) {
+    if (!send.hidden && !state.result.sendT1Pending) {
+      send.disabled = state.busy || state.preparationReadiness!==100 || errors.size!==0;
+    }
   }
 
   function renderActions(state) {
@@ -588,7 +608,7 @@
         section.append(observerField);
       }
       if (visible.length) {
-        state.progress.push({names:visible,element:progress});
+        state.progress.push({names:visible,element:progress,signingTimes:names===loadingTimeFields});
         fields.append(section);
       }
     }
@@ -693,7 +713,8 @@
         && !wrapper.contains(document.activeElement);
     }
     for (const side of state.addressControls.keys()) paintAddress(state,side);
-    for (const {names,element} of state.progress) {
+    const timeErrors = signingTimeErrors(state);
+    for (const {names,element,signingTimes} of state.progress) {
       const route = names.some(name=>Object.hasOwn(addressLabels,name));
       let total = route ? Object.keys(addressLabels).length : 0;
       let filled = 0, invalidOptional = false;
@@ -701,9 +722,9 @@
         const input = document.getElementById('trip-etrn-'+name);
         const field = state.result.fields[name];
         const current = value(name);
-        const mandatory = !inactive.has(name) && required(name);
+        const mandatory = !inactive.has(name) && (signingTimes || required(name));
         const review = Boolean(field.confirmPartyIdentity) && (current===field.value || !current);
-        const issue = !inactive.has(name) && (state.fieldErrors.has(name) || review);
+        const issue = !inactive.has(name) && (signingTimes ? timeErrors.has(name) : state.fieldErrors.has(name) || review);
         if (input) {
           const invalid = mandatory && !current || issue || state.fieldErrors.has(name) && (
             directoryFields.has(name) || prefilledFields.has(name) || Boolean(state.result.directorySources?.[name])
@@ -726,6 +747,13 @@
           if (current && !issue) filled++;
         } else if (issue) invalidOptional = true;
       }
+      if (signingTimes) {
+        const complete = timeErrors.size===0;
+        element.dataset.etrnSigningStatus = '';
+        element.textContent = complete ? 'Можно подписать' : 'Заполнить для подписания (доступен только черновик)';
+        element.classList.toggle('is-complete',complete);
+        continue;
+      }
       const checking = !route && names.some(name=>state.preparationValidation?.pending.has(name));
       const complete = filled===total && !invalidOptional && !checking;
       const percent = complete ? 100 : total ? Math.min(99,Math.floor(100*filled/total)) : 99;
@@ -734,6 +762,7 @@
         : 'Заполнено '+filled+' из '+total+' обязательных полей, '+percent+'%'+(checking ? ', проверка полей' : ''));
       element.classList.toggle('is-complete',complete);
     }
+    renderSigningAvailability(state,timeErrors);
   }
 
   function renderAddress(state,side,field) {
@@ -1087,9 +1116,9 @@
     button.toggleAttribute('data-etrn-readiness',hasReadiness);
     button.toggleAttribute('data-etrn-complete',ready);
     if (hasReadiness) button.setAttribute('aria-label',ready
-      ? 'ЭТрН готова к выпуску, 100%, открыть карточку' : 'Готовность ЭТрН '+readiness+'%, открыть карточку');
+      ? 'ЭТрН готова к сохранению черновика, 100%, открыть карточку' : 'Готовность ЭТрН '+readiness+'%, открыть карточку');
     else button.removeAttribute('aria-label');
-    if (ready) button.title = 'Готово к выпуску ЭТрН';
+    if (ready) button.title = 'Можно сохранить черновик ЭТрН';
     else button.removeAttribute('title');
     const cell = button.closest('td');
     const fill = result.statusCell.fill;
@@ -1279,7 +1308,7 @@
         active.fieldErrors.add(name);
       }
       event.target.title = event.target.value.length>35 ? event.target.value : '';
-      schedulePreparationValidation(active,name);
+      if (!loadingTimeFields.includes(name)) schedulePreparationValidation(active,name);
     }
     if (active.progress?.length) updateProgress(active);
   }
@@ -1565,15 +1594,9 @@
       }
       return;
     }
-    if (!(state?.result?.canSendT1 || state?.result?.canPrepareAndSignT1) || state.busy || sendDialog.open) return;
+    if (!(state?.result?.canSendT1 || state?.result?.canPrepareAndSignT1) || send.disabled || state.busy || sendDialog.open) return;
     const direct = state.result.canPrepareAndSignT1;
     const [plan,arrival,departure] = loadingTimeFields.map(name=>state.inputs.get(name)?.value() || '');
-    if (direct && (!plan || !arrival || !departure || departure<arrival)) {
-      const field = !plan ? 'loadingPlan' : !arrival ? 'loadingArrival' : 'loadingDeparture';
-      showError(departure && arrival && departure<arrival ? 'Убытие с погрузки раньше прибытия.'
-        : 'Заполните дату и время в блоке «Время погрузки».',state.inputs.get(field)?.input);
-      return;
-    }
     error.hidden = true;
     sendDescription.textContent = ['Рейс '+state.result.row,state.result.container].filter(Boolean).join(' · ')
       + '. Сверьте фактические дату и время прибытия и убытия перед подписью.';

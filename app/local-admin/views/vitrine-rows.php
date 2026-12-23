@@ -114,7 +114,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
               <?php if ($letter==='DY' && !empty($row['tripEtrnAction']) && !$exportTripValues): ?>
               <button type="button" data-trip-etrn-record="<?= $row['tripEtrnAction'] ?>"
                       <?php if (isset($row['etrnReadiness'])): ?>
-                      data-etrn-readiness aria-label="<?= $escape($row['etrnReadiness']===100 ? 'ЭТрН готова к выпуску, 100%, открыть карточку' : 'Готовность ЭТрН '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['etrnReadiness']===100 ? ' data-etrn-complete title="Готово к выпуску ЭТрН"' : '' ?>
+                      data-etrn-readiness aria-label="<?= $escape($row['etrnReadiness']===100 ? 'ЭТрН готова к сохранению черновика, 100%, открыть карточку' : 'Готовность ЭТрН '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['etrnReadiness']===100 ? ' data-etrn-complete title="Можно сохранить черновик ЭТрН"' : '' ?>
                       <?php endif; ?>
                       aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><span data-etrn-status-label<?= isset($row['etrnReadiness']) ? ' class="vitrine-tariff-back"' : '' ?>><?= $escape($row['values']['DY']) ?></span></button>
               <?php else: ?><?= $escape($value) ?><?php endif; ?>

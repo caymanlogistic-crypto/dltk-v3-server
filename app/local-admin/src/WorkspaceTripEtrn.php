@@ -555,7 +555,7 @@ function workspace_trip_etrn_contract_selection(array $form,array $effective,mix
     return ['choice'=>$choice,'expected'=>['ref'=>workspace_contract_preferred($choice['party'],$choice['org'],$choice['kind'])]];
 }
 
-const WORKSPACE_ETRN_FIELDS_FOR_LATER=['loadingArrival','loadingDeparture','directives','redirectPhone','loadingOwnerPhone'];
+const WORKSPACE_ETRN_FIELDS_FOR_LATER=[...WORKSPACE_ETRN_SIGNING_TIME_FIELDS,'directives','redirectPhone','loadingOwnerPhone'];
 
 function workspace_trip_etrn_preparation_rules(array $fields): array {
     $rules=['forwarder'=>[]];
@@ -710,7 +710,7 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     $readiness=workspace_trip_etrn_draft_readiness($fields,$effective,$confirmation,workspace_trip_etrn_identity()['inn'],
         $invalidFields,$missingFields,$restricted,$draftSources['confirmedAddresses']);
     if ($invalidEdits) {
-        $readiness=min($readiness,99);
+        if (array_diff($invalidEdits,WORKSPACE_ETRN_SIGNING_TIME_FIELDS)) $readiness=min($readiness,99);
         $invalidFields=array_values(array_unique([...$invalidFields,...$invalidEdits]));
     }
     $transportKeys=array_intersect_key(WORKSPACE_ETRN_TRANSPORT_DEFAULTS,$fields);
@@ -922,7 +922,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     if ($editable || $draftLocked) $values=workspace_trip_etrn_phone_values($values,$definitions);
     if ($draftSnapshot) {
         $values=array_replace($values,array_intersect_key($draftSnapshot,$definitions));
-        foreach (['loadingArrival','loadingDeparture'] as $name) $values[$name]=$draftSnapshot[$name]??'';
+        foreach (WORKSPACE_ETRN_SIGNING_TIME_FIELDS as $name) $values[$name]=$draftSnapshot[$name]??'';
         $previous=$requiredConfirmation=[];
     }
     $partyUpdates=$editable && $projection===null ? workspace_trip_etrn_catalog_candidates($partyCards,$sources+$observerSources,
@@ -1423,7 +1423,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         foreach ($definitions as $name=>[$label,,$required]) {
             $side=workspace_trip_etrn_address_part_side($name);
             if ($side!=='' && $addressModes[$side]!=='structured') continue;
-            if (($required || in_array($name,$requiredDiadoc,true)
+            if (($required || in_array($name,$requiredDiadoc,true) || in_array($name,WORKSPACE_ETRN_SIGNING_TIME_FIELDS,true)
                 || isset($pairConfirmation[$name]) && workspace_trip_etrn_pair_active($name,$effective)
                 || ($effective['forwarder']??'')==='Да' && in_array($name,['customer','customerInn','customerContract'],true))
                 && ($effective[$name]??'')==='') $missing[]=$label;
@@ -1439,7 +1439,10 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $draftIssue=$diadocXml=null;
         if ($konturReady) {
             try {
-                $diadocXml=workspace_trip_etrn_diadoc_xml($effective+['container'=>$form['container']]);
+                $draftFields=$effective;
+                foreach (workspace_trip_etrn_signing_time_errors($effective) as $name=>$issue) $draftFields[$name]='';
+                $diadocXml=workspace_trip_etrn_diadoc_xml($draftFields+['container'=>$form['container']]);
+                if ($draftFields!==$effective) $missing[]='Время погрузки';
             } catch (ApiError $error) {
                 if ($error->publicCode!=='etrn_field') throw $error;
                 $draftIssue=$error->publicMessage;
@@ -1467,7 +1470,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $savedIdentities=array_replace($previousInput['partyIdentities']??[],array_intersect_key($identities,$manual));
         $documentInput=['sourceRevision'=>$form['sourceRevision'],'manualSources'=>array_intersect_key($savedSources,$stored),
             'partyIdentities'=>array_intersect_key($savedIdentities,$stored),'pairConfirmation'=>$pairConfirmation,
-            'fields'=>($next==='local' || !$missing || $konturReady) ? $effective : null,
+            'fields'=>$konturReady ? $draftFields : (($next==='local' || !$missing) ? $effective : null),
             'observerParties'=>$observerDetails,'container'=>$form['container'],'fixedTractor'=>true,
             'directoryAddressSources'=>[]];
         if ($identity['demo']) $documentInput['commonDefaults']=$previousInput['commonDefaults']??[];

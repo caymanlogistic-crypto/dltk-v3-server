@@ -295,6 +295,26 @@ expect_etrn(workspace_trip_etrn_loading_times('2026-12-22','21:00–22:00','Сл
     'loadingPlan'=>'2026-12-22T21:00','loadingArrival'=>'','loadingDeparture'=>'',
 ], 'Take the start from a time interval and leave actual times blank for a slot request');
 $loadingTimes=workspace_trip_etrn_loading_times('2026-12-22','9:15','20.12.26');
+$draftWithoutTimes=['cargoName'=>'Груз']+array_fill_keys(WORKSPACE_ETRN_SIGNING_TIME_FIELDS,'');
+$draftTimeFields=array_map(static fn(string $value): array=>['value'=>$value],$draftWithoutTimes);
+expect_etrn(workspace_trip_etrn_readiness($draftTimeFields,$draftWithoutTimes,invalidFields:$bad,missingFields:$missing)===100
+    && $bad===[] && $missing===[],'Draft readiness excludes all three signing times.');
+expect_etrn(array_keys(workspace_trip_etrn_signing_time_errors($draftWithoutTimes))===WORKSPACE_ETRN_SIGNING_TIME_FIELDS,
+    'Signing requires all three dates and times.');
+$signingTimes=workspace_trip_etrn_loading_times('2026-12-22','9:15','с 21 до 00 - 20.12.26');
+expect_etrn(workspace_trip_etrn_signing_time_errors(array_replace($signingTimes,['loadingArrival'=>'2026-12-20T00:00:00']))===[],
+    'Equivalent minute and second precision times pass.');
+workspace_trip_etrn_validate_draft_field('loadingArrival','2026-12-20T00:00:00');
+workspace_trip_etrn_diadoc_xml(array_replace($signingTimes,['loadingArrival'=>'2026-12-20T00:00:00']));
+$reversedTimes=array_replace($signingTimes,['loadingDeparture'=>'2026-12-19T23:59']);
+expect_etrn(array_keys(workspace_trip_etrn_signing_time_errors($reversedTimes))===['loadingDeparture'],
+    'Reject a departure before arrival when signing.');
+try {
+    workspace_trip_etrn_kontur_require_signing_times($draftWithoutTimes);
+    throw new RuntimeException('An incomplete draft could be signed.');
+} catch (ApiError $error) {
+    expect_etrn($error->publicCode==='etrn_field' && $error->details['field']==='loadingPlan','The signing API requires the plan.');
+}
 $arrivalEdit=['loadingArrival'=>'2026-12-20T08:30'];
 [$effective]=workspace_trip_etrn_effective_fields($loadingTimes,[],[],[],$arrivalEdit);
 expect_etrn($effective['loadingDeparture']===$arrivalEdit['loadingArrival'],'Default departure follows arrival on the server');
