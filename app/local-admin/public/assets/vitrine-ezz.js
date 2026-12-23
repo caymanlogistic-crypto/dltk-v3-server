@@ -646,8 +646,6 @@
     fieldHelp.get(dialog).helper.close();
     const control = {id: button.dataset.ezzOpen, button, load:new AbortController(), fields:new Map(), sections:new Map(), saving:false};
     controls.set(dialog, control);
-    const form = dialog.querySelector('[data-ezz-form]');
-    delete form.dataset.ezzLoaded;
     dialog.querySelector('[data-ezz-fields]').replaceChildren();
     const summary = dialog.querySelector('[data-ezz-summary]');
     summary.textContent = '';
@@ -662,22 +660,29 @@
     dialog.querySelector('[data-ezz-rollback]').hidden = true;
     dialog.querySelector('[data-ezz-action-cancel]').hidden = true;
     dialog.querySelector('[data-ezz-send]').hidden = true;
-    dialog.showModal();
+    let shown=false;
+    const isCurrent=()=>dialog.isConnected && controls.get(dialog)===control && !control.load.signal.aborted && (!shown || dialog.open);
+    const show=()=>{
+      if (!isCurrent() || shown) return;
+      dialog.showModal();
+      shown=true;
+    };
+    const loadingTimer=setTimeout(show,200);
     try {
       const model = await request(detailUrl(dialog, control.id), undefined, control.load.signal);
-      if (dialog.open && controls.get(dialog) === control) {
-        const motion = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
-        const loadingHeight = motion ? form.offsetHeight : 0;
+      if (isCurrent()) {
+        show();
         render(dialog, model);
-        if (motion && loadingHeight !== form.offsetHeight) {
-          form.style.setProperty('--ezz-loading-height', loadingHeight+'px');
-          form.dataset.ezzLoaded = '';
-        }
         if (model.preview && model.loadingOwnerLookup && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
         if (model.remoteRefresh) void refresh();
       }
     } catch (error) {
-      if (dialog.open && controls.get(dialog) === control) setStatus(dialog, error.message);
+      if (isCurrent()) {
+        setStatus(dialog, error.message);
+        show();
+      }
+    } finally {
+      clearTimeout(loadingTimer);
     }
   }
 
