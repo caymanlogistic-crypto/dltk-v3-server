@@ -98,20 +98,22 @@ expect_etrn($equipment['vehicleOwnership']==='4' && $equipment['vehicleMaxWeight
     'Confirmed fields and manual edits override the defaults');
 [$equipment,,,, $defaults]=workspace_trip_etrn_effective_fields($assigned,[],[],[],
     ['vehicleType'=>'Грузовой автомобиль','vehicleCapacity'=>'80','trailer'=>'','vehicleOwnership'=>'3']);
-expect_etrn($defaults===[] && $equipment['vehicleOwnership']==='3' && !isset($equipment['vehicleMaxWeight'])
+expect_etrn($defaults===['vehicleMaxWeight'=>'14'] && $equipment['vehicleOwnership']==='3' && $equipment['vehicleMaxWeight']==='14'
     && $equipment['vehicleType']==='Седельный тягач' && $equipment['vehicleCapacity']==='0',
     'Changing the assignment cannot override fixed fields and removes the trailer defaults');
 $otherTractor=array_replace($assigned,['vehicleType'=>'Грузовой автомобиль','vehicleCapacity'=>'62','trailerCapacity'=>'80']);
 [$equipment,$previous]=workspace_trip_etrn_effective_fields($otherTractor,['vehicleCapacity'=>'current'],
     ['vehicleCapacity'=>'85'],['manualSources'=>['vehicleCapacity'=>'old']]);
 expect_etrn($equipment['vehicleType']==='Седельный тягач' && $equipment['vehicleCapacity']==='0'
-    && $equipment['trailerCapacity']==='80' && !isset($previous['vehicleCapacity']),
-    'Confirmed source data and former manual values do not override the fixed tractor fields');
+    && $equipment['vehicleMaxWeight']==='14' && $equipment['trailerCapacity']==='80' && !isset($previous['vehicleCapacity']),
+    'Use the weight default when signed T2 supplies a vehicle type but no weight.');
+[$equipment]=workspace_trip_etrn_effective_fields($otherTractor+['vehicleMaxWeight'=>'17.5'],[],[],[]);
+expect_etrn($equipment['vehicleMaxWeight']==='17.5','Keep a weight supplied by signed T2.');
 [$equipment]=workspace_trip_etrn_effective_fields($assigned,[],['vehicleType'=>'Грузовой автомобиль'],
     ['partyIdentities'=>['vehicleType'=>hash('sha256',wjson($assigned['vehicle']))]]);
 expect_etrn($equipment['vehicleType']==='Седельный тягач' && $equipment['vehicleCapacity']==='0'
-    && !isset($equipment['vehicleMaxWeight']),
-    'A legacy manual type still preserves the previous payload eligibility');
+    && $equipment['vehicleMaxWeight']==='14',
+    'A legacy manual type does not suppress the tractor weight default.');
 [$equipment]=workspace_trip_etrn_effective_fields([],[],[],[]);
 expect_etrn($equipment===WORKSPACE_ETRN_FIXED_TRACTOR,'The fixed fields are available before a plate is assigned');
 [$equipment]=workspace_trip_etrn_effective_fields($otherTractor,[],[],[],fixTractor:false);
