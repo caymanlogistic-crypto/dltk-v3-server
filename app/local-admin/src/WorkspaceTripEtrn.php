@@ -11,6 +11,7 @@ require_once __DIR__.'/WorkspaceDirectoryAddressNormalization.php';
 require_once __DIR__.'/WorkspaceTripEtrnDirectoryChanges.php';
 require_once __DIR__.'/WorkspaceTripEtrnDiadoc.php';
 require_once __DIR__.'/WorkspaceTripEtrnKontur.php';
+require_once __DIR__.'/WorkspaceTripEtrnKonturSend.php';
 require_once __DIR__.'/WorkspaceTripEtrnSigning.php';
 
 const WORKSPACE_ETRN_ISSUERS=['dltk'=>'ДЛТК','client'=>'Клиент'];
@@ -843,7 +844,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     }
     $sentAddresses=[];
     foreach ($sentEzzFields as $name=>$value) {
-        if (($sources[$name]??'')!=='' && ($name!=='loadingPlan' || ($sourceLabels[$name]??'')==='C «Слот рейса»')) continue;
+        if ($name==='loadingPlan' || ($sources[$name]??'')!=='') continue;
         $sources[$name]=$value;
         unset($sourceCatalogs[$name]);
         $sourceLabels[$name]='Отправленный Т1 ЭЗЗ';
@@ -921,6 +922,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     if ($editable || $draftLocked) $values=workspace_trip_etrn_phone_values($values,$definitions);
     if ($draftSnapshot) {
         $values=array_replace($values,array_intersect_key($draftSnapshot,$definitions));
+        foreach (['loadingArrival','loadingDeparture'] as $name) $values[$name]=$draftSnapshot[$name]??'';
         $previous=$requiredConfirmation=[];
     }
     $partyUpdates=$editable && $projection===null ? workspace_trip_etrn_catalog_candidates($partyCards,$sources+$observerSources,
@@ -1083,6 +1085,10 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'draftService'=>$kontur ? 'Контур.Логистика' : ($diadoc ? 'Диадок' : null),
         'diadocDraft'=>workspace_trip_etrn_diadoc_is_linked($doc),
         'konturDraft'=>$konturDraft,
+        'canPrepareAndSignT1'=>$editable && workspace_trip_etrn_kontur_send_enabled(),
+        'canSendT1'=>$canDraft && $konturDraft && ($stage['state']??null)==='new' && empty($documentInput['konturSendAttempt'])
+            && workspace_trip_etrn_kontur_send_enabled(),
+        'sendT1Pending'=>$konturDraft && !empty($documentInput['konturSendAttempt']),
         'konturDraftDeleted'=>($stage['state']??null)==='draft-deleted',
         'diadocPartial'=>($konturDraft || workspace_trip_etrn_diadoc_is_linked($doc))
             && !empty($documentInput['diadocPartial'])];
@@ -1155,12 +1161,17 @@ function workspace_trip_etrn_discard(array $table,array $record,array $current):
 
 function workspace_trip_etrn_save(array $table,array $record,array $body,?callable $diadocRequest=null,?callable $konturRequest=null): array {
     workspace_role_matrix_require('trip.etrn.prepare');
-    $lock='dltk-etrn-'.substr(hash('sha256',runtime_config()['DB_NAME'].'/'.$record['id']),0,40);
+    return workspace_trip_etrn_with_document_lock((int)$record['id'],static fn(): array=>
+        workspace_trip_etrn_save_locked($table,$record,$body,$diadocRequest,$konturRequest));
+}
+
+function workspace_trip_etrn_with_document_lock(int $recordId,callable $operation): array {
+    $lock='dltk-etrn-'.substr(hash('sha256',runtime_config()['DB_NAME'].'/'.$recordId),0,40);
     if ((int)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1) {
         throw new ApiError('etrn_busy','Запрос по этому черновику ещё выполняется. Повторите проверку.',409);
     }
     try {
-        return workspace_trip_etrn_save_locked($table,$record,$body,$diadocRequest,$konturRequest);
+        return $operation();
     } finally {
         wquery('SELECT RELEASE_LOCK(?)',[$lock]);
     }
@@ -1425,9 +1436,13 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $next=$konturReady || ($intent==='save' && $identity['demo'] && !$missing) ? 'pending' : 'local';
         $actor=(int)workspace_current_user()['id'];
         $savedSources=array_replace($previousInput['manualSources']??[],array_intersect_key($manualSources,$manual));
-        if (isset($savedSources['loadingPlan'],$manualSources['legacyLoadingPlan'])
-            && $savedSources['loadingPlan']===$manualSources['legacyLoadingPlan']) {
+        if (isset($savedSources['loadingPlan']) && in_array($savedSources['loadingPlan'],
+            [$manualSources['legacyLoadingPlan']??null,$manualSources['legacySlotLoadingPlan']??null],true)) {
             $savedSources['loadingPlan']=$manualSources['loadingPlan'];
+        }
+        foreach (['loadingArrival','loadingDeparture'] as $name) {
+            if (isset($savedSources[$name],$manualSources['legacyLoadingFacts'])
+                && $savedSources[$name]===$manualSources['legacyLoadingFacts']) $savedSources[$name]=$manualSources[$name];
         }
         $savedIdentities=array_replace($previousInput['partyIdentities']??[],array_intersect_key($identities,$manual));
         $documentInput=['sourceRevision'=>$form['sourceRevision'],'manualSources'=>array_intersect_key($savedSources,$stored),
@@ -1816,7 +1831,7 @@ function workspace_trip_etrn_verify_edo_address(string $address,?callable $read,
 }
 
 function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $suggestAddress=null,?callable $findAddressByFias=null,
-    ?callable $diadocRequest=null,?callable $konturRequest=null): never {
+    ?callable $diadocRequest=null,?callable $konturRequest=null,?callable $sendRequest=null): never {
     require_once __DIR__.'/Vitrine.php';
     $table=workspace_table('vyvoz');
     workspace_trip_etrn_require($table);
@@ -1858,6 +1873,9 @@ function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $
         'syncParties'=>workspace_trip_etrn_sync_parties($table,$record,$body),
         'setIssuer'=>workspace_trip_etrn_set_issuer($table,$record,$body),
         'trialSign'=>workspace_trip_etrn_trial_sign($table,$record,$body),
+        'prepareSendT1'=>workspace_trip_etrn_kontur_prepare_send($table,$record,$body,$sendRequest),
+        'sendT1'=>workspace_trip_etrn_kontur_submit_send($table,$record,$body,$sendRequest),
+        'checkSendT1'=>workspace_trip_etrn_kontur_recheck_send($table,$record,$sendRequest),
         default=>workspace_trip_etrn_save($table,$record,$body,$diadocRequest,$konturRequest),
     }));
 }
