@@ -1039,6 +1039,21 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     if (workspace_can('field',WORKSPACE_TRIP_OBSERVER_EDO_COLUMN,'view',$table['id'])) {
         $publicObserverFields+=['participantId'=>true,'operator'=>true];
     }
+    $signingEnabled=$projection===null && ($editable || $konturDraft) && workspace_trip_etrn_kontur_send_enabled();
+    $signingRestricted=false;
+    if ($signingEnabled) {
+        $hasObservers=$editable
+            ? trim(workspace_string($trip['AG']??''))!=='' || (bool)workspace_trip_ordered_party_ids('AG',$trip)
+            : !empty($documentInput['observerParties']);
+        $observersRestricted=false;
+        if ($hasObservers) {
+            $observerCatalog=vitrine_catalog_links($table)['AG']['id']??null;
+            $observersRestricted=!isset($fields['observers'],$publicObserverFields['participantId']) || !$observerCatalog
+                || !workspace_can('catalog',(string)$observerCatalog,'view',$table['id']);
+        }
+        $signingRestricted=$restricted || workspace_trip_etrn_kontur_signing_restricted(
+            $editable ? $values : $draftSnapshot,$fields,$observersRestricted);
+    }
     $carrierCard=$partyCards['carrier']??null;
     $carrierNameLookup=$editable && $projection===null && $carrierCard && $carrierCard['official']===''
         && workspace_carrier_fleet_can_edit($carrierCard['catalogId'])
@@ -1085,9 +1100,10 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'draftService'=>$kontur ? 'Контур.Логистика' : ($diadoc ? 'Диадок' : null),
         'diadocDraft'=>workspace_trip_etrn_diadoc_is_linked($doc),
         'konturDraft'=>$konturDraft,
-        'canPrepareAndSignT1'=>$editable && workspace_trip_etrn_kontur_send_enabled(),
+        'signingRestricted'=>$signingRestricted,
+        'canPrepareAndSignT1'=>$editable && $signingEnabled && !$signingRestricted,
         'canSendT1'=>$canDraft && $konturDraft && ($stage['state']??null)==='new' && empty($documentInput['konturSendAttempt'])
-            && workspace_trip_etrn_kontur_send_enabled(),
+            && $signingEnabled && !$signingRestricted,
         'sendT1Pending'=>$konturDraft && !empty($documentInput['konturSendAttempt']),
         'konturDraftDeleted'=>($stage['state']??null)==='draft-deleted',
         'diadocPartial'=>($konturDraft || workspace_trip_etrn_diadoc_is_linked($doc))

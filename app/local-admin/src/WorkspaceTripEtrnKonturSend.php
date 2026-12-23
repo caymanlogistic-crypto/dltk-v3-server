@@ -7,12 +7,20 @@ function workspace_trip_etrn_kontur_send_enabled(): bool {
     return workspace_trip_etrn_kontur_enabled() && (runtime_config()['TRIP_ETRN_KONTUR_SEND_ENABLED']??null)==='1';
 }
 
+function workspace_trip_etrn_kontur_signing_restricted(array $values,array $visibleFields,bool $observersRestricted): bool {
+    $hidden=array_diff_key(array_intersect_key($values,WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS),$visibleFields);
+    return $observersRestricted || (bool)array_filter($hidden,static fn(mixed $value): bool=>$value!==null && $value!=='');
+}
+
 function workspace_trip_etrn_kontur_sendable(array $table,array $record,mixed $revision): array {
     workspace_role_matrix_require('trip.etrn.prepare');
     if (!workspace_trip_etrn_kontur_send_enabled()) {
         throw new ApiError('etrn_send','Отправка ЭТрН из ЛК отключена.',403);
     }
     $form=workspace_trip_etrn_view($table,$record,loadContracts:false,loadDirectoryFields:false);
+    if ($form['signingRestricted']) {
+        throw new ApiError('forbidden','Для подписи Т1 нужен доступ ко всем заполненным полям документа.',403);
+    }
     $doc=workspace_trip_etrn_document((int)$record['id']);
     if (!$doc || $form['revision']!==$revision || (int)$doc['revision']!==$revision || !$form['canSendT1']) {
         throw new ApiError('etrn_send','Откройте актуальный неподписанный черновик Т1.',409);
