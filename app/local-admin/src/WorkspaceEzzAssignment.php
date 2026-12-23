@@ -36,7 +36,8 @@ function workspace_ezz_archive_title(ZipArchive $zip,array $entities,string $id)
     return null;
 }
 
-function workspace_ezz_archive_assignment(array $source): ?array {
+function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatureId=null): ?array {
+    $carrierSignatureId=null;
     if (empty($source['archive_version']) || !class_exists(ZipArchive::class)) return null;
     $path=diadoc_archive_path($source['box_id'],$source['message_id'],$source['archive_version']);
     $zip=new ZipArchive();
@@ -85,6 +86,8 @@ function workspace_ezz_archive_assignment(array $source): ?array {
         if ($xml===null) return $assignment;
         $parsed=workspace_ezz_reply_parse($xml,(string)$root['ИдФайл']);
         if ($parsed['state']==='accepted') {
+            $signature=$reply['carrierSignatureIds'][0];
+            $carrierSignatureId=is_string($signature) ? $signature : null;
             $assignment['dispatch']=workspace_ezz_dispatch($parsed['name'],$parsed['tractor'],$parsed['trailer']);
             $assignment['dispatchValues']=['driver'=>$parsed['name'],'tractor'=>$parsed['tractor'],'trailer'=>$parsed['trailer']];
         }

@@ -344,7 +344,7 @@ function workspace_ezz_history(int $recordId,int $revision): array {
     },$events);
 }
 
-function workspace_ezz_history_discrepancy(array $history,?array $comparison,?string $observedAt): array {
+function workspace_ezz_history_discrepancy(array $history,?array $comparison,?string $observedAt,array $archive=[]): array {
     if ($comparison===null) return $history;
     $signed=null;
     foreach ($history as $index=>$event) {
@@ -357,7 +357,7 @@ function workspace_ezz_history_discrepancy(array $history,?array $comparison,?st
     }
     $history[$signed]['label']='Подписано с расхождениями';
     $history[$signed]['comparison']=$comparison;
-    $history[$signed]['signedAt']??=null;
+    $history[$signed]['signedAt']??=workspace_ezz_archive_signing_time($archive);
     return $history;
 }
 
@@ -529,7 +529,7 @@ function workspace_ezz_endpoint(string $method): never {
     if ($discrepancy) $status='discrepancy';
     $comparison=workspace_ezz_discrepancy_comparison($trip,$selection['comparison']??[],$discrepancy,(int)$table['id']);
     $history=$replacementForm ? [] : workspace_ezz_history_discrepancy(workspace_ezz_history($id,$revision),
-        $comparison,$selection['comparison']['observedAt']??null);
+        $comparison,$selection['comparison']['observedAt']??null,$selection['comparison']??[]);
     $label=workspace_ezz_status_caption($status??($canPreview ? 'preview' : 'preparing'),$discrepancy);
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
     unset($draftSource['contractChoice'],$draftSource['dispatch'],$draftSource['replacement'],$stamp['dispatch']);
