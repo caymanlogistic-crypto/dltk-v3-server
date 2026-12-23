@@ -1254,7 +1254,25 @@
     (event.shiftKey ? stops.at(-1) : stops[0]).focus();
   }
 
+  function cancelPendingOpen(dialog) {
+    const control=controls.get(dialog);
+    if (!control || control.model) return false;
+    control.load.abort();
+    if (dialog.open) dialog.close();
+    else controls.delete(dialog);
+    return true;
+  }
+
+  window.addEventListener('pagehide',()=>cancelPendingOpen(document.querySelector('[data-ezz-dialog]')));
   window.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      const dialog=document.querySelector('[data-ezz-dialog]');
+      if (dialog && !dialog.open && cancelPendingOpen(dialog)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
     if (event.key === 'Tab') {
       const dialog = document.querySelector('[data-ezz-dialog][open]');
       if (dialog) wrapTab(dialog, event);
