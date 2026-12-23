@@ -154,7 +154,7 @@
   };
   const carrierContract = ['contractName','contractNumber','contractDate'];
   const duplicateLabels = {
-    number:'Заявка с этим номером уже есть в загруженных данных.',
+    number:'Этот номер ЭЗЗ уже занят. Укажите свободный номер.',
     container:'По этому контейнеру найдена заявка с другим номером. Сверьте перевозку.'
   };
   const placeDimensions = ['cargoLength','cargoWidth','cargoHeight'];
@@ -317,6 +317,9 @@
       send.title=model.sendEnabled ? '' : 'Подписание и отправка ЭЗЗ ещё не подключены';
     }
     if (model.sendRequiresReview) send.title='Сверьте ЭЗЗ с текущим назначением рейса';
+    if (!model.state && model.duplicate==='number' && !control.sourceChanges) {
+      save.title=send.title=duplicateLabels.number;
+    }
     const status=dialog.querySelector('[data-ezz-status-text]');
     const readinessHint='Заполните обязательные поля до 100%';
     if (model.editable && !model.state && !control.sourceChanges && !control.saving && !control.confirmSend && !control.confirmRollback) {
@@ -327,15 +330,17 @@
   }
 
   function renderErrors(dialog, errors, focus = false) {
+    const {fields, model, sourcePickers}=controls.get(dialog);
     let first;
-    for (const [key, item] of controls.get(dialog).fields) {
-      const issue = errors?.[key];
+    for (const [key, item] of fields) {
+      const issue = key==='number' && !model.state && model.duplicate==='number'
+        ? duplicateLabels.number : errors?.[key];
       const visibleIssue = !focus && issue === requiredHint ? '' : issue;
       setFieldError(item, visibleIssue);
       if (visibleIssue) first ??= item.field;
     }
     updateProgress(dialog);
-    for (const sync of controls.get(dialog).sourcePickers) sync();
+    for (const sync of sourcePickers) sync();
     if (focus && first) {
       first.closest('details').open = true;
       first.focus();
@@ -572,6 +577,9 @@
         () => ['', '1'].includes(value('cargoPlaces')) && value('cargoPackaging') === 'CN');
     }
     renderErrors(dialog, canChangeForm(model) ? model.errors : {});
+    if (!model.state && model.duplicate==='number' && fields.has('number')) {
+      fields.get('number').field.closest('details').open=true;
+    }
     const saveButton=dialog.querySelector('[data-ezz-save]');
     saveButton.hidden = model.preview || (!model.editable && !model.pendingRemote);
     saveButton.textContent = model.pendingRemote ? 'Проверить сохранение' : model.state==='draft' ? 'Сохранить черновик' : 'Черновик';
@@ -716,12 +724,11 @@
           const item=control.fields.get(key);
           if (item && !String(item.read()??'').trim()) item.field.value=value;
         }
-        renderErrors(dialog, result.errors);
         if (checkDuplicate) {
           control.model.duplicate = result.duplicate;
           showState(dialog, control.model);
-          updateProgress(dialog);
         }
+        renderErrors(dialog, result.errors);
       } catch (error) {
         if (isCurrent()) {
           if (!control.validationFailed) notify(error.message);
@@ -733,10 +740,13 @@
   }
 
   async function refreshSources(dialog, control, data) {
+    const enteredNumber=data.number;
+    const validationRevision=control.validationRevision;
     const latest = await request(detailUrl(dialog, control.id));
     if (!latest.editable || latest.revision !== control.model.revision) {
       throw new Error('Черновик уже изменился. Откройте актуальный документ.');
     }
+    if (control.validationRevision!==validationRevision) throw new Error('Поля изменились. Обновите данные рейса ещё раз.');
     const current = latest.sourceStamp;
     const previous = control.sourceStamp;
     const changed = key => current.revision[key] !== previous.revision[key];
@@ -789,7 +799,8 @@
     };
     for (const [group, keys] of Object.entries(sourceFields)) {
       for (const key of keys) {
-        if (!fieldChanged(group,key) || key.startsWith('points.') || (key === 'shipperBox' && latest.state)) continue;
+        if (!fieldChanged(group,key) || key.startsWith('points.') || (key === 'shipperBox' && latest.state)
+          || (key==='number' && latest.replacementToken)) continue;
         data[key] = latest.sourceData[key] || '';
       }
     }
@@ -811,6 +822,12 @@
         return point;
       });
       data.points = [data.points[0], ...stops];
+    }
+    if (latest.replacementNumber && !control.numberEdited) data.number=latest.replacementNumber;
+    if (data.number!==enteredNumber || data.number!==latest.data.number || data.shipperBox!==latest.data.shipperBox) {
+      const checked=await request(dialog.dataset.endpoint,{recordId:control.id,action:'validatePreview',data,checkDuplicate:true});
+      if (control.validationRevision!==validationRevision) throw new Error('Поля изменились. Обновите данные рейса ещё раз.');
+      latest.duplicate=checked.duplicate;
     }
     const fields = changed('unloading') ? latest.sourceFields : control.model.fields;
     const errors = Object.fromEntries(fields.filter(field => field.required && !fieldValue(data, field.key))
@@ -894,6 +911,7 @@
   function draftBody(control,data) {
     return {recordId:Number(control.id),revision:control.model.revision,sourceRevision:control.model.sourceRevision,
       replacementToken:control.model.replacementToken,
+      replacementNumber:control.numberEdited ? null : control.model.replacementNumber,
       sourceReview:control.reviewToken,verifiedFields:[...control.verifiedFields],selectedSources:selectedSources(control),data};
   }
 
@@ -1324,6 +1342,7 @@
     if (control.reviewToken) control.verifiedFields.add(key);
     if (key==='carrierName') control.carrierNameEdited=true;
     if (key==='carrierBox') control.carrierBoxEdited=true;
+    if (key==='number') control.numberEdited=true;
     const input = String(item.read() ?? '').trim();
     for (const [name,selection] of Object.entries(control.selectedSources)) {
       if (!Object.hasOwn(selection.values,key) || selection.values[key] === input) continue;
@@ -1337,7 +1356,7 @@
     if (item.field.matches('input:not([role="combobox"])')) item.field.title = input.length > 35 ? input : '';
     if (item.required && !input && !item.hint.hidden) setFieldError(item, requiredHint);
     else if (item.hint.textContent === requiredHint || item.hint.textContent === reviewHint) setFieldError(item, '');
-    if (canChangeForm(control.model)) schedulePreviewValidation(dialog, control, item.group, key === 'number');
+    if (canChangeForm(control.model)) schedulePreviewValidation(dialog, control, item.group, key==='number' || key==='shipperBox');
     updateProgress(dialog);
     for (const sync of control.sourcePickers) sync();
   }

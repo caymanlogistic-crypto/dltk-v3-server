@@ -132,7 +132,20 @@ function workspace_ezz_duplicate(array $trip,string $number,array $sender): ?str
     $container=vitrine_container_input((string)($trip['values']['H']??''));
     $senderBox=workspace_ezz_archive_guid($sender['boxId']??null);
     if ($senderBox===null || ($number==='' && !$container)) return null;
+    return workspace_ezz_match_numbers(workspace_ezz_existing_numbers($trip,$senderBox,$number,$container??''),$number,$container);
+}
+
+function workspace_ezz_match_numbers(iterable $existing,string $number,?string $container): ?string {
     $match=null;
+    foreach ($existing as $used) {
+        $found=workspace_ezz_duplicate_match($used,$number,$container);
+        if ($found==='number') return $found;
+        $match??=$found;
+    }
+    return $match;
+}
+
+function workspace_ezz_existing_numbers(array $trip,string $senderBox,string $number,string $container): iterable {
     $compactBox=str_replace('-','',$senderBox);
     $local=wquery("SELECT COALESCE(payload_json->>'$.number',payload_json->>'$.data.number') AS number
         FROM trip_ezz_documents WHERE record_id<>? AND box_id IN (?,?) AND message_id IS NOT NULL AND state IS NOT NULL
@@ -141,12 +154,7 @@ function workspace_ezz_duplicate(array $trip,string $number,array $sender): ?str
         JOIN trip_ezz_carrier_replies q USING (record_id) WHERE d.record_id<>? AND q.post_attempted=TRUE
         AND LOWER(COALESCE(d.pending_json->>'$.shipperBox',d.pending_json->>'$.data.shipperBox')) IN (?,?)",
         [(int)$trip['id'],$senderBox,$compactBox,(int)$trip['id'],$senderBox,$compactBox]);
-    foreach ($local as $document) {
-        $found=workspace_ezz_duplicate_match((string)$document['number'],$number,$container);
-        if ($found==='number') return $found;
-        $match??=$found;
-    }
-    $container??='';
+    foreach ($local as $document) yield (string)$document['number'];
     // The indexed number is truncated by sync. Confirm exact matches with the full number from the payload.
     $rows=wquery("SELECT COALESCE(NULLIF(payload->>'$.DocumentNumber',''),document_number) AS number FROM diadoc_documents
         WHERE box_id=? AND document_type='LogisticsOrderRequest' AND document_direction='Outbound'
@@ -156,12 +164,7 @@ function workspace_ezz_duplicate(array $trip,string $number,array $sender): ?str
         AND COALESCE(payload->>'$.IsDeleted','false')='false' AND COALESCE(payload->>'$.IsTest','false')='false'",
         [str_replace('-','',$senderBox),mb_substr($number,0,255),$container,
             $container==='' ? '' : $container.'!_%',$container==='' ? '' : $container.'-%']);
-    foreach ($rows as $document) {
-        $found=workspace_ezz_duplicate_match($document['number'],$number,$container);
-        if ($found==='number') return $found;
-        $match??=$found;
-    }
-    return $match;
+    foreach ($rows as $document) yield (string)$document['number'];
 }
 
 function workspace_ezz_require_unissued(int $id,bool $forSending=false,array $selection=[]): void {

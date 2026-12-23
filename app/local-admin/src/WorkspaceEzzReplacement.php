@@ -3,6 +3,35 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceEzzAssignment.php';
 
+function workspace_ezz_replacement_number(string $container,array $existing): string {
+    $occupied=array_fill_keys(array_map(static fn(string $number): string=>mb_strtolower(trim($number)),$existing),true);
+    $prefix=mb_strtolower($container).'_';
+    for ($index=1; ; ++$index) {
+        $suffix=str_pad((string)$index,5,'0',STR_PAD_LEFT);
+        if (!isset($occupied[$prefix.$suffix])) return $container.'_'.$suffix;
+    }
+}
+
+function workspace_ezz_replacement_form_number(array $trip,array $fields,?array $saved,array $previous): array {
+    $container=trim((string)($trip['values']['H']??''));
+    $container=vitrine_container_input($container) ?: $container;
+    $sender=workspace_ezz_archive_guid($fields['shipperBox']);
+    $number=$fields['number'];
+    $stamp=$saved['source']??[];
+    $existing=array_map('strval',array_column($previous,'number'));
+    if ($sender!==null) array_push($existing,...workspace_ezz_existing_numbers($trip,$sender,$number,$container));
+    $duplicate=workspace_ezz_match_numbers($existing,$number,$container);
+    $automatic=!$saved || $number==='' || (array_key_exists('replacementNumber',$stamp)
+        ? $number===$stamp['replacementNumber']
+        : ($number===($stamp['planDefaults']['number']??null)
+            || preg_match('/^'.preg_quote($container,'/').'_[0-9]{14}$/iD',$number)));
+    if ($automatic && (!$saved || $number==='' || $duplicate==='number')) {
+        $number=workspace_ezz_replacement_number($container,$existing);
+        $duplicate=workspace_ezz_match_numbers($existing,$number,$container);
+    }
+    return [$number,$duplicate,$automatic ? $number : null];
+}
+
 function workspace_ezz_trip_documents(array $trips): array {
     $result=[];
     $trips=array_column($trips,null,'id');
