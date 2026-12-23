@@ -517,6 +517,7 @@ function workspace_ezz_endpoint(string $method): never {
         $sourceMessage=trim($sourceMessage.' Найдена внешняя ЭЗЗ №'.$external['number'].' — '
             .workspace_ezz_status_label(workspace_ezz_archive_status($external)).'.');
     }
+    $sendRequiresReview=!empty($selection['draft']) && empty($selection['mayReplace']);
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
         'statusCode'=>$status,'statusColor'=>workspace_ezz_status_color($status),
         'sendingLabel'=>workspace_ezz_status_label('sending_now'),
@@ -552,7 +553,8 @@ function workspace_ezz_endpoint(string $method): never {
         'remoteReview'=>$reviewDraft!==null,
         'remoteRefresh'=>$mayManage && workspace_ezz_diadoc_enabled() && ($pendingRemote || $backfillReply || in_array($state,['draft','sent'],true)),
         'canRollback'=>$mayManage && $transport && $state==='draft' && empty($document['pending_json']) && $reviewKind!=='conflict',
-        'sendEnabled'=>workspace_ezz_send_enabled(),
+        'sendEnabled'=>workspace_ezz_send_enabled() && !$sendRequiresReview,
+        'sendRequiresReview'=>$sendRequiresReview,
         'providerUrl'=>$providerUrl]);
 }
 
