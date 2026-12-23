@@ -29,14 +29,18 @@ function workspace_ezz_trip_documents(array $trips): array {
             $id=(int)$row['id'];
             $trip=$trips[$id];
             $previous=json_decode($row['evidence']??'null',true);
+            if ($previous && ($previous['shipmentDate']!==workspace_trip_date_key($trip['values']['F']??null)
+                || $previous['container']!==strtoupper(preg_replace('/\s+/','',(string)($trip['values']['H']??''))))) $previous=null;
+            $editingDraft=$row['pending'] || $row['state']==='draft';
+            if (($previous['status']??null)==='needs_review' && empty($previous['candidates'])) {
+                $result[$id]=['review'=>true,'draft'=>$editingDraft];
+                continue;
+            }
             $current=['carrierId'=>(int)$trip['carrier_id'],'inn'=>(string)$row['carrier_inn'],
                 'dispatch'=>workspace_ezz_trip_dispatch($trip)];
             $candidates=[];
-            if ($previous && $previous['shipmentDate']===workspace_trip_date_key($trip['values']['F']??null)
-                && $previous['container']===strtoupper(preg_replace('/\s+/','',(string)($trip['values']['H']??'')))) {
-                foreach ($previous['candidates']??[] as $candidate) {
-                    $candidates[workspace_ezz_candidate_key($candidate)]=$candidate;
-                }
+            foreach ($previous['candidates']??[] as $candidate) {
+                $candidates[workspace_ezz_candidate_key($candidate)]=$candidate;
             }
             $own=in_array($row['state'],['sent','accepted','rejected'],true);
             if (in_array($ownStatuses[$id]??null,['annulled','revocation_pending'],true)) $own=false;
@@ -68,12 +72,14 @@ function workspace_ezz_trip_documents(array $trips): array {
             }
             $selection=workspace_ezz_assignment_resolve($current,$candidates);
             if ($own && !$previous && empty($selection['replacement'])) continue;
-            if ($row['pending'] || $row['state']==='draft') {
+            if ($editingDraft) {
                 if ($replacement) {
                     $historical??=workspace_ezz_archive_sources()['trips']??[];
                     $legacy=(int)($historical[$id]['documentId']??0);
                     $result[$id]=['draft'=>true,'mayReplace'=>(isset($selection['replacement']) || !$candidates)
                         && (!$legacy || in_array($legacy,array_column($candidates,'documentId'),true))];
+                } elseif (!empty($selection['review']) || isset($selection['current'])) {
+                    $result[$id]=['draft'=>true,'review'=>true];
                 }
                 continue;
             }
