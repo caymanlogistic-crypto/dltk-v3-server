@@ -399,7 +399,10 @@ function workspace_ezz_endpoint(string $method): never {
         $result=['errors'=>(object)workspace_ezz_validate($data)];
         $result['defaults']=(object)$defaults;
         if (($input['checkDuplicate']??false)===true) {
-            $result['duplicate']=workspace_ezz_duplicate($trip,$data['number'],workspace_ezz_sender());
+            $selection=workspace_ezz_trip_documents([$trip])[$id]??[];
+            $previous=array_map('strval',array_column($selection['previous']??[],'number'));
+            $result['duplicate']=workspace_ezz_match_numbers($previous,$data['number'],null)
+                ?? workspace_ezz_duplicate($trip,$data['number'],$data['shipperBox']==='' ? workspace_ezz_sender() : ['boxId'=>$data['shipperBox']]);
         }
         json_response($result);
     }
@@ -492,12 +495,9 @@ function workspace_ezz_endpoint(string $method): never {
     $saved=$pendingRemote ? workspace_ezz_version($document['pending_json'])
         : ($reviewDraft ?? ($document ? workspace_ezz_document_version($document) : null));
     $fields=workspace_ezz_form_fields($saved,$sources['data'],$canEdit);
+    $duplicate=$replacementNumber=null;
     if ($replacementForm) {
-        if (!$saved) {
-            $container=trim((string)($trip['values']['H']??''));
-            $numberPrefix=vitrine_container_input($container) ?: $container;
-            $fields['number']=$numberPrefix.'_'.gmdate('YmdHis');
-        }
+        [$fields['number'],$duplicate,$replacementNumber]=workspace_ezz_replacement_form_number($trip,$fields,$saved,$selection['previous']);
         if (isset($saved['source']['carrier']) && (int)$saved['source']['carrier']!==(int)$trip['carrier_id']) {
             $fields=array_replace($fields,array_intersect_key($sources['data'],array_fill_keys(WORKSPACE_EZZ_CARRIER_FIELDS,true)));
         }
@@ -515,6 +515,9 @@ function workspace_ezz_endpoint(string $method): never {
     $changes=$canEdit && $saved ? workspace_ezz_saved_source_changes($saved,$stamp) : [];
     $review=$changes ? ['changes'=>$changes,'token'=>workspace_ezz_review_token($document,$saved['source'],$stamp)] : null;
     $state=$document['state']??null;
+    if (!$replacementForm && $showSources && $state===null) {
+        $duplicate=workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']]);
+    }
     $revision=$replacementForm ? $replacementRevision : (int)($document['revision']??0);
     $reply=$state==='accepted' ? wquery("SELECT IF(application_status='applied','',application_message)
         FROM trip_ezz_carrier_replies WHERE record_id=?",[$id])->fetchColumn() : false;
@@ -557,6 +560,7 @@ function workspace_ezz_endpoint(string $method): never {
             'vehicle'=>workspace_can('field','O','view',$table['id']) ? (string)($trip['values']['O']??'') : '',
         ] : []),
         'replacementToken'=>$replacementForm ? $selection['token'] : null,
+        'replacementNumber'=>$replacementNumber,
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)$errors,
         'readiness'=>$canPreview || $canEdit ? min($review ? 99 : 100,workspace_ezz_readiness($fields,$errors)) : null,
         'loadingOwnerLookup'=>$mayManage && $showSources && $document===null,
@@ -564,8 +568,7 @@ function workspace_ezz_endpoint(string $method): never {
         'carrierNameLookup'=>$method==='GET' && $mayManage && $showSources && $document===null && $sources['carrierNameLookup'],
         'carrierBoxLookup'=>$method==='GET' && $canEdit && $document===null && workspace_ezz_diadoc_enabled()
             && $sources['carrierBoxLookup'],
-        'duplicate'=>$showSources && $state===null
-            ? workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']]) : null,
+        'duplicate'=>$duplicate,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
         'draftSourceStamp'=>$draftSource,'sourceReview'=>$review,
         'sourceData'=>$showSources ? $sources['data'] : null,
@@ -713,6 +716,10 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         $wanted=['data'=>$payload,'source'=>$stamp];
         if ($replacing) $wanted['source']['replacement']=['previous'=>$selection['previous']];
         elseif (isset($prior['source']['replacement'])) $wanted['source']['replacement']=$prior['source']['replacement'];
+        if (isset($wanted['source']['replacement'])) {
+            $automaticNumber=$replacing ? ($input['replacementNumber']??null) : ($prior['source']['replacementNumber']??null);
+            $wanted['source']['replacementNumber']=$payload['number']===$automaticNumber ? $automaticNumber : null;
+        }
         if (isset($wanted['source']['replacement']) && ($payload['carrierInn']!==$initial['carrierInn']
             || ($initial['carrierBox']!=='' && workspace_ezz_archive_guid($payload['carrierBox'])
                 !==workspace_ezz_archive_guid($initial['carrierBox']))
@@ -763,7 +770,8 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         }
         if (workspace_ezz_diadoc_live_draft_enabled() && ($state===null || $payload['number']!==$savedData['number'])
             && workspace_ezz_duplicate($current,$payload['number'],['boxId'=>$payload['shipperBox']])==='number') {
-            throw new ApiError('ezz_duplicate','Заявка с этим номером уже есть в ЛК или архиве Диадока.',409);
+            $reason='Заявка с этим номером уже есть в ЛК или архиве Диадока.';
+            throw new ApiError('ezz_duplicate',$reason,409,['fields'=>['number'=>$reason]]);
         }
         if ($remote) workspace_ezz_diadoc_check_boxes($payload['shipperBox'],$payload['carrierBox']);
         $operation=$replacing ? workspace_ezz_uuid() : ($document['operation_id']??workspace_ezz_uuid());

@@ -265,6 +265,10 @@ ezz_defaults_assert(workspace_ezz_duplicate_match('nepu4580443_00001','NEPU45804
     && workspace_ezz_duplicate_match('NEPU4580443_00017','NEPU4580443_00001','NEPU4580443')==='container'
     && workspace_ezz_duplicate_match('NEPU45804430_00001','NEPU4580443_00001','NEPU4580443')===null,
     'Exact and container-only matches are distinguished, without prefix collisions.');
+$used=['nepu4580443_00004','NEPU4580443_00002',' NEPU4580443_00001 ','NEPU45804430_00003'];
+ezz_defaults_assert(workspace_ezz_replacement_number('NEPU4580443',[])==='NEPU4580443_00001'
+    && workspace_ezz_replacement_number('NEPU4580443',$used)==='NEPU4580443_00003',
+    'Replacement numbers start at one and fill the first free suffix regardless of order or case.');
 $longNumber=str_repeat('Я',WORKSPACE_EZZ_NUMBER_LENGTH);
 ezz_defaults_assert(workspace_ezz_duplicate_match(str_repeat('я',WORKSPACE_EZZ_NUMBER_LENGTH),$longNumber,null)==='number'
     && workspace_ezz_duplicate_match(mb_substr($longNumber,0,255),$longNumber,null)===null,
