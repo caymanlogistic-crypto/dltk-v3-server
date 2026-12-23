@@ -98,7 +98,7 @@ function workspace_ezz_fixture_transition(array $table,int $id,string $required,
     int $expectedRevision,string $expectedMessageId): array {
     return workspace_transaction(static function() use ($table,$id,$required,$next,$reason,$expectedRevision,$expectedMessageId): array {
         $trip=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true,true)[$id]??null);
-        if ($next==='sent') workspace_ezz_require_unissued($id);
+        if ($next==='sent') workspace_ezz_require_unissued($id,forSending:true,selection:workspace_ezz_trip_documents([$trip])[$id]??[]);
         $fixtureReply=$next==='accepted' ? workspace_client_catalog_metadata('ezz_fixture_replies')[$id]??null : null;
         $document=workspace_ezz_document($id,true);
         $message=$document ? workspace_ezz_fixture_message($document['operation_id'],true) : null;
@@ -150,8 +150,11 @@ function workspace_ezz_fixture_endpoint(string $method): never {
     workspace_role_matrix_require('trip.ezz');
     $input=$method==='POST' ? wbody() : $_GET;
     $id=filter_var($input['recordId']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    workspace_ezz_require_manageable($id ? (workspace_ezz_trips($table,[$id],true)[$id]??null) : null);
-    workspace_ezz_require_unissued($id);
+    $trip=workspace_ezz_require_manageable($id ? (workspace_ezz_trips($table,[$id],true)[$id]??null) : null);
+    if (!workspace_ezz_document($id)) workspace_ezz_require_unissued($id);
+    if ($method==='POST' && ($input['action']??null)==='sent') {
+        workspace_ezz_require_unissued($id,forSending:true,selection:workspace_ezz_trip_documents([$trip])[$id]??[]);
+    }
     if ($method==='POST') {
         $next=$input['action']??'';
         $required=match ($next) {'sent'=>'draft','accepted','rejected'=>'sent',default=>null};

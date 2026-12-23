@@ -132,6 +132,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                 <?php if ($letter==='EZS' && !empty($row['ezzAction'])): ?>
                   <button<?= $ezzColor ? '' : ' class="vitrine-tariff-back"' ?> type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
                           <?= $ezzColor ? ' data-ezz-document' : '' ?>
+                          <?= ($row['ezzState']??null)==='replacement' ? ' data-ezz-replacement' : '' ?>
                           <?php if ($row['ezzReadiness']!==null): ?>
                           aria-label="<?= $escape('Готовность ЭЗЗ '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['ezzReadiness']===100 ? ' data-ezz-complete' : '' ?>
                           <?php endif; ?>

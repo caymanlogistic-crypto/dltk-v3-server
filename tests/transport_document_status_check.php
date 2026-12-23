@@ -69,4 +69,34 @@ transport_status_check(!isset(transport_status_ezz_matches([$doc],$trips)[656]),
 transport_status_check(transport_status_ezz_container('prefix '.$c.'-00001')===$c
     && transport_status_ezz_container($c.' / TEST7654321')===null,'Match only one full container inside the document number.');
 
+$planned=['inn'=>'1111111111','carrierId'=>11,
+    'dispatch'=>workspace_ezz_dispatch('Иванов Иван Иванович','А111АА77','АА111177')];
+$signed=['assignment'=>['inn'=>'1111111111','dispatch'=>workspace_ezz_dispatch('иванов  иван иванович',
+    'A 111 AA 77','AA 1111 77')],'status'=>'accepted','number'=>'MATCH'];
+$previous=['assignment'=>['inn'=>'2222222222','dispatch'=>$planned['dispatch']],'status'=>'accepted','number'=>'OLD'];
+$unknown=['assignment'=>['inn'=>'1111111111','dispatch'=>null],'status'=>'sent','number'=>'UNCONFIRMED'];
+transport_status_check(workspace_ezz_assignment_resolve($planned,['match'=>$signed,'old'=>$previous])['current']['number']==='MATCH',
+    'Prefer the confirmed driver and vehicle for the current carrier over a previously attached document.');
+foreach (['driver'=>'другой водитель','tractor'=>'A123BC77','trailer'=>'AB678977'] as $field=>$value) {
+    $changed=$planned;
+    $changed['dispatch'][$field]=$value;
+    transport_status_check(count(workspace_ezz_assignment_resolve($changed,['match'=>$signed,'old'=>$previous])['replacement'])===2,
+        'A changed '.$field.' makes the confirmed assignments stale.');
+}
+transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['match'=>$signed,'other'=>$signed])['review']),
+    'Leave two confirmed documents with the same assignment for review.');
+transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['match'=>$signed,'unknown'=>$unknown])['review']),
+    'An issued document with uncertain assignment still blocks automatic selection or replacement.');
+$withoutDriver=$planned;
+$withoutDriver['dispatch']['driver']='';
+$sent=['assignment'=>['inn'=>$planned['inn'],'dispatch'=>$withoutDriver['dispatch'],'fromTrip'=>true],'status'=>'sent'];
+transport_status_check(workspace_ezz_assignment_resolve($withoutDriver,['sent'=>$sent,'old'=>$previous])['current']['status']==='sent',
+    'A locally sent replacement is current when the trip still has no assigned driver.');
+transport_status_check(count(workspace_ezz_assignment_resolve($planned,['sent'=>$sent,'old'=>$previous])['replacement'])===2,
+    'Assigning a driver after sending a local draft changes the saved assignment.');
+transport_status_check(!isset(transport_status_ezz_matches([$doc],[$c=>[
+    ['id'=>656,'day'=>'2026-12-29'],['id'=>657,'day'=>'2026-12-15'],
+]],static fn(array $candidate): array=>$signed['assignment'])[656]['candidates']),
+    'Assignment evidence does not override ambiguous container-to-trip linkage.');
+
 echo "Transport status normalization and matching passed.\n";

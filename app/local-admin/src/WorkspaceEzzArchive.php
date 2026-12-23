@@ -120,7 +120,12 @@ function workspace_ezz_duplicate(array $trip,string $number,array $sender): ?str
     return $match;
 }
 
-function workspace_ezz_require_unissued(int $id,bool $forSending=false): void {
+function workspace_ezz_require_unissued(int $id,bool $forSending=false,array $selection=[]): void {
+    if (!empty($selection['replacement']) || !empty($selection['mayReplace'])
+        || (!$forSending && !empty($selection['draft']) && !empty($selection['review']))) return;
+    if (!empty($selection['draft']) || isset($selection['archive']) || !empty($selection['review'])) {
+        throw new ApiError('ezz_duplicate','Для этого рейса найдена действующая ЭЗЗ. Сверьте её с назначением рейса.',409);
+    }
     $parallel=$forSending ? [] : null;
     if (isset(workspace_ezz_archived_trips([$id],$parallel)[$id])) {
         throw new ApiError('ezz_archived','На этот рейс уже оформлена ЭЗЗ. Откройте её статус для сведений об архивной заявке.',409);
@@ -204,12 +209,25 @@ function workspace_ezz_archive_carrier(int $carrierId,array $data,array $archive
     return $fields;
 }
 
+function workspace_ezz_ambiguous_detail(array $trip): array {
+    return workspace_ezz_archived_detail($trip,[
+        'status'=>'needs_review','externalSync'=>true,'verifiedAssignment'=>true,'number'=>'','date'=>'',
+        'container'=>(string)($trip['values']['H']??''),'shipmentDate'=>workspace_trip_date_key($trip['values']['F']??null)]);
+}
+
 function workspace_ezz_archived_detail(array $trip,array $archive): array {
     $fields=['number'=>$archive['number'],'date'=>$archive['date'],'points'=>[]];
     $local=workspace_ezz_document((int)$trip['id']);
-    $history=workspace_ezz_history((int)$trip['id'],(int)($local['revision']??0));
     $status=workspace_ezz_archive_status($archive);
-    if (!empty($archive['externalSync']) && empty($archive['statusObservedAt'])) {
+    $history=empty($archive['verifiedAssignment']) ? workspace_ezz_history((int)$trip['id'],(int)($local['revision']??0)) : [];
+    if (!empty($archive['verifiedAssignment'])) {
+        if (!empty($archive['observedAt'])) {
+            $history[]=['title'=>'Т2','label'=>'Подписание подтверждено Диадоком','reason'=>'','observedAt'=>$archive['observedAt']];
+        }
+        if ($status==='accepted' && !empty($trip['carrier_name']) && workspace_can('field','S','view',workspace_table('vyvoz')['id'])) {
+            $fields['carrierName']=$trip['carrier_name'];
+        }
+    } elseif (!empty($archive['externalSync']) && empty($archive['statusObservedAt'])) {
         $history[]=['title'=>'Т1','label'=>workspace_ezz_status_label($status),'reason'=>'Контур.Диадок','observedAt'=>$archive['observedAt']];
     } else {
         $history[]=['title'=>'Т1','label'=>'Отправленный титул сохранён в архиве','reason'=>'','observedAt'=>$archive['observedAt']];
@@ -234,8 +252,7 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
         || trim((string)($trip['values']['H']??''))!==$archive['container']
         || workspace_trip_date_key($trip['values']['F']??null)!==$archive['shipmentDate'];
     return ['recordId'=>(int)$trip['id'],'rowNumber'=>(int)$trip['row_num'],'state'=>'archived',
-        'label'=>workspace_ezz_status_label($status),
-        'statusColor'=>workspace_ezz_status_color('archived',$archive),'editable'=>false,'revision'=>0,
+        'label'=>workspace_ezz_status_label($status),'statusCode'=>$status,'statusColor'=>workspace_ezz_status_color('archived',$archive),'editable'=>false,'revision'=>0,
         'reason'=>$changed ? 'Сверьте архивную заявку с текущими данными рейса' : '',
         'sourceMessage'=>!empty($archive['externalSync']) ? 'Контур.Диадок'
             : ($url ? '' : 'Оригинал можно запросить у администратора ЭДО.'),
