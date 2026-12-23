@@ -121,7 +121,8 @@ function workspace_ezz_duplicate(array $trip,string $number,array $sender): ?str
 }
 
 function workspace_ezz_require_unissued(int $id,bool $forSending=false,array $selection=[]): void {
-    if (!empty($selection['replacement']) || !empty($selection['mayReplace'])) return;
+    if (!empty($selection['replacement']) || !empty($selection['mayReplace'])
+        || (!$forSending && !empty($selection['draft']) && !empty($selection['review']))) return;
     if (!empty($selection['draft']) || isset($selection['archive']) || !empty($selection['review'])) {
         throw new ApiError('ezz_duplicate','Для этого рейса найдена действующая ЭЗЗ. Сверьте её с назначением рейса.',409);
     }
@@ -206,6 +207,12 @@ function workspace_ezz_archive_carrier(int $carrierId,array $data,array $archive
     if (is_string($recipient) && preg_match('/^[A-Za-z0-9@.\-]{4,46}$/D',$recipient)) $fields['recipientParticipant']=$recipient;
     if (!empty($source['legalName'])) $fields['carrierName']=$source['legalName'];
     return $fields;
+}
+
+function workspace_ezz_ambiguous_detail(array $trip): array {
+    return workspace_ezz_archived_detail($trip,[
+        'status'=>'needs_review','externalSync'=>true,'verifiedAssignment'=>true,'number'=>'','date'=>'',
+        'container'=>(string)($trip['values']['H']??''),'shipmentDate'=>workspace_trip_date_key($trip['values']['F']??null)]);
 }
 
 function workspace_ezz_archived_detail(array $trip,array $archive): array {

@@ -166,7 +166,7 @@ function workspace_ezz_grid_documents(array $trips,?array &$archives=null,?array
         unset($archives[$id],$syncedOwn[$id]);
         if (isset($selected['archive'])) $archives[$id]=$selected['archive'];
         elseif (isset($selected['replacement'])) $documents[$id]='replacement';
-        elseif (isset($selected['review'])) $documents[$id]='needs_review';
+        elseif (!empty($selected['review']) && empty($selected['draft'])) $documents[$id]='needs_review';
     }
     return array_fill_keys(array_keys($archives),'archived')+$documents;
 }
@@ -390,11 +390,9 @@ function workspace_ezz_endpoint(string $method): never {
         if ($method==='POST') throw new ApiError('ezz_archived','На этот рейс уже оформлена ЭЗЗ.',409);
         json_response(workspace_ezz_archived_detail($trip,$archive));
     }
-    if (!empty($selection['review'])) {
+    if (!empty($selection['review']) && empty($selection['draft'])) {
         if ($method==='POST') throw new ApiError('ezz_duplicate','Для этого рейса найдены несколько ЭЗЗ. Сверьте их перед оформлением.',409);
-        json_response(workspace_ezz_archived_detail($trip,[
-            'status'=>'needs_review','externalSync'=>true,'verifiedAssignment'=>true,'number'=>'','date'=>'',
-            'container'=>(string)($trip['values']['H']??''),'shipmentDate'=>workspace_trip_date_key($trip['values']['F']??null)]));
+        json_response(workspace_ezz_ambiguous_detail($trip));
     }
     $lookupCarrierName=$method==='POST' && ($input['action']??null)==='resolveCarrierName';
     $lookupCarrierBox=$method==='POST' && ($input['action']??null)==='resolveCarrierBox';
@@ -437,6 +435,7 @@ function workspace_ezz_endpoint(string $method): never {
         $selection=workspace_ezz_trip_documents([$trip])[$id]??[];
         $replacement=isset($selection['replacement']);
         if (isset($selection['archive'])) json_response(workspace_ezz_archived_detail($trip,$selection['archive']));
+        if (!empty($selection['review']) && empty($selection['draft'])) json_response(workspace_ezz_ambiguous_detail($trip));
     }
     $document=workspace_ezz_document($id);
     $replacementForm=$replacement && $mayManage && workspace_ezz_transport_enabled() && workspace_ezz_restriction_code($trip)==='';
