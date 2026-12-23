@@ -305,4 +305,20 @@ check_ezz_reply(str_contains(workspace_ezz_diadoc_error_message(new IntegrationS
 check_ezz_reply(workspace_ezz_diadoc_error_message(new IntegrationServiceError('configuration','Проверьте ящик.'))==='Проверьте ящик.',
     'Keep existing application diagnostics.');
 
+$sentEvent=['revision'=>2,'state'=>'sent','title'=>'Т1','label'=>'Заказ-заявка отправлена'];
+$signedEvent=['revision'=>3,'state'=>'accepted','title'=>'Т2','label'=>'Подписана',
+    'signedAt'=>'2026-12-22T20:40:15Z'];
+$comparison=[['field'=>'ПП','assigned'=>'АА187577','confirmed'=>'']];
+$history=workspace_ezz_history_discrepancy([$sentEvent,$signedEvent],$comparison,'2026-12-23T00:00:00Z');
+check_ezz_reply($history[0]===$sentEvent && count($history)===2 && $history[1]['label']==='Подписано с расхождениями'
+    && $history[1]['signedAt']===$signedEvent['signedAt'] && $history[1]['comparison']===$comparison,
+    'Replace the T2 event caption and keep the actual signing time and T1 event.');
+$history=workspace_ezz_history_discrepancy([$sentEvent],$comparison,'2026-12-23T00:00:00Z');
+check_ezz_reply($history[1]['title']==='Т2' && $history[1]['comparison']===$comparison && $history[1]['signedAt']===null,
+    'A verified external T2 is shown without a signing time when only its observation time is known.');
+$observedEvent=array_diff_key($signedEvent,['signedAt'=>true])+['observedAt'=>'2026-12-23T00:00:00Z'];
+$history=workspace_ezz_history_discrepancy([$sentEvent,$observedEvent],$comparison,null);
+check_ezz_reply(count($history)===2 && $history[1]['signedAt']===null,
+    'The time a known T2 was observed is not shown as its signing time.');
+
 echo "EZZ carrier reply checks passed\n";

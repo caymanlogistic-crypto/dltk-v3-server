@@ -75,6 +75,50 @@ function workspace_ezz_archive_status(array $archive): string {
     return in_array($status,$allowed,true) ? $status : 'archived';
 }
 
+function workspace_ezz_archive_signing_time(array $archive,?callable $request=null): ?string {
+    $box=integration_diadoc_id($archive['box']??null);
+    $message=integration_diadoc_id($archive['message']??null);
+    $entity=integration_diadoc_id($archive['entity']??null);
+    $version=$archive['archiveVersion']??null;
+    if (($archive['status']??null)!=='accepted' || !$box || !$message || !$entity
+        || !is_string($version) || !preg_match('/^[0-9a-f]{64}$/D',$version)) return null;
+    workspace_ezz_archive_assignment(['box_id'=>$box,'message_id'=>$message,'entity_id'=>$entity,
+        'archive_version'=>$version,'state'=>'accepted','reply_confirmed'=>true],$signatureId);
+    $signatureId=workspace_ezz_archive_guid($signatureId);
+    if ($signatureId===null) return null;
+    $path=private_dir().'/ezz-signing-time-'.hash('sha256',implode(':',[$box,$message,$entity,$version,$signatureId]));
+    $read=static fn()=>json_decode((string)@file_get_contents($path.'.json',false,null,0,1024),true);
+    $cached=$read();
+    if (!empty($cached['signedAt']) || ($cached['retryAt']??0)>time()) return $cached['signedAt']??null;
+
+    $access='';
+    try {
+        if ($request===null) {
+            if (workspace_ezz_fixture_enabled()) return null;
+            $entry=integrations_read()[INTEGRATION_DIADOC_PROVIDER];
+            if (!$entry['enabled'] || ($access=integration_diadoc_cached_access($entry))===null) return null;
+            $request=static fn(string $token,string $endpoint,array $params): array=>
+                integration_diadoc_request($token,$endpoint,$params,timeout:3);
+        }
+        $lock=@fopen($path.'.lock','c');
+        if ($lock===false) return null;
+        try {
+            if (!@chmod($path.'.lock',0600) || !flock($lock,LOCK_EX|LOCK_NB)) return null;
+            $cached=$read();
+            if (!empty($cached['signedAt']) || ($cached['retryAt']??0)>time()) return $cached['signedAt']??null;
+            $signedAt=utc_iso(workspace_ezz_diadoc_signing_time($access,
+                workspace_ezz_archive_guid($box),workspace_ezz_archive_guid($message),['carrierSignatureIds'=>[$signatureId]],$request));
+            integrations_write_private($path.'.json',wjson(['signedAt'=>$signedAt,'retryAt'=>time()+300]));
+            return $signedAt;
+        } finally {
+            fclose($lock);
+        }
+    } catch (ApiError $error) {
+        if ($error->publicCode!=='integration_storage') throw $error;
+        return null;
+    }
+}
+
 function workspace_ezz_duplicate_match(string $candidate,string $number,?string $container): ?string {
     $candidate=trim($candidate);
     if ($number!=='' && mb_strtolower($candidate)===mb_strtolower($number)) return 'number';
@@ -216,13 +260,14 @@ function workspace_ezz_ambiguous_detail(array $trip): array {
 }
 
 function workspace_ezz_archived_detail(array $trip,array $archive): array {
+    $discrepancy=$archive['discrepancy']??[];
     $fields=['number'=>$archive['number'],'date'=>$archive['date'],'points'=>[]];
     $local=workspace_ezz_document((int)$trip['id']);
     $status=workspace_ezz_archive_status($archive);
     $history=empty($archive['verifiedAssignment']) ? workspace_ezz_history((int)$trip['id'],(int)($local['revision']??0)) : [];
     if (!empty($archive['verifiedAssignment'])) {
         if (!empty($archive['observedAt'])) {
-            $history[]=['title'=>'Т2','label'=>'Подписание подтверждено Диадоком','reason'=>'','observedAt'=>$archive['observedAt']];
+            $history[]=['title'=>'Т2','state'=>$status,'label'=>'Подписание подтверждено Диадоком','reason'=>'','observedAt'=>$archive['observedAt']];
         }
         if ($status==='accepted' && !empty($trip['carrier_name']) && workspace_can('field','S','view',workspace_table('vyvoz')['id'])) {
             $fields['carrierName']=$trip['carrier_name'];
@@ -233,7 +278,8 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
         $history[]=['title'=>'Т1','label'=>'Отправленный титул сохранён в архиве','reason'=>'','observedAt'=>$archive['observedAt']];
         if (!empty($archive['externalSync']) && !empty($archive['statusObservedAt'])) {
             $title=in_array($status,['accepted','rejected','accepted_partial'],true) ? 'Т2' : 'Т1';
-            $history[]=['title'=>$title,'label'=>workspace_ezz_status_label($status),'reason'=>'Контур.Диадок','observedAt'=>$archive['statusObservedAt']];
+            $history[]=['title'=>$title,'state'=>$status,'label'=>workspace_ezz_status_label($status),
+                'reason'=>'Контур.Диадок','observedAt'=>$archive['statusObservedAt']];
         }
     }
     usort($history,static fn(array $a,array $b): int=>strtotime($a['observedAt'])<=>strtotime($b['observedAt']));
@@ -251,13 +297,14 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
     $changed=(isset($archive['carrierId']) && (int)$trip['carrier_id']!==$archive['carrierId'])
         || trim((string)($trip['values']['H']??''))!==$archive['container']
         || workspace_trip_date_key($trip['values']['F']??null)!==$archive['shipmentDate'];
-    $discrepancy=$archive['discrepancy']??[];
     $displayStatus=$discrepancy ? 'discrepancy' : $status;
+    if ($discrepancy) {
+        $comparison=workspace_ezz_discrepancy_comparison($trip,$archive,$discrepancy,(int)workspace_table('vyvoz')['id']);
+        $history=workspace_ezz_history_discrepancy($history,$comparison,$archive['observedAt']??null,$archive);
+    }
     return ['recordId'=>(int)$trip['id'],'rowNumber'=>(int)$trip['row_num'],'state'=>'archived',
         'label'=>workspace_ezz_status_caption($displayStatus,$discrepancy),'statusCode'=>$displayStatus,
         'statusColor'=>workspace_ezz_status_color($displayStatus),'editable'=>false,'revision'=>0,
-        'discrepancyComparison'=>$discrepancy
-            ? workspace_ezz_discrepancy_comparison($trip,$archive,$discrepancy,(int)workspace_table('vyvoz')['id']) : null,
         'reason'=>$changed ? 'Сверьте архивную заявку с текущими данными рейса' : '',
         'sourceMessage'=>!empty($archive['externalSync']) ? 'Контур.Диадок'
             : ($url ? '' : 'Оригинал можно запросить у администратора ЭДО.'),

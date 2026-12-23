@@ -330,7 +330,7 @@ function workspace_ezz_history(int $recordId,int $revision): array {
     return array_map(static function (array $event) use ($prior,$fixture,$firstRevision): array {
         $state=$event['state'];
         $revision=(int)$event['revision'];
-        $item=['revision'=>$revision,'title'=>in_array($state,['draft','sent','rolled_back'],true) ? 'Т1' : 'Т2',
+        $item=['revision'=>$revision,'state'=>$state,'title'=>in_array($state,['draft','sent','rolled_back'],true) ? 'Т1' : 'Т2',
             'label'=>match ($state) {
                 'draft'=>$revision===$firstRevision || ($prior[$revision-1]??null)==='rolled_back' ? 'Черновик создан' : 'Сохранена версия черновика',
                 'sent'=>'Заказ-заявка отправлена',
@@ -342,6 +342,23 @@ function workspace_ezz_history(int $recordId,int $revision): array {
         }
         return $item;
     },$events);
+}
+
+function workspace_ezz_history_discrepancy(array $history,?array $comparison,?string $observedAt,array $archive=[]): array {
+    if ($comparison===null) return $history;
+    $signed=null;
+    foreach ($history as $index=>$event) {
+        if (($event['state']??null)==='accepted') $signed=$index;
+    }
+    if ($signed===null) {
+        $signed=count($history);
+        $history[]=['revision'=>(int)($history[$signed-1]['revision']??0)+1,'state'=>'accepted',
+            'title'=>'Т2','reason'=>'','observedAt'=>$observedAt,'signedAt'=>null];
+    }
+    $history[$signed]['label']='Подписано с расхождениями';
+    $history[$signed]['comparison']=$comparison;
+    $history[$signed]['signedAt']??=workspace_ezz_archive_signing_time($archive);
+    return $history;
 }
 
 function workspace_ezz_endpoint(string $method): never {
@@ -510,6 +527,9 @@ function workspace_ezz_endpoint(string $method): never {
     $status=$replacementForm ? 'replacement' : ($pendingSend ? 'sending' : ($pendingRemote ? 'saving' : ($observed??$state)));
     $discrepancy=$selection['discrepancy']??[];
     if ($discrepancy) $status='discrepancy';
+    $comparison=workspace_ezz_discrepancy_comparison($trip,$selection['comparison']??[],$discrepancy,(int)$table['id']);
+    $history=$replacementForm ? [] : workspace_ezz_history_discrepancy(workspace_ezz_history($id,$revision),
+        $comparison,$selection['comparison']['observedAt']??null,$selection['comparison']??[]);
     $label=workspace_ezz_status_caption($status??($canPreview ? 'preview' : 'preparing'),$discrepancy);
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
     unset($draftSource['contractChoice'],$draftSource['dispatch'],$draftSource['replacement'],$stamp['dispatch']);
@@ -529,7 +549,6 @@ function workspace_ezz_endpoint(string $method): never {
     $sendRequiresReview=!empty($selection['draft']) && empty($selection['mayReplace']);
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
         'statusCode'=>$status,'statusColor'=>workspace_ezz_status_color($status),
-        'discrepancyComparison'=>workspace_ezz_discrepancy_comparison($trip,$selection['comparison']??[],$discrepancy,(int)$table['id']),
         'sendingLabel'=>workspace_ezz_status_label('sending_now'),
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,'preview'=>$canPreview,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
@@ -555,13 +574,14 @@ function workspace_ezz_endpoint(string $method): never {
         'selectedSources'=>$showSources ? (object)$selectedSources : (object)[],
         'containerPlaceChoices'=>$showSources ? $sources['containerPlaces'] : [],
         'sourceNotes'=>(object)$notes,
-        'history'=>$replacementForm ? [] : workspace_ezz_history($id,$revision),
+        'history'=>$history,
         'reference'=>$document ? workspace_ezz_reference($document) : null,
         'sourceMessage'=>$sourceMessage,
         'pendingRemote'=>$mayManage && $pendingRemote,
         'pendingSend'=>$mayManage && $pendingSend,
         'remoteReview'=>$reviewDraft!==null,
-        'remoteRefresh'=>$mayManage && workspace_ezz_diadoc_enabled() && ($pendingRemote || $backfillReply || in_array($state,['draft','sent'],true)),
+        'remoteRefresh'=>$comparison===null && $mayManage && workspace_ezz_diadoc_enabled()
+            && ($pendingRemote || $backfillReply || in_array($state,['draft','sent'],true)),
         'canRollback'=>$mayManage && $transport && $state==='draft' && empty($document['pending_json']) && $reviewKind!=='conflict',
         'sendEnabled'=>workspace_ezz_send_enabled() && !$sendRequiresReview,
         'sendRequiresReview'=>$sendRequiresReview,

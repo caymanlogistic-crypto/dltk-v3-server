@@ -36,7 +36,8 @@ function workspace_ezz_archive_title(ZipArchive $zip,array $entities,string $id)
     return null;
 }
 
-function workspace_ezz_archive_assignment(array $source): ?array {
+function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatureId=null): ?array {
+    $carrierSignatureId=null;
     if (empty($source['archive_version']) || !class_exists(ZipArchive::class)) return null;
     $path=diadoc_archive_path($source['box_id'],$source['message_id'],$source['archive_version']);
     $zip=new ZipArchive();
@@ -77,7 +78,7 @@ function workspace_ezz_archive_assignment(array $source): ?array {
         $identity=$identities[0];
         $inn=(string)($identity['ИННЮЛ']??$identity['ИННФЛ']??$identity['ИНН']??'');
         if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) return null;
-        $assignment=['inn'=>$inn,'dispatch'=>null];
+        $assignment=['inn'=>$inn,'dispatch'=>null,'titleXmlDigest'=>hash('sha256',$xml)];
         if ($source['state']!=='accepted' || empty($source['reply_confirmed'])) return $assignment;
         $reply=workspace_ezz_diadoc_reply_entity($message,$titleId,$recipient);
         if ($reply===null || count($reply['carrierSignatureIds'])!==1) return $assignment;
@@ -85,6 +86,8 @@ function workspace_ezz_archive_assignment(array $source): ?array {
         if ($xml===null) return $assignment;
         $parsed=workspace_ezz_reply_parse($xml,(string)$root['ИдФайл']);
         if ($parsed['state']==='accepted') {
+            $signature=$reply['carrierSignatureIds'][0];
+            $carrierSignatureId=is_string($signature) ? $signature : null;
             $assignment['dispatch']=workspace_ezz_dispatch($parsed['name'],$parsed['tractor'],$parsed['trailer']);
             $assignment['dispatchValues']=['driver'=>$parsed['name'],'tractor'=>$parsed['tractor'],'trailer'=>$parsed['trailer']];
         }
@@ -126,6 +129,20 @@ function workspace_ezz_assignment_match(array $current,?array $previous): ?bool 
 function workspace_ezz_candidate_key(array $candidate): string {
     return implode(':',array_map(static fn($id): string=>integration_diadoc_id($id)??'',
         [$candidate['box'],$candidate['message'],$candidate['entity']]));
+}
+
+function workspace_ezz_verified_archive_match(array $current,array $archive,array $candidates): ?array {
+    $documentId=(int)($archive['documentId']??0);
+    $digest=$archive['xmlDigest']??null;
+    if (!$documentId || !$digest || ($archive['status']??null)!=='accepted'
+        || empty($archive['shipmentDate']) || empty($archive['container'])
+        || (int)($archive['carrierId']??0)!==$current['carrierId']) return null;
+    $matched=array_filter($candidates,static fn(array $candidate): bool=>
+        (int)($candidate['documentId']??0)===$documentId && $candidate['status']==='accepted'
+        && ($candidate['shipmentDate']??null)===$archive['shipmentDate'] && ($candidate['container']??null)===$archive['container']
+        && ($candidate['assignment']['titleXmlDigest']??null)===$digest
+        && workspace_ezz_assignment_match($current,$candidate['assignment'])===true);
+    return count($matched)===1 ? reset($matched) : null;
 }
 
 function workspace_ezz_assignment_resolve(array $current,array $candidates): array {
