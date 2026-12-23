@@ -48,9 +48,13 @@ function workspace_ezz_reply_vehicle(SimpleXMLElement $vehicle): array {
     return $details;
 }
 
+function workspace_ezz_reply_details(array $reply): array {
+    return ($reply['transport']??[])+['dispatch'=>workspace_ezz_dispatch($reply['name'],$reply['tractor'],$reply['trailer'])];
+}
+
 function workspace_ezz_reply_pending_details(int $recordId,?string $titleId): array {
     if (!$titleId) return [];
-    $pending=wquery("SELECT application_status='applied' AND transport_details IS NULL AS transport,
+    $pending=wquery("SELECT transport_details IS NULL OR transport_details->'$.dispatch' IS NULL AS transport,
         signed_at IS NULL AS signingTime FROM trip_ezz_carrier_replies WHERE record_id=? AND title_id=?",
         [$recordId,$titleId])->fetch();
     return array_filter($pending ?: []);
@@ -176,7 +180,7 @@ function workspace_ezz_reply_apply(array $table,array $trip,array $document,stri
         application_status=VALUES(application_status),application_message=VALUES(application_message),transport_details=VALUES(transport_details)',
         [$id,$previous['trip_snapshot']??workspace_ezz_trip_snapshot($trip),$titleId,
             $message==='' ? 'applied' : 'review',$message ?: 'Водитель, машина и расход сверены с рейсом.',
-            wjson((object)($reply['transport']??[]))]);
+            wjson(workspace_ezz_reply_details($reply))]);
 }
 
 function workspace_ezz_reply_write(array $table,array $trip,string $titleId,array $reply): void {

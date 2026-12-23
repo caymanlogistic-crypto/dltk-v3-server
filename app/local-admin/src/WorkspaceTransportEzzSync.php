@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocSync.php';
 require_once __DIR__.'/WorkspaceTripDates.php';
+require_once __DIR__.'/WorkspaceEzzAssignment.php';
 
 const TRANSPORT_STATUS_EZZ_TYPE='LogisticsOrderRequest';
 const TRANSPORT_STATUS_EZZ_CATCHUP_BUDGET=25_000_000_000;
@@ -171,7 +172,7 @@ function transport_status_ezz_events(string $box,DateTimeImmutable $begin,?calla
     return ['count'=>$count,'current'=>$current];
 }
 
-function transport_status_ezz_matches(array $documents,array $trips): array {
+function transport_status_ezz_matches(array $documents,array $trips,?callable $assignment=null): array {
     $matches=[];
     foreach ($documents as $doc) {
         $container=$doc['container_number'];
@@ -197,6 +198,16 @@ function transport_status_ezz_matches(array $documents,array $trips): array {
             'observedAt'=>gmdate(DATE_ATOM,strtotime($doc['observed_at'].' UTC')),
             'documentId'=>$conflict ? 0 : (int)($doc['archive_id']??0),'externalSync'=>true,
             'message'=>$conflict ? null : $doc['message_id'],'entity'=>$conflict ? null : ($doc['entity_id']??null),'box'=>$doc['box_id']];
+        if ($assignment!==null && $issued && !in_array(true,array_column($issued,'ambiguous'),true)) {
+            foreach ($issued as $candidate) {
+                $resolved[$id]['candidates'][]=['status'=>$candidate['state'],'shipmentDate'=>$trip['day'],
+                    'number'=>$candidate['document_number'],'date'=>$candidate['document_day'],'container'=>$candidate['container_number'],
+                    'observedAt'=>gmdate(DATE_ATOM,strtotime($candidate['observed_at'].' UTC')),
+                    'documentId'=>(int)($candidate['archive_id']??0),'externalSync'=>true,'verifiedAssignment'=>true,
+                    'message'=>$candidate['message_id'],'entity'=>$candidate['entity_id'],'box'=>$candidate['box_id'],
+                    'archiveVersion'=>$candidate['archive_version'],'assignment'=>$assignment($candidate)];
+            }
+        }
     }
     return $resolved;
 }
@@ -214,15 +225,30 @@ function transport_status_ezz_project(string $box): int {
             $day=workspace_trip_date_key($row['day']);
             if ($container && $day) $trips[$container][]=['id'=>(int)$row['id'],'day'=>$day,'archived'=>(bool)$row['archived']];
         }
-        $docs=wquery("SELECT d.*, a.id AS archive_id FROM transport_ezz_documents d
+        $current=array_column(wquery('SELECT record_id,evidence FROM trip_ezz_synced_status WHERE evidence IS NOT NULL')->fetchAll(),
+            'evidence','record_id');
+        $assignments=[];
+        foreach ($current as $encoded) {
+            foreach (json_decode($encoded,true)['candidates']??[] as $candidate) {
+                if (empty($candidate['archiveVersion']) || empty($candidate['assignment'])
+                    || ($candidate['status']==='accepted' && empty($candidate['assignment']['dispatch']))) continue;
+                $assignments[workspace_ezz_candidate_key($candidate).':'.$candidate['archiveVersion'].':'.$candidate['status']]
+                    =$candidate['assignment'];
+            }
+        }
+        $docs=wquery("SELECT d.*,a.id AS archive_id,m.archive_version FROM transport_ezz_documents d
             LEFT JOIN diadoc_documents a ON a.box_id=d.box_id AND a.message_id=d.message_id AND a.entity_id=d.entity_id
+                AND a.document_type='LogisticsOrderRequest' AND a.document_direction='Outbound'
+            LEFT JOIN diadoc_messages m ON m.box_id=a.box_id AND m.message_id=a.message_id AND m.pending=0
             WHERE d.box_id=? AND d.container_number IS NOT NULL AND d.state<>'removed'",[$box])->fetchAll();
-        $all=transport_status_ezz_matches($docs,$trips);
+        $all=transport_status_ezz_matches($docs,$trips,static function(array $candidate) use (&$assignments): ?array {
+            $key=implode(':',[$candidate['box_id'],$candidate['message_id'],$candidate['entity_id'],
+                $candidate['archive_version'],$candidate['state']]);
+            return $assignments[$key]??=workspace_ezz_archive_assignment($candidate);
+        });
         foreach ($trips as $records) foreach ($records as $trip) {
             if ($trip['archived']) unset($all[$trip['id']]);
         }
-        $current=array_column(wquery('SELECT record_id,evidence FROM trip_ezz_synced_status WHERE evidence IS NOT NULL')->fetchAll(),
-            'evidence','record_id');
         $count=0;
         foreach ($all as $id=>$evidence) {
             $existing=json_decode($current[$id]??'null',true);
