@@ -187,7 +187,8 @@
           const difference=document.createElement('div');
           const name=document.createElement('b');
           name.textContent=field;
-          difference.append(name,' · Ждали ',assigned || 'не указано',' · В Т2 ',confirmed || 'не указано');
+          difference.append(name,' · Ждали ',assigned || 'не указано');
+          difference.append(confirmed ? ' · Получили '+confirmed : ' · В ответе не указано');
           description.append(difference);
         }
       } else {
