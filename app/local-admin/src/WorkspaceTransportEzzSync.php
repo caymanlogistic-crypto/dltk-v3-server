@@ -184,7 +184,7 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
                 : abs(strtotime($trip['day'].' UTC')-strtotime($doc['document_day'].' UTC'))<=7*86400) $eligible[]=$trip;
         }
         foreach ($eligible as $trip) {
-            $matches[$trip['id']][]=$doc+['trip'=>$trip,'ambiguous'=>count($bound ?: $eligible)!==1];
+            $matches[$trip['id']][]=$doc+['trip'=>$trip,'bound'=>(bool)$bound,'ambiguous'=>count($bound ?: $eligible)!==1];
         }
     }
     $resolved=[];
@@ -200,7 +200,10 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
             'observedAt'=>gmdate(DATE_ATOM,strtotime($doc['observed_at'].' UTC')),
             'documentId'=>$conflict ? 0 : (int)($doc['archive_id']??0),'externalSync'=>true,
             'message'=>$conflict ? null : $doc['message_id'],'entity'=>$conflict ? null : ($doc['entity_id']??null),'box'=>$doc['box_id']];
-        if ($assignment!==null && $issued && !in_array(true,array_column($issued,'ambiguous'),true)) {
+        $exact=array_filter($issued,static fn(array $candidate): bool=>$candidate['bound'] && !$candidate['ambiguous']
+            && $candidate['state']==='accepted' && !empty($candidate['reply_confirmed']));
+        $conflictingLink=array_filter($issued,static fn(array $candidate): bool=>$candidate['bound'] && $candidate['ambiguous']);
+        if ($assignment!==null && $issued && !$conflictingLink && ($exact || !in_array(true,array_column($issued,'ambiguous'),true))) {
             foreach ($issued as $candidate) {
                 $ticks=filter_var($candidate['send_ticks']??null,FILTER_VALIDATE_INT,
                     ['options'=>['min_range'=>621355968000000000,'max_range'=>3155378975999999999]]);
@@ -210,7 +213,8 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
                     'observedAt'=>gmdate(DATE_ATOM,strtotime($candidate['observed_at'].' UTC')),
                     'documentId'=>(int)($candidate['archive_id']??0),'externalSync'=>true,'verifiedAssignment'=>true,
                     'message'=>$candidate['message_id'],'entity'=>$candidate['entity_id'],'box'=>$candidate['box_id'],
-                    'archiveVersion'=>$candidate['archive_version'],'assignment'=>$assignment($candidate)];
+                    'archiveVersion'=>$candidate['archive_version'],
+                    'assignment'=>$candidate['ambiguous'] ? null : $assignment($candidate)];
             }
         }
     }

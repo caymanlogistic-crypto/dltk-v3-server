@@ -97,6 +97,19 @@ transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['match'
     'Leave two confirmed documents with the same assignment for review.');
 transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['match'=>$signed,'unknown'=>$unknown])['review']),
     'An issued document with uncertain assignment still blocks automatic selection or replacement.');
+$direct=$signed+['own'=>true];
+transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'=>$direct,'other'=>$signed])['current']['own']),
+    'Prefer the current own title over a signed archive title with the same assignment.');
+transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'=>$direct,'other'=>$unknown])['current']['own']),
+    'A parallel unsigned archive title does not block the confirmed own title.');
+transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'=>$direct+['superseded'=>true],'other'=>$signed])['review']),
+    'A superseded own title cannot resolve a conflict between two matching titles.');
+transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'=>$direct+['superseded'=>true],'other'=>$unknown])['review']),
+    'A superseded own title cannot resolve an ambiguous archive title.');
+$localSent=['assignment'=>$signed['assignment']+['fromTrip'=>true],'status'=>'sent','own'=>true];
+transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'=>$localSent,'other'=>$signed])['review'])
+    && !empty(workspace_ezz_assignment_resolve($planned,['exact'=>$localSent,'other'=>$unknown])['review']),
+    'An own title without confirmed T2 cannot override a parallel issued title.');
 $withoutDriver=$planned;
 $withoutDriver['dispatch']['driver']='';
 $sent=['assignment'=>['inn'=>$planned['inn'],'dispatch'=>$withoutDriver['dispatch'],'fromTrip'=>true],'status'=>'sent'];
@@ -109,12 +122,17 @@ transport_status_check(!isset(transport_status_ezz_matches([$doc],[$c=>[
 ]],static fn(array $candidate): array=>$signed['assignment'])[656]['candidates']),
     'Assignment evidence does not override ambiguous container-to-trip linkage.');
 
-$tied=$doc+['entity_id'=>str_repeat('b',32)];
+$tied=$doc+['entity_id'=>str_repeat('b',32),'archive_version'=>null,'reply_confirmed'=>true];
 $key=implode(':',[$tied['box_id'],$tied['message_id'],$tied['entity_id']]);
 $shared=[$c=>[['id'=>656,'day'=>'2026-12-29','archived'=>false],['id'=>657,'day'=>'2026-12-29','archived'=>true]]];
 $exact=transport_status_ezz_matches([$tied],$shared,links:[$key=>[656=>true]]);
 transport_status_check(($exact[656]['status']??null)==='accepted' && !isset($exact[657]),
     'An exact outgoing Diadoc title ID belongs only to its original trip, even when the container and dates match.');
+$external=array_replace($tied,['message_id'=>str_repeat('e',32),'document_number'=>$c.'_00002']);
+$mixed=transport_status_ezz_matches([$tied,$external],$shared,static fn(array $candidate): array=>$signed['assignment'],[$key=>[656=>true]]);
+transport_status_check(count($mixed[656]['candidates'])===2 && $mixed[656]['candidates'][0]['number']===$tied['document_number']
+    && $mixed[656]['candidates'][0]['assignment']===$signed['assignment'] && $mixed[656]['candidates'][1]['assignment']===null
+    && !isset($mixed[657]['candidates']), 'Keep exact evidence and preserve ambiguous external titles without an assignment.');
 $ambiguous=transport_status_ezz_matches([$tied],$shared,links:[$key=>[656=>true,657=>true]]);
 transport_status_check(($ambiguous[656]['status']??null)==='needs_review'
     && ($ambiguous[657]['status']??null)==='needs_review','Conflicting exact bindings require review.');
