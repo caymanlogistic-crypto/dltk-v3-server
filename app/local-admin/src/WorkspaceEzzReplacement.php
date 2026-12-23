@@ -45,16 +45,19 @@ function workspace_ezz_trip_documents(array $trips): array {
                 $key=workspace_ezz_candidate_key($reference);
                 $details=json_decode($row['transport_details']??'null',true);
                 $signed=$details['dispatch']??null;
+                $savedDispatch=$row['state']==='sent' ? json_decode($row['own_dispatch']??'null',true) : null;
                 $assignment=['carrierId'=>(int)$row['own_carrier'],'inn'=>(string)$row['own_inn'],
-                    'dispatch'=>$signed ?? ($row['state']==='sent'
-                        ? json_decode($row['own_dispatch']??'null',true) : null)];
+                    'dispatch'=>$signed??$savedDispatch,'fromTrip'=>$signed===null && is_array($savedDispatch)];
                 if (!isset($candidates[$key])) {
                     $candidates[$key]=$reference+['status'=>$row['state'],'number'=>$row['own_number'],
                         'date'=>workspace_trip_date_key($trip['values']['F']??null),'shipmentDate'=>workspace_trip_date_key($trip['values']['F']??null),
                         'container'=>(string)($trip['values']['H']??''),'assignment'=>$assignment,'own'=>true,'verifiedAssignment'=>true];
                 } else {
                     $candidates[$key]['own']=true;
-                    if (!$candidates[$key]['assignment'] || $signed!==null) $candidates[$key]['assignment']=$assignment;
+                    if (!$candidates[$key]['assignment'] || $signed!==null
+                        || ($candidates[$key]['status']==='sent' && $assignment['fromTrip'])) {
+                        $candidates[$key]['assignment']=$assignment;
+                    }
                 }
             }
             $replacement=json_decode($row['replacing']??'null',true);
