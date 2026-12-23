@@ -171,15 +171,28 @@
 
   function showHistory(dialog, history) {
     const control = controls.get(dialog);
-    const latest = history.at(-1);
-    const revision = latest?.revision ?? 0;
-    if (control.historyRevision === revision && control.historySignedAt === latest?.signedAt) return;
-    control.historyRevision = revision;
-    control.historySignedAt = latest?.signedAt;
+    const snapshot=JSON.stringify(history);
+    if (control.historySnapshot===snapshot) return;
+    control.historySnapshot=snapshot;
     const rows = history.map(event => {
       const row = document.createElement('tr');
       row.insertCell().textContent = event.title;
-      row.insertCell().textContent = event.reason ? event.label + ' · ' + event.reason : event.label;
+      const description=row.insertCell();
+      if (event.comparison) {
+        const label=document.createElement('strong');
+        label.dataset.ezzHistoryDiscrepancy='';
+        label.textContent=event.label;
+        description.append(label);
+        for (const {field,assigned,confirmed} of event.comparison) {
+          const difference=document.createElement('div');
+          const name=document.createElement('b');
+          name.textContent=field;
+          difference.append(name,' · Ждали ',assigned || 'не указано',' · В Т2 ',confirmed || 'не указано');
+          description.append(difference);
+        }
+      } else {
+        description.textContent=event.reason ? event.label + ' · ' + event.reason : event.label;
+      }
       const cell = row.insertCell();
       const timestamp = event.signedAt === undefined ? event.observedAt : event.signedAt;
       if (timestamp) {
@@ -218,7 +231,7 @@
 
   function showState(dialog, model, opening = false) {
     const control = controls.get(dialog);
-    const label = model.state || model.pendingRemote ? model.label : '';
+    const label = model.statusCode!=='discrepancy' && (model.state || model.pendingRemote) ? model.label : '';
     const link = dialog.querySelector('[data-ezz-provider]');
     const opensLogistics = model.providerUrl === 'https://logist.kontur.ru/';
     link.hidden = !model.providerUrl || Boolean(control.sourceChanges);
@@ -575,26 +588,6 @@
     return error.textContent;
   }
 
-  function showComparison(dialog, comparison) {
-    const section=dialog.querySelector('[data-ezz-comparison]');
-    section.hidden=!comparison;
-    if (!comparison) return;
-    const {fromIssue,rows}=comparison;
-    section.querySelector('[data-ezz-comparison-assigned]').textContent=fromIssue ? 'Передали' : 'Назначено в ЛК';
-    section.querySelector('[data-ezz-comparison-unavailable]').hidden=rows.length>0;
-    section.querySelector('[data-ezz-comparison-table]').hidden=rows.length===0;
-    section.querySelector('[data-ezz-comparison-rows]').replaceChildren(...rows.map(({field,assigned,confirmed}) => {
-      const row=document.createElement('tr');
-      const label=document.createElement('th');
-      label.scope='row';
-      label.textContent=field;
-      row.append(label);
-      row.insertCell().textContent=assigned || 'Не указано';
-      row.insertCell().textContent=confirmed || 'Не указано';
-      return row;
-    }));
-  }
-
   function render(dialog, model, reviewed = false) {
     const control = controls.get(dialog);
     control.model = model;
@@ -610,35 +603,19 @@
     control.sourceChanges = !reviewed ? model.sourceReview?.changes : null;
     control.reviewToken = reviewed ? model.sourceReview?.token : null;
     control.verifiedFields = new Set();
-    const comparison=model.discrepancyComparison;
     const date = model.planDate?.split('-').reverse().join('.');
     const displayed = ['Рейс ' + model.rowNumber, model.container, date];
-    if (!comparison) {
-      if (model.context?.containerType) displayed.push('Тип КТК ' + model.context.containerType);
-      if (model.context?.slot) displayed.push('Слот рейса ' + model.context.slot);
-      if (model.context?.time) displayed.push('Время рейса ' + model.context.time);
-      if (model.context?.driver) displayed.push(model.context.driver);
-      if (model.context?.vehicle) displayed.push(model.context.vehicle);
-    }
+    if (model.context?.containerType) displayed.push('Тип КТК ' + model.context.containerType);
+    if (model.context?.slot) displayed.push('Слот рейса ' + model.context.slot);
+    if (model.context?.time) displayed.push('Время рейса ' + model.context.time);
+    if (model.context?.driver) displayed.push(model.context.driver);
+    if (model.context?.vehicle) displayed.push(model.context.vehicle);
     const summary = dialog.querySelector('[data-ezz-summary]');
     summary.textContent = displayed.filter(Boolean).join(' · ');
     summary.hidden = false;
-    dialog.toggleAttribute('data-ezz-compare', Boolean(comparison));
-    dialog.querySelector('#ezz-title').textContent=comparison ? 'Расхождение ЭЗЗ' : 'ЭЗЗ · Т1';
     const error = dialog.querySelector('[data-ezz-error]');
     error.hidden = true;
     error.textContent = '';
-    showComparison(dialog, comparison);
-    dialog.querySelector('[data-ezz-fields]').hidden=Boolean(comparison);
-    if (comparison) {
-      setStatus(dialog, '');
-      for (const element of dialog.querySelectorAll('[data-ezz-provider],[data-ezz-history],[data-ezz-save],[data-ezz-send],[data-ezz-rollback],[data-ezz-action-cancel]')) {
-        element.hidden=true;
-      }
-      dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
-      showGridState(model);
-      return;
-    }
     showState(dialog, model, true);
     renderFields(dialog, model);
     if (control.sourceChanges) {
@@ -671,11 +648,7 @@
     controls.set(dialog, control);
     const form = dialog.querySelector('[data-ezz-form]');
     delete form.dataset.ezzLoaded;
-    const comparison=button.hasAttribute('data-ezz-discrepancy');
-    dialog.toggleAttribute('data-ezz-compare',comparison);
-    dialog.querySelector('#ezz-title').textContent=comparison ? 'Расхождение ЭЗЗ' : 'ЭЗЗ · Т1';
     dialog.querySelector('[data-ezz-fields]').replaceChildren();
-    showComparison(dialog, null);
     const summary = dialog.querySelector('[data-ezz-summary]');
     summary.textContent = '';
     summary.hidden = true;
@@ -696,12 +669,12 @@
         const motion = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
         const loadingHeight = motion ? form.offsetHeight : 0;
         render(dialog, model);
-        if (motion && !model.discrepancyComparison && loadingHeight !== form.offsetHeight) {
+        if (motion && loadingHeight !== form.offsetHeight) {
           form.style.setProperty('--ezz-loading-height', loadingHeight+'px');
           form.dataset.ezzLoaded = '';
         }
         if (model.preview && model.loadingOwnerLookup && model.data.points[0]?.ownerInn && !model.data.points[0]?.owner) scheduleLoadingOwners();
-        if (model.remoteRefresh && !model.discrepancyComparison) void refresh();
+        if (model.remoteRefresh) void refresh();
       }
     } catch (error) {
       if (dialog.open && controls.get(dialog) === control) setStatus(dialog, error.message);
@@ -1134,17 +1107,11 @@
     control.checkClient = false;
     control.refreshing = true;
     try {
-      const currentComparison=control.model.discrepancyComparison;
-      const model = control.model.remoteRefresh && !verifyClient && !currentComparison
+      const model = control.model.remoteRefresh && !verifyClient
         ? await request(dialog.dataset.endpoint, {action:'refresh',recordId:Number(control.id)})
         : await request(detailUrl(dialog, control.id));
       if (!dialog.open || controls.get(dialog) !== control || control.saving
         || control.confirmRollback || control.confirmSend) return;
-      if (currentComparison || (model.discrepancyComparison && !control.model.editable)) {
-        if (JSON.stringify(currentComparison)!==JSON.stringify(model.discrepancyComparison)) render(dialog,model);
-        else showGridState(model);
-        return;
-      }
       if (Boolean(model.pendingRemote)!==Boolean(control.model.pendingRemote)
         || Boolean(model.pendingSend)!==Boolean(control.model.pendingSend)
         || Boolean(model.remoteReview)!==Boolean(control.model.remoteReview)
