@@ -104,6 +104,10 @@ transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'
     'A parallel unsigned archive title does not block the confirmed own title.');
 transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'=>$direct+['superseded'=>true],'other'=>$signed])['review']),
     'A superseded own title cannot resolve a conflict between two matching titles.');
+$localSent=['assignment'=>$signed['assignment']+['fromTrip'=>true],'status'=>'sent','own'=>true];
+transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'=>$localSent,'other'=>$signed])['review'])
+    && !empty(workspace_ezz_assignment_resolve($planned,['exact'=>$localSent,'other'=>$unknown])['review']),
+    'An own title without confirmed T2 cannot override a parallel issued title.');
 $withoutDriver=$planned;
 $withoutDriver['dispatch']['driver']='';
 $sent=['assignment'=>['inn'=>$planned['inn'],'dispatch'=>$withoutDriver['dispatch'],'fromTrip'=>true],'status'=>'sent'];
@@ -116,7 +120,7 @@ transport_status_check(!isset(transport_status_ezz_matches([$doc],[$c=>[
 ]],static fn(array $candidate): array=>$signed['assignment'])[656]['candidates']),
     'Assignment evidence does not override ambiguous container-to-trip linkage.');
 
-$tied=$doc+['entity_id'=>str_repeat('b',32),'archive_version'=>null];
+$tied=$doc+['entity_id'=>str_repeat('b',32),'archive_version'=>null,'reply_confirmed'=>true];
 $key=implode(':',[$tied['box_id'],$tied['message_id'],$tied['entity_id']]);
 $shared=[$c=>[['id'=>656,'day'=>'2026-12-29','archived'=>false],['id'=>657,'day'=>'2026-12-29','archived'=>true]]];
 $exact=transport_status_ezz_matches([$tied],$shared,links:[$key=>[656=>true]]);
