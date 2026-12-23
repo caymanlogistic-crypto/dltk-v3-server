@@ -17,6 +17,13 @@
       <p class="vitrine-editor-error" data-ezz-error role="alert" hidden></p>
       <a class="vitrine-tariff-back" data-ezz-provider tabindex="0" target="_blank" rel="noopener" hidden>Открыть учебный черновик</a>
       <div data-ezz-fields></div>
+      <section class="vitrine-invoice-party" data-ezz-comparison hidden>
+        <p data-ezz-comparison-unavailable hidden>Нет доступа к полям для сравнения.</p>
+        <table class="ws-table" aria-labelledby="ezz-title" data-ezz-comparison-table>
+          <thead><tr><th scope="col">Поле</th><th scope="col" data-ezz-comparison-assigned>Назначено в ЛК</th><th scope="col">Подтвердил перевозчик в Т2</th></tr></thead>
+          <tbody data-ezz-comparison-rows></tbody>
+        </table>
+      </section>
       <section class="vitrine-invoice-party" data-ezz-history aria-labelledby="ezz-history-title" hidden>
         <h3 id="ezz-history-title">История ЭЗЗ</h3>
         <table class="ws-table" aria-labelledby="ezz-history-title">

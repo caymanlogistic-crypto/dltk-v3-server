@@ -172,17 +172,19 @@ function transport_status_ezz_events(string $box,DateTimeImmutable $begin,?calla
     return ['count'=>$count,'current'=>$current];
 }
 
-function transport_status_ezz_matches(array $documents,array $trips,?callable $assignment=null): array {
+function transport_status_ezz_matches(array $documents,array $trips,?callable $assignment=null,array $links=[]): array {
     $matches=[];
     foreach ($documents as $doc) {
         $container=$doc['container_number'];
         if (!isset($trips[$container]) || !$doc['document_day'] || $doc['state']==='removed') continue;
+        $bound=$links[implode(':',[$doc['box_id'],$doc['message_id'],$doc['entity_id']??''])]??[];
         $eligible=[];
         foreach ($trips[$container] as $trip) {
-            if (abs(strtotime($trip['day'].' UTC')-strtotime($doc['document_day'].' UTC'))<=7*86400) $eligible[]=$trip;
+            if ($bound ? isset($bound[$trip['id']])
+                : abs(strtotime($trip['day'].' UTC')-strtotime($doc['document_day'].' UTC'))<=7*86400) $eligible[]=$trip;
         }
         foreach ($eligible as $trip) {
-            $matches[$trip['id']][]=$doc+['trip'=>$trip,'ambiguous'=>count($eligible)!==1];
+            $matches[$trip['id']][]=$doc+['trip'=>$trip,'ambiguous'=>count($bound ?: $eligible)!==1];
         }
     }
     $resolved=[];
@@ -200,7 +202,10 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
             'message'=>$conflict ? null : $doc['message_id'],'entity'=>$conflict ? null : ($doc['entity_id']??null),'box'=>$doc['box_id']];
         if ($assignment!==null && $issued && !in_array(true,array_column($issued,'ambiguous'),true)) {
             foreach ($issued as $candidate) {
+                $ticks=filter_var($candidate['send_ticks']??null,FILTER_VALIDATE_INT,
+                    ['options'=>['min_range'=>621355968000000000,'max_range'=>3155378975999999999]]);
                 $resolved[$id]['candidates'][]=['status'=>$candidate['state'],'shipmentDate'=>$trip['day'],
+                    'issuedAt'=>$ticks===false ? null : gmdate(DATE_ATOM,intdiv($ticks-621355968000000000,10000000)),
                     'number'=>$candidate['document_number'],'date'=>$candidate['document_day'],'container'=>$candidate['container_number'],
                     'observedAt'=>gmdate(DATE_ATOM,strtotime($candidate['observed_at'].' UTC')),
                     'documentId'=>(int)($candidate['archive_id']??0),'externalSync'=>true,'verifiedAssignment'=>true,
@@ -210,6 +215,20 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
         }
     }
     return $resolved;
+}
+
+function transport_status_ezz_trip_links(string $box): array {
+    $links=[];
+    foreach (wquery("SELECT record_id,box_id AS box,message_id AS message,entity_id AS entity
+        FROM trip_ezz_documents WHERE message_id IS NOT NULL AND entity_id IS NOT NULL
+        UNION ALL
+        SELECT record_id,reference_json->>'$.boxId',reference_json->>'$.messageId',reference_json->>'$.entityId'
+        FROM trip_ezz_transitions WHERE state IN ('sent','accepted','rejected')") as $row) {
+        if (integration_diadoc_id($row['box'])!==$box || integration_diadoc_id($row['message'])===null
+            || integration_diadoc_id($row['entity'])===null) continue;
+        $links[workspace_ezz_candidate_key($row)][(int)$row['record_id']]=true;
+    }
+    return $links;
 }
 
 function transport_status_ezz_project(string $box): int {
@@ -231,12 +250,13 @@ function transport_status_ezz_project(string $box): int {
         foreach ($current as $encoded) {
             foreach (json_decode($encoded,true)['candidates']??[] as $candidate) {
                 if (empty($candidate['archiveVersion']) || empty($candidate['assignment'])
-                    || ($candidate['status']==='accepted' && empty($candidate['assignment']['dispatch']))) continue;
+                    || ($candidate['status']==='accepted' && !isset($candidate['assignment']['dispatchValues']))) continue;
                 $assignments[workspace_ezz_candidate_key($candidate).':'.$candidate['archiveVersion'].':'.$candidate['status']]
                     =$candidate['assignment'];
             }
         }
-        $docs=wquery("SELECT d.*,a.id AS archive_id,m.archive_version FROM transport_ezz_documents d
+        $docs=wquery("SELECT d.*,a.id AS archive_id,m.archive_version,a.payload->>'$.SendTimestampTicks' AS send_ticks
+            FROM transport_ezz_documents d
             LEFT JOIN diadoc_documents a ON a.box_id=d.box_id AND a.message_id=d.message_id AND a.entity_id=d.entity_id
                 AND a.document_type='LogisticsOrderRequest' AND a.document_direction='Outbound'
             LEFT JOIN diadoc_messages m ON m.box_id=a.box_id AND m.message_id=a.message_id AND m.pending=0
@@ -245,7 +265,7 @@ function transport_status_ezz_project(string $box): int {
             $key=implode(':',[$candidate['box_id'],$candidate['message_id'],$candidate['entity_id'],
                 $candidate['archive_version'],$candidate['state']]);
             return $assignments[$key]??=workspace_ezz_archive_assignment($candidate);
-        });
+        },transport_status_ezz_trip_links($box));
         foreach ($trips as $records) foreach ($records as $trip) {
             if ($trip['archived']) unset($all[$trip['id']]);
         }

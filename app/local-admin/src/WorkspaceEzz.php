@@ -152,8 +152,9 @@ function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {
     return $canPrepare && !$transport;
 }
 
-function workspace_ezz_grid_documents(array $trips,?array &$archives=null,?array &$syncedOwn=null): array {
+function workspace_ezz_grid_documents(array $trips,?array &$archives=null,?array &$syncedOwn=null,?array &$discrepancies=null): array {
     $archives=[];
+    $discrepancies=[];
     $loadSyncedOwn=$syncedOwn!==null;
     $syncedOwn=[];
     if (!$trips) return [];
@@ -164,18 +165,22 @@ function workspace_ezz_grid_documents(array $trips,?array &$archives=null,?array
     if ($loadSyncedOwn) $syncedOwn=workspace_ezz_synced_own_statuses($recordIds);
     foreach (workspace_ezz_trip_documents($trips) as $id=>$selected) {
         unset($archives[$id],$syncedOwn[$id]);
+        if (isset($selected['discrepancy'])) {
+            $discrepancies[$id]=$selected['discrepancy'];
+            $documents[$id]='discrepancy';
+        }
         if (isset($selected['archive'])) $archives[$id]=$selected['archive'];
         elseif (isset($selected['replacement'])) $documents[$id]='replacement';
         elseif (!empty($selected['review']) && empty($selected['draft'])) $documents[$id]='needs_review';
     }
-    return array_fill_keys(array_keys($archives),'archived')+$documents;
+    return array_fill_keys(array_keys($discrepancies),'discrepancy')+array_fill_keys(array_keys($archives),'archived')+$documents;
 }
 
 function workspace_ezz_project_grid(array $data,?array $trips=null,bool $inline=false): array {
     $table=$data['table'];
     $trips??=workspace_ezz_trips($table,array_column($data['rows'],'rowIndex'));
     $syncedOwn=[];
-    $documents=workspace_ezz_grid_documents($trips,$archives,$syncedOwn);
+    $documents=workspace_ezz_grid_documents($trips,$archives,$syncedOwn,$discrepancies);
     $allowed=workspace_role_matrix_can('trip.ezz');
     $canRememberContracts=!$inline && $allowed && workspace_role_matrix_can('catalog.contracts');
     $transport=workspace_ezz_transport_enabled();
@@ -222,7 +227,7 @@ function workspace_ezz_project_grid(array $data,?array $trips=null,bool $inline=
         $id=(int)$trip['id'];
         $state=$documents[$id]??null;
         $restriction=workspace_ezz_restriction_code($trip);
-        $displayStatus=isset($archives[$id]) ? workspace_ezz_archive_status($archives[$id]) : ($syncedOwn[$id]??$state);
+        $displayStatus=$state==='archived' ? workspace_ezz_archive_status($archives[$id]) : ($syncedOwn[$id]??$state);
         $labelCode=$displayStatus??$restriction;
         $canPrepare=$restriction==='' && $allowed && $transport && $trip['mayManage'];
         $canPreview=$restriction==='' && $previewAllowed && !array_key_exists($id,$documents);
@@ -244,9 +249,9 @@ function workspace_ezz_project_grid(array $data,?array $trips=null,bool $inline=
             $allowed && $trip['mayManage']=>'offline',
             default=>'no_access',
         };
-        $label=$readiness===null ? workspace_ezz_status_label($labelCode) : $readiness.'%';
+        $label=$readiness===null ? workspace_ezz_status_caption($labelCode,$discrepancies[$id]??[]) : $readiness.'%';
         $color=$readiness===null
-            ? workspace_ezz_status_color(isset($archives[$id]) ? 'archived' : $labelCode,$archives[$id]??null)
+            ? workspace_ezz_status_color($labelCode)
             : null;
         $cell=['recordId'=>$id,'ezzAction'=>$state==='replacement' ? $canPrepare : ($canPrepare || $canPreview || $state!==null),
             'ezzState'=>$state,'ezzStatusColor'=>$color,'ezzReadiness'=>$readiness];
@@ -411,9 +416,11 @@ function workspace_ezz_endpoint(string $method): never {
         if (!workspace_ezz_transport_enabled()) throw new ApiError('ezz_transport','Подключение для черновиков ЭЗЗ выключено.',503);
         if (($input['action']??null)==='observeStatus') {
             workspace_ezz_observe_live_status($table,$id);
-            $state=workspace_ezz_grid_documents([$id=>$trip])[$id]??null;
-            json_response(['state'=>$state,'label'=>workspace_ezz_status_label($state),
-                'color'=>workspace_ezz_status_color($state)]);
+            $syncedOwn=[];
+            $state=workspace_ezz_grid_documents([$id=>$trip],$archives,$syncedOwn,$discrepancies)[$id]??null;
+            $displayStatus=$state==='archived' ? workspace_ezz_archive_status($archives[$id]) : ($syncedOwn[$id]??$state);
+            json_response(['state'=>$state,'label'=>workspace_ezz_status_caption($displayStatus,$discrepancies[$id]??[]),
+                'color'=>workspace_ezz_status_color($displayStatus)]);
         } elseif (($input['action']??null)==='refresh') {
             if (workspace_ezz_diadoc_enabled()) {
                 if ((workspace_ezz_document($id)['state']??null)==='accepted') workspace_ezz_observe_live_status($table,$id);
@@ -501,7 +508,9 @@ function workspace_ezz_endpoint(string $method): never {
         ? workspace_ezz_provider_url($document) : null;
     $observed=workspace_ezz_synced_own_statuses([$id])[$id]??null;
     $status=$replacementForm ? 'replacement' : ($pendingSend ? 'sending' : ($pendingRemote ? 'saving' : ($observed??$state)));
-    $label=workspace_ezz_status_label($status??($canPreview ? 'preview' : 'preparing'));
+    $discrepancy=$selection['discrepancy']??[];
+    if ($discrepancy) $status='discrepancy';
+    $label=workspace_ezz_status_caption($status??($canPreview ? 'preview' : 'preparing'),$discrepancy);
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
     unset($draftSource['contractChoice'],$draftSource['dispatch'],$draftSource['replacement'],$stamp['dispatch']);
     $sourceMessage=match ($reviewKind) {
@@ -520,6 +529,7 @@ function workspace_ezz_endpoint(string $method): never {
     $sendRequiresReview=!empty($selection['draft']) && empty($selection['mayReplace']);
     json_response(['recordId'=>$id,'rowNumber'=>(int)$trip['row_num'],'state'=>$state,'label'=>$label,
         'statusCode'=>$status,'statusColor'=>workspace_ezz_status_color($status),
+        'discrepancyComparison'=>workspace_ezz_discrepancy_comparison($trip,$selection['comparison']??[],$discrepancy,(int)$table['id']),
         'sendingLabel'=>workspace_ezz_status_label('sending_now'),
         'reason'=>$document['reason']??'','revision'=>$revision,'editable'=>$canEdit,'preview'=>$canPreview,
         'planDate'=>workspace_trip_date_key($trip['values']['F']??null),'container'=>(string)($trip['values']['H']??''),
@@ -617,11 +627,10 @@ function workspace_ezz_statuses(array $table,mixed $raw,bool $live=false,bool $i
             }
         } else {
             $syncedOwn=[];
-            foreach (workspace_ezz_grid_documents($trips,$archives,$syncedOwn) as $recordId=>$state) {
-                $displayStatus=isset($archives[$recordId]) ? workspace_ezz_archive_status($archives[$recordId]) : ($syncedOwn[$recordId]??$state);
-                $statuses[$recordId]=workspace_ezz_status_label($displayStatus);
-                $colors[$recordId]=workspace_ezz_status_color(
-                    isset($archives[$recordId]) ? 'archived' : $displayStatus,$archives[$recordId]??null);
+            foreach (workspace_ezz_grid_documents($trips,$archives,$syncedOwn,$discrepancies) as $recordId=>$state) {
+                $displayStatus=$state==='archived' ? workspace_ezz_archive_status($archives[$recordId]) : ($syncedOwn[$recordId]??$state);
+                $statuses[$recordId]=workspace_ezz_status_caption($displayStatus,$discrepancies[$recordId]??[]);
+                $colors[$recordId]=workspace_ezz_status_color($displayStatus);
             }
         }
     }
