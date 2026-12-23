@@ -10,6 +10,7 @@ const WORKSPACE_ETRN_TRANSPORT_DEFAULTS=[
 ];
 
 const WORKSPACE_ETRN_FIXED_TRACTOR=['vehicleType'=>'Седельный тягач','vehicleCapacity'=>'0'];
+const WORKSPACE_ETRN_SIGNING_TIME_FIELDS=['loadingPlan','loadingArrival','loadingDeparture'];
 
 const WORKSPACE_TRIP_ETRN_FIELDS=[
     'number'=>['Номер ЭТрН','H',true], 'deliveryDate'=>['Дата доставки','F',true],
@@ -219,7 +220,7 @@ function workspace_trip_etrn_default_transport(array $fields,array $manual,array
     $trailerAssigned=workspace_fleet_plate_format($fields['trailer']??'',true)!==null;
     $applicable=[
         'vehicleOwnership'=>$vehicleAssigned,
-        'vehicleMaxWeight'=>$vehicleAssigned && ($vehicleType==='' || $tractor),
+        'vehicleMaxWeight'=>$vehicleAssigned,
         'vehicleCapacity'=>$vehicleAssigned && $tractor,
         'trailerOwnership'=>$trailerAssigned,
         'trailerMaxWeight'=>$trailerAssigned,
@@ -242,8 +243,7 @@ function workspace_trip_etrn_validate_field(string $name,string $value): string 
     if ($value==='') return $value;
     $valid=match ($name) {
         'deliveryDate','orderDate','waybillDate','driverLicenseDate'=>workspace_trip_move_date_valid($value),
-        'loadingPlan','loadingArrival','loadingDeparture'=>preg_match('/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/D',$value)===1
-            && workspace_trip_move_date_valid(substr($value,0,10)),
+        'loadingPlan','loadingArrival','loadingDeparture'=>workspace_trip_etrn_loading_timestamp($value)!==null,
         'gross','net'=>workspace_trip_etrn_weight_number($value)!==null,
         'cargoPlaces'=>preg_match('/^[1-9]\d{0,6}$/D',$value)===1,
         'consignorInn','carrierInn','consigneeInn','customerInn'=>preg_match('/^(?:\d{10}|\d{12})$/D',$value)===1,
@@ -304,6 +304,28 @@ function workspace_trip_etrn_loading_times(?string $date,string $time,string $sl
     $hours=vitrine_time_input($time) ?? vitrine_time_range_input($time);
     return ['loadingPlan'=>$date!==null && $hours ? $date.'T'.substr($hours,0,5) : '',
         'loadingArrival'=>$midnight,'loadingDeparture'=>$midnight];
+}
+
+function workspace_trip_etrn_loading_timestamp(string $value): ?string {
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/D',$value)
+        || !workspace_trip_move_date_valid(substr($value,0,10))) return null;
+    return strlen($value)===16 ? $value.':00' : $value;
+}
+
+function workspace_trip_etrn_signing_time_errors(array $fields): array {
+    $errors=$times=[];
+    foreach (WORKSPACE_ETRN_SIGNING_TIME_FIELDS as $name) {
+        $time=workspace_trip_etrn_loading_timestamp($fields[$name]??'');
+        if ($time===null) {
+            $errors[$name]='Заполните дату и время в блоке «Время погрузки».';
+            continue;
+        }
+        $times[$name]=$time;
+    }
+    if (isset($times['loadingArrival'],$times['loadingDeparture']) && $times['loadingDeparture']<$times['loadingArrival']) {
+        $errors['loadingDeparture']='Убытие с погрузки раньше прибытия.';
+    }
+    return $errors;
 }
 
 function workspace_trip_etrn_weights(string $raw): array {

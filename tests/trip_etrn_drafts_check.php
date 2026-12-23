@@ -98,20 +98,22 @@ expect_etrn($equipment['vehicleOwnership']==='4' && $equipment['vehicleMaxWeight
     'Confirmed fields and manual edits override the defaults');
 [$equipment,,,, $defaults]=workspace_trip_etrn_effective_fields($assigned,[],[],[],
     ['vehicleType'=>'Грузовой автомобиль','vehicleCapacity'=>'80','trailer'=>'','vehicleOwnership'=>'3']);
-expect_etrn($defaults===[] && $equipment['vehicleOwnership']==='3' && !isset($equipment['vehicleMaxWeight'])
+expect_etrn($defaults===['vehicleMaxWeight'=>'14'] && $equipment['vehicleOwnership']==='3' && $equipment['vehicleMaxWeight']==='14'
     && $equipment['vehicleType']==='Седельный тягач' && $equipment['vehicleCapacity']==='0',
     'Changing the assignment cannot override fixed fields and removes the trailer defaults');
 $otherTractor=array_replace($assigned,['vehicleType'=>'Грузовой автомобиль','vehicleCapacity'=>'62','trailerCapacity'=>'80']);
 [$equipment,$previous]=workspace_trip_etrn_effective_fields($otherTractor,['vehicleCapacity'=>'current'],
     ['vehicleCapacity'=>'85'],['manualSources'=>['vehicleCapacity'=>'old']]);
 expect_etrn($equipment['vehicleType']==='Седельный тягач' && $equipment['vehicleCapacity']==='0'
-    && $equipment['trailerCapacity']==='80' && !isset($previous['vehicleCapacity']),
-    'Confirmed source data and former manual values do not override the fixed tractor fields');
+    && $equipment['vehicleMaxWeight']==='14' && $equipment['trailerCapacity']==='80' && !isset($previous['vehicleCapacity']),
+    'Use the weight default when signed T2 supplies a vehicle type but no weight.');
+[$equipment]=workspace_trip_etrn_effective_fields($otherTractor+['vehicleMaxWeight'=>'17.5'],[],[],[]);
+expect_etrn($equipment['vehicleMaxWeight']==='17.5','Keep a weight supplied by signed T2.');
 [$equipment]=workspace_trip_etrn_effective_fields($assigned,[],['vehicleType'=>'Грузовой автомобиль'],
     ['partyIdentities'=>['vehicleType'=>hash('sha256',wjson($assigned['vehicle']))]]);
 expect_etrn($equipment['vehicleType']==='Седельный тягач' && $equipment['vehicleCapacity']==='0'
-    && !isset($equipment['vehicleMaxWeight']),
-    'A legacy manual type still preserves the previous payload eligibility');
+    && $equipment['vehicleMaxWeight']==='14',
+    'A legacy manual type does not suppress the tractor weight default.');
 [$equipment]=workspace_trip_etrn_effective_fields([],[],[],[]);
 expect_etrn($equipment===WORKSPACE_ETRN_FIXED_TRACTOR,'The fixed fields are available before a plate is assigned');
 [$equipment]=workspace_trip_etrn_effective_fields($otherTractor,[],[],[],fixTractor:false);
@@ -293,6 +295,26 @@ expect_etrn(workspace_trip_etrn_loading_times('2026-12-22','21:00–22:00','Сл
     'loadingPlan'=>'2026-12-22T21:00','loadingArrival'=>'','loadingDeparture'=>'',
 ], 'Take the start from a time interval and leave actual times blank for a slot request');
 $loadingTimes=workspace_trip_etrn_loading_times('2026-12-22','9:15','20.12.26');
+$draftWithoutTimes=['cargoName'=>'Груз']+array_fill_keys(WORKSPACE_ETRN_SIGNING_TIME_FIELDS,'');
+$draftTimeFields=array_map(static fn(string $value): array=>['value'=>$value],$draftWithoutTimes);
+expect_etrn(workspace_trip_etrn_readiness($draftTimeFields,$draftWithoutTimes,invalidFields:$bad,missingFields:$missing)===100
+    && $bad===[] && $missing===[],'Draft readiness excludes all three signing times.');
+expect_etrn(array_keys(workspace_trip_etrn_signing_time_errors($draftWithoutTimes))===WORKSPACE_ETRN_SIGNING_TIME_FIELDS,
+    'Signing requires all three dates and times.');
+$signingTimes=workspace_trip_etrn_loading_times('2026-12-22','9:15','с 21 до 00 - 20.12.26');
+expect_etrn(workspace_trip_etrn_signing_time_errors(array_replace($signingTimes,['loadingArrival'=>'2026-12-20T00:00:00']))===[],
+    'Equivalent minute and second precision times pass.');
+workspace_trip_etrn_validate_draft_field('loadingArrival','2026-12-20T00:00:00');
+workspace_trip_etrn_diadoc_xml(array_replace($signingTimes,['loadingArrival'=>'2026-12-20T00:00:00']));
+$reversedTimes=array_replace($signingTimes,['loadingDeparture'=>'2026-12-19T23:59']);
+expect_etrn(array_keys(workspace_trip_etrn_signing_time_errors($reversedTimes))===['loadingDeparture'],
+    'Reject a departure before arrival when signing.');
+try {
+    workspace_trip_etrn_kontur_require_signing_times($draftWithoutTimes);
+    throw new RuntimeException('An incomplete draft could be signed.');
+} catch (ApiError $error) {
+    expect_etrn($error->publicCode==='etrn_field' && $error->details['field']==='loadingPlan','The signing API requires the plan.');
+}
 $arrivalEdit=['loadingArrival'=>'2026-12-20T08:30'];
 [$effective]=workspace_trip_etrn_effective_fields($loadingTimes,[],[],[],$arrivalEdit);
 expect_etrn($effective['loadingDeparture']===$arrivalEdit['loadingArrival'],'Default departure follows arrival on the server');

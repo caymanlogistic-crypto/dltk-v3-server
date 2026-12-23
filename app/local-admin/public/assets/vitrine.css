@@ -4972,6 +4972,12 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 #trip-etrn-dialog [data-etrn-progress].is-complete,
 #ezz-dialog [data-ezz-progress].is-complete { color:var(--p-success); }
+#trip-etrn-dialog [data-etrn-signing-status] {
+  max-inline-size:100%; white-space:normal; text-align:end;
+}
+@media (max-width:560px) {
+  #trip-etrn-dialog [data-etrn-signing-status] { display:block; float:none; margin-inline-start:0; }
+}
 #ezz-dialog details > .vitrine-invoice-party-fields {
   grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));
 }
