@@ -219,7 +219,7 @@ function workspace_trip_etrn_default_transport(array $fields,array $manual,array
     $trailerAssigned=workspace_fleet_plate_format($fields['trailer']??'',true)!==null;
     $applicable=[
         'vehicleOwnership'=>$vehicleAssigned,
-        'vehicleMaxWeight'=>$vehicleAssigned && ($vehicleType==='' || $tractor),
+        'vehicleMaxWeight'=>$vehicleAssigned,
         'vehicleCapacity'=>$vehicleAssigned && $tractor,
         'trailerOwnership'=>$trailerAssigned,
         'trailerMaxWeight'=>$trailerAssigned,
