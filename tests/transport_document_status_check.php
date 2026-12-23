@@ -150,4 +150,27 @@ $ambiguous=transport_status_ezz_matches([$tied],$shared,links:[$key=>[656=>true,
 transport_status_check(($ambiguous[656]['status']??null)==='needs_review'
     && ($ambiguous[657]['status']??null)==='needs_review','Conflicting exact bindings require review.');
 
+$archivedTitle=$tied+['archive_id'=>17];
+$verify=static fn(array $candidate): array=>$archiveCandidate['assignment'];
+$repeated=transport_status_ezz_matches([$archivedTitle],$shared,$verify,historical:[656=>$verifiedTrip]);
+transport_status_check($repeated[656]['status']==='needs_review' && !isset($repeated[656]['candidates'])
+    && $repeated[656]['historicalCandidate']['documentId']===17 && $repeated[657]['status']==='needs_review'
+    && !isset($repeated[657]['historicalCandidate']), 'Retain the verified archive title for only its own trip with a repeated container.');
+transport_status_check(workspace_ezz_verified_archive_match($planned,$verifiedTrip,[$repeated[656]['historicalCandidate']])
+    ===$repeated[656]['historicalCandidate']
+    && workspace_ezz_verified_archive_match($newTractor,$verifiedTrip,[$repeated[656]['historicalCandidate']])===null,
+    'Verify the current assignment before choosing the retained title.');
+foreach ([
+    'map not unique'=>[$archivedTitle,[],[656=>$verifiedTrip,657=>$verifiedTrip]],
+    'signature not confirmed'=>[array_replace($archivedTitle,['reply_confirmed'=>false]),[],[656=>$verifiedTrip]],
+    'title annulled'=>[array_replace($archivedTitle,['state'=>'annulled']),[],[656=>$verifiedTrip]],
+    'different trip day'=>[$archivedTitle,[],[656=>array_replace($verifiedTrip,['shipmentDate'=>'2026-12-30'])]],
+    'different XML digest'=>[$archivedTitle,[],[656=>array_replace($verifiedTrip,['xmlDigest'=>str_repeat('b',64)])]],
+    'exact link to another trip'=>[$archivedTitle,[$key=>[657=>true]],[656=>$verifiedTrip]],
+    'another exact link on the same trip'=>[$archivedTitle,['another-archive-title'=>[656=>true]],[656=>$verifiedTrip]],
+] as $reason=>[$title,$localLinks,$historical]) {
+    $conflict=transport_status_ezz_matches([$title],$shared,$verify,$localLinks,$historical);
+    transport_status_check(!isset($conflict[656]['historicalCandidate']), 'Verify the historical link before retaining a title: '.$reason.'.');
+}
+
 echo "Transport status normalization and matching passed.\n";

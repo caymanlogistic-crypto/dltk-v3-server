@@ -38,6 +38,9 @@ function workspace_ezz_trip_documents(array $trips): array {
     if (!$trips) return $result;
     $synced=workspace_ezz_synced_status_available();
     $historical=null;
+    $archiveOwners=null;
+    $localTitleLinks=null;
+    $linkedTrips=null;
     $evidence=$synced ? 's.evidence' : 'NULL';
     $syncJoin=$synced ? 'LEFT JOIN trip_ezz_synced_status s ON s.record_id=r.id' : '';
     foreach (array_chunk(array_keys($trips),500) as $ids) {
@@ -61,12 +64,26 @@ function workspace_ezz_trip_documents(array $trips): array {
             if ($previous && ($previous['shipmentDate']!==workspace_trip_date_key($trip['values']['F']??null)
                 || $previous['container']!==strtoupper(preg_replace('/\s+/','',(string)($trip['values']['H']??''))))) $previous=null;
             $editingDraft=$row['pending'] || $row['state']==='draft';
-            if (($previous['status']??null)==='needs_review' && empty($previous['candidates'])) {
-                $result[$id]=['review'=>true,'draft'=>$editingDraft];
-                continue;
-            }
             $current=['carrierId'=>(int)$trip['carrier_id'],'inn'=>(string)$row['carrier_inn'],
                 'dispatch'=>workspace_ezz_trip_dispatch($trip)];
+            if (($previous['status']??null)==='needs_review' && empty($previous['candidates'])) {
+                $result[$id]=['review'=>true,'draft'=>$editingDraft];
+                $candidate=$previous['historicalCandidate']??null;
+                if ($candidate!==null && !$editingDraft && $row['state']===null) {
+                    $historical??=workspace_ezz_archive_sources()['trips']??[];
+                    $archiveOwners??=workspace_ezz_historical_archive_owners($historical);
+                    $verified=workspace_ezz_verified_archive_match($current,$historical[$id]??[],[$candidate]);
+                    if ($verified!==null && ($archiveOwners[(int)$verified['documentId']]??[])===[$id]) {
+                        $localTitleLinks??=workspace_ezz_local_title_links();
+                        $linkedTrips??=workspace_ezz_linked_trip_ids($localTitleLinks);
+                        if (!isset($linkedTrips[$id]) && !isset($localTitleLinks[workspace_ezz_candidate_key($verified)])
+                            && workspace_ezz_historical_candidate_is_current($verified)) {
+                            $result[$id]=['archive'=>$verified];
+                        }
+                    }
+                }
+                continue;
+            }
             $candidates=[];
             foreach ($previous['candidates']??[] as $candidate) {
                 $candidates[workspace_ezz_candidate_key($candidate)]=$candidate;
