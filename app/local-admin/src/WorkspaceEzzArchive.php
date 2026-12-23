@@ -311,7 +311,7 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
         if ($digest!==null && $digest!==hash('sha256',$xml)) return null;
         return workspace_ezz_archive_title_fields($root,$message);
     }) : null;
-    if ($snapshot!==null) $fields=workspace_ezz_archive_visible_fields($table,$snapshot)+$fields;
+    $fields=workspace_ezz_archive_visible_fields($table,($snapshot??[])+$fields);
     if ($snapshot!==null && in_array($status,['sent','accepted','rejected'],true)) {
         $history=workspace_ezz_archive_original_history($archive,$original,$status);
     } else {
