@@ -5008,6 +5008,18 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:8px;
 }
 #trip-etrn-dialog .vitrine-etrn-address-line > .btn { min-block-size:var(--control-h); }
+:is(#trip-etrn-dialog,#trip-etrn-send-dialog) .btn-primary-success {
+  --etrn-sign-edge:color-mix(in srgb,var(--p-success) 72%,black);
+  background:var(--p-success);
+  border-color:var(--etrn-sign-edge);
+}
+:is(#trip-etrn-dialog,#trip-etrn-send-dialog) .btn-primary-success:hover {
+  background:color-mix(in srgb,var(--p-success) 90%,black);
+  border-color:var(--etrn-sign-edge);
+}
+:is(#trip-etrn-dialog,#trip-etrn-send-dialog) .btn-primary-success:active {
+  background:var(--etrn-sign-edge);
+}
 :is(#trip-etrn-dialog,#trip-etrn-address-picker) [data-etrn-address-confirmed],
 #directory-address-card [data-address-tone="success"] {
   background:var(--vitrine-preset-green); color:var(--vitrine-preset-green-ink,var(--text-main));
@@ -5073,6 +5085,8 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control > .ui-date-field > .field-input { padding-inline-end:64px; }
 :is(#ezz-dialog,#trip-etrn-dialog) .ui-date-field > .field-input::-webkit-calendar-picker-indicator { display:none; }
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control .ui-date-toggle { inset-inline-end:30px; }
+#trip-etrn-dialog .vitrine-ezz-field-control > .ui-slot-field > .field-input { padding-inline-end:94px; }
+#trip-etrn-dialog .vitrine-ezz-field-control > .ui-slot-field > .ui-time-toggle { inset-inline-end:60px; }
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control .vitrine-select-field { padding-inline-end:62px; }
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control .vitrine-select-chevron { inset-inline-end:40px; }
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control > .vitrine-field-icon {

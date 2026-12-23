@@ -5,6 +5,7 @@
   const request = scope?.request ?? window.fetch.bind(window);
   const events = scope?.signal ? {signal:scope.signal} : undefined;
   const form = dialog.querySelector('form');
+  const title = dialog.querySelector('#trip-etrn-title');
   const body = form.querySelector('.modal-body');
   const status = dialog.querySelector('[data-etrn-stage]');
   const summary = dialog.querySelector('[data-etrn-summary]');
@@ -13,6 +14,15 @@
   const historyList = history.querySelector('ol');
   const error = dialog.querySelector('[data-etrn-error]');
   const save = dialog.querySelector('[data-etrn-save]');
+  const send = dialog.querySelector('[data-etrn-send]');
+  const sendDialog = document.getElementById('trip-etrn-send-dialog');
+  const sendDescription = sendDialog.querySelector('#trip-etrn-send-description');
+  const sendError = sendDialog.querySelector('[data-etrn-send-error]');
+  const sendCancel = sendDialog.querySelector('[data-etrn-send-cancel]');
+  const sendConfirm = sendDialog.querySelector('[data-etrn-send-confirm]');
+  const sendLabel = sendConfirm.querySelector('[data-etrn-send-label]');
+  const sendSpinner = sendConfirm.querySelector('.ui-spinner');
+  const sendTimes = sendDialog.querySelector('[data-etrn-send-times]');
   const draftReadiness = dialog.querySelector('[data-etrn-draft-readiness]');
   const konturPlaceholder = dialog.querySelector('[data-etrn-kontur-placeholder]');
   const directoryDialog = document.getElementById('trip-etrn-directory-review');
@@ -45,7 +55,7 @@
   const csrf = document.querySelector('meta[name="csrf-token"]').content;
   const fieldHelp = window.VitrineFieldHelp.create(dialog);
   const fieldTips = JSON.parse(dialog.dataset.etrnHelp || '{}');
-  let active, addressPicker;
+  let active, addressPicker, signingPlugin, sendPreparation;
 
   function helpForField(name,label,id,state,field) {
     const tip = fieldTips[name];
@@ -83,16 +93,18 @@
     ...Object.keys(partyRoles),...Object.keys(partyRoles).flatMap(role=>[role+'Inn',role+'Kpp']),
     ...Object.keys(addressLabels),'driver','vehicle','trailer','number','containerType','loaderMode','loadingOwnerMode','forwarder',
   ]);
+  const loadingTimeFields = ['loadingPlan','loadingArrival','loadingDeparture'];
   const groups = [
+    ['Время погрузки',loadingTimeFields],
     ['Стороны',['consignor','carrier','consignee','customer','forwarder']],
     ['Маршрут',['origin','destination']],
     ['Груз',['cargoName','cargoPlaces','gross','net','containerType']],
-    ['Транспорт и время',['driver','vehicle','trailer','loadingPlan']],
+    ['Транспорт',['driver','vehicle','trailer']],
     ['Реквизиты сторон',partyRequisites],
     ['Дополнительные реквизиты',['number','waybillDate','deliveryDate','orderNumber','orderDate','loadingParty',
       'cargoCondition','package','seal','weightMethod']],
     ['Погрузка и реквизиты Т1',['driverPhone','driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate',
-      'mark','containerCode','loadingArrival','loadingDeparture','loadingPlaces','loadingTimezone',
+      'mark','containerCode','loadingPlaces','loadingTimezone',
       'loaderMode','loaderName','loaderInn','loaderPhone','loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone',
       'loadingOwnerReason','directives','redirectPhone','signer','signerPosition']],
     ['Тягач и прицеп',['vehicleModel','vehicleType','vehicleOwnership','vehicleMaxWeight','vehicleCapacity',
@@ -288,18 +300,10 @@
     if (result.stage.updatedAt) status.append(node('small',' · '+eventDate(result.stage.updatedAt),'cell-muted'));
     if (result.draftLocked && !result.konturDraft) status.append(node('small',' · Для правки откатите черновик.','cell-muted'));
     if (result.stage.unconfirmed) status.append(node('small',' · новое состояние уточняется','cell-muted'));
+    if (result.sendT1Pending) status.append(node('small',' · Уточняем результат отправки Т1','cell-muted'));
     if (result.diadocUnavailable && !state.issuerOnly) status.append(node('small',' · Диадок не отвечает','cell-muted'));
-    if (result.konturDraft && !state.issuerOnly) {
-      const link = node('a','Открыть Контур.Логистику');
-      link.href = 'https://logist.kontur.ru/';
-      link.target = '_blank';
-      link.rel = 'noopener';
-      status.append(' · ',link);
-      status.append(node('small',' · Для отката удалите черновик в Контуре. После синхронизации нажмите «Сбросить привязку».','cell-muted'));
-    }
-    if (result.diadocPartial && !state.issuerOnly) {
-      const service = result.konturDraft ? 'Контур.Логистике' : 'Диадоке';
-      status.append(node('small',' · Дополните реквизиты в '+service+' перед подписанием.','cell-muted'));
+    if (result.diadocPartial && !result.konturDraft && !state.issuerOnly) {
+      status.append(node('small',' · Дополните реквизиты в Диадоке перед подписанием.','cell-muted'));
     }
     status.hidden = !status.textContent;
     renderActions(state);
@@ -368,10 +372,16 @@
     if (!issuerAction) {
       save.disabled = state.busy || (editable && (Boolean(state.preparationValidation) || state.preparationReadiness!==100));
     }
+    if (state.result.canPrepareAndSignT1) send.disabled = save.disabled;
   }
 
   function renderActions(state) {
     const confirming = Boolean(state.confirmSign);
+    send.hidden = confirming || state.issuerOnly || Boolean(state.issuerPicker)
+      || !(state.result.canPrepareAndSignT1 || state.result.canSendT1 || state.result.sendT1Pending);
+    send.textContent = state.result.sendT1Pending ? 'Проверить отправку' : 'Подписать и отправить';
+    send.classList.toggle('btn-primary-success',!state.result.sendT1Pending);
+    send.disabled = state.busy;
     konturPlaceholder.hidden = true;
     trialSign.hidden = trialConfirm.hidden = true;
     const konturDraftAction = state.result.editable && state.result.draftService==='Контур.Логистика';
@@ -1018,7 +1028,7 @@
       set = next => { input.value = next; state.contractSelection = null; state.contractPicker.manual = true; };
     } else {
       input = node('input',null,'field-input');
-      input.type = ['loadingPlan','loadingArrival','loadingDeparture'].includes(name) ? 'datetime-local'
+      input.type = loadingTimeFields.includes(name) ? 'datetime-local'
         : ['deliveryDate','orderDate','waybillDate','driverLicenseDate'].includes(name) ? 'date' : 'text';
       input.value = field.value;
       if (name==='trailer') input.placeholder = 'Не назначен';
@@ -1042,12 +1052,13 @@
     label.htmlFor = input.id;
     const help = helpForField(name,displayLabel,input.id,state,field);
     wrap.append(label,window.VitrineFieldHelp.control(control,help),note);
+    if (!field.readOnly && loadingTimeFields.includes(name)) window.VitrineTimePicker?.attachDateTime(dialog,input);
     const calendar = !field.readOnly && ['date','datetime-local'].includes(input.type)
       ? window.VitrineCalendar?.attach(dialog,input,{required:field.required,canOpen:()=>!fields.inert && !input.readOnly})
       : null;
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
     if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
-      trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name)});
+      trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name) || name==='loadingDeparture'});
     return wrap;
   }
 
@@ -1115,6 +1126,7 @@
         if (control.trackExplicitEdit) control.explicitEdit = true;
       }
     }
+    syncLoadingDeparture(state);
     if (Object.keys(preparationEdits(state)).length) {
       state.preparationReadiness = null;
       queueMicrotask(()=>{ if (active===state) schedulePreparationValidation(state); });
@@ -1136,7 +1148,7 @@
     summary.textContent = 'Рейс '+button.closest('td').dataset.row;
     status.hidden = true;
     error.hidden = true;
-    save.hidden = konturPlaceholder.hidden = history.hidden = discard.hidden = true;
+    save.hidden = send.hidden = konturPlaceholder.hidden = history.hidden = discard.hidden = true;
     draftReadiness.hidden = true;
     trialSign.hidden = trialConfirm.hidden = trialQuestion.hidden = true;
     close.removeAttribute('aria-describedby');
@@ -1145,7 +1157,7 @@
     dialog.setAttribute('data-etrn-status-view','');
     delete body.dataset.etrnLoaded;
     close.textContent = 'Закрыть';
-    dialog.querySelector('h2').textContent = state.issuerOnly ? 'Оформитель ЭТрН' : 'ЭТрН · Т1';
+    title.textContent = state.issuerOnly ? 'Оформитель ЭТрН' : 'ЭТрН · Т1';
     dialog.showModal();
     status.textContent = 'Загрузка…';
     status.hidden = false;
@@ -1160,7 +1172,8 @@
       body.dataset.etrnLoaded = '';
       const firstEditable = Array.from(state.inputs.values())
         .find(({input})=>!input.closest('details:not([open])') && input.getClientRects().length)?.input;
-      (state.issuerPicker?.field ?? firstEditable ?? (status.hidden ? close : status)).focus({preventScroll:true});
+      const fieldOrHeading = firstEditable?.type==='datetime-local' ? title : firstEditable;
+      (state.issuerPicker?.field ?? fieldOrHeading ?? (status.hidden ? close : status)).focus({preventScroll:true});
     } catch (problem) {
       if (active===state) {
         status.hidden = true;
@@ -1180,11 +1193,22 @@
   function preparationEdits(state) {
     const updates = {};
     for (const [name,input] of state.inputs) {
+      if (name==='loadingDeparture' && followsLoadingArrival(state,input)) continue;
       const value = input.value();
       if (!input.input.disabled && (input.explicitEdit || input.initial!==value)) updates[name] = value;
     }
     if (state.contractSelection) updates.customerContract = state.inputs.get('customerContract').value();
     return updates;
+  }
+
+  function followsLoadingArrival(state,departure) {
+    return departure && !departure.explicitEdit && !state.result.fields.loadingDeparture?.manual;
+  }
+
+  function syncLoadingDeparture(state) {
+    const arrival = state.inputs.get('loadingArrival');
+    const departure = state.inputs.get('loadingDeparture');
+    if (arrival && followsLoadingArrival(state,departure)) departure.set(arrival.value());
   }
 
   function schedulePreparationValidation(state,name) {
@@ -1245,6 +1269,7 @@
     if (control) {
       if (control.trackExplicitEdit) control.explicitEdit = true;
       const current = control.value().trim();
+      if (name==='loadingArrival') syncLoadingDeparture(active);
       if (active.addressErrors.get(name)?.value!==current) active.addressErrors.delete(name);
       active.fieldErrors.delete(name);
       if (sourceSelectors.has(name)) {
@@ -1333,10 +1358,15 @@
       if (active!==state || state.result!==previous || state.busy || state.confirmDiscard || state.confirmSign
           || JSON.stringify(current.stage)===JSON.stringify(previous.stage)
           && current.statusCell.label===previous.statusCell.label && current.statusCell.fill===previous.statusCell.fill
-          && current.canDiscard===previous.canDiscard) return;
+          && current.canDiscard===previous.canDiscard && current.canSendT1===previous.canSendT1
+          && current.sendT1Pending===previous.sendT1Pending && current.revision===previous.revision) return;
       const historyHref = history.contains(document.activeElement) ? document.activeElement.href : null;
       render(state,current);
       updateRow(state,current);
+      if (sendDialog.open && (!current.canSendT1 || current.revision!==previous.revision)) {
+        sendDialog.close();
+        showError('Черновик изменился. Откройте актуальную карточку Т1.');
+      }
       if (historyHref) {
         const next = Array.from(history.querySelectorAll('a[href]')).find(link=>link.href===historyHref);
         (next ?? status).focus();
@@ -1468,6 +1498,215 @@
     updateProgress(state);
     error.hidden = true;
     openDiscard(state);
+  });
+  async function signT1(prepared) {
+    if (!window.cadesplugin) {
+      signingPlugin ??= new Promise((resolve,reject)=>{
+        const script = document.createElement('script');
+        script.src = dialog.dataset.etrnSigningSrc;
+        script.onload = resolve;
+        script.onerror = ()=>{
+          script.remove();
+          reject(new Error('Не удалось загрузить КриптоПро.'));
+        };
+        document.head.append(script);
+      });
+      try { await signingPlugin; } catch (problem) {
+        signingPlugin = null;
+        throw problem;
+      }
+    }
+    await window.cadesplugin;
+    const plugin = window.cadesplugin;
+    if (!plugin?.CreateObjectAsync) throw new Error('Включите расширение КриптоПро и подключите токен КЭП.');
+    const store = await plugin.CreateObjectAsync('CAdESCOM.Store');
+    await store.Open(plugin.CAPICOM_CURRENT_USER_STORE,plugin.CAPICOM_MY_STORE,plugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED);
+    try {
+      const certificates = await store.Certificates;
+      const selected = await certificates.Find(plugin.CAPICOM_CERTIFICATE_FIND_SHA1_HASH,prepared.thumbprint);
+      const count = await selected.Count;
+      if (count!==1) throw new Error(count===0 ? 'Подключите токен с сертификатом подписанта.'
+        : 'КриптоПро нашёл несколько копий сертификата подписанта.');
+      const signer = await plugin.CreateObjectAsync('CAdESCOM.CPSigner');
+      await signer.propset_Certificate(await selected.Item(1));
+      const data = await plugin.CreateObjectAsync('CAdESCOM.CadesSignedData');
+      await data.propset_ContentEncoding(plugin.CADESCOM_BASE64_TO_BINARY);
+      await data.propset_Content(prepared.content);
+      return (await data.SignCades(signer,plugin.CADESCOM_CADES_BES,true)).replace(/\s/g,'');
+    } finally {
+      await store.Close();
+    }
+  }
+  function showSigningTimes(times) {
+    sendTimes.replaceChildren();
+    for (const [label,value] of [['План подачи на выгрузку',times.plan],['Прибытие на погрузку',times.arrival],['Убытие с погрузки',times.departure]]) {
+      const [date,time] = (value || '').split('T');
+      sendTimes.append(node('li',label+' · '+(time ? date.split('-').reverse().join('.')+' '+time.slice(0,5) : 'Не указано')));
+    }
+    sendTimes.hidden = false;
+  }
+
+  send.addEventListener('click',async ()=>{
+    const state = active;
+    if (state?.result?.sendT1Pending && !state.busy) {
+      state.busy = send.disabled = true;
+      try {
+        const {form:result,retry} = await getResult(state,{intent:'checkSendT1'});
+        if (active!==state) return;
+        render(state,result);
+        updateRow(state,result);
+        if (retry) window.PlanexNotifications?.show({tone:'success',message:'Т1 в Контуре остаётся черновиком. Можно повторить отправку.'});
+        status.focus();
+      } catch (problem) {
+        if (active===state) showError(problem.message);
+      } finally {
+        state.busy = false;
+        if (active===state) renderActions(state);
+      }
+      return;
+    }
+    if (!(state?.result?.canSendT1 || state?.result?.canPrepareAndSignT1) || state.busy || sendDialog.open) return;
+    const direct = state.result.canPrepareAndSignT1;
+    const [plan,arrival,departure] = loadingTimeFields.map(name=>state.inputs.get(name)?.value() || '');
+    if (direct && (!plan || !arrival || !departure || departure<arrival)) {
+      const field = !plan ? 'loadingPlan' : !arrival ? 'loadingArrival' : 'loadingDeparture';
+      showError(departure && arrival && departure<arrival ? 'Убытие с погрузки раньше прибытия.'
+        : 'Заполните дату и время в блоке «Время погрузки».',state.inputs.get(field)?.input);
+      return;
+    }
+    error.hidden = true;
+    sendDescription.textContent = ['Рейс '+state.result.row,state.result.container].filter(Boolean).join(' · ')
+      + '. Сверьте фактические дату и время прибытия и убытия перед подписью.';
+    sendError.hidden = true;
+    sendTimes.hidden = true;
+    const pending = {controller:new AbortController(),revision:state.result.revision};
+    sendPreparation = pending;
+    if (direct) {
+      pending.draft = {record:state.result.record,revision:state.result.revision,sourceRevision:state.result.sourceRevision,
+        intent:'saveKonturDraft',fields:preparationEdits(state),contractSelection:state.contractSelection};
+      pending.times = {plan,arrival,departure};
+      showSigningTimes(pending.times);
+      sendConfirm.disabled = false;
+      sendDialog.showModal();
+      return;
+    }
+    sendConfirm.disabled = true;
+    sendSpinner.hidden = false;
+    sendConfirm.setAttribute('aria-busy','true');
+    sendLabel.textContent = 'Проверяем Т1…';
+    sendDialog.showModal();
+    try {
+      pending.data = await getResult(state,{intent:'prepareSendT1',revision:pending.revision},pending.controller.signal);
+      if (active!==state || sendPreparation!==pending) return;
+      showSigningTimes(pending.data);
+      sendConfirm.disabled = false;
+    } catch (problem) {
+      if (active!==state || sendPreparation!==pending) return;
+      sendError.textContent = problem.message;
+      sendError.hidden = false;
+      sendError.focus();
+    } finally {
+      if (sendPreparation===pending) {
+        sendSpinner.hidden = true;
+        sendConfirm.setAttribute('aria-busy','false');
+        sendLabel.textContent = 'Подписать и отправить';
+      }
+    }
+  });
+  sendCancel.addEventListener('click',()=>sendDialog.close());
+  sendDialog.addEventListener('cancel',event=>{
+    if (active?.busy) event.preventDefault();
+  });
+  sendDialog.addEventListener('close',()=>{
+    sendPreparation?.controller.abort();
+    sendPreparation = null;
+    if (dialog.open && !send.hidden && !send.disabled) send.focus();
+  });
+  sendConfirm.addEventListener('click',async ()=>{
+    const state = active;
+    const pending = sendPreparation;
+    if (!sendDialog.open || !(state?.result?.canSendT1 || state?.result?.canPrepareAndSignT1)
+        || state.busy || !(pending?.data || pending?.draft)
+        || pending.revision!==state.result.revision) return;
+    sendError.hidden = true;
+    state.busy = sendConfirm.disabled = sendCancel.disabled = true;
+    sendSpinner.hidden = false;
+    sendConfirm.setAttribute('aria-busy','true');
+    sendLabel.textContent = 'Подписываем Т1…';
+    let sending = false;
+    const directEdits = pending.draft?.fields;
+    let creatingDraft = Boolean(pending.draft);
+    try {
+      if (pending.draft) {
+        sendLabel.textContent = 'Сохраняем черновик…';
+        const draft = await getResult(state,pending.draft);
+        pending.draft = null;
+        if (active!==state) return;
+        render(state,draft);
+        updateRow(state,draft);
+        if (!draft.canSendT1) {
+          throw new Error(draft.draftIssue || 'Проверьте реквизиты черновика Т1.');
+        }
+        pending.revision = draft.revision;
+        sendLabel.textContent = 'Проверяем Т1…';
+        pending.data = await getResult(state,{intent:'prepareSendT1',revision:draft.revision},pending.controller.signal);
+        if (!Object.keys(pending.times).every(name=>pending.data[name]===pending.times[name])) {
+          pending.data = null;
+          throw new Error('Время в черновике изменилось. Откройте подтверждение и сверьте значения.');
+        }
+        creatingDraft = false;
+      }
+      const {data:prepared,revision} = pending;
+      sendLabel.textContent = 'Подписываем Т1…';
+      const signature = await signT1(prepared);
+      if (active!==state || !sendDialog.open) return;
+      sendLabel.textContent = 'Отправляем Т1…';
+      sending = true;
+      const {form:result} = await getResult(state,{intent:'sendT1',revision,token:prepared.token,signature});
+      if (active!==state) return;
+      render(state,result);
+      updateRow(state,result);
+      sendDialog.close();
+      status.focus();
+      window.PlanexNotifications?.show({tone:'success',message:'Контур принял Т1. Документ на проверке.'});
+    } catch (problem) {
+      if (active!==state) return;
+      if (sending || creatingDraft || problem.status===409) {
+        try {
+          const current = await getResult(state);
+          if (active!==state) return;
+          if (creatingDraft && current.editable && directEdits
+              && (problem.reviewSources || problem.reopened || current.revision!==pending.revision)) {
+            sendDialog.close();
+            const {changed,target} = reviewSources(state,current,directEdits);
+            updateRow(state,current);
+            showError(problem.message+(changed.length ? ' Изменились: '+changed.join(', ')+'.' : ''),target);
+            return;
+          }
+          if (!current.canSendT1 || current.revision!==pending.revision) {
+            sendDialog.close();
+            if (creatingDraft && current.editable && current.revision===pending.revision) {
+              showError(problem.message,state.inputs.get(problem.field)?.input);
+            } else {
+              render(state,current);
+              updateRow(state,current);
+              showError(problem.message || 'Обновите статус Т1.');
+            }
+            return;
+          }
+        } catch { /* Keep the last confirmed state. */ }
+      }
+      sendError.textContent = problem.message || 'КриптоПро не подтвердил подпись Т1.';
+      sendError.hidden = false;
+      sendError.focus();
+    } finally {
+      state.busy = sendCancel.disabled = false;
+      sendConfirm.disabled = sending || !pending.data;
+      sendSpinner.hidden = true;
+      sendConfirm.setAttribute('aria-busy','false');
+      sendLabel.textContent = 'Подписать и отправить';
+      if (active===state) renderActions(state);
+    }
   });
   trialSign.addEventListener('click',()=>{
     if (active?.result?.trialSigning && !active.busy) confirmTrialSign(active,true);

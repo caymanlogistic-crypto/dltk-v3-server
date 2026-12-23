@@ -45,6 +45,31 @@ function integration_kontur_save_waybill_draft(string $key,string $xml,string $f
         ['draft'=>new CURLStringFile($xml,$filename,'application/xml')],['x-kontur-apikey: '.$key],multipart:true);
 }
 
+function integration_kontur_send_waybill(string $key,string $transportation,string $filename,string $xml,string $signature): array {
+    if (!integration_key_valid('apiKey',$key) || !integration_kontur_uuid($transportation)
+        || !preg_match('/^ON_TRNACLGROT_[A-Za-z0-9._@-]+\.xml$/D',$filename)) {
+        throw new IntegrationServiceError('configuration','Не удалось подготовить отправку Т1 в Контур.Логистику.');
+    }
+    // Both files belong to the same repeated multipart field.
+    $boundary='dltk-'.bin2hex(random_bytes(24));
+    $body='';
+    foreach ([[$filename,'application/xml',$xml],[$filename.'.sig','application/octet-stream',$signature]] as [$name,$type,$data]) {
+        $body.="--$boundary\r\nContent-Disposition: form-data; name=\"formFiles\"; filename=\"$name\"\r\n"
+            ."Content-Type: $type\r\n\r\n".$data."\r\n";
+    }
+    $response=integration_http_bytes(INTEGRATION_KONTUR_TITLE,INTEGRATION_KONTUR_URL
+        .'/v1/transportations/documents?transportationId='.rawurlencode($transportation),
+        ['x-kontur-apikey: '.$key,'Accept: application/json','Content-Type: multipart/form-data; boundary='.$boundary],
+        $body."--$boundary--\r\n",limit:262144,timeout:25,captureValidationBody:true);
+    $result=json_decode($response,true);
+    if (!is_array($result) || !integration_kontur_uuid($result['transportationId']??null)
+        || strcasecmp($result['transportationId'],$transportation)!==0
+        || !integration_kontur_uuid($result['titleId']??null)) {
+        throw new IntegrationServiceError('response','Контур.Логистика не подтвердила приём подписанного Т1.');
+    }
+    return $result;
+}
+
 function integration_kontur_elapsed(int $started): int {
     return (int)round((hrtime(true)-$started)/1000000);
 }
