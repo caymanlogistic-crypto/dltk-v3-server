@@ -299,4 +299,37 @@ expect_draft($pending===$manualSources && !workspace_trip_etrn_pair_active('load
 expect_draft(isset($pending['loaderInn'],$pending['loadingOwnerName']) && workspace_trip_etrn_pair_active('loaderInn',$active)
     && workspace_trip_etrn_pair_active('loadingOwnerName',$active),'Switching back requires the original confirmation again');
 
-echo "Diadoc unsigned T1 checks passed.\n";
+$ready=$f;
+$ready['customerContract']='ДЛ-107 от 15.11.2026';
+$contractXml=new DOMDocument();
+expect_draft($contractXml->loadXML(workspace_trip_etrn_diadoc_xml($ready)),'Generate T1 with numbered contract');
+$contract=new DOMXPath($contractXml);
+expect_draft($contract->evaluate('string(//ForwardingContract/@DocumentNumber)')==='ДЛ-107'
+    && $contract->evaluate('string(//ForwardingContract/@DocumentDate)')==='15.11.2026',
+    'Transmit the contract number and date as separate attributes');
+$facts=workspace_trip_etrn_kontur_loading_facts(['loadingPlan'=>'2026-12-22T13:00','loadingTimezone'=>'+03:00'],
+    '<Файл><Документ><СвПогруз ФДатВрПриб="22.12.2026T10:07:25+00:00" НалКоорТочВрФПогр="1" '
+    .'ФДатВрУбыт="22.12.2026T10:41:08+00:00" НалКоорТочВрФУбыт="1"/></Документ></Файл>');
+expect_draft($facts['loadingArrival']==='2026-12-22T13:07:25' && $facts['loadingDeparture']==='2026-12-22T13:41:08',
+    'Preserve the documented actual times and their precision when converting to the loading time zone');
+expect_draft(!array_key_exists('loadingArrival',workspace_trip_etrn_kontur_loading_facts(['loadingPlan'=>'2026-12-22T13:00'],
+    '<Файл><Документ><СвПогруз ЗаявПогр="22.12.2026T13:00:00+03:00"/></Документ></Файл>')),
+    'Do not substitute the planning slot for an actual time');
+$formal='<Файл><Документ КНД="1110339" ДатИнфГО="22.12.2026"><СвТрН><Груз Масс="8"/></СвТрН>'
+    .'<Подписант СтатПодп="2"><СвДовер ИдентДовер="1185ce14-919d-4238-87cb-fbaf35f607a5" ДатаДовер="15.11.2026"/></Подписант>'
+    .'</Документ></Файл>';
+workspace_trip_etrn_kontur_check_signer_xml($formal,['fullId'=>['RegistrationNumber'=>'1185ce14-919d-4238-87cb-fbaf35f607a5']]);
+expect_draft(workspace_trip_etrn_kontur_business_xml($formal)
+    ===workspace_trip_etrn_kontur_business_xml(str_replace('22.12.2026','23.12.2026',$formal)),
+    'An updated title-generation timestamp does not change the business content');
+expect_draft(workspace_trip_etrn_kontur_business_xml($formal)
+    !==workspace_trip_etrn_kontur_business_xml(str_replace('Масс="8"','Масс="9"',$formal)),
+    'A change to the payload still invalidates the consent');
+$oldContract='<Файл><Документ><ДогУслПер НаимДок="ДЛ-107 от 15.11.2026"/></Документ></Файл>';
+$splitContract=str_replace('/>',' НомерДок="ДЛ-107" ДатаДок="15.11.2026"/>',$oldContract);
+expect_draft(workspace_trip_etrn_kontur_business_xml($oldContract)===workspace_trip_etrn_kontur_business_xml($splitContract)
+    && workspace_trip_etrn_kontur_business_xml($oldContract)
+        !==workspace_trip_etrn_kontur_business_xml(str_replace('НомерДок="ДЛ-107"','НомерДок="ДЛ-108"',$splitContract)),
+    'Only identical derived details may complete a legacy contract');
+
+echo "Diadoc T1 XML checks passed.\n";

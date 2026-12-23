@@ -183,6 +183,15 @@ function workspace_trip_etrn_xml_name(string $text): array {
     return ['LastName'=>$surname,'FirstName'=>$name,'MiddleName'=>$middle];
 }
 
+function workspace_trip_etrn_xml_contract(string $label): array {
+    $details=['DocumentName'=>$label];
+    if (preg_match('/^(.+) от (\d{2})\.(\d{2})\.(\d{4})$/uD',$label,$parts)
+        && checkdate((int)$parts[3],(int)$parts[2],(int)$parts[4])) {
+        $details+=['DocumentNumber'=>$parts[1],'DocumentDate'=>"$parts[2].$parts[3].$parts[4]"];
+    }
+    return $details;
+}
+
 function workspace_trip_etrn_diadoc_xml(array $f): string {
     $f+=array_fill_keys(array_keys(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS),'')+['container'=>''];
     $values=$f;
@@ -212,7 +221,7 @@ function workspace_trip_etrn_diadoc_xml(array $f): string {
     if ($f['forwarder']==='Да') {
         $client=workspace_trip_etrn_xml_node($waybill,'ClientInfo');
         workspace_trip_etrn_xml_party($client,'Client',$f,'customer');
-        $contract=workspace_trip_etrn_xml_node($client,'ForwardingContract',['DocumentName'=>$f['customerContract']]);
+        $contract=workspace_trip_etrn_xml_node($client,'ForwardingContract',workspace_trip_etrn_xml_contract($f['customerContract']));
         $parties=workspace_trip_etrn_xml_node($contract,'PartiesRequisites');
         foreach (['consignor','customer'] as $role) {
             workspace_trip_etrn_xml_node($parties,'PartiesRequisite',['Inn'=>$f[$role.'Inn'],'OrgName'=>$f[$role]]);

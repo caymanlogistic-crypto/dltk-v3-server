@@ -27,8 +27,10 @@
 
   function attach(panel, field, slot, kind) {
     const period=slot || kind==='time-range';
+    const dateTime=kind==='datetime-local';
     const wrapper = document.createElement('span');
     wrapper.className = slot ? 'ui-time-field ui-slot-field' : 'ui-time-field';
+    if (dateTime) wrapper.classList.add('ui-slot-field','ui-date-field');
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'ui-time-toggle';
@@ -58,12 +60,15 @@
       if (list.scrollHeight>list.clientHeight) option.scrollIntoView({block:'nearest'});
     }
 
-    const mask = slot ? window.VitrineSlot : window.VitrineCompactInput[kind];
+    const mask = slot ? window.VitrineSlot : window.VitrineCompactInput[dateTime?'time':kind];
 
     function commit(first,second) {
-      field.value = kind==='time-range' ? pad(first)+':00–'+pad(second)+':00'
-        : mask.format(pad(first)+pad(second)+(slot ? mask.read(field.value).slice(4) : ''));
-      field.setSelectionRange(field.value.length,field.value.length);
+      if (dateTime) field.value = field.value.slice(0,10)+'T'+pad(first)+':'+pad(second);
+      else {
+        field.value = kind==='time-range' ? pad(first)+':00–'+pad(second)+':00'
+          : mask.format(pad(first)+pad(second)+(slot ? mask.read(field.value).slice(4) : ''));
+        field.setSelectionRange(field.value.length,field.value.length);
+      }
       field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertReplacementText'}));
       close(true);
     }
@@ -190,11 +195,15 @@
     }
 
     function open() {
-      if (!field.isConnected || field.disabled || toggle.hidden) return;
+      if (!field.isConnected || field.disabled || field.readOnly || toggle.hidden) return;
+      if (dateTime && !field.value) {
+        wrapper.querySelector('.ui-date-toggle')?.click();
+        return;
+      }
       if (popup) { close(true); return; }
       active?.close();
       window.dispatchEvent(new Event('vitrine-time-opening'));
-      const digits = mask.read(field.value);
+      const digits = mask.read(dateTime ? field.value.slice(11,16) : field.value);
       const name = period ? 'Выбор периода' : 'Выбор времени';
       popup = document.createElement('div');
       popup.id = 'vitrine-time-menu';
@@ -270,6 +279,7 @@
     const kind = cell?.dataset.compactInput;
     if (field && (slot || kind==='time' || kind==='time-range')) attach(panel,field,slot,kind);
   });
+  window.VitrineTimePicker = Object.freeze({attachDateTime:(panel,field)=>attach(panel,field,false,'datetime-local')});
   window.addEventListener('vitrine-date-opening',()=>active?.close());
   window.addEventListener('vitrine-editor-closed',()=>active?.close());
   window.addEventListener('resize',()=>active?.close());

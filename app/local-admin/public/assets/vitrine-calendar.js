@@ -50,7 +50,7 @@
 
   function attach(panel, field, config) {
     if (!field || field.readOnly || field.disabled) return;
-    const slotWrapper = config.kind==='slot' ? field.closest('.ui-slot-field') : null;
+    const slotWrapper = config.kind==='slot' || field.type==='datetime-local' ? field.closest('.ui-slot-field') : null;
     const wrapper = slotWrapper ?? document.createElement('span');
     if (!slotWrapper) wrapper.className = 'ui-date-field';
     const toggle = document.createElement('button');

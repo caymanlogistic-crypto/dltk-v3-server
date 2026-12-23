@@ -12,6 +12,14 @@ function expect_etrn(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+$signedFields=['loadingPlan'=>'2026-12-22T09:15','driverLicenseNumber'=>'123456','redirectPhone'=>''];
+expect_etrn(workspace_trip_etrn_kontur_signing_restricted($signedFields,['loadingPlan'=>[]],false),
+    'Signing cannot return a draft containing a hidden driver license number.');
+expect_etrn(!workspace_trip_etrn_kontur_signing_restricted($signedFields,['loadingPlan'=>[],'driverLicenseNumber'=>[]],false),
+    'An empty optional field does not prevent signing.');
+expect_etrn(workspace_trip_etrn_kontur_signing_restricted(['loadingPlan'=>'2026-12-22T09:15'],['loadingPlan'=>[]],true),
+    'Signing cannot return hidden observer details.');
+
 expect_etrn(workspace_trip_etrn_document_containers('5895 / abcu 1234567','ABCU1234567_1')===['ABCU1234567'],
     'Old numbers can embed the same normalized container in the waybill and order.');
 expect_etrn(workspace_trip_etrn_document_containers('ABCU1234567_XYZU7654321')===['ABCU1234567','XYZU7654321'],
@@ -243,6 +251,24 @@ expect_etrn(workspace_trip_etrn_slot_time('с 00 до 03 - 21.12.26')==='2026-12
     'Midnight is a real time when explicitly scheduled');
 expect_etrn(workspace_trip_etrn_slot_time('20–21/12/26')==='' && workspace_trip_etrn_slot_time('')==='',
     'A date range does not specify a pickup hour');
+expect_etrn(workspace_trip_etrn_loading_times('2026-12-22','9:15','с 21 до 00 - 20.12.26')===[
+    'loadingPlan'=>'2026-12-22T09:15','loadingArrival'=>'2026-12-20T00:00','loadingDeparture'=>'2026-12-20T00:00',
+], 'Take planned date and time from F/G and take only the date from the slot');
+expect_etrn(workspace_trip_etrn_loading_times(null,'','31/12/26–01/01/27')===[
+    'loadingPlan'=>'','loadingArrival'=>'2026-12-31T00:00','loadingDeparture'=>'2026-12-31T00:00',
+], 'Use the first calendar day even across the year boundary');
+expect_etrn(workspace_trip_etrn_loading_times('2026-12-22','21:00–22:00','Слот?')===[
+    'loadingPlan'=>'2026-12-22T21:00','loadingArrival'=>'','loadingDeparture'=>'',
+], 'Take the start from a time interval and leave actual times blank for a slot request');
+$loadingTimes=workspace_trip_etrn_loading_times('2026-12-22','9:15','20.12.26');
+$arrivalEdit=['loadingArrival'=>'2026-12-20T08:30'];
+[$effective]=workspace_trip_etrn_effective_fields($loadingTimes,[],[],[],$arrivalEdit);
+expect_etrn($effective['loadingDeparture']===$arrivalEdit['loadingArrival'],'Default departure follows arrival on the server');
+foreach (['2026-12-20T00:00',''] as $departure) {
+    [$effective]=workspace_trip_etrn_effective_fields($loadingTimes,[],['loadingDeparture'=>$departure],
+        ['partyIdentities'=>['loadingDeparture'=>hash('sha256',wjson(''))]],$arrivalEdit);
+    expect_etrn($effective['loadingDeparture']===$departure,'Preserve explicitly saved departure, including an empty field');
+}
 expect_etrn(workspace_trip_etrn_weights('4580,400 / 5589')===['4580.4','5589'],'Typed pair order');
 expect_etrn(workspace_trip_etrn_weights('4500')===['4500',''],'Standalone net');
 expect_etrn(workspace_trip_etrn_weights('— / 5000')===['','5000'],'Standalone gross');

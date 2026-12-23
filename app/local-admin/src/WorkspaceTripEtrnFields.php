@@ -27,7 +27,7 @@ const WORKSPACE_TRIP_ETRN_FIELDS=[
     'loadingParty'=>['Лицо, осуществляющее погрузку',null,true],
     'origin'=>['Откуда · адрес погрузки','E',true], 'destination'=>['Куда · адрес доставки','K',true],
     'driver'=>['Водитель','P',true], 'vehicle'=>['Тягач','O',true], 'trailer'=>['Полуприцеп','O',false],
-    'loadingPlan'=>['План подачи','W',true],
+    'loadingPlan'=>['План подачи на выгрузку','G',true],
     'cargoName'=>['Отгрузочное наименование','AK',true], 'cargoPlaces'=>['Мест','AJ',true],
     'containerType'=>['Тип контейнера','I',false],
     'gross'=>['Масса брутто, кг','AI',true], 'net'=>['Масса нетто, кг','AI',false],
@@ -60,7 +60,7 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record,array $
         [['E'],['origin','originZip','originRegion','originCity','originStreet','originBuilding','loadingTimezone',
             'loaderMode','loaderName','loaderInn','loaderPhone','loadingOwnerMode','loadingOwnerName','loadingOwnerInn','loadingOwnerPhone','loadingOwnerReason']],
         [['K'],['destination','destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding']],
-        [['E','K','F','W'],['loadingPlan']],
+        [['F','G'],['loadingPlan']],
         [['P','Q'],['driver','driverPhone','driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate']],
         [['O','S'],['vehicle','trailer','vehicleModel','vehicleType','vehicleOwnership','vehicleMaxWeight','vehicleCapacity',
             'trailerModel','trailerType','trailerOwnership','trailerMaxWeight','trailerCapacity']],
@@ -78,10 +78,16 @@ function workspace_trip_etrn_manual_sources(array $sources,array $record,array $
         if (in_array('K',$columns,true)) $parts[]=$route['deliveries'];
         $fingerprint=hash('sha256',wjson($parts));
         foreach ($fields as $field) $fingerprints[$field]=$fingerprint;
-        if ($fields===['loadingPlan'] && workspace_trip_etrn_slot_time(workspace_string($raw['C']??''))!=='') {
-            $parts[0]['loadingPlan']=workspace_trip_etrn_plan(workspace_trip_date_key($raw['F']??''),
-                $raw['W']??'',$sources['destination']??'');
-            $fingerprints['legacyLoadingPlan']=hash('sha256',wjson($parts));
+        if ($fields===['loadingArrival','loadingDeparture']) {
+            $fingerprints['legacyLoadingFacts']=hash('sha256',wjson([[],$parts[1]]));
+        }
+        if ($fields===['loadingPlan']) {
+            $legacyColumns=array_map(static fn(string $column): mixed=>$raw[$column]??null,['E','K','F','W']);
+            $legacyPlan=workspace_trip_etrn_plan(workspace_trip_date_key($raw['F']??''),$raw['W']??'',$sources['destination']??'');
+            $legacySlot=workspace_trip_etrn_slot_time(workspace_string($raw['C']??''));
+            foreach (['legacyLoadingPlan'=>$legacyPlan,'legacySlotLoadingPlan'=>$legacySlot] as $key=>$value) {
+                $fingerprints[$key]=hash('sha256',wjson([['loadingPlan'=>$value],$legacyColumns,$route['deliveries']]));
+            }
         }
     }
     if ($ownerSources) {
@@ -100,8 +106,11 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
         $stamp=$input['manualSources'][$field]??null;
         $legacyWeight=$stamp===null && in_array($field,['gross','net'],true)
             && ($value!=='' || ($sources[$field]??'')==='');
-        $legacyPlan=$field==='loadingPlan' && $stamp!==null && $stamp===($manualSources['legacyLoadingPlan']??null);
-        if (isset($manualSources[$field]) && $stamp!==$manualSources[$field] && !$legacyWeight && !$legacyPlan) {
+        $legacyFacts=in_array($field,['loadingArrival','loadingDeparture'],true) && $stamp!==null
+            && $stamp===($manualSources['legacyLoadingFacts']??null);
+        $legacyPlan=$field==='loadingPlan' && $stamp!==null && in_array($stamp,
+            [$manualSources['legacyLoadingPlan']??null,$manualSources['legacySlotLoadingPlan']??null],true);
+        if (isset($manualSources[$field]) && $stamp!==$manualSources[$field] && !$legacyWeight && !$legacyFacts && !$legacyPlan) {
             $previous[$field]=$value;
         }
     }
@@ -188,7 +197,11 @@ function workspace_trip_etrn_effective_fields(array $sources,array $manualSource
             }
         }
     }
-    $defaults=$useTransportDefaults ? workspace_trip_etrn_default_transport($values,$edits+array_diff_key($saved,$previous),
+    $manual=$edits+array_diff_key($saved,$previous);
+    if (array_key_exists('loadingArrival',$values) && !array_key_exists('loadingDeparture',$manual)) {
+        $values['loadingDeparture']=$values['loadingArrival'];
+    }
+    $defaults=$useTransportDefaults ? workspace_trip_etrn_default_transport($values,$manual,
         $input['commonDefaults']??[]) : [];
     if ($useTransportDefaults && $fixTractor) {
         $values=array_replace($values,WORKSPACE_ETRN_FIXED_TRACTOR);
@@ -283,6 +296,14 @@ function workspace_trip_etrn_plan(?string $delivery,mixed $distance,string $dest
 function workspace_trip_etrn_slot_time(string $raw): string {
     $slot=vitrine_slot_input($raw);
     return $slot!==null && str_starts_with($slot,'с ') ? workspace_ezz_slot_start($slot) : '';
+}
+
+function workspace_trip_etrn_loading_times(?string $date,string $time,string $slot): array {
+    $start=workspace_ezz_slot_start($slot);
+    $midnight=$start==='' ? '' : substr($start,0,10).'T00:00';
+    $hours=vitrine_time_input($time) ?? vitrine_time_range_input($time);
+    return ['loadingPlan'=>$date!==null && $hours ? $date.'T'.substr($hours,0,5) : '',
+        'loadingArrival'=>$midnight,'loadingDeparture'=>$midnight];
 }
 
 function workspace_trip_etrn_weights(string $raw): array {
@@ -643,13 +664,13 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             foreach (array_unique($numbers[0]) as $inn) $observerDetails[]=['label'=>$inn,'inn'=>$inn,'operator'=>''];
         }
     }
-    $slotTime=workspace_can('field','W','view',$table['id']) ? workspace_trip_etrn_slot_time($read('C')) : '';
-    if ($slotTime!=='') $sourceLabels['loadingPlan']='C «Слот рейса»';
+    $loadingTimes=workspace_trip_etrn_loading_times($date,$read('G'),$read('C'));
+    $sourceLabels['loadingPlan']='F «Дата» и G «Время»';
+    $sourceLabels['loadingArrival']=$sourceLabels['loadingDeparture']='Предложение по дате из C «Слот»';
     $fields=['number'=>$read('H'),'deliveryDate'=>$date??'','orderNumber'=>$read('H'),'orderDate'=>$date??'',
         'forwarder'=>$parties['customer']['name']!=='' ? 'Да' : 'Нет','customerContract'=>$parties['customer']['contract'],
         'loadingParty'=>runtime_config()['TRIP_ETRN_ORGANIZATION']??'ДЛТК',
         'origin'=>$origin,'destination'=>$destination,'driver'=>$read('P'),'vehicle'=>$vehicle,'trailer'=>$trailer,
-        'loadingPlan'=>$slotTime ?: workspace_trip_etrn_plan($date,$read('W'),$destination),
         'cargoName'=>$read('AK'),'cargoPlaces'=>workspace_trip_etrn_cargo_places($read('AJ')),'gross'=>$gross,'net'=>$net,'cargoCondition'=>'новое',
         'package'=>'контейнер','seal'=>'За исправной пломбой','weightMethod'=>'01','containerType'=>$read('I'),
         'observers'=>implode(', ',array_unique(array_filter(array_column($observerDetails,'inn'))))];
@@ -659,7 +680,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         $fields[$role.'Kpp']=$party['kpp'];
         $fields[$role.'Edo']=$party['edo'];
     }
-    $fields=array_intersect_key($fields,WORKSPACE_TRIP_ETRN_FIELDS);
+    $fields=array_intersect_key($fields,WORKSPACE_TRIP_ETRN_FIELDS)+$loadingTimes;
     if ($fields['cargoPlaces']!=='') $sourceLabels['cargoPlaces']='AJ «Места» в рейсе';
     $sourceLabels['forwarder']='Правило по наличию заказчика в AC «Заказчик»';
     foreach (['vehicle','trailer'] as $name) {
