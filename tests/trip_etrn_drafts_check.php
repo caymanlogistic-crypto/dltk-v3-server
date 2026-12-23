@@ -40,18 +40,38 @@ $signedVehicles=[
     'tractor'=>['plate'=>'А187АА77','ownership'=>'1','weight'=>'20.00'],
     'trailer'=>['plate'=>'АА187577','ownership'=>'3','weight'=>'25.00','volume'=>'100.00'],
 ];
-expect_etrn(workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'A 187 AA 77','АА1875 77')===[
-    'vehicleOwnership'=>'1','vehicleMaxWeight'=>'20.00',
-    'trailerOwnership'=>'3','trailerMaxWeight'=>'25.00','trailerCapacity'=>'100.00',
-],'Match real plate formats and do not mix the individual weights.');
-expect_etrn(workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А187АА77','РР187577')===null
-    && workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А187АА77','')===null
-    && workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А188АА77','АА187577')===null,
-    'Changing either part of the assignment disables the signed properties.');
+$assignedTransport=['vehicle'=>'A 187 AA 77','trailer'=>'РР187577','trailerModel'=>'Марка из рейса'];
+[$merged,$clear]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,true,true,true,true);
+expect_etrn($merged===['vehicle'=>'А 187 АА 77','vehicleOwnership'=>'1','vehicleMaxWeight'=>'20.00',
+    'trailer'=>'АА1875 77','trailerOwnership'=>'3','trailerMaxWeight'=>'25.00','trailerCapacity'=>'100.00']
+    && in_array('trailerModel',$clear,true) && !in_array('vehicleModel',$clear,true),
+    'Prefer signed plates and preserve fallback properties only for the same vehicle.');
 $signedVehicles['trailer']=[];
-expect_etrn(workspace_trip_etrn_signed_vehicle_fields($signedVehicles,'А187АА77','')===[
-    'vehicleOwnership'=>'1','vehicleMaxWeight'=>'20.00',
-],'A T2 without a trailer only supplies the tractor.');
+$signedVehicles['dispatchValues']=['driver'=>'Другой Тестовый Водитель','tractor'=>'А187АА77','trailer'=>''];
+$signedVehicles['driverDetails']=['phones'=>['+79000001875'],'licenseSeries'=>'7700','licenseNumber'=>'000123'];
+$assignedTransport+=['driver'=>'Первый Тестовый Водитель','driverLicenseDate'=>'2022-01-01'];
+[$merged,$clear]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,true,true,true,true);
+$merged+=array_diff_key($assignedTransport,array_fill_keys($clear,true));
+expect_etrn($merged['trailer']==='РР187577' && $merged['trailerModel']==='Марка из рейса'
+    && $merged['driver']==='Другой Тестовый Водитель'
+    && workspace_fleet_phone_number($merged['driverPhone'])===workspace_fleet_phone_number('+79000001875')
+    && $merged['driverLicenseSeries']==='7700' && $merged['driverLicenseNumber']==='000123'
+    && !isset($merged['driverLicenseDate']),
+    'Keep the omitted trailer and use the signed driver while clearing another driver’s credentials.');
+expect_etrn(workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,false,false,true,true)===[[],[]],
+    'A hidden driver or vehicle does not expose T2 values.');
+[$limited]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,true,false,false,false);
+expect_etrn($limited===['driver'=>'Другой Тестовый Водитель'],'Respect phone and driver-document permissions.');
+$signedVehicles['driverDetails']=['licenseSeries'=>'9900'];
+$assignedTransport['driver']='Другой Тестовый Водитель';
+$assignedTransport['driverLicenseSeries']='7700';
+[$partial,$clear]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,true,false,true,true);
+expect_etrn(!isset($partial['driverLicenseSeries']) && in_array('driverLicenseNumber',$clear,true)
+    && in_array('driverPhone',$clear,true),'Do not join partial licence details or use credentials of another driver with the same name.');
+unset($assignedTransport['driverLicenseSeries']);
+[$hidden,$clear]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,true,false,true,false);
+expect_etrn($hidden===['driver'=>'Другой Тестовый Водитель'] && in_array('driverPhone',$clear,true),
+    'Do not reuse contact details of a same-name driver when the signed licence cannot be compared.');
 
 $assigned=['vehicle'=>'А187АА77','vehicleType'=>'Седельный тягач','trailer'=>'АА187577','trailerType'=>'Полуприцеп'];
 [$equipment,,,, $defaults]=workspace_trip_etrn_effective_fields($assigned,[],[],[]);

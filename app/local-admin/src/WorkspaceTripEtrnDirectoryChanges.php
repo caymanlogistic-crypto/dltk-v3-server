@@ -128,7 +128,8 @@ function workspace_trip_etrn_directory_contact_plan(array $table,array $record,a
 
     $catalog=workspace_fleet_catalog('fleet-drivers');
     $driverName=$sources['driver']??'';
-    if (!$catalog || $driverName==='' || $driverName!==($values['driver']??'') || !workspace_catalog_matrix_can_edit('fleet-drivers')
+    if (!$catalog || !empty($draft['signedEzzDriverChanged']) || $driverName==='' || $driverName!==($values['driver']??'')
+        || !workspace_catalog_matrix_can_edit('fleet-drivers')
         || !workspace_can('catalog',(string)$catalog,'edit',$table['id'])) return $plan;
     $driverId=workspace_trip_etrn_driver_reference((int)$record['id']);
     $driver=$driverId ? wquery("SELECT e.revision,p.phone FROM catalog_entries e JOIN fleet_driver_profiles p ON p.entry_id=e.id
