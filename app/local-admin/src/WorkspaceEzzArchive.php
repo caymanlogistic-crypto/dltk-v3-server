@@ -18,12 +18,11 @@ function workspace_ezz_archived_trips(array $ids,?array &$parallel=null): array 
             FROM trip_ezz_synced_status s JOIN records r ON r.id=s.record_id AND r.archived=FALSE
             LEFT JOIN trip_ezz_documents d ON d.record_id=s.record_id
             WHERE s.evidence IS NOT NULL AND s.record_id IN ($marks)",$batch) as $row) {
+            $evidence=json_decode($row['evidence'],true,flags:JSON_THROW_ON_ERROR);
+            if (workspace_ezz_historical_evidence_id($evidence)) unset($historical[$row['record_id']]);
             if ($row['state']==='draft') {
                 if ($parallel===null) continue;
             } elseif ($row['pending'] || $row['state']!==null) continue;
-            $evidence=json_decode($row['evidence'],true,flags:JSON_THROW_ON_ERROR);
-            $historicalId=workspace_ezz_historical_evidence_id($evidence);
-            if ($historicalId) unset($historical[$row['record_id']]);
             if (workspace_trip_date_key($row['trip_day'])!==$evidence['shipmentDate']
                 || strtoupper(preg_replace('/\s+/','',(string)$row['trip_container']))!==$evidence['container']) continue;
             if ($row['state']==='draft') {

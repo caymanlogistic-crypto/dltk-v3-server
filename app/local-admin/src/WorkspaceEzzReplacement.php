@@ -37,17 +37,18 @@ function workspace_ezz_trip_documents(array $trips): array {
     $trips=array_column($trips,null,'id');
     if (!$trips) return $result;
     $synced=workspace_ezz_synced_status_available();
-    $historical=null;
+    $historical=workspace_ezz_archive_sources()['trips']??[];
     $archiveOwners=null;
     $localTitleLinks=null;
     $linkedTrips=null;
-    $verifiedHistorical=static function(int $id,array $candidate) use (&$archiveOwners,&$historical,&$localTitleLinks,&$linkedTrips): bool {
+    $verifiedHistorical=static function(int $id,array $candidate,bool $checkRecipient=false)
+        use (&$archiveOwners,&$historical,&$localTitleLinks,&$linkedTrips): bool {
         $archiveOwners??=workspace_ezz_historical_archive_owners($historical);
         if (($archiveOwners[(int)$candidate['documentId']]??[])!==[$id]) return false;
         $localTitleLinks??=workspace_ezz_local_title_links();
         $linkedTrips??=workspace_ezz_linked_trip_ids($localTitleLinks);
         return !isset($linkedTrips[$id]) && !isset($localTitleLinks[workspace_ezz_candidate_key($candidate)])
-            && workspace_ezz_historical_candidate_is_current($candidate);
+            && workspace_ezz_historical_candidate_is_current($candidate,$checkRecipient);
     };
     $evidence=$synced ? 's.evidence' : 'NULL';
     $syncJoin=$synced ? 'LEFT JOIN trip_ezz_synced_status s ON s.record_id=r.id' : '';
@@ -70,8 +71,9 @@ function workspace_ezz_trip_documents(array $trips): array {
             $trip=$trips[$id];
             $previous=json_decode($row['evidence']??'null',true);
             $editingDraft=$row['pending'] || $row['state']==='draft';
-            if ($previous && ($previous['shipmentDate']!==workspace_trip_date_key($trip['values']['F']??null)
-                || $previous['container']!==strtoupper(preg_replace('/\s+/','',(string)($trip['values']['H']??''))))) {
+            $day=workspace_trip_date_key($trip['values']['F']??null);
+            $container=strtoupper(preg_replace('/\s+/','',(string)($trip['values']['H']??'')));
+            if ($previous && ($previous['shipmentDate']!==$day || $previous['container']!==$container)) {
                 if (!$editingDraft && $row['state']===null && workspace_ezz_historical_evidence_id($previous)) {
                     $result[$id]=['review'=>true,'draft'=>false];
                     continue;
@@ -80,14 +82,32 @@ function workspace_ezz_trip_documents(array $trips): array {
             }
             $current=['carrierId'=>(int)$trip['carrier_id'],'inn'=>(string)$row['carrier_inn'],
                 'dispatch'=>workspace_ezz_trip_dispatch($trip)];
-            if (($previous['status']??null)==='needs_review' && empty($previous['candidates'])) {
+            $archive=$historical[$id]??[];
+            $mappedSent=($archive['status']??null)==='sent';
+            if ($mappedSent && !empty($archive['xmlDigest']) && ($archive['shipmentDate']??null)===$day
+                && ($archive['container']??null)===$container && !$editingDraft && $row['state']===null
+                && !workspace_ezz_historical_evidence_id($previous??[])) {
+                // Before the new projection, preserve an exact already-confirmed reply to this same title.
+                $confirmed=array_filter($previous['candidates']??[],static fn(array $candidate): bool=>
+                    $candidate['status']==='accepted' && isset($candidate['assignment']['dispatch'])
+                    && workspace_ezz_archive_title_identity($current,$archive,$candidate));
+                if (count($confirmed)!==1 || !$verifiedHistorical($id,reset($confirmed))) {
+                    $result[$id]=['review'=>true];
+                    continue;
+                }
+                $previous['candidates']=$confirmed;
+            }
+            $onlyHistorical=($previous['status']??null)==='needs_review' && empty($previous['candidates']);
+            if ($onlyHistorical && (!$mappedSent || $editingDraft || $row['state']===null)) {
                 $result[$id]=['review'=>true,'draft'=>$editingDraft];
                 $candidate=$previous['historicalCandidate']??null;
                 if ($candidate!==null && !$editingDraft && $row['state']===null) {
-                    $historical??=workspace_ezz_archive_sources()['trips']??[];
-                    if (workspace_ezz_verified_archive_titles($current,$historical[$id]??[],[$candidate])
-                        && $verifiedHistorical($id,$candidate)) {
-                        if (workspace_ezz_assignment_match($current,$candidate['assignment'])===true) {
+                    $verified=$mappedSent ? workspace_ezz_verified_sent_title($current,$archive,$candidate)
+                        : (bool)workspace_ezz_verified_archive_titles($current,$archive,[$candidate]);
+                    if ($verified && $verifiedHistorical($id,$candidate,$mappedSent)) {
+                        if ($candidate['status']==='sent') {
+                            if (!workspace_ezz_historical_sent_changed($id,$candidate['issuedAt'])) $result[$id]=['archive'=>$candidate];
+                        } elseif (workspace_ezz_assignment_match($current,$candidate['assignment'])===true) {
                             $result[$id]=['archive'=>$candidate];
                         } else {
                             $result[$id]=workspace_ezz_historical_discrepancy($trip,$current,$candidate)??$result[$id];
@@ -134,8 +154,7 @@ function workspace_ezz_trip_documents(array $trips): array {
             }
             $selection=workspace_ezz_assignment_resolve($current,$candidates);
             if (!empty($selection['review']) && !$editingDraft && $row['state']===null) {
-                $historical??=workspace_ezz_archive_sources()['trips']??[];
-                $verified=workspace_ezz_verified_archive_match($current,$historical[$id]??[],$candidates);
+                $verified=workspace_ezz_verified_archive_match($current,$archive,$candidates);
                 if ($verified!==null) $selection=['current'=>$verified];
             }
             if (!empty($selection['replacement'])) {
@@ -164,8 +183,7 @@ function workspace_ezz_trip_documents(array $trips): array {
             if (!empty($selection['review']) && !$editingDraft && $row['state']===null) {
                 $candidate=$previous['historicalCandidate']??null;
                 if ($candidate!==null) {
-                    $historical??=workspace_ezz_archive_sources()['trips']??[];
-                    if (workspace_ezz_verified_archive_titles($current,$historical[$id]??[],[$candidate])
+                    if (workspace_ezz_verified_archive_titles($current,$archive,[$candidate])
                         && $verifiedHistorical($id,$candidate)) {
                         $selection=workspace_ezz_historical_discrepancy($trip,$current,$candidate)??$selection;
                     }
@@ -174,8 +192,7 @@ function workspace_ezz_trip_documents(array $trips): array {
             if ($own && !$previous && !$selection) continue;
             if ($editingDraft) {
                 if ($replacement) {
-                    $historical??=workspace_ezz_archive_sources()['trips']??[];
-                    $legacy=(int)($historical[$id]['documentId']??0);
+                    $legacy=(int)($archive['documentId']??0);
                     $result[$id]=['draft'=>true,'mayReplace'=>(isset($selection['replacement']) || !$candidates)
                         && (!$legacy || in_array($legacy,array_column($candidates,'documentId'),true))];
                 } elseif (!empty($selection['review']) || isset($selection['current']) || isset($selection['discrepancy'])) {
@@ -192,8 +209,7 @@ function workspace_ezz_trip_documents(array $trips): array {
                 $result[$id]=['review'=>true];
             } elseif (!empty($selection['replacement'])) {
                 // Older historical linkage without matching provider evidence remains a duplicate guard.
-                $historical??=workspace_ezz_archive_sources()['trips']??[];
-                $legacy=(int)($historical[$id]['documentId']??0);
+                $legacy=(int)($archive['documentId']??0);
                 if ($legacy && !in_array($legacy,array_column($candidates,'documentId'),true)) continue;
                 $keys=array_keys($selection['replacement']);
                 sort($keys);
@@ -262,6 +278,21 @@ function workspace_ezz_dispatch_audit(int $id,?string $since=null): PDOStatement
         AND field_key IN ('O','P','S') AND COALESCE(column_label,'') NOT IN ('Статус водителя','Статус перевозчика')
         AND NOT (before_value <=> after_value) AND COALESCE(request_id,'') NOT LIKE 'ezz.reply.%'
         ORDER BY created_at,id",$since===null ? [$id] : [$id,$since]);
+}
+
+function workspace_ezz_historical_sent_changed(int $id,string $issuedAt): bool {
+    $since=(new DateTimeImmutable($issuedAt))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+    foreach (workspace_ezz_dispatch_audit($id,$since) as $edit) {
+        $field=$edit['field_key'];
+        $before=json_decode($edit['before_value']??'null',true);
+        $after=json_decode($edit['after_value']??'null',true);
+        if ((!is_string($before) && $before!==null) || (!is_string($after) && $after!==null)) return true;
+        if ($field==='S') {
+            if (vitrine_catalog_key((string)$before)!==vitrine_catalog_key((string)$after)) return true;
+        } elseif (workspace_ezz_trip_dispatch(['values'=>[$field=>$before]])
+            !==workspace_ezz_trip_dispatch(['values'=>[$field=>$after]])) return true;
+    }
+    return false;
 }
 
 function workspace_ezz_historical_discrepancy(array $trip,array $current,array $candidate): ?array {
