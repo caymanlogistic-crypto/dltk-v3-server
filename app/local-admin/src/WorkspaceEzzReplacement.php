@@ -75,6 +75,11 @@ function workspace_ezz_trip_documents(array $trips): array {
                 }
             }
             $selection=workspace_ezz_assignment_resolve($current,$candidates);
+            if (!empty($selection['review']) && !$editingDraft && $row['state']===null) {
+                $historical??=workspace_ezz_archive_sources()['trips']??[];
+                $verified=workspace_ezz_verified_archive_match($current,$historical[$id]??[],$candidates);
+                if ($verified!==null) $selection=['current'=>$verified];
+            }
             if (!empty($selection['replacement'])) {
                 $stale=$selection['replacement'];
                 $activeOwn=array_filter($stale,static fn(array $candidate): bool=>!empty($candidate['own']) && empty($candidate['superseded']));

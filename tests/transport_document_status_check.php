@@ -75,6 +75,19 @@ $planned=['inn'=>'1111111111','carrierId'=>11,
 $signed=['assignment'=>['inn'=>'1111111111','dispatch'=>workspace_ezz_dispatch('иванов  иван иванович',
     'A 111 AA 77','AA 1111 77')],'status'=>'accepted','number'=>'MATCH'];
 $previous=['assignment'=>['inn'=>'2222222222','dispatch'=>$planned['dispatch']],'status'=>'accepted','number'=>'OLD'];
+$verifiedTrip=['documentId'=>17,'xmlDigest'=>str_repeat('a',64),'status'=>'accepted','carrierId'=>11,
+    'shipmentDate'=>'2026-12-29','container'=>$c];
+$archiveCandidate=$signed+['documentId'=>17,'shipmentDate'=>'2026-12-29','container'=>$c];
+$archiveCandidate['assignment']['titleXmlDigest']=$verifiedTrip['xmlDigest'];
+$archiveDuplicate=array_replace($archiveCandidate,['documentId'=>18]);
+transport_status_check(workspace_ezz_verified_archive_match($planned,$verifiedTrip,[$archiveDuplicate,$archiveCandidate])===$archiveCandidate,
+    'Select the saved historical title across two signed candidates only with matching integrity and assignment.');
+foreach (['xmlDigest'=>str_repeat('b',64),'shipmentDate'=>'2026-12-30','container'=>'OTHER','carrierId'=>12] as $key=>$different) {
+    transport_status_check(workspace_ezz_verified_archive_match($planned,array_replace($verifiedTrip,[$key=>$different]),[$archiveCandidate])===null,
+        'Historical selection requires an unchanged '.$key.'.');
+}
+transport_status_check(workspace_ezz_verified_archive_match($planned,$verifiedTrip,[array_replace($archiveCandidate,['status'=>'annulled'])])===null,
+    'A saved archival reference does not restore an annulled document.');
 $bound=$signed+['issuedDispatch'=>$planned['dispatch']];
 $newTractor=$planned;
 $newTractor['dispatch']['tractor']='B222BB77';
