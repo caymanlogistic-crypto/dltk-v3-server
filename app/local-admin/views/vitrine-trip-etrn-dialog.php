@@ -1,10 +1,11 @@
 <dialog class="vitrine-catalog-dialog vitrine-trip-services-dialog vitrine-trip-history-dialog" id="trip-etrn-dialog"
         data-etrn-help="<?= $escape(json_encode(require __DIR__.'/vitrine-trip-etrn-field-help.php',JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) ?>"
-        aria-labelledby="trip-etrn-title" data-etrn-url="<?= $escape($viewUrl('/api/workspace/trip-etrn')) ?>">
+        aria-labelledby="trip-etrn-title" data-etrn-url="<?= $escape($viewUrl('/api/workspace/trip-etrn')) ?>"
+        data-etrn-signing-src="<?= $escape($viewUrl('/assets/vendor/cadesplugin_api.js')) ?>">
   <form data-trip-services-form data-etrn-form novalidate>
     <header class="modal-head">
       <div class="vitrine-services-heading">
-        <h2 class="modal-title" id="trip-etrn-title">ЭТрН</h2>
+        <h2 class="modal-title" id="trip-etrn-title" tabindex="-1">ЭТрН</h2>
         <span class="vitrine-services-terminal" data-etrn-summary hidden></span>
       </div>
     </header>
@@ -20,14 +21,35 @@
     </div>
     <footer class="modal-foot">
       <small id="trip-etrn-draft-readiness" class="cell-muted" data-etrn-draft-readiness role="status" hidden></small>
-      <button type="button" class="btn btn-secondary" data-cell-history-close autofocus>Закрыть</button>
-      <button type="button" class="btn btn-danger" data-etrn-discard hidden>Откатить черновик</button>
-      <button type="submit" class="btn btn-secondary" data-etrn-save hidden>Черновик</button>
-      <button type="button" class="btn btn-primary" data-etrn-kontur-placeholder disabled hidden>Передать в Контур.Логистику</button>
-      <button type="button" class="btn btn-primary" data-etrn-trial-sign hidden>Учебная подпись</button>
-      <button type="button" class="btn btn-primary" data-etrn-trial-confirm aria-describedby="trip-etrn-trial-question" hidden>Подтвердить учебную подпись</button>
+      <div class="vitrine-transport-actions">
+        <button type="button" class="btn btn-secondary" data-cell-history-close autofocus>Закрыть</button>
+        <button type="button" class="btn btn-danger" data-etrn-discard hidden>Откатить черновик</button>
+        <button type="submit" class="btn btn-secondary" data-etrn-save hidden>Черновик</button>
+        <button type="button" class="btn btn-primary btn-primary-success" data-etrn-send hidden>Подписать и отправить</button>
+        <button type="button" class="btn btn-primary" data-etrn-kontur-placeholder disabled hidden>Передать в Контур.Логистику</button>
+        <button type="button" class="btn btn-primary" data-etrn-trial-sign hidden>Учебная подпись</button>
+        <button type="button" class="btn btn-primary" data-etrn-trial-confirm aria-describedby="trip-etrn-trial-question" hidden>Подтвердить учебную подпись</button>
+      </div>
     </footer>
   </form>
+</dialog>
+<dialog class="vitrine-catalog-dialog" id="trip-etrn-send-dialog"
+        aria-labelledby="trip-etrn-send-title" aria-describedby="trip-etrn-send-description">
+  <header class="modal-head">
+    <h2 class="modal-title" id="trip-etrn-send-title">Отправить ЭТрН?</h2>
+  </header>
+  <div class="modal-body">
+    <p id="trip-etrn-send-description"></p>
+    <ul data-etrn-send-times hidden></ul>
+    <p class="vitrine-editor-error" data-etrn-send-error role="alert" tabindex="-1" hidden></p>
+  </div>
+  <footer class="modal-foot">
+    <button type="button" class="btn btn-secondary" data-etrn-send-cancel autofocus>Отмена</button>
+    <button type="button" class="btn btn-primary btn-primary-success" data-etrn-send-confirm aria-busy="false">
+      <span data-etrn-send-label>Подписать и отправить</span>
+      <span class="ui-spinner" aria-hidden="true" hidden></span>
+    </button>
+  </footer>
 </dialog>
 <dialog class="vitrine-catalog-dialog" id="trip-etrn-discard-dialog"
         aria-labelledby="trip-etrn-discard-title" aria-describedby="trip-etrn-discard-question">
