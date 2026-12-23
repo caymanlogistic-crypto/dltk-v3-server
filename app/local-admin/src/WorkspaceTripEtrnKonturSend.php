@@ -3,6 +3,12 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceKonturSync.php';
 
+const WORKSPACE_ETRN_KONTUR_TIME_ATTRIBUTES=[
+    'loadingPlan'=>['ЗаявПогр','НалКоорТочВрЗаяв'],
+    'loadingArrival'=>['ФДатВрПриб','НалКоорТочВрФПогр'],
+    'loadingDeparture'=>['ФДатВрУбыт','НалКоорТочВрФУбыт'],
+];
+
 function workspace_trip_etrn_kontur_send_enabled(): bool {
     return workspace_trip_etrn_kontur_enabled() && (runtime_config()['TRIP_ETRN_KONTUR_SEND_ENABLED']??null)==='1';
 }
@@ -25,7 +31,7 @@ function workspace_trip_etrn_kontur_sendable(array $table,array $record,mixed $r
     if (!$doc || $form['revision']!==$revision || (int)$doc['revision']!==$revision || !$form['canSendT1']) {
         throw new ApiError('etrn_send','Откройте актуальный неподписанный черновик Т1.',409);
     }
-    return [$doc,json_decode($doc['document_input'],true,64,JSON_THROW_ON_ERROR)];
+    return [$doc,json_decode($doc['document_input'],true,64,JSON_THROW_ON_ERROR),(array)$form['fields']];
 }
 
 function workspace_trip_etrn_kontur_open_draft(string $key,array $doc): array {
@@ -90,12 +96,17 @@ function workspace_trip_etrn_kontur_xml_document(string $xml): DOMElement {
     return $doc;
 }
 
-function workspace_trip_etrn_kontur_business_xml(string $xml): string {
+function workspace_trip_etrn_kontur_business_xml(string $xml,array $editedTimes=[]): string {
     $doc=workspace_trip_etrn_kontur_xml_document($xml);
     foreach (['ДатИнфГО','ВрИнфГО','ДатИнф','ВрИнф'] as $name) $doc->removeAttribute($name);
     foreach (iterator_to_array($doc->getElementsByTagName('Подписант')) as $signer) $signer->parentNode->removeChild($signer);
     foreach ($doc->getElementsByTagName('СвПогруз') as $loading) {
-        foreach (['ФДатВрПриб'=>'НалКоорТочВрФПогр','ФДатВрУбыт'=>'НалКоорТочВрФУбыт'] as $attribute=>$zone) {
+        foreach (WORKSPACE_ETRN_KONTUR_TIME_ATTRIBUTES as $name=>[$attribute,$zone]) {
+            if (isset($editedTimes[$name])) {
+                $loading->removeAttribute($attribute);
+                $loading->removeAttribute($zone);
+                continue;
+            }
             $date=$loading->getAttribute($zone)==='1' ? workspace_trip_etrn_kontur_actual_date($loading->getAttribute($attribute)) : null;
             if ($date!==null) $loading->setAttribute($attribute,$date->setTimezone(new DateTimeZone('UTC'))->format(DATE_ATOM));
         }
@@ -125,14 +136,43 @@ function workspace_trip_etrn_kontur_loading_facts(array $fields,string $draftXml
     if (!empty($fields['loadingArrival']) && !empty($fields['loadingDeparture'])) return $fields;
     $loading=workspace_trip_etrn_kontur_xml_document($draftXml)->getElementsByTagName('СвПогруз');
     if ($loading->length!==1) return $fields;
-    foreach (['loadingArrival'=>['ФДатВрПриб','НалКоорТочВрФПогр'],'loadingDeparture'=>['ФДатВрУбыт','НалКоорТочВрФУбыт']] as $name=>[$key,$zone]) {
-        if (($fields[$name]??'')!=='') continue;
+    foreach (WORKSPACE_ETRN_KONTUR_TIME_ATTRIBUTES as $name=>[$key,$zone]) {
+        if ($name==='loadingPlan' || ($fields[$name]??'')!=='') continue;
         if ($loading->item(0)->getAttribute($zone)!=='1') continue;
         $date=workspace_trip_etrn_kontur_actual_date($loading->item(0)->getAttribute($key));
         if ($date===null) continue;
         $fields[$name]=$date->setTimezone(new DateTimeZone(($fields['loadingTimezone']??'')?:'+03:00'))->format('Y-m-d\TH:i:s');
     }
     return $fields;
+}
+
+function workspace_trip_etrn_kontur_edited_times(mixed $values,array $visible): array {
+    if (!is_array($values) || array_diff_key($values,WORKSPACE_ETRN_KONTUR_TIME_ATTRIBUTES)) {
+        throw new ApiError('etrn_field','В черновике можно изменить только время в блоке «Время погрузки».',422);
+    }
+    foreach ($values as $name=>$value) {
+        if (!isset($visible[$name]) || $visible[$name]['readOnly']) {
+            throw new ApiError('forbidden','Нет доступа к этому полю времени погрузки.',403,['field'=>$name]);
+        }
+        if (!is_string($value) || workspace_trip_etrn_loading_timestamp($value)===null) {
+            throw new ApiError('etrn_field','Заполните дату и время в блоке «Время погрузки».',422,['field'=>$name]);
+        }
+    }
+    return $values;
+}
+
+function workspace_trip_etrn_kontur_check_edited_times(string $xml,array $edits,string $timezone): void {
+    if (!$edits) return;
+    $loading=workspace_trip_etrn_kontur_xml_document($xml)->getElementsByTagName('СвПогруз');
+    $point=$loading->length===1 ? $loading->item(0) : null;
+    $localZone=new DateTimeZone($timezone ?: '+03:00');
+    foreach ($edits as $name=>$value) {
+        [$attribute,$zone]=WORKSPACE_ETRN_KONTUR_TIME_ATTRIBUTES[$name];
+        $date=$point?->getAttribute($zone)==='1' ? workspace_trip_etrn_kontur_actual_date($point->getAttribute($attribute)) : null;
+        if ($date?->setTimezone($localZone)->format('Y-m-d\\TH:i:s')!==workspace_trip_etrn_loading_timestamp($value)) {
+            throw new ApiError('etrn_send','Время в подготовленном Т1 отличается от введённого. Подготовьте документ заново.',409,['field'=>$name]);
+        }
+    }
 }
 
 function workspace_trip_etrn_kontur_require_signing_times(array $fields): void {
@@ -185,6 +225,10 @@ function workspace_trip_etrn_kontur_send_request(string $action,array $payload):
         'draft'=>workspace_trip_etrn_kontur_open_draft(integrations_enabled_keys(INTEGRATION_KONTUR_PROVIDER)['apiKey'],$doc),
         'profile'=>workspace_ezz_diadoc_signing_profile(integration_diadoc_access(true),['shipperBox'=>$doc['box_id'],'shipperInn'=>$inn]),
         'signer'=>workspace_trip_etrn_signer_defaults($inn,true),
+        'sentTitle'=>workspace_trip_etrn_kontur_read_draft_xml(integration_http_bytes(
+            INTEGRATION_KONTUR_TITLE,INTEGRATION_KONTUR_URL.'/v1/transportations/'.$doc['transportation_id'].'/titles/'.$payload['titleId'],
+            ['x-kontur-apikey: '.integrations_enabled_keys(INTEGRATION_KONTUR_PROVIDER)['apiKey'],'Accept: application/zip'],
+            limit:4194304,timeout:10),$doc['operation_id']),
         'send'=>integration_kontur_send_waybill(integrations_enabled_keys(INTEGRATION_KONTUR_PROVIDER)['apiKey'],
             $doc['transportation_id'],$payload['filename'],$payload['xml'],$payload['signature']),
     };
@@ -194,13 +238,18 @@ function workspace_trip_etrn_kontur_prepare_send(array $table,array $record,arra
     session_start();
     unset($_SESSION['etrn_prepared_send']);
     session_write_close();
-    [$doc,$input]=workspace_trip_etrn_kontur_sendable($table,$record,$body['revision']??null);
+    [$doc,$input,$visible]=workspace_trip_etrn_kontur_sendable($table,$record,$body['revision']??null);
+    $enteredTimes=workspace_trip_etrn_kontur_edited_times($body['loadingTimes']??[],$visible);
     $fields=$input['fields']??[];
     $identity=workspace_trip_etrn_identity();
     $request??='workspace_trip_etrn_kontur_send_request';
     try {
         $draft=$request('draft',['doc'=>$doc]);
         $fields=workspace_trip_etrn_kontur_loading_facts($fields,$draft['draftXml']);
+        $editedTimes=array_filter($enteredTimes,static fn(string $name): bool=>
+            workspace_trip_etrn_loading_timestamp($enteredTimes[$name])!==workspace_trip_etrn_loading_timestamp($fields[$name]??''),
+            ARRAY_FILTER_USE_KEY);
+        $fields=array_replace($fields,$editedTimes);
         workspace_trip_etrn_kontur_require_signing_times($fields);
         $profile=$request('profile',['doc'=>$doc]);
         if ($profile['fullId']!==null) {
@@ -215,7 +264,9 @@ function workspace_trip_etrn_kontur_prepare_send(array $table,array $record,arra
         $generated=$request('generate',['doc'=>$doc,'xml'=>$userXml,'observers'=>$input['observerParties']??[]]);
         $title=workspace_trip_etrn_kontur_submission($generated,$fields['consignorEdo'],$identity['inn'],$doc['operation_id']);
         workspace_trip_etrn_kontur_check_signer_xml($title['xml'],$profile);
-        if (workspace_trip_etrn_kontur_business_xml($title['xml'])!==workspace_trip_etrn_kontur_business_xml($draft['draftXml'])) {
+        workspace_trip_etrn_kontur_check_edited_times($title['xml'],$editedTimes,$fields['loadingTimezone']??'');
+        if (workspace_trip_etrn_kontur_business_xml($title['xml'],$editedTimes)
+            !==workspace_trip_etrn_kontur_business_xml($draft['draftXml'],$editedTimes)) {
             throw new ApiError('etrn_send','Реквизиты в Контуре отличаются от сохранённой формы ЛК. Сверьте черновик перед подписью.',409);
         }
     } catch (IntegrationServiceError $error) {
@@ -226,7 +277,7 @@ function workspace_trip_etrn_kontur_prepare_send(array $table,array $record,arra
     session_start();
     $_SESSION['etrn_prepared_send']=['token'=>$token,'record'=>(int)$record['id'],'revision'=>(int)$doc['revision'],
         'operation'=>$doc['operation_id'],'draftStamp'=>workspace_trip_etrn_kontur_draft_stamp($draft),
-        'sourceAt'=>$draft['transportationModified']??null,'profile'=>$profile,'title'=>$title,'expires'=>time()+600];
+        'sourceAt'=>$draft['transportationModified']??null,'profile'=>$profile,'title'=>$title,'loadingTimes'=>$editedTimes,'expires'=>time()+600];
     session_write_close();
     return ['token'=>$token,'thumbprint'=>$profile['thumbprint'],'content'=>base64_encode($title['xml']),
         'plan'=>$fields['loadingPlan']??null,'arrival'=>$fields['loadingArrival']??null,'departure'=>$fields['loadingDeparture']??null];
@@ -267,7 +318,8 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
     $request??='workspace_trip_etrn_kontur_send_request';
     return workspace_trip_etrn_with_document_lock((int)$record['id'],static function() use($table,$record,$prepared,$signature,$request): array {
         $record=workspace_trip_etrn_record($table,(int)$record['id'],true);
-        [$doc,$input]=workspace_trip_etrn_kontur_sendable($table,$record,$prepared['revision']);
+        [$doc,$input,$visible]=workspace_trip_etrn_kontur_sendable($table,$record,$prepared['revision']);
+        $editedTimes=workspace_trip_etrn_kontur_edited_times($prepared['loadingTimes']??[],$visible);
         if ($doc['operation_id']!==$prepared['operation']) {
             throw new ApiError('etrn_send','Черновик изменился. Откройте его заново.',409);
         }
@@ -276,8 +328,8 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
             if (workspace_trip_etrn_kontur_draft_stamp($draft)!==$prepared['draftStamp']) {
                 throw new ApiError('etrn_send','Контур обновил черновик. Сверьте данные перед отправкой.',409);
             }
-            workspace_trip_etrn_kontur_require_signing_times(
-                workspace_trip_etrn_kontur_loading_facts($input['fields']??[],$draft['draftXml']));
+            $fields=workspace_trip_etrn_kontur_loading_facts($input['fields']??[],$draft['draftXml']);
+            workspace_trip_etrn_kontur_require_signing_times(array_replace($fields,$editedTimes));
             $profile=$request('profile',['doc'=>$doc]);
             if ($profile!==$prepared['profile']) {
                 throw new ApiError('etrn_send','Сертификат или МЧД изменились. Подготовьте подпись заново.',409);
@@ -285,10 +337,11 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
         } catch (IntegrationServiceError $error) {
             throw new ApiError('etrn_send','Не удалось сверить черновик и сертификат. Повторите проверку.',503);
         }
-        $input['konturSendAttempt']=['at'=>gmdate(DATE_ATOM),'actor'=>(int)workspace_current_user()['id'],
-            'draftStamp'=>$prepared['draftStamp']];
-        wquery('UPDATE trip_etrn_drafts SET document_input=? WHERE record_id=?',[wjson($input),$record['id']]);
         $title=$prepared['title'];
+        $input['konturSendAttempt']=['at'=>gmdate(DATE_ATOM),'actor'=>(int)workspace_current_user()['id'],
+            'draftStamp'=>$prepared['draftStamp'],'loadingTimes'=>$editedTimes,
+            'businessHash'=>hash('sha256',workspace_trip_etrn_kontur_business_xml($title['xml']))];
+        wquery('UPDATE trip_etrn_drafts SET document_input=? WHERE record_id=?',[wjson($input),$record['id']]);
         try {
             $result=$request('send',['doc'=>$doc,'signature'=>$signature]+$title);
         } catch (IntegrationServiceError $error) {
@@ -299,7 +352,6 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
             }
             throw new ApiError('etrn_send_pending','Контур ещё не подтвердил отправку. ЛК сверит статус Т1.',409);
         }
-        unset($input['konturSendAttempt']);
         $at=gmdate(DATE_ATOM);
         $titleId=strtolower($result['titleId']);
         $previous=workspace_trip_etrn_snapshot($doc);
@@ -310,15 +362,21 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
             'label'=>'Проверка подписи','at'=>$at,'reason'=>''];
         $snapshot['currentTitles']=[$event];
         $snapshot['titles']=array_merge($previous['titles']??[],[$event]);
-        workspace_transaction(static function() use($input,$table,$record,$titleId,$snapshot,$doc): void {
-            wquery('UPDATE trip_etrn_drafts SET document_input=?,title_id=?,provider_snapshot=?,revision=revision+1 WHERE record_id=?',
-                [wjson($input),$titleId,wjson($snapshot),$record['id']]);
-            kontur_sync_touch_etrn_status();
-            workspace_audit(['tableId'=>$table['id'],'recordId'=>$record['id'],'row'=>$record['row_num'],'column'=>'DY',
-                'label'=>'Отправка Т1','category'=>'trip_etrn','action'=>'edit','before'=>'Черновик',
-                'after'=>'На проверке','operationId'=>$doc['operation_id']]);
-        });
+        workspace_trip_etrn_kontur_commit_send($input,$table,$record,$doc,$snapshot);
         return ['form'=>workspace_trip_etrn_view($table,$record)];
+    });
+}
+
+function workspace_trip_etrn_kontur_commit_send(array $input,array $table,array $record,array $doc,array $snapshot): void {
+    $input['fields']=array_replace($input['fields']??[],$input['konturSendAttempt']['loadingTimes']??[]);
+    unset($input['konturSendAttempt']);
+    workspace_transaction(static function() use($input,$table,$record,$snapshot,$doc): void {
+        wquery('UPDATE trip_etrn_drafts SET document_input=?,title_id=?,provider_snapshot=?,revision=revision+1 WHERE record_id=?',
+            [wjson($input),$snapshot['initialTitleId'],wjson($snapshot),$record['id']]);
+        kontur_sync_touch_etrn_status();
+        workspace_audit(['tableId'=>$table['id'],'recordId'=>$record['id'],'row'=>$record['row_num'],'column'=>'DY',
+            'label'=>'Отправка Т1','category'=>'trip_etrn','action'=>'edit','before'=>'Черновик',
+            'after'=>'На проверке','operationId'=>$doc['operation_id']]);
     });
 }
 
@@ -335,6 +393,24 @@ function workspace_trip_etrn_kontur_recheck_send(array $table,array $record,?cal
         if (!$form['sendT1Pending']) return ['form'=>$form,'retry'=>false];
         $input=json_decode($doc['document_input'],true,64,JSON_THROW_ON_ERROR);
         $attempt=$input['konturSendAttempt'];
+        $snapshot=workspace_trip_etrn_snapshot($doc);
+        $titleId=$snapshot['initialTitleId']??null;
+        $titles=workspace_trip_etrn_uuid($titleId) ? array_filter($snapshot['currentTitles']??$snapshot['titles']??[],
+            static fn(array $event): bool=>($event['id']??null)===$titleId && $event['title']==='Т1'
+                && in_array($event['status'],['verifying','sent','signature-error'],true)) : [];
+        if ($titles && empty($snapshot['unconfirmed']) && isset($attempt['businessHash'])) {
+            try {
+                $xml=$request('sentTitle',['doc'=>$doc,'titleId'=>$titleId]);
+                $hash=hash('sha256',workspace_trip_etrn_kontur_business_xml($xml));
+            } catch (IntegrationServiceError | ApiError $error) {
+                throw new ApiError('etrn_send_pending','Т1 больше не черновик. ЛК ещё не сверил отправленный титул.',409);
+            }
+            if (!hash_equals($attempt['businessHash'],$hash)) {
+                throw new ApiError('etrn_send_pending','Отправленный титул в Контуре отличается от подготовленного в ЛК.',409);
+            }
+            workspace_trip_etrn_kontur_commit_send($input,$table,$record,$doc,$snapshot);
+            return ['form'=>workspace_trip_etrn_view($table,$record),'retry'=>false];
+        }
         if (time()-(strtotime($attempt['at']??'')?:time())<60) {
             throw new ApiError('etrn_send_pending','Результат ещё уточняется. Повторите проверку через минуту.',409);
         }
@@ -348,6 +424,10 @@ function workspace_trip_etrn_kontur_recheck_send(array $table,array $record,?cal
         }
         unset($input['konturSendAttempt']);
         wquery('UPDATE trip_etrn_drafts SET document_input=?,revision=revision+1 WHERE record_id=?',[wjson($input),$record['id']]);
-        return ['form'=>workspace_trip_etrn_view($table,$record),'retry'=>true];
+        $form=workspace_trip_etrn_view($table,$record);
+        $visibleTimes=array_intersect_key((array)$form['fields'],WORKSPACE_ETRN_KONTUR_TIME_ATTRIBUTES);
+        $editableTimes=array_filter($visibleTimes,static fn(array $field): bool=>!$field['readOnly']);
+        $loadingTimes=array_intersect_key($attempt['loadingTimes']??[],$editableTimes);
+        return ['form'=>$form,'retry'=>true,'loadingTimes'=>(object)$loadingTimes];
     });
 }

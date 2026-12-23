@@ -331,5 +331,23 @@ expect_draft(workspace_trip_etrn_kontur_business_xml($oldContract)===workspace_t
     && workspace_trip_etrn_kontur_business_xml($oldContract)
         !==workspace_trip_etrn_kontur_business_xml(str_replace('НомерДок="ДЛ-107"','НомерДок="ДЛ-108"',$splitContract)),
     'Only identical derived details may complete a legacy contract');
+$draftMarkup='<Файл><Документ Масса="55"><СвПогруз/></Документ></Файл>';
+$completeMarkup='<Файл><Документ Масса="55"><СвПогруз ЗаявПогр="22.12.2026T13:00:00+03:00" НалКоорТочВрЗаяв="1" '
+    .'ФДатВрПриб="22.12.2026T10:07:25+00:00" НалКоорТочВрФПогр="1" '
+    .'ФДатВрУбыт="22.12.2026T14:41:08+03:00" НалКоорТочВрФУбыт="1"/></Документ></Файл>';
+$editedTimes=['loadingPlan'=>'2026-12-22T13:00','loadingArrival'=>'2026-12-22T13:07:25','loadingDeparture'=>'2026-12-22T14:41:08'];
+workspace_trip_etrn_kontur_check_edited_times($completeMarkup,$editedTimes,'+03:00');
+expect_draft(workspace_trip_etrn_kontur_business_xml($draftMarkup,$editedTimes)
+    ===workspace_trip_etrn_kontur_business_xml($completeMarkup,$editedTimes),'Only entered dates are excluded from draft comparison.');
+expect_draft(workspace_trip_etrn_kontur_business_xml($draftMarkup,$editedTimes)
+    !==workspace_trip_etrn_kontur_business_xml(str_replace('Масса="55"','Масса="60"',$completeMarkup),$editedTimes),
+    'Generated cargo edits remain detectable.');
+try {
+    workspace_trip_etrn_kontur_check_edited_times($completeMarkup,['loadingPlan'=>'2026-12-22T13:30'],'+03:00');
+    throw new LogicException('A different generated submission time must fail.');
+} catch (ApiError $error) {
+    expect_draft($error->httpStatus===409 && $error->details['field']==='loadingPlan','The generated time must match what was confirmed.');
+}
+
 
 echo "Diadoc T1 XML checks passed.\n";

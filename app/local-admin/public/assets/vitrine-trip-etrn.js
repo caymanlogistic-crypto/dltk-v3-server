@@ -608,7 +608,8 @@
       if (signingTimes) {
         const complete = timeErrors.size===0;
         element.dataset.etrnSigningStatus = '';
-        element.textContent = complete ? 'Можно подписать' : 'Заполнить для подписания (доступен только черновик)';
+        element.textContent = complete ? 'Можно подписать' : state.result.konturDraft
+          ? 'Заполнить для подписания' : 'Заполнить для подписания (доступен только черновик)';
         element.classList.toggle('is-complete',complete);
         continue;
       }
@@ -1089,7 +1090,8 @@
   }
 
   function followsLoadingArrival(state,departure) {
-    return departure && !departure.explicitEdit && !state.result.fields.loadingDeparture?.manual;
+    return departure && !departure.explicitEdit && !state.result.fields.loadingDeparture?.manual
+      && (!state.result.draftLocked || !departure.initial);
   }
 
   function syncLoadingDeparture(state) {
@@ -1435,9 +1437,16 @@
     if (state?.result?.sendT1Pending && !state.busy) {
       state.busy = send.disabled = true;
       try {
-        const {form:result,retry} = await getResult(state,{intent:'checkSendT1'});
+        const {form:result,retry,loadingTimes} = await getResult(state,{intent:'checkSendT1'});
         if (active!==state) return;
         render(state,result);
+        for (const [name,value] of Object.entries(loadingTimes ?? {})) {
+          const control = state.inputs.get(name);
+          if (!control) continue;
+          control.set(value);
+          control.explicitEdit = true;
+        }
+        updateProgress(state);
         updateRow(state,result);
         if (retry) window.PlanexNotifications?.show({tone:'success',message:'Т1 в Контуре остаётся черновиком. Можно повторить отправку.'});
         status.focus();
@@ -1474,7 +1483,9 @@
     sendLabel.textContent = 'Проверяем Т1…';
     sendDialog.showModal();
     try {
-      pending.data = await getResult(state,{intent:'prepareSendT1',revision:pending.revision},pending.controller.signal);
+      const loadingTimes = Object.fromEntries(loadingTimeFields.filter(name=>state.inputs.has(name))
+        .map(name=>[name,state.inputs.get(name).value()]));
+      pending.data = await getResult(state,{intent:'prepareSendT1',revision:pending.revision,loadingTimes},pending.controller.signal);
       if (active!==state || sendPreparation!==pending) return;
       showSigningTimes(pending.data);
       sendConfirm.disabled = false;
