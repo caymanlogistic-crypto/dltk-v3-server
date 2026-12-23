@@ -1032,24 +1032,20 @@ expect_etrn(workspace_trip_etrn_diadoc_observer_id([$observerId],$inn,$kpp,'2SB'
 expect_etrn(workspace_trip_etrn_diadoc_observer_id([$observerId+['Boxes'=>[...$oneBox,
     ['BoxIdGuid'=>'00000000-0000-4000-8000-000000000002']]]],$inn,$kpp,'2SB')==='',
     'One participant with two boxes is not a unique observer destination');
-$profile=['inn'=>$inn,'kpp'=>$kpp,'edo'=>''];
-$carrierValues=['carrierInn'=>$inn,'carrierKpp'=>$kpp,'carrierEdo'=>'2BM-EXAMPLE'];
-$providerLabels=['carrierKpp'=>'DaData','carrierEdo'=>'Контур.Диадок'];
-expect_etrn(workspace_trip_etrn_catalog_updates('carrier',$profile,$carrierValues,$carrierValues,$providerLabels)===['edo'=>'2BM-EXAMPLE'],
-    'Reuse the registered branch and retain the verified provider ID');
-expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['kpp'=>'']+$profile,$carrierValues,$carrierValues,$providerLabels)
-    ===['kpp'=>$kpp,'edo'=>'2BM-EXAMPLE'],'Save the branch and its provider ID together');
-expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['kpp'=>'']+$profile,$carrierValues,$carrierValues,['carrierEdo'=>'Контур.Диадок'])===[],
-    'Never store a branch-specific ID in a card without the matching branch');
-expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['edo'=>'2BM-CURRENT']+$profile,$carrierValues,$carrierValues,$providerLabels)===[],
-    'Never overwrite a stored ID');
-expect_etrn(workspace_trip_etrn_catalog_updates('carrier',$profile,$carrierValues,
-    ['carrierEdo'=>'2SB-MANUAL']+$carrierValues,$providerLabels)===[],'Never write manual form input back to the directory');
-expect_etrn(workspace_trip_etrn_catalog_updates('carrier',$profile,$carrierValues,
-    ['carrierKpp'=>'770002001']+$carrierValues,$providerLabels)===[],'An overridden branch blocks auto-fill');
-$person=['carrierInn'=>'770000000001','carrierKpp'=>'','carrierEdo'=>'2BM-PERSON'];
-expect_etrn(workspace_trip_etrn_catalog_updates('carrier',['inn'=>$person['carrierInn'],'kpp'=>'','edo'=>''],
-    $person,$person,['carrierEdo'=>'Контур.Диадок'])===['edo'=>'2BM-PERSON'],'A confirmed entrepreneur ID does not require KPP');
+$defaultFields=[
+    'vehicleMaxWeight'=>['manual'=>false,'readOnly'=>false],
+    'vehicleType'=>['manual'=>false,'readOnly'=>true],
+    'carrier'=>['manual'=>false,'readOnly'=>false],
+    'trailerMaxWeight'=>['manual'=>true,'readOnly'=>true],
+    'redirectPhone'=>['manual'=>false,'readOnly'=>false],
+];
+$defaultValues=['vehicleMaxWeight'=>'14','vehicleType'=>'Седельный тягач','carrier'=>'Из справочника',
+    'trailerMaxWeight'=>'30','redirectPhone'=>WORKSPACE_ETRN_PHONE_NOT_SPECIFIED];
+$defaultSources=array_intersect_key($defaultValues,array_flip(['vehicleMaxWeight','vehicleType','trailerMaxWeight']));
+expect_etrn(workspace_trip_etrn_prefilled_fields($defaultFields,$defaultSources,$defaultValues)
+    ===['vehicleMaxWeight','vehicleType','redirectPhone'],'Only actual defaults receive the prefilled state, including fixed fields');
+expect_etrn(workspace_trip_etrn_prefilled_fields($defaultFields,$defaultSources,$defaultValues,['vehicleMaxWeight'=>'16'])
+    ===['vehicleType','redirectPhone'],'An explicit edit removes the default state');
 $branchSource=['carrier'=>'Компания','carrierInn'=>$inn,'carrierKpp'=>$kpp,'carrierEdo'=>'2BM-EXAMPLE'];
 [$mixed]=workspace_trip_etrn_effective_fields($branchSource,[],[],[],['carrierKpp'=>'770002001']);
 expect_etrn($mixed['carrierEdo']==='','A changed branch cannot keep its previous auto-resolved Diadoc ID');

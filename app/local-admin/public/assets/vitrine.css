@@ -5000,16 +5000,13 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control:has(:is([data-ezz-missing],[data-etrn-missing])) .vitrine-select-chevron {
   color:var(--vitrine-cell-icon-color);
 }
-#trip-etrn-dialog .vitrine-ezz-field-control:has([data-etrn-directory-source]) {
-  --vitrine-cell-icon-color:var(--vitrine-preset-blue-ink,var(--text-main));
+#trip-etrn-dialog .vitrine-ezz-field-control > .field-input:where([readonly]:not([data-etrn-missing],[data-etrn-prefilled],[data-etrn-address-confirmed],[data-etrn-address-unconfirmed])) {
+  background:var(--surface-field); color:var(--text-main);
 }
-#trip-etrn-dialog .vitrine-ezz-field-control [data-etrn-directory-source] {
-  background:var(--vitrine-preset-blue,var(--p-info-fill)); color:var(--vitrine-cell-icon-color);
-}
-#trip-etrn-dialog .vitrine-ezz-field-control:has([data-etrn-editable-default]) {
+#trip-etrn-dialog .vitrine-ezz-field-control:has([data-etrn-prefilled]) {
   --vitrine-cell-icon-color:var(--vitrine-preset-yellow-ink,var(--text-main));
 }
-#trip-etrn-dialog .vitrine-ezz-field-control [data-etrn-editable-default] {
+#trip-etrn-dialog .vitrine-ezz-field-control [data-etrn-prefilled] {
   background:var(--vitrine-preset-yellow,var(--p-warning-fill)); color:var(--vitrine-cell-icon-color);
 }
 :is(#ezz-dialog,#trip-etrn-dialog) .vitrine-ezz-field-control > .field-input { padding-inline-end:39px; }
@@ -5082,12 +5079,6 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 #trip-etrn-address-picker input[data-etrn-address-error] {
   background:var(--vitrine-preset-red); color:var(--vitrine-preset-red-ink,var(--text-main));
 }
-#trip-etrn-directory-review { inline-size:min(660px,calc(100% - 24px)); }
-#trip-etrn-directory-review .checkbox-inline {
-  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start;
-  white-space:normal; overflow-wrap:anywhere;
-}
-#trip-etrn-directory-review [data-etrn-directory-changes] > .field + .field { margin-block-start:12px; }
 @media(max-width:440px) {
   #trip-etrn-dialog .vitrine-etrn-address-line { grid-template-columns:minmax(0,1fr); }
   #trip-etrn-dialog .vitrine-etrn-address-line > .btn { justify-self:start; }

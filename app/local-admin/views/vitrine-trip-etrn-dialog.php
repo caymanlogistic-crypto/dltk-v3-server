@@ -26,7 +26,6 @@
         <button type="button" class="btn btn-danger" data-etrn-discard hidden>Откатить черновик</button>
         <button type="submit" class="btn btn-secondary" data-etrn-save hidden>Черновик</button>
         <button type="button" class="btn btn-primary btn-primary-success" data-etrn-send hidden>Подписать и отправить</button>
-        <button type="button" class="btn btn-primary" data-etrn-kontur-placeholder disabled hidden>Передать в Контур.Логистику</button>
         <button type="button" class="btn btn-primary" data-etrn-trial-sign hidden>Учебная подпись</button>
         <button type="button" class="btn btn-primary" data-etrn-trial-confirm aria-describedby="trip-etrn-trial-question" hidden>Подтвердить учебную подпись</button>
       </div>
@@ -87,22 +86,6 @@
         <span data-etrn-address-submit-label>Проверить адрес</span>
         <span class="ui-spinner" aria-hidden="true"></span>
       </button>
-    </footer>
-  </form>
-</dialog>
-<dialog class="vitrine-catalog-dialog" id="trip-etrn-directory-review" aria-labelledby="trip-etrn-directory-title">
-  <form novalidate>
-    <header class="modal-head">
-      <h2 class="modal-title" id="trip-etrn-directory-title">Добавить/обновить информацию в справочниках?</h2>
-    </header>
-    <div class="modal-body">
-      <p data-etrn-directory-intro>Отметьте изменения, которые нужно сохранить.</p>
-      <div data-etrn-directory-changes></div>
-      <p class="vitrine-editor-error" data-etrn-directory-error role="alert" hidden></p>
-    </div>
-    <footer class="modal-foot">
-      <button type="button" class="btn btn-secondary" data-etrn-directory-cancel autofocus>Отмена</button>
-      <button type="submit" class="btn btn-primary" data-etrn-directory-continue>Продолжить</button>
     </footer>
   </form>
 </dialog>
