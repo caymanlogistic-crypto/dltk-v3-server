@@ -51,7 +51,8 @@ function workspace_ezz_reply_vehicle(SimpleXMLElement $vehicle): array {
 }
 
 function workspace_ezz_reply_details(array $reply): array {
-    return ($reply['transport']??[])+['dispatch'=>workspace_ezz_dispatch($reply['name'],$reply['tractor'],$reply['trailer'])];
+    return ($reply['transport']??[])+['dispatch'=>workspace_ezz_dispatch($reply['name'],$reply['tractor'],$reply['trailer']),
+        'dispatchValues'=>['driver'=>$reply['name'],'tractor'=>$reply['tractor'],'trailer'=>$reply['trailer']]];
 }
 
 function workspace_ezz_reply_pending_details(int $recordId,?string $titleId): array {
