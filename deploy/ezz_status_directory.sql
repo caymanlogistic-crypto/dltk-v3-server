@@ -44,4 +44,11 @@ SELECT 'ezz_status_blocking_colors_v1','true' WHERE @ezz_blocking_colors;
 INSERT INTO change_history(actor_name,table_id,column_label,after_value,action,category,operation_id)
 SELECT 'system',@ezz_table,'Статусы ЭЗЗ',JSON_OBJECT('catalogId',@ezz_catalog,'updatedColors',@ezz_changed),
     'import','catalog','ezz_status_blocking_colors_v1' WHERE @ezz_changed>0;
+INSERT IGNORE INTO catalog_entries(catalog_id,name,normalized,color)
+SELECT @ezz_catalog,'Замена','replacement','#F4D9DA' WHERE @ezz_catalog IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM catalog_entries present WHERE present.catalog_id=@ezz_catalog AND present.normalized='replacement');
+SET @ezz_replacement_added = ROW_COUNT();
+INSERT INTO change_history(actor_name,table_id,column_label,after_value,action,category,operation_id)
+SELECT 'system',@ezz_table,'Статусы ЭЗЗ',JSON_OBJECT('catalogId',@ezz_catalog,'status','replacement'),
+    'import','catalog','ezz_replacement_status_v1' WHERE @ezz_replacement_added>0;
 COMMIT;
