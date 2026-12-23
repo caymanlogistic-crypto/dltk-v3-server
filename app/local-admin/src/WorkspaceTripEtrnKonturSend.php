@@ -122,6 +122,7 @@ function workspace_trip_etrn_kontur_actual_date(string $value): ?DateTimeImmutab
 }
 
 function workspace_trip_etrn_kontur_loading_facts(array $fields,string $draftXml): array {
+    if (!empty($fields['loadingArrival']) && !empty($fields['loadingDeparture'])) return $fields;
     $loading=workspace_trip_etrn_kontur_xml_document($draftXml)->getElementsByTagName('СвПогруз');
     if ($loading->length!==1) return $fields;
     foreach (['loadingArrival'=>['ФДатВрПриб','НалКоорТочВрФПогр'],'loadingDeparture'=>['ФДатВрУбыт','НалКоорТочВрФУбыт']] as $name=>[$key,$zone]) {
@@ -132,6 +133,14 @@ function workspace_trip_etrn_kontur_loading_facts(array $fields,string $draftXml
         $fields[$name]=$date->setTimezone(new DateTimeZone(($fields['loadingTimezone']??'')?:'+03:00'))->format('Y-m-d\TH:i:s');
     }
     return $fields;
+}
+
+function workspace_trip_etrn_kontur_require_signing_times(array $fields): void {
+    $errors=workspace_trip_etrn_signing_time_errors($fields);
+    if ($errors) {
+        $field=array_key_first($errors);
+        throw new ApiError('etrn_field',$errors[$field],422,['field'=>$field]);
+    }
 }
 
 function workspace_trip_etrn_kontur_signer_xml(string $xml,string $box,array $profile): string {
@@ -192,6 +201,7 @@ function workspace_trip_etrn_kontur_prepare_send(array $table,array $record,arra
     try {
         $draft=$request('draft',['doc'=>$doc]);
         $fields=workspace_trip_etrn_kontur_loading_facts($fields,$draft['draftXml']);
+        workspace_trip_etrn_kontur_require_signing_times($fields);
         $profile=$request('profile',['doc'=>$doc]);
         if ($profile['fullId']!==null) {
             $signer=$request('signer',['doc'=>$doc]);
@@ -262,9 +272,12 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
             throw new ApiError('etrn_send','Черновик изменился. Откройте его заново.',409);
         }
         try {
-            if (workspace_trip_etrn_kontur_draft_stamp($request('draft',['doc'=>$doc]))!==$prepared['draftStamp']) {
+            $draft=$request('draft',['doc'=>$doc]);
+            if (workspace_trip_etrn_kontur_draft_stamp($draft)!==$prepared['draftStamp']) {
                 throw new ApiError('etrn_send','Контур обновил черновик. Сверьте данные перед отправкой.',409);
             }
+            workspace_trip_etrn_kontur_require_signing_times(
+                workspace_trip_etrn_kontur_loading_facts($input['fields']??[],$draft['draftXml']));
             $profile=$request('profile',['doc'=>$doc]);
             if ($profile!==$prepared['profile']) {
                 throw new ApiError('etrn_send','Сертификат или МЧД изменились. Подготовьте подпись заново.',409);
