@@ -72,6 +72,18 @@ unset($assignedTransport['driverLicenseSeries']);
 [$hidden,$clear]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,true,false,true,false);
 expect_etrn($hidden===['driver'=>'Другой Тестовый Водитель'] && in_array('driverPhone',$clear,true),
     'Do not reuse contact details of a same-name driver when the signed licence cannot be compared.');
+$sameNameDriver=$assignedTransport+['driverPhone'=>'+79000001987','driverInn'=>'123456789012'];
+$signedVehicles['driverDetails']=['licenseSeries'=>'9900','licenseNumber'=>'000123'];
+[$signedDriver,$clear]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$sameNameDriver,true,false,true,true);
+expect_etrn($signedDriver['driverLicenseNumber']==='000123' && in_array('driverPhone',$clear,true)
+    && in_array('driverInn',$clear,true),'A new licence with no matching trip licence must clear the old driver’s contact and INN.');
+$sameNameDriver+=['driverLicenseSeries'=>'9900','driverLicenseNumber'=>'000123'];
+[$signedDriver,$clear]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$sameNameDriver,true,false,true,true);
+expect_etrn($clear===[],'The same full licence preserves the existing driver details.');
+unset($signedVehicles['driverDetails']['licenseNumber']);
+[$signedDriver,$clear]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$sameNameDriver,true,false,true,true);
+expect_etrn(!isset($signedDriver['driverLicenseSeries']) && in_array('driverPhone',$clear,true)
+    && in_array('driverInn',$clear,true),'A matching series alone must not confirm the driver’s identity.');
 
 $assigned=['vehicle'=>'А187АА77','vehicleType'=>'Седельный тягач','trailer'=>'АА187577','trailerType'=>'Полуприцеп'];
 [$equipment,,,, $defaults]=workspace_trip_etrn_effective_fields($assigned,[],[],[]);

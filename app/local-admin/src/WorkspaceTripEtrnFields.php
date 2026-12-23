@@ -909,13 +909,12 @@ function workspace_trip_etrn_signed_dispatch_fields(array $signed,array $fields,
             if (preg_match('/^[\p{L}0-9][\p{L}0-9 -]{0,19}$/uD',$part)) $license[$name]=$part;
         }
         $oldName=preg_replace('/\s+·\s*№\d+$/u','',$fields['driver']??'');
-        $driverChanged=vitrine_catalog_key($oldName)!==vitrine_catalog_key($driver)
-            || (!$documentsVisible && $license!==[]);
-        foreach ($license as $name=>$value) {
-            if (!empty($fields[$name]) && workspace_ezz_driver_license($fields[$name])!==workspace_ezz_driver_license($value)) {
-                $driverChanged=true;
-                break;
-            }
+        $driverChanged=vitrine_catalog_key($oldName)!==vitrine_catalog_key($driver);
+        if ($license!==[]) {
+            // A partial or unavailable licence cannot distinguish drivers with the same name.
+            $driverChanged=$driverChanged || !$documentsVisible || count($license)!==2
+                || workspace_ezz_driver_license($fields['driverLicenseSeries']??'')!==workspace_ezz_driver_license($license['driverLicenseSeries'])
+                || workspace_ezz_driver_license($fields['driverLicenseNumber']??'')!==workspace_ezz_driver_license($license['driverLicenseNumber']);
         }
         if ($driverChanged) $changed=['driverPhone','driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate'];
         if ($phoneVisible) {
