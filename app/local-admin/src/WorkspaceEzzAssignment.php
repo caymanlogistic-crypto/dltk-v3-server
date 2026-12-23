@@ -140,18 +140,66 @@ function workspace_ezz_candidate_key(array $candidate): string {
         [$candidate['box'],$candidate['message'],$candidate['entity']]));
 }
 
-function workspace_ezz_verified_archive_match(array $current,array $archive,array $candidates): ?array {
+function workspace_ezz_local_title_links(?string $box=null): array {
+    $links=[];
+    foreach (wquery("SELECT record_id,box_id AS box,message_id AS message,entity_id AS entity
+        FROM trip_ezz_documents WHERE message_id IS NOT NULL AND entity_id IS NOT NULL
+        UNION ALL
+        SELECT record_id,reference_json->>'$.boxId',reference_json->>'$.messageId',reference_json->>'$.entityId'
+        FROM trip_ezz_transitions WHERE state IN ('sent','accepted','rejected')") as $row) {
+        $sender=integration_diadoc_id($row['box']);
+        if ($sender===null || ($box!==null && $sender!==$box) || integration_diadoc_id($row['message'])===null
+            || integration_diadoc_id($row['entity'])===null) continue;
+        $links[workspace_ezz_candidate_key($row)][(int)$row['record_id']]=true;
+    }
+    return $links;
+}
+
+function workspace_ezz_linked_trip_ids(array $links): array {
+    $ids=[];
+    foreach ($links as $linked) $ids+=$linked;
+    return $ids;
+}
+
+function workspace_ezz_historical_archive_owners(array $archives): array {
+    $owners=[];
+    foreach ($archives as $id=>$archive) {
+        $documentId=(int)($archive['documentId']??0);
+        if ($documentId) $owners[$documentId][]=(int)$id;
+    }
+    return $owners;
+}
+
+function workspace_ezz_historical_evidence_id(array $evidence): int {
+    return (int)($evidence['historicalCandidate']['documentId']??$evidence['blockedHistoricalArchiveId']??0);
+}
+
+function workspace_ezz_verified_archive_titles(array $current,array $archive,array $candidates): array {
     $documentId=(int)($archive['documentId']??0);
     $digest=$archive['xmlDigest']??null;
     if (!$documentId || !$digest || ($archive['status']??null)!=='accepted'
         || empty($archive['shipmentDate']) || empty($archive['container'])
-        || (int)($archive['carrierId']??0)!==$current['carrierId']) return null;
-    $matched=array_filter($candidates,static fn(array $candidate): bool=>
+        || (int)($archive['carrierId']??0)!==$current['carrierId']) return [];
+    return array_filter($candidates,static fn(array $candidate): bool=>
         (int)($candidate['documentId']??0)===$documentId && $candidate['status']==='accepted'
         && ($candidate['shipmentDate']??null)===$archive['shipmentDate'] && ($candidate['container']??null)===$archive['container']
-        && ($candidate['assignment']['titleXmlDigest']??null)===$digest
-        && workspace_ezz_assignment_match($current,$candidate['assignment'])===true);
+        && ($candidate['assignment']['titleXmlDigest']??null)===$digest);
+}
+
+function workspace_ezz_verified_archive_match(array $current,array $archive,array $candidates): ?array {
+    $matched=array_filter(workspace_ezz_verified_archive_titles($current,$archive,$candidates),
+        static fn(array $candidate): bool=>workspace_ezz_assignment_match($current,$candidate['assignment'])===true);
     return count($matched)===1 ? reset($matched) : null;
+}
+
+function workspace_ezz_historical_candidate_is_current(array $candidate): bool {
+    return (bool)wquery("SELECT 1 FROM diadoc_documents a
+        JOIN transport_ezz_documents t ON t.box_id=a.box_id AND t.message_id=a.message_id AND t.entity_id=a.entity_id
+        JOIN diadoc_messages m ON m.box_id=a.box_id AND m.message_id=a.message_id
+        WHERE a.id=? AND a.box_id=? AND a.message_id=? AND a.entity_id=?
+            AND a.document_type='LogisticsOrderRequest' AND a.document_direction='Outbound' AND t.state='accepted' AND t.reply_confirmed
+            AND m.archive_version=? AND m.pending=0",
+        [$candidate['documentId'],$candidate['box'],$candidate['message'],$candidate['entity'],$candidate['archiveVersion']])->fetchColumn();
 }
 
 function workspace_ezz_assignment_resolve(array $current,array $candidates): array {

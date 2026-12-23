@@ -150,4 +150,42 @@ $ambiguous=transport_status_ezz_matches([$tied],$shared,links:[$key=>[656=>true,
 transport_status_check(($ambiguous[656]['status']??null)==='needs_review'
     && ($ambiguous[657]['status']??null)==='needs_review','Conflicting exact bindings require review.');
 
+$archivedTitle=$tied+['archive_id'=>17];
+$verify=static fn(array $candidate): array=>$archiveCandidate['assignment'];
+$repeated=transport_status_ezz_matches([$archivedTitle],$shared,$verify,historical:[656=>$verifiedTrip]);
+transport_status_check($repeated[656]['status']==='needs_review' && !isset($repeated[656]['candidates'])
+    && $repeated[656]['historicalCandidate']['documentId']===17 && $repeated[657]['status']==='needs_review'
+    && !isset($repeated[657]['historicalCandidate']), 'Retain the verified archive title for only its own trip with a repeated container.');
+transport_status_check(workspace_ezz_verified_archive_match($planned,$verifiedTrip,[$repeated[656]['historicalCandidate']])
+    ===$repeated[656]['historicalCandidate']
+    && workspace_ezz_verified_archive_match($newTractor,$verifiedTrip,[$repeated[656]['historicalCandidate']])===null,
+    'Verify the current assignment before choosing the retained title.');
+foreach ([
+    'map not unique'=>[$archivedTitle,[],[656=>$verifiedTrip,657=>$verifiedTrip]],
+    'signature not confirmed'=>[array_replace($archivedTitle,['reply_confirmed'=>false]),[],[656=>$verifiedTrip]],
+    'title annulled'=>[array_replace($archivedTitle,['state'=>'annulled']),[],[656=>$verifiedTrip]],
+    'different trip day'=>[$archivedTitle,[],[656=>array_replace($verifiedTrip,['shipmentDate'=>'2026-12-30'])]],
+    'different XML digest'=>[$archivedTitle,[],[656=>array_replace($verifiedTrip,['xmlDigest'=>str_repeat('b',64)])]],
+    'exact link to another trip'=>[$archivedTitle,[$key=>[657=>true]],[656=>$verifiedTrip]],
+    'another exact link on the same trip'=>[$archivedTitle,['another-archive-title'=>[656=>true]],[656=>$verifiedTrip]],
+] as $reason=>[$title,$localLinks,$historical]) {
+    $conflict=transport_status_ezz_matches([$title],$shared,$verify,$localLinks,$historical);
+    transport_status_check(!isset($conflict[656]['historicalCandidate']), 'Verify the historical link before retaining a title: '.$reason.'.');
+}
+
+$singleTrip=[$c=>[['id'=>656,'day'=>'2026-12-29','archived'=>false]]];
+$changedArchive=array_replace($verifiedTrip,['documentId'=>18]);
+$stale=transport_status_ezz_matches([$archivedTitle],$singleTrip,$verify,historical:[656=>$changedArchive],guarded:[656=>17]);
+transport_status_check($stale[656]['status']==='needs_review' && $stale[656]['blockedHistoricalArchiveId']===17
+    && !isset($stale[656]['candidates'],$stale[656]['historicalCandidate']),
+    'Do not accept an obsolete title when the verified map changed and a single trip remains.');
+$fresh=transport_status_ezz_matches([array_replace($archivedTitle,['archive_id'=>18])],$singleTrip,$verify,
+    historical:[656=>$changedArchive],guarded:[656=>17]);
+transport_status_check($fresh[656]['historicalCandidate']['documentId']===18,
+    'Revalidate the new verified archive before replacing guarded evidence.');
+$sharedArchive=transport_status_ezz_matches([$archivedTitle],$singleTrip,$verify,historical:[656=>$verifiedTrip,657=>$verifiedTrip]);
+transport_status_check($sharedArchive[656]['status']==='needs_review' && $sharedArchive[656]['blockedHistoricalArchiveId']===17
+    && !isset($sharedArchive[656]['candidates'],$sharedArchive[656]['historicalCandidate']),
+    'A shared archive remains disputed even after only one trip remains in the date window.');
+
 echo "Transport status normalization and matching passed.\n";

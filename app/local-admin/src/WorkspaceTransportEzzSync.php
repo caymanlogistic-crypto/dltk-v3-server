@@ -172,7 +172,20 @@ function transport_status_ezz_events(string $box,DateTimeImmutable $begin,?calla
     return ['count'=>$count,'current'=>$current];
 }
 
-function transport_status_ezz_matches(array $documents,array $trips,?callable $assignment=null,array $links=[]): array {
+function transport_status_ezz_candidate(array $document,?array $assignment): array {
+    $ticks=filter_var($document['send_ticks']??null,FILTER_VALIDATE_INT,
+        ['options'=>['min_range'=>621355968000000000,'max_range'=>3155378975999999999]]);
+    return ['status'=>$document['state'],'shipmentDate'=>$document['trip']['day'],
+        'issuedAt'=>$ticks===false ? null : gmdate(DATE_ATOM,intdiv($ticks-621355968000000000,10000000)),
+        'number'=>$document['document_number'],'date'=>$document['document_day'],'container'=>$document['container_number'],
+        'observedAt'=>gmdate(DATE_ATOM,strtotime($document['observed_at'].' UTC')),
+        'documentId'=>(int)($document['archive_id']??0),'externalSync'=>true,'verifiedAssignment'=>true,
+        'message'=>$document['message_id'],'entity'=>$document['entity_id'],'box'=>$document['box_id'],
+        'archiveVersion'=>$document['archive_version'],'assignment'=>$assignment];
+}
+
+function transport_status_ezz_matches(array $documents,array $trips,?callable $assignment=null,array $links=[],array $historical=[],
+    array $guarded=[]): array {
     $matches=[];
     foreach ($documents as $doc) {
         $container=$doc['container_number'];
@@ -188,6 +201,8 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
         }
     }
     $resolved=[];
+    $archiveOwners=workspace_ezz_historical_archive_owners($historical);
+    $linkedTrips=workspace_ezz_linked_trip_ids($links);
     foreach ($matches as $id=>$versions) {
         $issued=array_values(array_filter($versions,static fn(array $doc): bool=>!in_array($doc['state'],['draft','annulled'],true)));
         $drafts=array_values(array_filter($versions,static fn(array $doc): bool=>$doc['state']==='draft'));
@@ -203,18 +218,45 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
         $exact=array_filter($issued,static fn(array $candidate): bool=>$candidate['bound'] && !$candidate['ambiguous']
             && $candidate['state']==='accepted' && !empty($candidate['reply_confirmed']));
         $conflictingLink=array_filter($issued,static fn(array $candidate): bool=>$candidate['bound'] && $candidate['ambiguous']);
-        if ($assignment!==null && $issued && !$conflictingLink && ($exact || !in_array(true,array_column($issued,'ambiguous'),true))) {
+        if ($assignment===null || !$issued || $conflictingLink) continue;
+        $archive=$historical[$id]??[];
+        $archiveId=(int)($archive['documentId']??0);
+        $ambiguous=in_array(true,array_column($issued,'ambiguous'),true);
+        $guardedId=$guarded[$id]??0;
+        if (!$exact && ($conflict || $guardedId) && ($archiveOwners[$archiveId]??[])===[(int)$id]
+            && !isset($linkedTrips[$id]) && empty($trip['archived']) && ($archive['status']??null)==='accepted'
+            && !empty($archive['xmlDigest']) && ($archive['shipmentDate']??null)===$trip['day']
+            && ($archive['container']??null)===$doc['container_number']) {
+            $verified=array_filter($issued,static fn(array $candidate): bool=>(int)($candidate['archive_id']??0)===$archiveId
+                && !$candidate['bound'] && $candidate['state']==='accepted' && !empty($candidate['reply_confirmed']));
+            if (count($verified)===1) {
+                $title=reset($verified);
+                $parsed=$assignment($title);
+                if (isset($parsed['dispatch']) && ($parsed['titleXmlDigest']??null)===$archive['xmlDigest']) {
+                    $resolved[$id]['historicalCandidate']=transport_status_ezz_candidate($title,$parsed);
+                    if ($ambiguous || !$conflict) {
+                        $resolved[$id]=array_replace($resolved[$id],['status'=>'needs_review','number'=>'','documentId'=>0,
+                            'message'=>null,'entity'=>null]);
+                        continue;
+                    }
+                }
+            }
+        }
+        if (!$exact && !isset($resolved[$id]['historicalCandidate'])) {
+            $sharedArchive=array_filter($issued,static fn(array $candidate): bool=>!$candidate['bound']
+                && count($archiveOwners[(int)($candidate['archive_id']??0)]??[])>1);
+            if ($guardedId || $sharedArchive) {
+                $resolved[$id]=array_replace($resolved[$id],['status'=>'needs_review','number'=>'','documentId'=>0,
+                    'message'=>null,'entity'=>null,'blockedHistoricalArchiveId'=>$guardedId ?: (int)reset($sharedArchive)['archive_id']]);
+                continue;
+            }
+        }
+        if ($exact || !$ambiguous) {
             foreach ($issued as $candidate) {
-                $ticks=filter_var($candidate['send_ticks']??null,FILTER_VALIDATE_INT,
-                    ['options'=>['min_range'=>621355968000000000,'max_range'=>3155378975999999999]]);
-                $resolved[$id]['candidates'][]=['status'=>$candidate['state'],'shipmentDate'=>$trip['day'],
-                    'issuedAt'=>$ticks===false ? null : gmdate(DATE_ATOM,intdiv($ticks-621355968000000000,10000000)),
-                    'number'=>$candidate['document_number'],'date'=>$candidate['document_day'],'container'=>$candidate['container_number'],
-                    'observedAt'=>gmdate(DATE_ATOM,strtotime($candidate['observed_at'].' UTC')),
-                    'documentId'=>(int)($candidate['archive_id']??0),'externalSync'=>true,'verifiedAssignment'=>true,
-                    'message'=>$candidate['message_id'],'entity'=>$candidate['entity_id'],'box'=>$candidate['box_id'],
-                    'archiveVersion'=>$candidate['archive_version'],
-                    'assignment'=>$candidate['ambiguous'] ? null : $assignment($candidate)];
+                if ($guardedId && !isset($resolved[$id]['historicalCandidate'])
+                    && (int)($candidate['archive_id']??0)===$guardedId && !$candidate['bound']) continue;
+                $resolved[$id]['candidates'][]=transport_status_ezz_candidate($candidate,
+                    $candidate['ambiguous'] ? null : $assignment($candidate));
             }
         }
     }
@@ -222,17 +264,7 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
 }
 
 function transport_status_ezz_trip_links(string $box): array {
-    $links=[];
-    foreach (wquery("SELECT record_id,box_id AS box,message_id AS message,entity_id AS entity
-        FROM trip_ezz_documents WHERE message_id IS NOT NULL AND entity_id IS NOT NULL
-        UNION ALL
-        SELECT record_id,reference_json->>'$.boxId',reference_json->>'$.messageId',reference_json->>'$.entityId'
-        FROM trip_ezz_transitions WHERE state IN ('sent','accepted','rejected')") as $row) {
-        if (integration_diadoc_id($row['box'])!==$box || integration_diadoc_id($row['message'])===null
-            || integration_diadoc_id($row['entity'])===null) continue;
-        $links[workspace_ezz_candidate_key($row)][(int)$row['record_id']]=true;
-    }
-    return $links;
+    return workspace_ezz_local_title_links($box);
 }
 
 function transport_status_ezz_project(string $box): int {
@@ -240,19 +272,28 @@ function transport_status_ezz_project(string $box): int {
         $table=wquery("SELECT id FROM table_definitions WHERE slug='vyvoz' AND is_demo=FALSE")->fetchColumn();
         if (!$table) throw new RuntimeException('Live Avtovyvoz table unavailable');
         $trips=[];
+        $activeTrips=[];
         foreach (wquery("SELECT r.id,r.archived,r.values_json->>'$.F' AS day,r.values_json->>'$.H' AS container
             FROM records r LEFT JOIN record_references s ON s.record_id=r.id AND s.field_key='S'
-            LEFT JOIN catalog_entries c ON c.id=s.entry_id WHERE r.table_id=? AND r.values_json->>'$.H' IS NOT NULL
+            LEFT JOIN catalog_entries c ON c.id=s.entry_id WHERE r.table_id=?
             AND LOWER(TRIM(COALESCE(c.name,r.values_json->>'$.S','')))<>'авто клиента'",[$table]) as $row) {
+            if (!$row['archived']) $activeTrips[(int)$row['id']]=true;
             $container=transport_status_ezz_container((string)$row['container']);
             $day=workspace_trip_date_key($row['day']);
             if ($container && $day) $trips[$container][]=['id'=>(int)$row['id'],'day'=>$day,'archived'=>(bool)$row['archived']];
         }
         $current=array_column(wquery('SELECT record_id,evidence FROM trip_ezz_synced_status WHERE evidence IS NOT NULL')->fetchAll(),
             'evidence','record_id');
+        $historical=workspace_ezz_archive_sources()['trips']??[];
+        $guarded=[];
         $assignments=[];
-        foreach ($current as $encoded) {
-            foreach (json_decode($encoded,true)['candidates']??[] as $candidate) {
+        foreach ($current as $id=>$encoded) {
+            $evidence=json_decode($encoded,true);
+            $documentId=workspace_ezz_historical_evidence_id($evidence);
+            if ($documentId) $guarded[$id]=$documentId;
+            $candidates=$evidence['candidates']??[];
+            if (isset($evidence['historicalCandidate'])) $candidates[]=$evidence['historicalCandidate'];
+            foreach ($candidates as $candidate) {
                 if (empty($candidate['archiveVersion']) || empty($candidate['assignment'])
                     || ($candidate['status']==='accepted'
                         && !isset($candidate['assignment']['dispatchValues'],$candidate['assignment']['titleXmlDigest']))) continue;
@@ -270,9 +311,19 @@ function transport_status_ezz_project(string $box): int {
             $key=implode(':',[$candidate['box_id'],$candidate['message_id'],$candidate['entity_id'],
                 $candidate['archive_version'],$candidate['state']]);
             return $assignments[$key]??=workspace_ezz_archive_assignment($candidate);
-        },transport_status_ezz_trip_links($box));
+        },workspace_ezz_local_title_links(),$historical,$guarded);
         foreach ($trips as $records) foreach ($records as $trip) {
             if ($trip['archived']) unset($all[$trip['id']]);
+        }
+        foreach (array_intersect_key($guarded,$activeTrips) as $id=>$documentId) {
+            if (isset($all[$id]['historicalCandidate'])) continue;
+            // The old historical status must not return if the verified candidate disappeared.
+            if (!isset($all[$id])) {
+                $previous=json_decode($current[$id],true);
+                $all[$id]=array_replace($previous,['status'=>'needs_review','number'=>'','documentId'=>0,'message'=>null,'entity'=>null]);
+                unset($all[$id]['historicalCandidate'],$all[$id]['candidates']);
+            }
+            $all[$id]['blockedHistoricalArchiveId']=$documentId;
         }
         $count=0;
         foreach ($all as $id=>$evidence) {
