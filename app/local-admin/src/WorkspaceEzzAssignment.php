@@ -92,6 +92,9 @@ function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatu
         $inn=(string)($identity['ИННЮЛ']??$identity['ИННФЛ']??$identity['ИНН']??'');
         if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) return null;
         $assignment=['inn'=>$inn,'dispatch'=>null,'titleXmlDigest'=>hash('sha256',$xml)];
+        if (($message['MessageType']??null)==='Letter' && empty($message['IsDraft'])) {
+            $assignment['recipientBoxId']=integration_diadoc_id($message['ToBoxId']??null);
+        }
         if ($source['state']!=='accepted' || empty($source['reply_confirmed'])) return $assignment;
         $reply=workspace_ezz_diadoc_reply_entity($message,$titleId,(string)$message['ToBoxId']);
         if ($reply===null || count($reply['carrierSignatureIds'])!==1) return $assignment;
@@ -174,16 +177,26 @@ function workspace_ezz_historical_evidence_id(array $evidence): int {
     return (int)($evidence['historicalCandidate']['documentId']??$evidence['blockedHistoricalArchiveId']??0);
 }
 
-function workspace_ezz_verified_archive_titles(array $current,array $archive,array $candidates): array {
+function workspace_ezz_archive_title_identity(array $current,array $archive,array $candidate): bool {
     $documentId=(int)($archive['documentId']??0);
     $digest=$archive['xmlDigest']??null;
-    if (!$documentId || !$digest || ($archive['status']??null)!=='accepted'
-        || empty($archive['shipmentDate']) || empty($archive['container'])
-        || (int)($archive['carrierId']??0)!==$current['carrierId']) return [];
-    return array_filter($candidates,static fn(array $candidate): bool=>
-        (int)($candidate['documentId']??0)===$documentId && $candidate['status']==='accepted'
+    return $documentId && $digest && !empty($archive['shipmentDate']) && !empty($archive['container'])
+        && (int)($archive['carrierId']??0)===$current['carrierId'] && (int)($candidate['documentId']??0)===$documentId
         && ($candidate['shipmentDate']??null)===$archive['shipmentDate'] && ($candidate['container']??null)===$archive['container']
-        && ($candidate['assignment']['titleXmlDigest']??null)===$digest);
+        && ($candidate['assignment']['titleXmlDigest']??null)===$digest;
+}
+
+function workspace_ezz_verified_archive_titles(array $current,array $archive,array $candidates): array {
+    if (($archive['status']??null)!=='accepted') return [];
+    return array_filter($candidates,static fn(array $candidate): bool=>$candidate['status']==='accepted'
+        && workspace_ezz_archive_title_identity($current,$archive,$candidate));
+}
+
+function workspace_ezz_verified_sent_title(array $current,array $archive,array $candidate): bool {
+    return ($archive['status']??null)==='sent' && in_array($candidate['status'],['sent','accepted'],true)
+        && workspace_ezz_archive_title_identity($current,$archive,$candidate)
+        && $current['inn']!=='' && $current['inn']===($candidate['assignment']['inn']??null)
+        && !empty($candidate['assignment']['recipientBoxId']) && !empty($candidate['issuedAt']);
 }
 
 function workspace_ezz_verified_archive_match(array $current,array $archive,array $candidates): ?array {
@@ -192,14 +205,20 @@ function workspace_ezz_verified_archive_match(array $current,array $archive,arra
     return count($matched)===1 ? reset($matched) : null;
 }
 
-function workspace_ezz_historical_candidate_is_current(array $candidate): bool {
+function workspace_ezz_historical_candidate_is_current(array $candidate,bool $checkRecipient=false): bool {
+    $status=$candidate['status'];
+    if ($status!=='accepted' && !($status==='sent' && $checkRecipient)) return false;
+    $recipientCondition=$checkRecipient ? " AND t.event_ticks>0
+        AND LOWER(REPLACE(SUBSTRING_INDEX(a.payload->>'$.CounteragentBoxId','@',1),'-',''))=?" : '';
+    $parameters=[$candidate['documentId'],$candidate['box'],$candidate['message'],$candidate['entity'],$status,
+        $status==='accepted' ? 1 : 0,$candidate['archiveVersion']];
+    if ($checkRecipient) $parameters[]=$candidate['assignment']['recipientBoxId'];
     return (bool)wquery("SELECT 1 FROM diadoc_documents a
         JOIN transport_ezz_documents t ON t.box_id=a.box_id AND t.message_id=a.message_id AND t.entity_id=a.entity_id
         JOIN diadoc_messages m ON m.box_id=a.box_id AND m.message_id=a.message_id
         WHERE a.id=? AND a.box_id=? AND a.message_id=? AND a.entity_id=?
-            AND a.document_type='LogisticsOrderRequest' AND a.document_direction='Outbound' AND t.state='accepted' AND t.reply_confirmed
-            AND m.archive_version=? AND m.pending=0",
-        [$candidate['documentId'],$candidate['box'],$candidate['message'],$candidate['entity'],$candidate['archiveVersion']])->fetchColumn();
+            AND a.document_type='LogisticsOrderRequest' AND a.document_direction='Outbound' AND t.state=? AND t.reply_confirmed=?
+            AND m.archive_version=? AND m.pending=0$recipientCondition",$parameters)->fetchColumn();
 }
 
 function workspace_ezz_assignment_resolve(array $current,array $candidates): array {

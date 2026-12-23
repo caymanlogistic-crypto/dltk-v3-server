@@ -221,20 +221,37 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
         if ($assignment===null || !$issued || $conflictingLink) continue;
         $archive=$historical[$id]??[];
         $archiveId=(int)($archive['documentId']??0);
+        $archiveStatus=$archive['status']??null;
         $ambiguous=in_array(true,array_column($issued,'ambiguous'),true);
         $guardedId=$guarded[$id]??0;
-        if (!$exact && ($conflict || $guardedId) && ($archiveOwners[$archiveId]??[])===[(int)$id]
-            && !isset($linkedTrips[$id]) && empty($trip['archived']) && ($archive['status']??null)==='accepted'
+        $mappedSent=$archiveStatus==='sent';
+        $mappedSentCurrent=$mappedSent && $archiveId && !empty($archive['xmlDigest'])
+            && ($archive['shipmentDate']??null)===$trip['day'] && ($archive['container']??null)===$doc['container_number'];
+        $localSent=$mappedSent && array_filter($issued,static fn(array $candidate): bool=>
+            $candidate['bound'] && !$candidate['ambiguous'] && $candidate['state']==='sent');
+        $mappedAccepted=$mappedSentCurrent && !$conflict && (int)($doc['archive_id']??0)===$archiveId
+            && $doc['state']==='accepted' && !empty($doc['reply_confirmed'])
+            && ($assignment($doc)['titleXmlDigest']??null)===$archive['xmlDigest'];
+        $strictSent=$mappedSentCurrent && (!$mappedAccepted || $guardedId);
+        if (!$exact && ($conflict || $guardedId || $strictSent) && ($archiveOwners[$archiveId]??[])===[(int)$id]
+            && !isset($linkedTrips[$id]) && empty($trip['archived']) && in_array($archiveStatus,['accepted','sent'],true)
             && !empty($archive['xmlDigest']) && ($archive['shipmentDate']??null)===$trip['day']
             && ($archive['container']??null)===$doc['container_number']) {
             $verified=array_filter($issued,static fn(array $candidate): bool=>(int)($candidate['archive_id']??0)===$archiveId
-                && !$candidate['bound'] && $candidate['state']==='accepted' && !empty($candidate['reply_confirmed']));
+                && !$candidate['bound'] && ($candidate['state']==='accepted' && !empty($candidate['reply_confirmed'])
+                    && (!$mappedSent || $strictSent)
+                || $mappedSent && $candidate['state']==='sent' && empty($candidate['reply_confirmed'])));
             if (count($verified)===1) {
                 $title=reset($verified);
                 $parsed=$assignment($title);
-                if (isset($parsed['dispatch']) && ($parsed['titleXmlDigest']??null)===$archive['xmlDigest']) {
-                    $resolved[$id]['historicalCandidate']=transport_status_ezz_candidate($title,$parsed);
-                    if ($ambiguous || !$conflict) {
+                $candidate=transport_status_ezz_candidate($title,$parsed);
+                $hasRecipient=!empty($parsed['recipientBoxId'])
+                    && $parsed['recipientBoxId']===integration_diadoc_id($title['recipient_box']??null);
+                if (($parsed['titleXmlDigest']??null)===$archive['xmlDigest']
+                    && ($candidate['status']==='sent' || isset($parsed['dispatch']))
+                    && (!$mappedSent || $hasRecipient && !empty($candidate['issuedAt']))) {
+                    $resolved[$id]['historicalCandidate']=$candidate;
+                    if ($ambiguous || !$conflict || $mappedSent) {
                         $resolved[$id]=array_replace($resolved[$id],['status'=>'needs_review','number'=>'','documentId'=>0,
                             'message'=>null,'entity'=>null]);
                         continue;
@@ -242,12 +259,13 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
                 }
             }
         }
-        if (!$exact && !isset($resolved[$id]['historicalCandidate'])) {
+        if (!$exact && !$localSent && !isset($resolved[$id]['historicalCandidate'])) {
             $sharedArchive=array_filter($issued,static fn(array $candidate): bool=>!$candidate['bound']
                 && count($archiveOwners[(int)($candidate['archive_id']??0)]??[])>1);
-            if ($guardedId || $sharedArchive) {
+            if ($guardedId || $sharedArchive || ($strictSent && !isset($linkedTrips[$id]))) {
                 $resolved[$id]=array_replace($resolved[$id],['status'=>'needs_review','number'=>'','documentId'=>0,
-                    'message'=>null,'entity'=>null,'blockedHistoricalArchiveId'=>$guardedId ?: (int)reset($sharedArchive)['archive_id']]);
+                    'message'=>null,'entity'=>null,'blockedHistoricalArchiveId'=>$guardedId
+                        ?: ($sharedArchive ? (int)reset($sharedArchive)['archive_id'] : $archiveId)]);
                 continue;
             }
         }
@@ -285,6 +303,8 @@ function transport_status_ezz_project(string $box): int {
         $current=array_column(wquery('SELECT record_id,evidence FROM trip_ezz_synced_status WHERE evidence IS NOT NULL')->fetchAll(),
             'evidence','record_id');
         $historical=workspace_ezz_archive_sources()['trips']??[];
+        $pendingArchives=array_fill_keys(array_column(array_filter($historical,static fn(array $archive): bool=>
+            ($archive['status']??null)==='sent'),'documentId'),true);
         $guarded=[];
         $assignments=[];
         foreach ($current as $id=>$encoded) {
@@ -295,13 +315,15 @@ function transport_status_ezz_project(string $box): int {
             if (isset($evidence['historicalCandidate'])) $candidates[]=$evidence['historicalCandidate'];
             foreach ($candidates as $candidate) {
                 if (empty($candidate['archiveVersion']) || empty($candidate['assignment'])
+                    || (isset($pendingArchives[$candidate['documentId']]) && empty($candidate['assignment']['recipientBoxId']))
                     || ($candidate['status']==='accepted'
                         && !isset($candidate['assignment']['dispatchValues'],$candidate['assignment']['titleXmlDigest']))) continue;
                 $assignments[workspace_ezz_candidate_key($candidate).':'.$candidate['archiveVersion'].':'.$candidate['status']]
                     =$candidate['assignment'];
             }
         }
-        $docs=wquery("SELECT d.*,a.id AS archive_id,m.archive_version,a.payload->>'$.SendTimestampTicks' AS send_ticks
+        $docs=wquery("SELECT d.*,a.id AS archive_id,m.archive_version,a.payload->>'$.SendTimestampTicks' AS send_ticks,
+            a.payload->>'$.CounteragentBoxId' AS recipient_box
             FROM transport_ezz_documents d
             LEFT JOIN diadoc_documents a ON a.box_id=d.box_id AND a.message_id=d.message_id AND a.entity_id=d.entity_id
                 AND a.document_type='LogisticsOrderRequest' AND a.document_direction='Outbound'
