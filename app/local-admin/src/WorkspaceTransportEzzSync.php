@@ -202,9 +202,9 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
             'message'=>$conflict ? null : $doc['message_id'],'entity'=>$conflict ? null : ($doc['entity_id']??null),'box'=>$doc['box_id']];
         $exact=array_filter($issued,static fn(array $candidate): bool=>$candidate['bound'] && !$candidate['ambiguous']
             && $candidate['state']==='accepted' && !empty($candidate['reply_confirmed']));
-        $candidates=$exact ? array_filter($issued,static fn(array $candidate): bool=>$candidate['bound'] || !$candidate['ambiguous']) : $issued;
-        if ($assignment!==null && $candidates && !in_array(true,array_column($candidates,'ambiguous'),true)) {
-            foreach ($candidates as $candidate) {
+        $conflictingLink=array_filter($issued,static fn(array $candidate): bool=>$candidate['bound'] && $candidate['ambiguous']);
+        if ($assignment!==null && $issued && !$conflictingLink && ($exact || !in_array(true,array_column($issued,'ambiguous'),true))) {
+            foreach ($issued as $candidate) {
                 $ticks=filter_var($candidate['send_ticks']??null,FILTER_VALIDATE_INT,
                     ['options'=>['min_range'=>621355968000000000,'max_range'=>3155378975999999999]]);
                 $resolved[$id]['candidates'][]=['status'=>$candidate['state'],'shipmentDate'=>$trip['day'],
@@ -213,7 +213,8 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
                     'observedAt'=>gmdate(DATE_ATOM,strtotime($candidate['observed_at'].' UTC')),
                     'documentId'=>(int)($candidate['archive_id']??0),'externalSync'=>true,'verifiedAssignment'=>true,
                     'message'=>$candidate['message_id'],'entity'=>$candidate['entity_id'],'box'=>$candidate['box_id'],
-                    'archiveVersion'=>$candidate['archive_version'],'assignment'=>$assignment($candidate)];
+                    'archiveVersion'=>$candidate['archive_version'],
+                    'assignment'=>$candidate['ambiguous'] ? null : $assignment($candidate)];
             }
         }
     }

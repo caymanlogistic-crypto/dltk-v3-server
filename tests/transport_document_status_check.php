@@ -104,6 +104,8 @@ transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'
     'A parallel unsigned archive title does not block the confirmed own title.');
 transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'=>$direct+['superseded'=>true],'other'=>$signed])['review']),
     'A superseded own title cannot resolve a conflict between two matching titles.');
+transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'=>$direct+['superseded'=>true],'other'=>$unknown])['review']),
+    'A superseded own title cannot resolve an ambiguous archive title.');
 $localSent=['assignment'=>$signed['assignment']+['fromTrip'=>true],'status'=>'sent','own'=>true];
 transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['exact'=>$localSent,'other'=>$signed])['review'])
     && !empty(workspace_ezz_assignment_resolve($planned,['exact'=>$localSent,'other'=>$unknown])['review']),
@@ -128,8 +130,9 @@ transport_status_check(($exact[656]['status']??null)==='accepted' && !isset($exa
     'An exact outgoing Diadoc title ID belongs only to its original trip, even when the container and dates match.');
 $external=array_replace($tied,['message_id'=>str_repeat('e',32),'document_number'=>$c.'_00002']);
 $mixed=transport_status_ezz_matches([$tied,$external],$shared,static fn(array $candidate): array=>$signed['assignment'],[$key=>[656=>true]]);
-transport_status_check(count($mixed[656]['candidates'])===1 && $mixed[656]['candidates'][0]['number']===$tied['document_number']
-    && !isset($mixed[657]['candidates']), 'Keep exact title evidence when an external title can belong to either trip.');
+transport_status_check(count($mixed[656]['candidates'])===2 && $mixed[656]['candidates'][0]['number']===$tied['document_number']
+    && $mixed[656]['candidates'][0]['assignment']===$signed['assignment'] && $mixed[656]['candidates'][1]['assignment']===null
+    && !isset($mixed[657]['candidates']), 'Keep exact evidence and preserve ambiguous external titles without an assignment.');
 $ambiguous=transport_status_ezz_matches([$tied],$shared,links:[$key=>[656=>true,657=>true]]);
 transport_status_check(($ambiguous[656]['status']??null)==='needs_review'
     && ($ambiguous[657]['status']??null)==='needs_review','Conflicting exact bindings require review.');
