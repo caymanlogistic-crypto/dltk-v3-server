@@ -5,6 +5,7 @@ require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
 require_once __DIR__.'/../app/local-admin/src/Workspace.php';
 require_once __DIR__.'/../app/local-admin/src/Vitrine.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceTransportStatusSync.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceEzzReplacement.php';
 
 function transport_status_check(bool $passed,string $message): void {
     if (!$passed) throw new RuntimeException($message);
@@ -74,6 +75,15 @@ $planned=['inn'=>'1111111111','carrierId'=>11,
 $signed=['assignment'=>['inn'=>'1111111111','dispatch'=>workspace_ezz_dispatch('иванов  иван иванович',
     'A 111 AA 77','AA 1111 77')],'status'=>'accepted','number'=>'MATCH'];
 $previous=['assignment'=>['inn'=>'2222222222','dispatch'=>$planned['dispatch']],'status'=>'accepted','number'=>'OLD'];
+$bound=$signed+['issuedDispatch'=>$planned['dispatch']];
+$newTractor=$planned;
+$newTractor['dispatch']['tractor']='B222BB77';
+transport_status_check(workspace_ezz_replacement_changed([],$newTractor,$bound),
+    'A saved issue snapshot proves a local tractor replacement without an audit entry.');
+$differentReply=$bound;
+$differentReply['assignment']['dispatch']['tractor']='B222BB77';
+transport_status_check(!workspace_ezz_replacement_changed([],$planned,$differentReply),
+    'A different tractor in signed T2 does not turn an unchanged issue snapshot into a replacement.');
 $unknown=['assignment'=>['inn'=>'1111111111','dispatch'=>null],'status'=>'sent','number'=>'UNCONFIRMED'];
 transport_status_check(workspace_ezz_assignment_resolve($planned,['match'=>$signed,'old'=>$previous])['current']['number']==='MATCH',
     'Prefer the confirmed driver and vehicle for the current carrier over a previously attached document.');
