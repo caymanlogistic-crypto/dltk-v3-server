@@ -107,7 +107,8 @@ function workspace_ezz_archive_visible_fields(array $table,array $fields): array
     $canTime=$can('C') || $can('G');
     $canCarrier=$catalog('S');
     $allowed=[
-        'carrierInn'=>$canCarrier,'carrierBox'=>$canCarrier,'carrierPhone'=>$canCarrier,'recipientParticipant'=>$canCarrier,
+        'carrierName'=>$canCarrier,'carrierInn'=>$canCarrier,'carrierBox'=>$canCarrier,
+        'carrierPhone'=>$canCarrier,'recipientParticipant'=>$canCarrier,
         'contractName'=>$canCarrier,'contractNumber'=>$canCarrier,'contractDate'=>$canCarrier,
         'supplyAddress'=>$canLoad,'supplyTime'=>$canLoad && $canTime,'deadlines'=>$canTime,
         'cargoName'=>$can('AK'),'cargoCondition'=>$can('AK'),'cargoPlaces'=>$can('AJ'),
@@ -116,7 +117,11 @@ function workspace_ezz_archive_visible_fields(array $table,array $fields): array
         'distribution'=>$can('AK'),'divisibility'=>$can('AK'),
     ];
     foreach ($fields['points']??[] as $index=>$point) {
-        $fields['points'][$index]=($index===0 ? $canLoad : $canUnload) ? $point : [];
+        if (($index===0 && !$canLoad && !$canUnload) || ($index>0 && !$canUnload)) {
+            unset($fields['points'][$index]);
+            continue;
+        }
+        $fields['points'][$index]=$index===0 && !$canLoad ? [] : $point;
         if (!$canTime) unset($fields['points'][$index]['time']);
     }
     return array_diff_key($fields,array_filter($allowed,static fn(bool $visible): bool=>!$visible));

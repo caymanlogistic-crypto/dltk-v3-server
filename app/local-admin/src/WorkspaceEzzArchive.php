@@ -301,13 +301,17 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
     $discrepancy=$archive['discrepancy']??[];
     $table=workspace_table('vyvoz');
     $fields=['number'=>$archive['number'],'date'=>$archive['date'],'points'=>[]];
+    if ($status==='accepted' && !empty($archive['verifiedAssignment']) && !empty($trip['carrier_name'])
+        && workspace_can('field','S','view',$table['id'])) {
+        $fields['carrierName']=$trip['carrier_name'];
+    }
     $original=workspace_ezz_archived_original($archive);
     $snapshot=$original ? workspace_ezz_archive_read_t1($original,static function(SimpleXMLElement $root,string $xml,array $message) use ($archive): ?array {
         $digest=$archive['xmlDigest']??$archive['assignment']['titleXmlDigest']??null;
         if ($digest!==null && $digest!==hash('sha256',$xml)) return null;
         return workspace_ezz_archive_title_fields($root,$message);
     }) : null;
-    if ($snapshot!==null) $fields=workspace_ezz_archive_visible_fields($table,$snapshot+$fields);
+    if ($snapshot!==null) $fields=workspace_ezz_archive_visible_fields($table,$snapshot)+$fields;
     if ($snapshot!==null && in_array($status,['sent','accepted','rejected','accepted_partial'],true)) {
         $history=workspace_ezz_archive_original_history($archive,$original,$status);
     } else {
