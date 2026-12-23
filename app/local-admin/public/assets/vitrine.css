@@ -4899,7 +4899,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
     .vitrine :is(#ezz-dialog,#trip-etrn-dialog)[open]::backdrop { opacity:0; }
   }
   @supports (interpolate-size:allow-keywords) {
-    :is(#ezz-dialog [data-ezz-loaded],#trip-etrn-dialog [data-etrn-loaded]) {
+    #trip-etrn-dialog [data-etrn-loaded] {
       interpolate-size:allow-keywords;
       animation:ezz-content-height 230ms ease-out;
     }
