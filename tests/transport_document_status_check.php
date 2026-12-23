@@ -173,4 +173,19 @@ foreach ([
     transport_status_check(!isset($conflict[656]['historicalCandidate']), 'Verify the historical link before retaining a title: '.$reason.'.');
 }
 
+$singleTrip=[$c=>[['id'=>656,'day'=>'2026-12-29','archived'=>false]]];
+$changedArchive=array_replace($verifiedTrip,['documentId'=>18]);
+$stale=transport_status_ezz_matches([$archivedTitle],$singleTrip,$verify,historical:[656=>$changedArchive],guarded:[656=>17]);
+transport_status_check($stale[656]['status']==='needs_review' && $stale[656]['blockedHistoricalArchiveId']===17
+    && !isset($stale[656]['candidates'],$stale[656]['historicalCandidate']),
+    'Do not accept an obsolete title when the verified map changed and a single trip remains.');
+$fresh=transport_status_ezz_matches([array_replace($archivedTitle,['archive_id'=>18])],$singleTrip,$verify,
+    historical:[656=>$changedArchive],guarded:[656=>17]);
+transport_status_check($fresh[656]['historicalCandidate']['documentId']===18,
+    'Revalidate the new verified archive before replacing guarded evidence.');
+$sharedArchive=transport_status_ezz_matches([$archivedTitle],$singleTrip,$verify,historical:[656=>$verifiedTrip,657=>$verifiedTrip]);
+transport_status_check($sharedArchive[656]['status']==='needs_review' && $sharedArchive[656]['blockedHistoricalArchiveId']===17
+    && !isset($sharedArchive[656]['candidates'],$sharedArchive[656]['historicalCandidate']),
+    'A shared archive remains disputed even after only one trip remains in the date window.');
+
 echo "Transport status normalization and matching passed.\n";

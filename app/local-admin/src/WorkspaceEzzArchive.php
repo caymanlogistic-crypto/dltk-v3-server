@@ -23,9 +23,7 @@ function workspace_ezz_archived_trips(array $ids,?array &$parallel=null): array 
             } elseif ($row['pending'] || $row['state']!==null) continue;
             $evidence=json_decode($row['evidence'],true,flags:JSON_THROW_ON_ERROR);
             $historicalId=workspace_ezz_historical_evidence_id($evidence);
-            if ($historicalId && $historicalId===(int)($historical[$row['record_id']]['documentId']??0)) {
-                unset($historical[$row['record_id']]);
-            }
+            if ($historicalId) unset($historical[$row['record_id']]);
             if (workspace_trip_date_key($row['trip_day'])!==$evidence['shipmentDate']
                 || strtoupper(preg_replace('/\s+/','',(string)$row['trip_container']))!==$evidence['container']) continue;
             if ($row['state']==='draft') {

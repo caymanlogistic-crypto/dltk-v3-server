@@ -223,7 +223,7 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
         $archiveId=(int)($archive['documentId']??0);
         $ambiguous=in_array(true,array_column($issued,'ambiguous'),true);
         $guardedId=$guarded[$id]??0;
-        if (!$exact && ($conflict || $guardedId===$archiveId) && ($archiveOwners[$archiveId]??[])===[(int)$id]
+        if (!$exact && ($conflict || $guardedId) && ($archiveOwners[$archiveId]??[])===[(int)$id]
             && !isset($linkedTrips[$id]) && empty($trip['archived']) && ($archive['status']??null)==='accepted'
             && !empty($archive['xmlDigest']) && ($archive['shipmentDate']??null)===$trip['day']
             && ($archive['container']??null)===$doc['container_number']) {
@@ -242,10 +242,14 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
                 }
             }
         }
-        if ($guardedId && !$exact && !isset($resolved[$id]['historicalCandidate'])) {
-            $resolved[$id]=array_replace($resolved[$id],['status'=>'needs_review','number'=>'','documentId'=>0,
-                'message'=>null,'entity'=>null]);
-            continue;
+        if (!$exact && !isset($resolved[$id]['historicalCandidate'])) {
+            $sharedArchive=array_filter($issued,static fn(array $candidate): bool=>!$candidate['bound']
+                && count($archiveOwners[(int)($candidate['archive_id']??0)]??[])>1);
+            if ($guardedId || $sharedArchive) {
+                $resolved[$id]=array_replace($resolved[$id],['status'=>'needs_review','number'=>'','documentId'=>0,
+                    'message'=>null,'entity'=>null,'blockedHistoricalArchiveId'=>$guardedId ?: (int)reset($sharedArchive)['archive_id']]);
+                continue;
+            }
         }
         if ($exact || !$ambiguous) {
             foreach ($issued as $candidate) {
@@ -286,7 +290,7 @@ function transport_status_ezz_project(string $box): int {
         foreach ($current as $id=>$encoded) {
             $evidence=json_decode($encoded,true);
             $documentId=workspace_ezz_historical_evidence_id($evidence);
-            if ($documentId && $documentId===(int)($historical[$id]['documentId']??0)) $guarded[$id]=$documentId;
+            if ($documentId) $guarded[$id]=$documentId;
             $candidates=$evidence['candidates']??[];
             if (isset($evidence['historicalCandidate'])) $candidates[]=$evidence['historicalCandidate'];
             foreach ($candidates as $candidate) {
