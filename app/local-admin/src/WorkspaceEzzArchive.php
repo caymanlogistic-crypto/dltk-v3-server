@@ -284,7 +284,7 @@ function workspace_ezz_archive_original_history(array $archive,array $original,s
     $issuedAt=$archive['issuedAt']??($ticks===false ? null : gmdate(DATE_ATOM,intdiv($ticks-621355968000000000,10000000)));
     $history=[['revision'=>1,'state'=>'sent','title'=>'Т1','label'=>'Заказ-заявка отправлена','reason'=>'','observedAt'=>$issuedAt]];
     if (in_array($status,['accepted','rejected','accepted_partial'],true)) {
-        $event=['revision'=>2,'state'=>$status,'title'=>'Т2','label'=>workspace_ezz_status_label($status),'reason'=>'',
+        $event=['revision'=>2,'state'=>$status,'title'=>'Т2','label'=>$status==='accepted' ? 'Подписана' : workspace_ezz_status_label($status),'reason'=>'',
             'observedAt'=>$archive['statusObservedAt']??$archive['observedAt']??null];
         if ($status==='accepted') {
             $event['signedAt']=workspace_ezz_archive_signing_time(array_replace($archive,['status'=>$status,
