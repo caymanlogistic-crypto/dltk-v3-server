@@ -1,0 +1,110 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/WorkspaceEzzAssignment.php';
+
+function workspace_ezz_trip_documents(array $trips): array {
+    $result=[];
+    $trips=array_column($trips,null,'id');
+    if (!$trips) return $result;
+    $synced=workspace_ezz_synced_status_available();
+    $historical=null;
+    $evidence=$synced ? 's.evidence' : 'NULL';
+    $syncJoin=$synced ? 'LEFT JOIN trip_ezz_synced_status s ON s.record_id=r.id' : '';
+    foreach (array_chunk(array_keys($trips),500) as $ids) {
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $ownStatuses=workspace_ezz_synced_own_statuses($ids);
+        foreach (wquery("SELECT d.record_id,d.revision,d.state,d.box_id,d.message_id,d.entity_id,
+            d.pending_json IS NOT NULL OR d.send_pending_json IS NOT NULL AS pending,
+            d.payload_json->>'$.carrierInn' AS own_inn,d.payload_json->>'$.number' AS own_number,
+            d.payload_json->'$._ezzSource.carrier' AS own_carrier,
+            d.payload_json->'$._ezzSource.dispatch' AS own_dispatch,
+            COALESCE(d.pending_json->'$._ezzSource.replacement',d.payload_json->'$._ezzSource.replacement') AS replacing,
+            q.transport_details,r.id,m.value->>'$.B' AS carrier_inn,$evidence AS evidence
+            FROM records r LEFT JOIN trip_ezz_documents d ON d.record_id=r.id
+            LEFT JOIN trip_ezz_carrier_replies q ON q.record_id=d.record_id AND q.title_id=d.title_id
+            LEFT JOIN record_references ref ON ref.record_id=r.id AND ref.field_key='S'
+            LEFT JOIN workspace_meta m ON m.`key`=CONCAT('carrier_details_',ref.entry_id)
+            $syncJoin WHERE r.id IN ($marks)",$ids) as $row) {
+            $id=(int)$row['id'];
+            $trip=$trips[$id];
+            $previous=json_decode($row['evidence']??'null',true);
+            $current=['carrierId'=>(int)$trip['carrier_id'],'inn'=>(string)$row['carrier_inn'],
+                'dispatch'=>workspace_ezz_trip_dispatch($trip)];
+            $candidates=[];
+            if ($previous && $previous['shipmentDate']===workspace_trip_date_key($trip['values']['F']??null)
+                && $previous['container']===strtoupper(preg_replace('/\s+/','',(string)($trip['values']['H']??'')))) {
+                foreach ($previous['candidates']??[] as $candidate) {
+                    $candidates[workspace_ezz_candidate_key($candidate)]=$candidate;
+                }
+            }
+            $own=in_array($row['state'],['sent','accepted','rejected'],true);
+            if (in_array($ownStatuses[$id]??null,['annulled','revocation_pending'],true)) $own=false;
+            if ($own) {
+                $reference=['box'=>$row['box_id'],'message'=>$row['message_id'],'entity'=>$row['entity_id']];
+                $key=workspace_ezz_candidate_key($reference);
+                $details=json_decode($row['transport_details']??'null',true);
+                $signed=$details['dispatch']??null;
+                $assignment=['carrierId'=>(int)$row['own_carrier'],'inn'=>(string)$row['own_inn'],
+                    'dispatch'=>$signed ?? ($row['state']==='sent'
+                        ? json_decode($row['own_dispatch']??'null',true) : null)];
+                if (!isset($candidates[$key])) {
+                    $candidates[$key]=$reference+['status'=>$row['state'],'number'=>$row['own_number'],
+                        'date'=>workspace_trip_date_key($trip['values']['F']??null),'shipmentDate'=>workspace_trip_date_key($trip['values']['F']??null),
+                        'container'=>(string)($trip['values']['H']??''),'assignment'=>$assignment,'own'=>true,'verifiedAssignment'=>true];
+                } else {
+                    $candidates[$key]['own']=true;
+                    if (!$candidates[$key]['assignment'] || $signed!==null) $candidates[$key]['assignment']=$assignment;
+                }
+            }
+            $replacement=json_decode($row['replacing']??'null',true);
+            foreach ($replacement['previous']??[] as $candidate) {
+                if (!empty($candidate['own']) && empty($candidate['externalSync'])) {
+                    $candidates[workspace_ezz_candidate_key($candidate)]??=$candidate+['superseded'=>true];
+                }
+            }
+            $selection=workspace_ezz_assignment_resolve($current,$candidates);
+            if ($own && !$previous && empty($selection['replacement'])) continue;
+            if ($row['pending'] || $row['state']==='draft') {
+                if ($replacement) {
+                    $historical??=workspace_ezz_archive_sources()['trips']??[];
+                    $legacy=(int)($historical[$id]['documentId']??0);
+                    $result[$id]=['draft'=>true,'mayReplace'=>(isset($selection['replacement']) || !$candidates)
+                        && (!$legacy || in_array($legacy,array_column($candidates,'documentId'),true))];
+                }
+                continue;
+            }
+            if (isset($selection['current'])) {
+                $chosen=$selection['current'];
+                if ((empty($chosen['own']) || !empty($chosen['superseded'])) && $chosen['status']==='accepted') $result[$id]=['archive'=>$chosen];
+            } elseif (!empty($selection['review'])) {
+                $result[$id]=['review'=>true];
+            } elseif (!empty($selection['replacement'])) {
+                // Older historical linkage without matching provider evidence remains a duplicate guard.
+                $historical??=workspace_ezz_archive_sources()['trips']??[];
+                $legacy=(int)($historical[$id]['documentId']??0);
+                if ($legacy && !in_array($legacy,array_column($candidates,'documentId'),true)) continue;
+                $keys=array_keys($selection['replacement']);
+                sort($keys);
+                $result[$id]=['replacement'=>true,'revision'=>(int)$row['revision'],
+                    'previous'=>array_values($selection['replacement']),
+                    'token'=>hash('sha256',wjson([$id,(int)$row['revision'],$current,$keys]))];
+            }
+        }
+    }
+    return $result;
+}
+
+function workspace_ezz_supersede(array $document,string $operation,array $initial): void {
+    $id=(int)$document['record_id'];
+    $reply=wquery('SELECT title_id,signed_at,application_status,application_message,transport_details
+        FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() ?: null;
+    $previous=['operationId'=>$document['operation_id'],'payload'=>workspace_ezz_document_version($document),
+        'reply'=>$reply];
+    wquery("UPDATE trip_ezz_transitions SET reference_json=JSON_SET(reference_json,'$.superseded',CAST(? AS JSON))
+        WHERE record_id=? AND revision=?",[wjson($previous),$id,$document['revision']]);
+    wquery('DELETE FROM trip_ezz_carrier_replies WHERE record_id=?',[$id]);
+    wquery("UPDATE trip_ezz_documents SET operation_id=?,state=NULL,payload_json=?,pending_json=NULL,
+        send_pending_json=NULL,status_checked_at=NULL,box_id=NULL,message_id=NULL,entity_id=NULL,title_id=NULL,
+        external_uuid=NULL,reason='' WHERE record_id=?",[$operation,workspace_ezz_version_json($initial),$id]);
+}

@@ -15,6 +15,7 @@ const WORKSPACE_EZZ_SOURCE_GROUPS=[
     'cargo'=>'«Основное» → J «Вес (брутто)», AI «Вес груза (нетто)», AJ «Места», AK «Характеристики» и I «Тип»',
     'shipper'=>'Настройки организации-отправителя',
     'vehicle'=>'Требования к автомобилю и перевозке по умолчанию',
+    'dispatch'=>'«Основное» → O «Машина» и P «Водитель»',
 ];
 const WORKSPACE_EZZ_CARRIER_FIELDS=['carrierName','carrierInn','carrierBox','recipientParticipant','carrierPhone'];
 const WORKSPACE_EZZ_SHIPPER_FIELDS=['creator','shipperName','shipperInn','shipperBox','senderParticipant','shipperPhone'];
@@ -159,6 +160,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
         'cargo'=>$fromFields(WORKSPACE_EZZ_CARGO_FIELDS),
         'shipper'=>$fromFields(WORKSPACE_EZZ_SHIPPER_FIELDS),
         'vehicle'=>$vehicleDefaults,
+        'dispatch'=>workspace_ezz_trip_dispatch($trip),
     ];
     if ($shipperKpp!=='') $groups['shipper']['shipperKpp']=$shipperKpp;
     if ($carrierKpp!=='') {
@@ -176,6 +178,7 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     $cargo=array_map(static fn(string $value): string=>hash('sha256',$value),$groups['cargo']);
     $carrierFields=array_map(static fn(string $value): string=>hash('sha256',$value),$groups['carrier'][2]);
     return ['data'=>$data,'stamp'=>['revision'=>$revision,'carrier'=>(int)$trip['carrier_id'],'points'=>$points,'cargo'=>$cargo,
+        'dispatch'=>$groups['dispatch'],
         'carrierFields'=>$carrierFields,'shipperFields'=>$groups['shipper'],'nativeCarrierRevision'=>$digest($nativeCarrier),
         'archiveCarrierFields'=>$archiveCarrierFields,
         'planDefaults'=>$fromFields(['number','supplyTime']),
@@ -253,7 +256,7 @@ function workspace_ezz_source_text(string $value): string {
 function workspace_ezz_source_changes(mixed $submitted,array $current): array {
     $changes=[];
     foreach ($current as $key=>$revision) {
-        if (in_array($key,['vehicle','containerCatalog','loadingOwner'],true) && is_array($submitted) && !array_key_exists($key,$submitted)) continue;
+        if (in_array($key,['vehicle','containerCatalog','loadingOwner','dispatch'],true) && is_array($submitted) && !array_key_exists($key,$submitted)) continue;
         if (!is_array($submitted) || ($submitted[$key]??null)!==$revision) {
             $changes[$key]=WORKSPACE_EZZ_SOURCE_GROUPS[$key];
         }

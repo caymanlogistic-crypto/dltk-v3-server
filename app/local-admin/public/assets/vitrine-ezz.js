@@ -203,7 +203,10 @@
 
   function showGridState(model) {
     for (const button of tripButtons(model.recordId)) {
-      if (model.state || model.pendingRemote || model.pendingSend) showDocumentStatus(button,model.label,model.statusColor);
+      button.toggleAttribute('data-ezz-replacement',model.statusCode==='replacement');
+      if (model.state || model.pendingRemote || model.pendingSend || model.statusCode==='replacement') {
+        showDocumentStatus(button,model.label,model.statusColor);
+      }
       else if (Number.isInteger(model.readiness)) showReadiness(button,model.readiness);
     }
   }
@@ -586,6 +589,8 @@
     if (model.context?.containerType) displayed.push('Тип КТК ' + model.context.containerType);
     if (model.context?.slot) displayed.push('Слот рейса ' + model.context.slot);
     if (model.context?.time) displayed.push('Время рейса ' + model.context.time);
+    if (model.context?.driver) displayed.push(model.context.driver);
+    if (model.context?.vehicle) displayed.push(model.context.vehicle);
     const summary = dialog.querySelector('[data-ezz-summary]');
     summary.textContent = displayed.filter(Boolean).join(' · ');
     summary.hidden = false;
@@ -864,6 +869,7 @@
 
   function draftBody(control,data) {
     return {recordId:Number(control.id),revision:control.model.revision,sourceRevision:control.model.sourceRevision,
+      replacementToken:control.model.replacementToken,
       sourceReview:control.reviewToken,verifiedFields:[...control.verifiedFields],selectedSources:selectedSources(control),data};
   }
 
@@ -1128,7 +1134,7 @@
   }
   let gridRefreshing = false;
   let liveRefreshTimer=null, liveRefreshRequested=false;
-  const liveSourceColumns=new Set(['A','B','C','E','F','G','H','I','J','K','S','AI','AJ','AK']);
+  const liveSourceColumns=new Set(['A','B','C','E','F','G','H','I','J','K','O','P','S','AI','AJ','AK']);
   function scheduleLiveRefresh() {
     if (liveRefreshTimer!==null || document.hidden) return;
     if (gridRefreshing) { liveRefreshRequested=true; return; }
@@ -1167,6 +1173,7 @@
           if (row>0) reload.push(row);
           continue;
         }
+        button?.toggleAttribute('data-ezz-replacement',state.state==='replacement');
         if (button && Number.isInteger(state.readiness)) showReadiness(button,state.readiness);
         else if (button) showDocumentStatus(button,state.label,state.color);
         else {
@@ -1234,9 +1241,10 @@
   }, true);
   document.addEventListener('click', event => {
     // The grid activates the button on double-click or Enter/F2. Keep native button and touch activation.
-    if ((event.detail === 0 || event.pointerType === 'touch') && !event.defaultPrevented && !event.ctrlKey
+    const replacement=event.target.closest('td[data-ezz-record]')?.querySelector(':scope > [data-ezz-replacement]');
+    if ((replacement || event.detail === 0 || event.pointerType === 'touch') && !event.defaultPrevented && !event.ctrlKey
         && !event.metaKey && !event.shiftKey && !event.altKey && !window.VitrineRangePaste?.busy()) {
-      const button = event.target.closest('[data-ezz-open]')
+      const button = replacement ?? event.target.closest('[data-ezz-open]')
         ?? (event.pointerType === 'touch' ? event.target.closest('td[data-ezz-record]')?.querySelector(':scope > [data-ezz-open]') : null);
       if (button && !button.disabled) {
         const dialog = document.querySelector('[data-ezz-dialog]');

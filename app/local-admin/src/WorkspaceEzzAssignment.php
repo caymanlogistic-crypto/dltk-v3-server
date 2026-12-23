@@ -1,0 +1,128 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/WorkspaceEzzCarrierReply.php';
+require_once __DIR__.'/WorkspaceEzzDiadoc.php';
+require_once __DIR__.'/DiadocArchive.php';
+
+function workspace_ezz_dispatch(string $driver,string $tractor,?string $trailer): array {
+    return ['driver'=>vitrine_catalog_key($driver),'tractor'=>workspace_fleet_plate_key($tractor),
+        'trailer'=>$trailer===null ? null : workspace_fleet_plate_key($trailer)];
+}
+
+function workspace_ezz_trip_dispatch(array $trip): array {
+    $values=$trip['values'];
+    [$tractor,$trailer]=array_pad(explode('/',(string)($values['O']??''),2),2,'');
+    return workspace_ezz_dispatch((string)($values['P']??''),$tractor,$trailer);
+}
+
+function workspace_ezz_archive_title(ZipArchive $zip,array $entities,string $id): ?string {
+    foreach ($entities as $index=>$entity) {
+        if (($entity['EntityId']??null)!==$id) continue;
+        $prefix=sprintf('%03d-',$index+1);
+        for ($i=0;$i<$zip->numFiles;$i++) {
+            $stat=$zip->statIndex($i);
+            if (!str_starts_with($stat['name']??'',$prefix)) continue;
+            $content=($stat['size']??0)>0 && $stat['size']<=2_000_000 ? $zip->getFromIndex($i) : false;
+            return is_string($content) ? $content : null;
+        }
+        break;
+    }
+    return null;
+}
+
+function workspace_ezz_archive_assignment(array $source): ?array {
+    if (empty($source['archive_version']) || !class_exists(ZipArchive::class)) return null;
+    $path=diadoc_archive_path($source['box_id'],$source['message_id'],$source['archive_version']);
+    $zip=new ZipArchive();
+    if (!is_file($path) || $zip->open($path,ZipArchive::RDONLY)!==true) return null;
+    try {
+        $manifest=$zip->statName('diadoc-message.json');
+        if (!$manifest || $manifest['size']>8_000_000) return null;
+        $message=json_decode((string)$zip->getFromName('diadoc-message.json'),true);
+        $entities=$message['Entities']??null;
+        $recipient=integration_diadoc_id($message['ToBoxId']??null);
+        if (!is_array($entities) || $recipient===null
+            || integration_diadoc_id($message['FromBoxId']??null)!==$source['box_id']
+            || integration_diadoc_id($message['MessageId']??null)!==$source['message_id']) return null;
+        $title=null;
+        foreach ($entities as $entity) {
+            if (($entity['EntityType']??null)==='Attachment'
+                && integration_diadoc_id($entity['EntityId']??null)===$source['entity_id']) {
+                $title=$entity;
+                break;
+            }
+        }
+        if ($title===null) return null;
+        $titleId=$title['EntityId'];
+        $senderSignature=array_filter($entities,static fn(array $entity): bool=>
+            ($entity['EntityType']??'')==='Signature' && ($entity['ParentEntityId']??'')===$titleId
+            && empty($entity['IsApprovementSignature'])
+            && integration_diadoc_id($entity['SignerBoxId']??null)===$source['box_id']);
+        if (!$senderSignature) return null;
+        $xml=workspace_ezz_archive_title($zip,$entities,$titleId);
+        if ($xml===null) return null;
+        $root=workspace_ezz_reply_xml($xml);
+        $doc=$root->Документ;
+        $parties=$doc->СодИнфГО->СвПрв->ИдСв;
+        if ($root->getName()!=='Файл' || (string)$doc['КНД']!=='1110361' || count($parties??[])!==1
+            || !str_starts_with((string)$root['ИдФайл'],'ON_ZAKZVGO_')) return null;
+        $identities=$parties->children();
+        if (count($identities)!==1) return null;
+        $identity=$identities[0];
+        $inn=(string)($identity['ИННЮЛ']??$identity['ИННФЛ']??$identity['ИНН']??'');
+        if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) return null;
+        $assignment=['inn'=>$inn,'dispatch'=>null];
+        if ($source['state']!=='accepted' || empty($source['reply_confirmed'])) return $assignment;
+        $reply=workspace_ezz_diadoc_reply_entity($message,$titleId,$recipient);
+        if ($reply===null || count($reply['carrierSignatureIds'])!==1) return $assignment;
+        $xml=workspace_ezz_archive_title($zip,$entities,$reply['EntityId']);
+        if ($xml===null) return $assignment;
+        $parsed=workspace_ezz_reply_parse($xml,(string)$root['ИдФайл']);
+        if ($parsed['state']==='accepted') {
+            $assignment['dispatch']=workspace_ezz_dispatch($parsed['name'],$parsed['tractor'],$parsed['trailer']);
+        }
+        return $assignment;
+    } catch (ApiError|IntegrationServiceError) {
+        return null;
+    } finally {
+        $zip->close();
+    }
+}
+
+function workspace_ezz_assignment_match(array $current,?array $previous): ?bool {
+    if (!$previous) return null;
+    if ($current['inn']!=='' && !empty($previous['inn'])) {
+        if ($current['inn']!==$previous['inn']) return false;
+    } elseif (!empty($current['carrierId']) && !empty($previous['carrierId'])) {
+        if ($current['carrierId']!==$previous['carrierId']) return false;
+    } else {
+        return null;
+    }
+    $dispatch=$previous['dispatch']??[];
+    foreach (['driver','tractor','trailer'] as $field) {
+        $value=$dispatch[$field]??null;
+        if ($value!==null && ($field==='trailer' || $value!=='') && $value!==$current['dispatch'][$field]) return false;
+    }
+    return !empty($dispatch['driver']) && !empty($dispatch['tractor']) && isset($dispatch['trailer']) ? true : null;
+}
+
+function workspace_ezz_candidate_key(array $candidate): string {
+    return implode(':',array_map(static fn($id): string=>integration_diadoc_id($id)??'',
+        [$candidate['box'],$candidate['message'],$candidate['entity']]));
+}
+
+function workspace_ezz_assignment_resolve(array $current,array $candidates): array {
+    $matching=[];
+    $stale=[];
+    $unknown=[];
+    foreach ($candidates as $key=>$candidate) {
+        $fit=workspace_ezz_assignment_match($current,$candidate['assignment']??null);
+        if ($fit===true) $matching[$key]=$candidate;
+        elseif ($fit===false) $stale[$key]=$candidate;
+        else $unknown[$key]=$candidate;
+    }
+    if (count($matching)===1 && !$unknown) return ['current'=>reset($matching)];
+    if ($matching || ($stale && $unknown)) return ['review'=>true];
+    return $stale && !$unknown ? ['replacement'=>$stale] : [];
+}
