@@ -742,34 +742,57 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             if (!empty($fields[$name])) $sourceLabels[$name]='Транспорт рейса';
         }
         $sentEzzFields=[];
-        workspace_trip_etrn_ezz_sources($table,(int)$record['id'],$read('O'),$fields,$routeDetails,$operators,$sourceLabels,$sentEzzFields);
-        foreach (array_keys($sourceCatalogs??[]) as $name) {
-            if (($sourceLabels[$name]??null)==='Т2 ЭЗЗ') unset($sourceCatalogs[$name]);
+        $signed=workspace_trip_etrn_ezz_sources($table,(int)$record['id'],$fields,$routeDetails,$operators,$sentEzzFields);
+        if ($signed) {
+            $canView=static fn(string $column): bool=>workspace_can('field',$column,'view',$table['id']);
+            [$confirmed,$changed]=workspace_trip_etrn_signed_dispatch_fields($signed,$fields,$canView('P'),$canView('O'),
+                $canView('Q'),workspace_fleet_trip_documents_can_view($table['id']));
+            if (in_array('driverLicenseDate',$changed,true)) $sourceLabels['_signedEzzDriverChanged']=true;
+            // Reuse trip values only while they describe the same driver or vehicle.
+            foreach ($changed as $name) unset($fields[$name],$sourceLabels[$name],$sourceCatalogs[$name]);
+            if (array_intersect(['vehicleModel','trailerModel'],$changed)) {
+                $assignment=array_replace($fields,$confirmed);
+                $vehicleValues=$values;
+                $vehicleValues['O']=trim($assignment['vehicle'].' / '.$assignment['trailer'],' /');
+                unset($vehicleValues['tripVehicleBrands']);
+                $catalogs=[];
+                $fleet=workspace_trip_etrn_vehicle_sources($table,$vehicleValues,$links,$assignment,$carrierId,$catalogs);
+                foreach (array_intersect_key($fleet,array_fill_keys($changed,true)) as $name=>$value) {
+                    $fields[$name]=$value;
+                    if (isset($catalogs[$name])) $sourceCatalogs[$name]=$catalogs[$name];
+                }
+            }
+            $fields=array_replace($fields,$confirmed);
+            foreach ($confirmed as $name=>$value) {
+                $sourceLabels[$name]='Т2 ЭЗЗ';
+                unset($sourceCatalogs[$name]);
+            }
         }
     }
     return $fields;
 }
 
-function workspace_trip_etrn_ezz_sources(array $table,int $recordId,string $assigned,array &$fields,array $route,array $operators,
-    array &$sourceLabels,array &$sentFields): void {
-    if ($fields['carrierInn']==='' || !workspace_ezz_can_view($table)) return;
-    $saved=wquery("SELECT d.payload_json,r.title_id,r.transport_details FROM trip_ezz_documents d
+function workspace_trip_etrn_ezz_sources(array $table,int $recordId,array $fields,array $route,array $operators,
+    array &$sentFields): array {
+    if ($fields['carrierInn']==='' || !workspace_ezz_can_view($table)) return [];
+    $saved=wquery("SELECT d.payload_json,d.state,d.box_id,d.message_id,d.entity_id,d.title_id AS document_title,
+        d.pending_json IS NOT NULL OR d.send_pending_json IS NOT NULL AS pending,r.transport_details FROM trip_ezz_documents d
         LEFT JOIN trip_ezz_carrier_replies r ON d.state='accepted' AND r.record_id=d.record_id
-            AND r.title_id=d.title_id AND r.application_status='applied'
+            AND r.title_id=d.title_id
         WHERE d.record_id=? AND d.state IN ('sent','accepted') AND d.message_id<>'' AND d.entity_id<>''",[$recordId])->fetch();
-    if (!$saved) return;
+    if (!$saved && (!workspace_ezz_synced_status_available()
+        || !wquery('SELECT 1 FROM trip_ezz_synced_status WHERE record_id=? AND evidence IS NOT NULL',[$recordId])->fetchColumn())) return [];
     $trip=workspace_ezz_trips($table,[$recordId],byRecord:true,assignedOnly:true)[$recordId]??null;
     if ($trip===null || workspace_trip_etrn_incoming_only_client($trip['client_name']??null,
-        workspace_string($trip['values']['B']??''))) return;
-    $version=workspace_ezz_version($saved['payload_json']);
+        workspace_string($trip['values']['B']??''))) return [];
+    $version=$saved ? workspace_ezz_version($saved['payload_json']) : [];
     $data=$version['data']??[];
-    if (($data['carrierInn']??'')!==$fields['carrierInn']) return;
     $container=vitrine_container_input($fields['number']);
     $stamp=$version['source']??[];
     $numberContainers=workspace_trip_etrn_document_containers((string)($data['number']??''))
         ?: workspace_trip_etrn_document_containers((string)($stamp['planDefaults']['number']??''));
-    if ($numberContainers && $numberContainers!==[$container]) return;
-    if ($numberContainers===[$container]) {
+    if ($saved && ($data['carrierInn']??'')!==$fields['carrierInn']) return [];
+    if ($saved && $numberContainers===[$container]) {
         $candidates=workspace_trip_etrn_sent_ezz_fields($data,$stamp,$fields,$route,$trip['values'],$operators);
         $definitions=WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS;
         foreach ($candidates as $name=>$value) {
@@ -780,22 +803,41 @@ function workspace_trip_etrn_ezz_sources(array $table,int $recordId,string $assi
         }
     }
 
-    if ($saved['title_id']===null || $fields['vehicle']==='' || !workspace_can('field','O','view',$table['id'])) return;
-    $transport=json_decode($saved['transport_details']??'null',true,flags:JSON_THROW_ON_ERROR);
-    if ($transport) {
-        $verified=workspace_trip_etrn_signed_vehicle_fields($transport,$fields['vehicle'],$fields['trailer']);
-        if ($verified===null) return;
-        $fields=array_replace($fields,$verified);
-        $sourceLabels=array_replace($sourceLabels,array_fill_keys(array_keys($verified),'Т2 ЭЗЗ'));
-        $sourceLabels['vehicle']=$sourceLabels['trailer']='Назначение из Т2 ЭЗЗ';
-    } else {
-        $request='ezz.reply.'.substr(hash('sha256',$recordId.':'.$saved['title_id']),0,45).'.o';
-        $value=wquery("SELECT after_value FROM change_history WHERE record_id=? AND field_key='O' AND request_id=? ORDER BY id DESC LIMIT 1",
-            [$recordId,$request])->fetchColumn();
-        $assignment=$value===false ? null : json_decode($value,true,flags:JSON_THROW_ON_ERROR);
-        if (!is_string($assignment) || $assignment!==$assigned) return;
-        $sourceLabels['vehicle']=$sourceLabels['trailer']='Назначение из Т2 ЭЗЗ';
+    if (!empty($saved['pending'])
+        || ($numberContainers && $numberContainers!==workspace_trip_etrn_document_containers($fields['number']))) return [];
+    $accepted=[];
+    $resolved=workspace_ezz_trip_documents([$trip],$accepted);
+    $selected=$accepted[$recordId]??null;
+    $own=$saved ? [
+        'box'=>$saved['box_id'],'message'=>$saved['message_id'],'entity'=>$saved['entity_id'],
+    ] : null;
+    $details=json_decode($saved['transport_details']??'null',true)??[];
+    if (!$selected) {
+        // Older accepted rows may only have vehicle properties. Keep those only for the exact saved assignment.
+        if (!$own || $saved['state']!=='accepted' || isset($resolved[$recordId]) || isset($details['dispatch'])
+            || !empty(workspace_ezz_synced_own_statuses([$recordId]))) return [];
+        $plates=workspace_ezz_trip_dispatch($trip);
+        foreach (['tractor','trailer'] as $side) {
+            if (workspace_fleet_plate_key((string)($details[$side]['plate']??''))!==$plates[$side]) return [];
+        }
+        return $details;
     }
+    if (($selected['assignment']['inn']??'')!==$fields['carrierInn']
+        || ($own && workspace_ezz_candidate_key($selected)!==workspace_ezz_candidate_key($own))) return [];
+    if (isset($details['driverDetails']) || !workspace_ezz_synced_status_available()) return $details;
+    $ids=array_map('integration_diadoc_id',[$selected['box'],$selected['message'],$selected['entity']]);
+    if (!in_array(null,$ids,true)) {
+        $archive=wquery("SELECT t.box_id,t.message_id,t.entity_id,t.state,t.reply_confirmed,m.archive_version
+            FROM transport_ezz_documents t JOIN diadoc_messages m ON m.box_id=t.box_id AND m.message_id=t.message_id
+            WHERE t.box_id=? AND t.message_id=? AND t.entity_id=? AND t.state='accepted'
+                AND t.reply_confirmed AND m.pending=0",$ids)->fetch();
+        if ($archive) {
+            $archive['reply_title_id']=($saved['state']??null)==='accepted' ? $saved['document_title'] : null;
+            $assignment=workspace_ezz_archive_assignment($archive,carrierReply:$reply);
+            if ($reply && ($assignment['inn']??'')===$fields['carrierInn']) return workspace_ezz_reply_details($reply);
+        }
+    }
+    return $details;
 }
 
 function workspace_trip_etrn_sent_ezz_fields(array $data,array $stamp,array $fields,array $route,array $tripValues,array $operators=[]): array {
@@ -853,18 +895,53 @@ function workspace_trip_etrn_sent_ezz_fields(array $data,array $stamp,array $fie
     return $values;
 }
 
-function workspace_trip_etrn_signed_vehicle_fields(array $transport,string $tractor,string $trailer): ?array {
-    $plates=['tractor'=>workspace_fleet_plate_key($tractor),'trailer'=>workspace_fleet_plate_key($trailer)];
-    $result=[];
+function workspace_trip_etrn_signed_dispatch_fields(array $signed,array $fields,bool $driverVisible,bool $vehiclesVisible,
+    bool $phoneVisible,bool $documentsVisible): array {
+    $result=$changed=[];
+    $dispatch=$signed['dispatchValues']??[];
+    $driver=trim((string)($dispatch['driver']??''));
+    if ($driverVisible && preg_match('/^\S{1,60}\h+\S{1,60}(?:\h+\S{1,60})?$/uD',$driver)) {
+        $result['driver']=$driver;
+        $driverDetails=$signed['driverDetails']??[];
+        $license=[];
+        foreach (['licenseSeries'=>'driverLicenseSeries','licenseNumber'=>'driverLicenseNumber'] as $key=>$name) {
+            $part=(string)($driverDetails[$key]??'');
+            if (preg_match('/^[\p{L}0-9][\p{L}0-9 -]{0,19}$/uD',$part)) $license[$name]=$part;
+        }
+        $oldName=preg_replace('/\s+·\s*№\d+$/u','',$fields['driver']??'');
+        $driverChanged=vitrine_catalog_key($oldName)!==vitrine_catalog_key($driver)
+            || (!$documentsVisible && $license!==[]);
+        foreach ($license as $name=>$value) {
+            if (!empty($fields[$name]) && workspace_ezz_driver_license($fields[$name])!==workspace_ezz_driver_license($value)) {
+                $driverChanged=true;
+                break;
+            }
+        }
+        if ($driverChanged) $changed=['driverPhone','driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate'];
+        if ($phoneVisible) {
+            foreach ($driverDetails['phones']??[] as $phone) {
+                $phone=workspace_trip_etrn_contact_phone($phone);
+                if ($phone==='') continue;
+                $result['driverPhone']=$phone;
+                break;
+            }
+        }
+        if ($documentsVisible && count($license)===2) $result+=$license;
+    }
+    if (!$vehiclesVisible) return [$result,$changed];
     foreach (['tractor'=>'vehicle','trailer'=>'trailer'] as $side=>$prefix) {
-        $details=$transport[$side]??null;
-        if (!is_array($details)) return null;
-        if ($side==='trailer' && $details===[] && $plates[$side]==='') continue;
-        $plate=workspace_fleet_plate_key((string)($details['plate']??''));
-        if ($plate==='' || $plate!==$plates[$side]) return null;
-        foreach (['brand'=>'Model','type'=>'Type','ownership'=>'Ownership','weight'=>'MaxWeight','volume'=>'Capacity'] as $source=>$suffix) {
-            if (($details[$source]??'')!=='') $result[$prefix.$suffix]=$details[$source];
+        $details=$signed[$side]??[];
+        $plate=workspace_fleet_plate_format((string)($dispatch[$side]??$details['plate']??''),$side==='trailer');
+        if ($plate===null) continue;
+        $result[$prefix]=$plate;
+        $properties=['brand'=>'Model','type'=>'Type','ownership'=>'Ownership','weight'=>'MaxWeight','volume'=>'Capacity'];
+        if (workspace_fleet_plate_key($plate)!==workspace_fleet_plate_key($fields[$prefix]??'')) {
+            foreach ($properties as $suffix) $changed[]=$prefix.$suffix;
+        }
+        if (workspace_fleet_plate_key($plate)!==workspace_fleet_plate_key((string)($details['plate']??''))) continue;
+        foreach ($properties as $key=>$suffix) {
+            if (($details[$key]??'')!=='') $result[$prefix.$suffix]=$details[$key];
         }
     }
-    return $result;
+    return [$result,$changed];
 }

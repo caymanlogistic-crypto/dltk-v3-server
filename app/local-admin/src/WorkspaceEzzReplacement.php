@@ -32,7 +32,7 @@ function workspace_ezz_replacement_form_number(array $trip,array $fields,?array 
     return [$number,$duplicate,$automatic ? $number : null];
 }
 
-function workspace_ezz_trip_documents(array $trips): array {
+function workspace_ezz_trip_documents(array $trips,?array &$accepted=null): array {
     $result=[];
     $trips=array_column($trips,null,'id');
     if (!$trips) return $result;
@@ -112,6 +112,7 @@ function workspace_ezz_trip_documents(array $trips): array {
                         } else {
                             $result[$id]=workspace_ezz_historical_discrepancy($trip,$current,$candidate)??$result[$id];
                         }
+                        if ($accepted!==null && isset($result[$id]['archive'])) $accepted[$id]=$candidate;
                     }
                 }
                 continue;
@@ -122,8 +123,8 @@ function workspace_ezz_trip_documents(array $trips): array {
             }
             $own=in_array($row['state'],['sent','accepted','rejected'],true);
             if (in_array($ownStatuses[$id]??null,['annulled','revocation_pending'],true)) $own=false;
+            $reference=['box'=>$row['box_id'],'message'=>$row['message_id'],'entity'=>$row['entity_id']];
             if ($own) {
-                $reference=['box'=>$row['box_id'],'message'=>$row['message_id'],'entity'=>$row['entity_id']];
                 $key=workspace_ezz_candidate_key($reference);
                 $details=json_decode($row['transport_details']??'null',true);
                 $signed=$details['dispatch']??null;
@@ -199,6 +200,13 @@ function workspace_ezz_trip_documents(array $trips): array {
                     $result[$id]=['draft'=>true,'review'=>true];
                 }
                 continue;
+            }
+            if ($accepted!==null && empty($row['pending'])) {
+                $chosen=$selection['current']??$selection['comparison']??$selection['archive']??null;
+                if ($chosen && in_array($ownStatuses[$id]??null,['annulled','revocation_pending'],true)
+                    && workspace_ezz_candidate_key($chosen)===workspace_ezz_candidate_key($reference)) $chosen=null;
+                if (($chosen['status']??null)==='accepted' && !empty($chosen['verifiedAssignment'])
+                    && empty($chosen['superseded'])) $accepted[$id]=$chosen;
             }
             if (isset($selection['current'])) {
                 $chosen=$selection['current'];
