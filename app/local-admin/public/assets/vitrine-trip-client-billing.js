@@ -281,6 +281,10 @@
     return (minor / 100n).toLocaleString('ru-RU') + ',' + (minor % 100n).toString().padStart(2,'0');
   }
 
+  function unitPriceMinor(net, quantity) {
+    return quantity ? (net * 1000n + quantity / 2n) / quantity : net;
+  }
+
   const editingComposition = () => editing && !confirming && Boolean(state.composition);
   const isIncluded = item => !editingComposition() || (item.manual
     ? !item.sourceKey || compositionSelection.has(item.sourceKey)
@@ -312,7 +316,7 @@
     if (editing && !confirming && (!sameBasis || savedGross === null)) {
       const sourceQuantity = asDecimal(sourceLine.sourceQuantity ?? '',3);
       const sourceNet = (original * 100n + factor / 2n) / factor;
-      const unitPrice = sourceQuantity ? (sourceNet * 1000n + sourceQuantity / 2n) / sourceQuantity : sourceNet;
+      const unitPrice = unitPriceMinor(sourceNet, sourceQuantity);
       if (original <= 0n || price !== unitPrice) gross = null;
       else if (!sourceQuantity) gross = (original * count + 500n) / 1000n;
       else gross = count === sourceQuantity ? original : null;
@@ -451,7 +455,7 @@
       });
       vat.append(select.element);
     } else {
-      quantity.textContent = split ? '1' : line.quantity;
+      quantity.textContent = split ? '1' : sourceLine.manual ? line.quantity.replace('.', ',') : line.quantity;
       const amount = split ? lineAmounts(item) : null;
       price.textContent = amount ? formatMinor(amount.net) : line.price;
       vat.textContent = vatOptions[line.vat] || '—';
@@ -477,8 +481,9 @@
     label.textContent = item.option.label;
     service.append(label,remove);
     row.insertCell().textContent = item.row;
-    row.insertCell().textContent = '1';
-    row.insertCell().textContent = formatMinor(lineAmounts(item).net);
+    const quantity = item.quantity ?? '1';
+    row.insertCell().textContent = quantity.replace('.', ',');
+    row.insertCell().textContent = formatMinor(unitPriceMinor(lineAmounts(item).net, asDecimal(quantity, 3)));
     row.insertCell().textContent = vatOptions[item.option.vat] || '—';
     row.insertCell();
   }
@@ -501,7 +506,7 @@
       key:item.key,
       group:item.group
     }));
-    const rowsByRecord = new Map(services.map(service => [service.sourceLine.record, service.sourceLine.row]));
+    const rowsByRecord = new Map((composition.records ?? composition.rows).map(row => [row.record, row.row]));
     const options = new Map(composition.manualOptions.map(option => [option.key, option]));
     const manualServices = manualRows.map(entry => ({
       ...entry, entry, manual:true,
@@ -564,6 +569,28 @@
     return {box, field:select.field};
   }
 
+  function manualDecimal(caption, value, next) {
+    const input = document.createElement('input');
+    input.className = 'field-input';
+    input.inputMode = 'decimal';
+    input.autocomplete = 'off';
+    input.value = value;
+    input.addEventListener('input', () => input.removeAttribute('aria-invalid'));
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        next.focus();
+      }
+    });
+    const box = document.createElement('label');
+    box.className = 'field';
+    const label = document.createElement('span');
+    label.className = 'field-label';
+    label.textContent = caption;
+    box.append(label,input);
+    return {box,input};
+  }
+
   function renderManualPicker() {
     manual.hidden = !editingComposition() || state.composition.manualOptions.length === 0;
     if (manual.hidden) {
@@ -575,23 +602,11 @@
     let record = records.size === 1 ? records.keys().next().value : null;
     let templateKey = '';
     let sourceKey = '';
-    const amount = document.createElement('input');
-    amount.className = 'field-input';
-    amount.inputMode = 'decimal';
-    amount.autocomplete = 'off';
+    const {box:amountField,input:amount} = manualDecimal('Сумма с НДС','',manualAdd);
+    const {box:quantityField,input:quantity} = manualDecimal('Количество','1',amount);
+    quantity.addEventListener('focus', () => quantity.select());
+    quantity.dataset.billingManualQuantity = '';
     amount.dataset.billingManualAmount = '';
-    amount.addEventListener('keydown', event => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        manualAdd.focus();
-      }
-    });
-    const amountField = document.createElement('label');
-    amountField.className = 'field';
-    const amountLabel = document.createElement('span');
-    amountLabel.className = 'field-label';
-    amountLabel.textContent = 'Сумма с НДС';
-    amountField.append(amountLabel,amount);
     const choose = {value:'',label:'Выберите'};
     const separate = '@separate';
     const sourceField = document.createElement('div');
@@ -618,17 +633,37 @@
       choose, ...manualOptions.map(option => ({value:option.key,label:option.label}))
     ],templateKey,value => { templateKey = value; });
     renderSources();
-    manualFields.replaceChildren(trip.box,service.box,sourceField,amountField);
+    const numbers = document.createElement('div');
+    numbers.className = 'form-grid-2';
+    numbers.append(quantityField,amountField);
+    manualFields.replaceChildren(trip.box,service.box,sourceField,numbers);
     manualAdd.onclick = () => {
       if (!record || !templateKey || !sourceKey) {
         notices('Выберите рейс, услугу и источник суммы.');
         (!record ? trip.field : !templateKey ? service.field : sourcePicker.field).focus();
         return;
       }
+      const value = quantity.value.trim().replace(',', '.');
+      const count = /^\d{1,6}(?:\.\d{1,3})?$/.test(value) && asDecimal(value,3);
+      if (!count) {
+        notices('Укажите количество от 0,001 до 999 999,999. После запятой можно ввести до трёх цифр.');
+        quantity.setAttribute('aria-invalid','true');
+        quantity.focus();
+        return;
+      }
       const gross = asDecimal(amount.value,2);
-      if (!gross) {
-        notices('Укажите сумму услуги с НДС больше нуля.');
+      if (!gross || gross > 999999999n) {
+        notices('Укажите сумму услуги с НДС от 0,01 до 9 999 999,99 ₽.');
+        amount.setAttribute('aria-invalid','true');
         amount.focus();
+        return;
+      }
+      const option = manualOptions.find(item => item.key === templateKey);
+      const net = lineAmounts({manual:true, gross:amount.value, option}).net;
+      if (unitPriceMinor(net,count) > 999999999n) {
+        notices('Цена без НДС превышает 9 999 999,99 ₽. Проверьте количество и сумму услуги.');
+        quantity.setAttribute('aria-invalid','true');
+        quantity.focus();
         return;
       }
       if (manualRows.some(item => item.record === record && item.templateKey === templateKey)) {
@@ -650,12 +685,13 @@
         compositionSelection.add(sourceKey);
       }
       manualRows.push({
-        record, templateKey, gross:formatMinor(gross), ...(sourceKey === separate ? {} : {sourceKey})
+        record, templateKey, quantity:value, gross:formatMinor(gross), ...(sourceKey === separate ? {} : {sourceKey})
       });
       compositionChanged = true;
       renderLines();
+      quantity.value = '1';
       amount.value = '';
-      amount.focus();
+      quantity.focus();
     };
   }
 
@@ -813,9 +849,12 @@
   }
 
   async function persistDraft() {
-    if (manual.open && manualFields.querySelector('[data-billing-manual-amount]')?.value.trim()) {
-      showError(new Error('Добавьте заполненную ручную услугу в счёт или очистите её сумму.'));
-      manualAdd.focus();
+    const pendingQuantity = manualFields.querySelector('[data-billing-manual-quantity]');
+    const pendingAmount = manualFields.querySelector('[data-billing-manual-amount]');
+    if (pendingAmount?.value.trim() || (pendingQuantity && pendingQuantity.value.trim() !== '1')) {
+      manual.open = true;
+      showError(new Error('Добавьте ручную услугу или верните количество 1 и очистите сумму.'));
+      (pendingAmount.value.trim() ? manualAdd : pendingQuantity).focus();
       return false;
     }
     if (state.id && !edits.size && !compositionChanged && contractChoice === null) return;

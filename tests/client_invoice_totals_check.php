@@ -37,6 +37,51 @@ if (array_column($sources,'original')!==[1600000,740000,5944000]
     throw new RuntimeException('A manual line split must preserve the source amount and deduplicate claims.');
 }
 
+$manualInput=['record'=>319,'templateKey'=>$manualProduct,'gross'=>'6000','sourceKey'=>null];
+$manualTemplate=[$manualProduct=>['preset'=>$base+['product'=>$manualProduct,'text'=>'Учебная услуга']]];
+$manualRequest=['selectedKeys'=>[],'manualRows'=>[$manualInput]];
+$oldFingerprint=trip_billing_request_composition($manualRequest,[319]);
+foreach (['1'=>'same','01,000'=>'same','3'=>'different'] as $value=>$expected) {
+    $manualRequest['manualRows'][0]['quantity']=(string)$value;
+    if ((trip_billing_request_composition($manualRequest,[319])===$oldFingerprint)!==($expected==='same')) {
+        throw new RuntimeException('Request retries must distinguish manual quantities and accept legacy unit rows.');
+    }
+}
+foreach (['','0','0,000','-3','1.1234','1e2','3 ч','1000000',null,[],true,2] as $invalidQuantity) {
+    try {
+        trip_billing_composition_manual_input([$manualInput+['quantity'=>$invalidQuantity]]);
+        throw new RuntimeException('Invalid manual quantity accepted.');
+    } catch (ApiError $e) {
+        if ($e->publicCode!=='invalid_billing') throw $e;
+    }
+}
+foreach ([['3','3','6000',163934],['2,5','2.5','6000,01',196722],['0.125','0.125','12,20',8000]] as [$raw,$normalized,$gross,$price]) {
+    foreach ([null,$parentKey] as $parent) {
+        $input=trip_billing_composition_manual_input([array_replace($manualInput,[
+            'quantity'=>$raw,'gross'=>$gross,'sourceKey'=>$parent])]);
+        $parts=trip_billing_composition_sources($parent ? $amounts : [],$input,$manualTemplate,[319=>['row'=>319]],[],[]);
+        $source=$parts[$manualKey];
+        $line=$source['line'];
+        unset($line['sourceGross']);
+        $restored=trip_billing_source_gross_lines([$line],[$source])[0];
+        $total=client_invoice_totals(array_column($parts,'line'));
+        if ($restored['quantity']!==$normalized || workspace_trip_amount_minor($restored['price'])!==$price
+            || $restored['sourceGross']!==workspace_trip_amount_minor($gross)
+            || workspace_trip_amount_minor($total['gross'])!==($parent ? 8284000 : workspace_trip_amount_minor($gross))) {
+            throw new RuntimeException('Manual quantity changed the gross amount, unit price or allocation.');
+        }
+        if ($normalized==='3') {
+            $payload=trip_billing_demo_onec_payload('fixture-record','2026-01-01T10:00:00',[
+                'lines'=>[$restored],'seller'=>'seller','buyer'=>'buyer','contract'=>'contract','currency'=>'currency']);
+            $item=$payload['Товары'][0];
+            if ($item['Количество']!==3.0 || $item['Цена']!==1639.34 || $item['Сумма']!==4918.03
+                || $item['СуммаНДС']!==1081.97 || (float)$payload['СуммаДокумента']!==6000.0) {
+                throw new RuntimeException('Manual billing must send quantity, unit price and exact net and VAT to 1C.');
+            }
+        }
+    }
+}
+
 $manualTextOption=[$manualProduct=>['preset'=>$base+['text'=>'ПРР {сдача}, водитель {водитель}']]];
 foreach ([
     [[], 'Для текста ручной услуги нужен доступ к M «Сдача», P «ФИО»'],
