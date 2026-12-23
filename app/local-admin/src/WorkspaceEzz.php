@@ -399,6 +399,7 @@ function workspace_ezz_endpoint(string $method): never {
         $result=['errors'=>(object)workspace_ezz_validate($data)];
         $result['defaults']=(object)$defaults;
         if (($input['checkDuplicate']??false)===true) {
+            $selection=workspace_ezz_trip_documents([$trip])[$id]??[];
             $previous=array_map('strval',array_column($selection['previous']??[],'number'));
             $result['duplicate']=workspace_ezz_match_numbers($previous,$data['number'],null)
                 ?? workspace_ezz_duplicate($trip,$data['number'],$data['shipperBox']==='' ? workspace_ezz_sender() : ['boxId'=>$data['shipperBox']]);
