@@ -614,7 +614,7 @@ function workspace_ezz_diadoc_observe(array $table,int $id,bool $recoverPending=
             if ($current['state']!=='accepted' || $current['title_id']!==$document['title_id']) return;
             if (($reply['state']??null)==='accepted') {
                 wquery("UPDATE trip_ezz_carrier_replies SET transport_details=? WHERE record_id=? AND title_id=?
-                    AND (transport_details IS NULL OR transport_details->'$.dispatch' IS NULL)",
+                    AND (transport_details IS NULL OR transport_details->'$.driverDetails' IS NULL)",
                     [wjson(workspace_ezz_reply_details($reply)),$id,$current['title_id']]);
             }
             if ($signedAt!==null) workspace_ezz_reply_store_signature_time($id,$current['title_id'],$signedAt);

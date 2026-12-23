@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
+require_once __DIR__.'/../app/local-admin/src/Vitrine.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceEzz.php';
 
 function check_ezz_reply(bool $condition,string $message): void {
@@ -30,6 +31,8 @@ XML;
 $reply=workspace_ezz_reply_parse($xml,$title);
 check_ezz_reply($reply['state']==='accepted' && $reply['name']==='Учебный Рейс Испытатель','Expected one driver.');
 check_ezz_reply($reply['license']==='7700187500' && $reply['phones']===['+79000001875'],'Expected driver identifiers.');
+check_ezz_reply(workspace_ezz_reply_details($reply)['driverDetails']===['phones'=>['+79000001875'],
+    'licenseSeries'=>'7700','licenseNumber'=>'187500'],'Retain separate driver license parts for T1.');
 check_ezz_reply(workspace_ezz_driver_license('аб 123456')==='АБ123456'
     && workspace_ezz_driver_license('АБ-123456')!==workspace_ezz_driver_license('ВГ 123456'),
     'Preserve the letters of the driver-license series.');
@@ -45,6 +48,9 @@ check_ezz_reply(!isset($invalidDetails['ownership']) && !isset($invalidDetails['
 check_ezz_reply($reply['gross']===6_000_000 && $reply['rate']==='20','Expected inclusive amount and VAT.');
 $secondDriver=str_replace('</СвВодит>','</СвВодит><СвВодит><ФИО Фамилия="Тест" Имя="Водитель"/></СвВодит>',$xml);
 check_ezz_reply(workspace_ezz_reply_parse($secondDriver,$title)['name']==='','Do not choose one driver from several.');
+$ambiguousVehicles=str_replace('</СвТС>','</СвТС><СвТС><ТС РегНомер="А189АА77"/></СвТС>',$xml);
+$ambiguousReply=workspace_ezz_reply_parse($ambiguousVehicles,$title);
+check_ezz_reply($ambiguousReply['tractor']==='' && $ambiguousReply['trailer']===null,'Do not choose a plate from several vehicle groups.');
 $inconsistent=str_replace('60000.00','62000.00',$xml);
 check_ezz_reply(workspace_ezz_reply_parse($inconsistent,$title)['gross']===null,'Reject inconsistent inclusive VAT.');
 foreach (['-50000.00','50000000','50000.005'] as $invalidNet) {

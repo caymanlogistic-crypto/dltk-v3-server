@@ -80,10 +80,11 @@ function workspace_ezz_archive_read_t1(array $source,callable $read): ?array {
     }
 }
 
-function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatureId=null): ?array {
+function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatureId=null,?array &$carrierReply=null): ?array {
     $carrierSignatureId=null;
+    $carrierReply=null;
     return workspace_ezz_archive_read_t1($source,static function(SimpleXMLElement $root,string $xml,array $message,
-        string $titleId,ZipArchive $zip) use ($source,&$carrierSignatureId): ?array {
+        string $titleId,ZipArchive $zip) use ($source,&$carrierSignatureId,&$carrierReply): ?array {
         $parties=$root->Документ->СодИнфГО->СвПрв->ИдСв;
         if (count($parties??[])!==1) return null;
         $identities=$parties->children();
@@ -98,10 +99,13 @@ function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatu
         if ($source['state']!=='accepted' || empty($source['reply_confirmed'])) return $assignment;
         $reply=workspace_ezz_diadoc_reply_entity($message,$titleId,(string)$message['ToBoxId']);
         if ($reply===null || count($reply['carrierSignatureIds'])!==1) return $assignment;
+        if (isset($source['reply_title_id'])
+            && integration_diadoc_id($reply['EntityId'])!==integration_diadoc_id($source['reply_title_id'])) return $assignment;
         $xml=workspace_ezz_archive_title($zip,$message['Entities'],$reply['EntityId']);
         if ($xml===null) return $assignment;
         $parsed=workspace_ezz_reply_parse($xml,(string)$root['ИдФайл']);
         if ($parsed['state']==='accepted') {
+            $carrierReply=$parsed;
             $signature=$reply['carrierSignatureIds'][0];
             $carrierSignatureId=is_string($signature) ? $signature : null;
             $assignment['dispatch']=workspace_ezz_dispatch($parsed['name'],$parsed['tractor'],$parsed['trailer']);

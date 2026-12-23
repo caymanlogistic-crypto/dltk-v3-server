@@ -934,6 +934,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             && workspace_can('catalog',(string)$observerCatalog,'view',$table['id']) ? $documentInput['observerParties'] : [];
     }
     $draftSources=[$sources,$manualSources,$draftObservers,$partyUpdates];
+    $draftSources['signedEzzDriverChanged']=!empty($sourceLabels['_signedEzzDriverChanged']);
     $partySyncKey=$partyUpdates ? hash('sha256',wjson([(int)$record['id'],$partyUpdates])) : null;
     $fields=[];
     foreach ($canDraft ? $definitions : [] as $name=>[$label,$column,$required]) {
@@ -1195,9 +1196,13 @@ function workspace_trip_etrn_with_document_lock(int $recordId,callable $operatio
 
 function workspace_trip_etrn_transport_targets(array $table,array $record,array $sources,array $effective,bool $includeKnown=false): ?array {
     $fields=[];
+    $trip=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+    [$tractor,$trailer]=array_pad(explode('/',(string)($trip['O']??''),2),2,'');
+    $tripPlates=['vehicle'=>$tractor,'trailer'=>$trailer];
     foreach (['vehicle'=>['vehicleModel','tractors'],'trailer'=>['trailerModel','trailers']] as $type=>[$field,$list]) {
         $assigned=workspace_fleet_plate_format($sources[$type]??'',$type==='trailer');
         if ((!$includeKnown && ($sources[$field]??'')!=='') || $assigned===null
+            || workspace_fleet_plate_key($assigned)!==workspace_fleet_plate_key($tripPlates[$type])
             || workspace_fleet_plate_key($assigned)!==workspace_fleet_plate_key($effective[$type]??'')) continue;
         $fields[$field]=['list'=>$list,'plate'=>$assigned];
     }
@@ -1207,7 +1212,6 @@ function workspace_trip_etrn_transport_targets(array $table,array $record,array 
     if (!workspace_trip_transport_can_edit($table,$links)) return null;
     $carrierId=(int)wquery("SELECT entry_id FROM record_references WHERE record_id=? AND field_key='S'",[$record['id']])->fetchColumn();
     if (!$carrierId) return null;
-    $trip=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     return ['carrier'=>$carrierId,'tableId'=>(int)$table['id'],'assignment'=>$trip['O']??'','fields'=>$fields];
 }
 
