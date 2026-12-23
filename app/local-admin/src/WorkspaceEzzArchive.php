@@ -290,6 +290,8 @@ function workspace_ezz_archive_original_history(array $archive,array $original,s
             $event['signedAt']=workspace_ezz_archive_signing_time(array_replace($archive,['status'=>$status,
                 'box'=>$original['box_id'],'message'=>$original['message_id'],'entity'=>$original['entity_id'],
                 'archiveVersion'=>$original['archive_version']]));
+        } elseif ($status==='accepted_partial') {
+            $event['signedAt']=null;
         }
         $history[]=$event;
     }
