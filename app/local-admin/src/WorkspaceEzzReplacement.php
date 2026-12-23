@@ -86,7 +86,9 @@ function workspace_ezz_trip_documents(array $trips): array {
                     $selection=$comparison===null ? ['review'=>true] : [];
                     if ($key===$comparison && $candidate['status']==='accepted') {
                         $differences=workspace_ezz_assignment_differences($current,$candidate['assignment'])??[];
-                        if ($differences && !in_array('carrier',$differences,true)) {
+                        if (in_array('carrier',$differences,true)) {
+                            $selection=['review'=>true];
+                        } elseif ($differences) {
                             $selection=['discrepancy'=>$differences,'comparison'=>$candidate];
                             if (empty($candidate['own']) || !empty($candidate['superseded'])) {
                                 $selection['archive']=$candidate+['discrepancy'=>$differences];
