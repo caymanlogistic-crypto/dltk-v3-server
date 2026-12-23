@@ -100,6 +100,7 @@ function workspace_ezz_assignment_match(array $current,?array $previous): ?bool 
         return null;
     }
     $dispatch=$previous['dispatch']??[];
+    if (!empty($previous['fromTrip'])) return $dispatch==$current['dispatch'];
     foreach (['driver','tractor','trailer'] as $field) {
         $value=$dispatch[$field]??null;
         if ($value!==null && ($field==='trailer' || $value!=='') && $value!==$current['dispatch'][$field]) return false;
