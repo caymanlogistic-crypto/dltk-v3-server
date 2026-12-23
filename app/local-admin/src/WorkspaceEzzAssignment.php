@@ -170,6 +170,10 @@ function workspace_ezz_historical_archive_owners(array $archives): array {
     return $owners;
 }
 
+function workspace_ezz_historical_evidence_id(array $evidence): int {
+    return (int)($evidence['historicalCandidate']['documentId']??$evidence['blockedHistoricalArchiveId']??0);
+}
+
 function workspace_ezz_verified_archive_match(array $current,array $archive,array $candidates): ?array {
     $documentId=(int)($archive['documentId']??0);
     $digest=$archive['xmlDigest']??null;

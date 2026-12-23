@@ -61,9 +61,15 @@ function workspace_ezz_trip_documents(array $trips): array {
             $id=(int)$row['id'];
             $trip=$trips[$id];
             $previous=json_decode($row['evidence']??'null',true);
-            if ($previous && ($previous['shipmentDate']!==workspace_trip_date_key($trip['values']['F']??null)
-                || $previous['container']!==strtoupper(preg_replace('/\s+/','',(string)($trip['values']['H']??''))))) $previous=null;
             $editingDraft=$row['pending'] || $row['state']==='draft';
+            if ($previous && ($previous['shipmentDate']!==workspace_trip_date_key($trip['values']['F']??null)
+                || $previous['container']!==strtoupper(preg_replace('/\s+/','',(string)($trip['values']['H']??''))))) {
+                if (!$editingDraft && $row['state']===null && workspace_ezz_historical_evidence_id($previous)) {
+                    $result[$id]=['review'=>true,'draft'=>false];
+                    continue;
+                }
+                $previous=null;
+            }
             $current=['carrierId'=>(int)$trip['carrier_id'],'inn'=>(string)$row['carrier_inn'],
                 'dispatch'=>workspace_ezz_trip_dispatch($trip)];
             if (($previous['status']??null)==='needs_review' && empty($previous['candidates'])) {
