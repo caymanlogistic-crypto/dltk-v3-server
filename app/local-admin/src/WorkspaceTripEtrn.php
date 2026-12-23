@@ -1065,6 +1065,13 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $tripTransportDefaults=workspace_trip_etrn_default_transport($sources,[],$appliedCommonDefaults);
     if ($tripTransportDefaults) $sourceInputs[]=$tripTransportDefaults;
     if ($fixTractor) $sourceInputs[]=WORKSPACE_ETRN_FIXED_TRACTOR;
+    $canSendT1=$canDraft && $konturDraft && ($stage['state']??null)==='new' && empty($documentInput['konturSendAttempt'])
+        && $signingEnabled && !$signingRestricted;
+    if ($canSendT1) {
+        foreach (array_intersect_key($fields,array_fill_keys(WORKSPACE_ETRN_SIGNING_TIME_FIELDS,true)) as $name=>$field) {
+            $fields[$name]['readOnly']=false;
+        }
+    }
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson($sourceInputs)),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
@@ -1090,9 +1097,9 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'konturDraft'=>$konturDraft,
         'signingRestricted'=>$signingRestricted,
         'canPrepareAndSignT1'=>$editable && $signingEnabled && !$signingRestricted,
-        'canSendT1'=>$canDraft && $konturDraft && ($stage['state']??null)==='new' && empty($documentInput['konturSendAttempt'])
-            && $signingEnabled && !$signingRestricted,
-        'sendT1Pending'=>$konturDraft && !empty($documentInput['konturSendAttempt']),
+        'canSendT1'=>$canSendT1,
+        'sendT1Pending'=>$canDraft && workspace_trip_etrn_kontur_saved($doc) && !empty($documentInput['konturSendAttempt'])
+            && ($stage['state']??null)!=='draft-deleted' && ($konturDraft || isset($documentInput['konturSendAttempt']['businessHash'])),
         'konturDraftDeleted'=>($stage['state']??null)==='draft-deleted',
         'diadocPartial'=>($konturDraft || workspace_trip_etrn_diadoc_is_linked($doc))
             && !empty($documentInput['diadocPartial'])];
