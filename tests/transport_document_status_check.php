@@ -87,6 +87,13 @@ transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['match'
     'Leave two confirmed documents with the same assignment for review.');
 transport_status_check(!empty(workspace_ezz_assignment_resolve($planned,['match'=>$signed,'unknown'=>$unknown])['review']),
     'An issued document with uncertain assignment still blocks automatic selection or replacement.');
+$withoutDriver=$planned;
+$withoutDriver['dispatch']['driver']='';
+$sent=['assignment'=>['inn'=>$planned['inn'],'dispatch'=>$withoutDriver['dispatch'],'fromTrip'=>true],'status'=>'sent'];
+transport_status_check(workspace_ezz_assignment_resolve($withoutDriver,['sent'=>$sent,'old'=>$previous])['current']['status']==='sent',
+    'A locally sent replacement is current when the trip still has no assigned driver.');
+transport_status_check(count(workspace_ezz_assignment_resolve($planned,['sent'=>$sent,'old'=>$previous])['replacement'])===2,
+    'Assigning a driver after sending a local draft changes the saved assignment.');
 transport_status_check(!isset(transport_status_ezz_matches([$doc],[$c=>[
     ['id'=>656,'day'=>'2026-12-29'],['id'=>657,'day'=>'2026-12-15'],
 ]],static fn(array $candidate): array=>$signed['assignment'])[656]['candidates']),
