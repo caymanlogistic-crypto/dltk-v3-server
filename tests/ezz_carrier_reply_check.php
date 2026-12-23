@@ -321,4 +321,43 @@ $history=workspace_ezz_history_discrepancy([$sentEvent,$observedEvent],$comparis
 check_ezz_reply(count($history)===2 && $history[1]['signedAt']===null,
     'The time a known T2 was observed is not shown as its signing time.');
 
+$archiveTitle=workspace_ezz_reply_xml(<<<'XML'
+<Файл ИдФайл="ON_ZAKZVGO_2BM-TRAINING-CARRIER_2BM-TRAINING-SHIPPER_0_20261220_00000000-0000-0000-0000-000000000001">
+  <Документ КНД="1110361" НаимЭкСубСост="Учебный отправитель" ВрИнфГО="11:00:00">
+    <ДогОргПрвз НаимДок="Договор перевозки" НомерДок="40-А" ДатаДок="01.12.2026"/>
+    <СодИнфГО НомЗак="TSTU1111111_00001" ДатаЗак="20.12.2026" УкНормПрвз="Отсутствуют" ПрвзПищПрод="Отсутствуют">
+      <СвГО><ИдСв><СвЮЛУч НаимОрг="Учебный отправитель" ИННЮЛ="1234567890"/></ИдСв><Конт><Тлф>1234567890</Тлф></Конт></СвГО>
+      <СвПрв><ИдСв><СвИП ИННФЛ="123456789012"><ФИО Фамилия="Учебный" Имя="Перевозчик"/></СвИП></ИдСв></СвПрв>
+      <ПунктПод ДатВрПод="21.12.2026T09:30:00+05:00" НалКоорТочВрПод="1">
+        <АдрПунктПод><Адрес><АдрИнф АдрТекст="Учебный адрес подачи"/></Адрес></АдрПунктПод>
+      </ПунктПод>
+      <АдрПункт Опер="Выгрузка" ПорНомПункт="3"><АдресПункт><Адрес><АдрИнф АдрТекст="Вторая выгрузка"/></Адрес></АдресПункт></АдрПункт>
+      <АдрПункт Опер="Погрузка" ПорНомПункт="1" ДатВрОпер="21.12.2026T09:30:00+05:00" НалКоорТочВрОпер="1">
+        <АдресПункт><Адрес><АдрИнф АдрТекст="Учебная погрузка"/></Адрес></АдресПункт><ОргВладИнфр НаимВладИнфр="Учебный терминал" ИННВладИнфр="1234567891"/>
+      </АдрПункт>
+      <АдрПункт Опер="Выгрузка" ПорНомПункт="2"><АдресПункт><Адрес><АдрРФ Город="Пермь" Улица="Учебная" Дом="1"/></Адрес></АдресПункт></АдрПункт>
+      <ОпГруз НаимГруз="Контейнер" СостГруз="Исправное" ВидТар="CN" КолГрМест="1" МетОпрМасс="03" Объем="67" РаспрГр="0" ДелГр="0">
+        <МасГруз МасНетЗнач="0" МасБрутЗнач="22000"/><РазмерГрМест ДлЗнач="12.032" ШирЗнач="2.352" ВысЗнач="2.698"/>
+      </ОпГруз>
+      <ПарТСПрвз Тип="Тягач" Грузопод="20" Вместим="67"/>
+    </СодИнфГО>
+  </Документ>
+</Файл>
+XML);
+$archivedFields=workspace_ezz_archive_title_fields($archiveTitle,['FromBoxId'=>str_repeat('a',32),'ToBoxId'=>str_repeat('b',32)]);
+check_ezz_reply($archivedFields['number']==='TSTU1111111_00001' && $archivedFields['date']==='2026-12-20'
+    && $archivedFields['creator']==='Учебный отправитель' && $archivedFields['carrierName']==='Учебный Перевозчик'
+    && $archivedFields['recipientParticipant']==='2BM-TRAINING-CARRIER' && $archivedFields['contractNumber']==='40-А',
+    'Read the saved title parties and order instead of current trip data.');
+check_ezz_reply($archivedFields['supplyTime']==='2026-12-21T07:30' && $archivedFields['points'][0]['owner']==='Учебный терминал'
+    && $archivedFields['points'][1]['address']==='Пермь, Учебная, 1' && $archivedFields['points'][2]['address']==='Вторая выгрузка',
+    'Read archive addresses and point order, converting the title time to Moscow.');
+check_ezz_reply($archivedFields['cargoNet']==='0' && $archivedFields['cargoGross']==='22000'
+    && $archivedFields['distribution']==='Possible' && $archivedFields['divisibility']==='Indivisible'
+    && $archivedFields['vehicleWeight']==='20' && !array_key_exists('other',$archivedFields),
+    'Read cargo and vehicle requirements from the archive and keep absent optional data empty.');
+$archiveSent=workspace_ezz_archive_original_history([],['payload'=>json_encode(['SendTimestampTicks'=>639335365150000000],JSON_THROW_ON_ERROR)],'sent');
+check_ezz_reply(count($archiveSent)===1 && $archiveSent[0]['title']==='Т1' && $archiveSent[0]['observedAt']==='2026-12-22T11:41:55+00:00',
+    'Use the actual send timestamp for the archived T1 history.');
+
 echo "EZZ carrier reply checks passed\n";

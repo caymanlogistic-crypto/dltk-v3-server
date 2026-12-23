@@ -36,9 +36,9 @@ function workspace_ezz_archive_title(ZipArchive $zip,array $entities,string $id)
     return null;
 }
 
-function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatureId=null): ?array {
-    $carrierSignatureId=null;
-    if (empty($source['archive_version']) || !class_exists(ZipArchive::class)) return null;
+function workspace_ezz_archive_read_t1(array $source,callable $read): ?array {
+    if (!is_string($source['archive_version']??null) || !preg_match('/^[0-9a-f]{64}$/D',$source['archive_version'])
+        || !class_exists(ZipArchive::class)) return null;
     $path=diadoc_archive_path($source['box_id'],$source['message_id'],$source['archive_version']);
     $zip=new ZipArchive();
     if (!is_file($path) || $zip->open($path,ZipArchive::RDONLY)!==true) return null;
@@ -54,7 +54,7 @@ function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatu
         $title=null;
         foreach ($entities as $entity) {
             if (($entity['EntityType']??null)==='Attachment'
-                && integration_diadoc_id($entity['EntityId']??null)===$source['entity_id']) {
+                && empty($entity['ParentEntityId']) && integration_diadoc_id($entity['EntityId']??null)===$source['entity_id']) {
                 $title=$entity;
                 break;
             }
@@ -69,10 +69,23 @@ function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatu
         $xml=workspace_ezz_archive_title($zip,$entities,$titleId);
         if ($xml===null) return null;
         $root=workspace_ezz_reply_xml($xml);
-        $doc=$root->Документ;
-        $parties=$doc->СодИнфГО->СвПрв->ИдСв;
-        if ($root->getName()!=='Файл' || (string)$doc['КНД']!=='1110361' || count($parties??[])!==1
+        if ($root->getName()!=='Файл' || count($root->Документ)!==1 || (string)$root->Документ['КНД']!=='1110361'
+            || count($root->Документ->СодИнфГО??[])!==1
             || !str_starts_with((string)$root['ИдФайл'],'ON_ZAKZVGO_')) return null;
+        return $read($root,$xml,$message,$titleId,$zip);
+    } catch (ApiError|IntegrationServiceError) {
+        return null;
+    } finally {
+        $zip->close();
+    }
+}
+
+function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatureId=null): ?array {
+    $carrierSignatureId=null;
+    return workspace_ezz_archive_read_t1($source,static function(SimpleXMLElement $root,string $xml,array $message,
+        string $titleId,ZipArchive $zip) use ($source,&$carrierSignatureId): ?array {
+        $parties=$root->Документ->СодИнфГО->СвПрв->ИдСв;
+        if (count($parties??[])!==1) return null;
         $identities=$parties->children();
         if (count($identities)!==1) return null;
         $identity=$identities[0];
@@ -80,9 +93,9 @@ function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatu
         if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) return null;
         $assignment=['inn'=>$inn,'dispatch'=>null,'titleXmlDigest'=>hash('sha256',$xml)];
         if ($source['state']!=='accepted' || empty($source['reply_confirmed'])) return $assignment;
-        $reply=workspace_ezz_diadoc_reply_entity($message,$titleId,$recipient);
+        $reply=workspace_ezz_diadoc_reply_entity($message,$titleId,(string)$message['ToBoxId']);
         if ($reply===null || count($reply['carrierSignatureIds'])!==1) return $assignment;
-        $xml=workspace_ezz_archive_title($zip,$entities,$reply['EntityId']);
+        $xml=workspace_ezz_archive_title($zip,$message['Entities'],$reply['EntityId']);
         if ($xml===null) return $assignment;
         $parsed=workspace_ezz_reply_parse($xml,(string)$root['ИдФайл']);
         if ($parsed['state']==='accepted') {
@@ -92,11 +105,7 @@ function workspace_ezz_archive_assignment(array $source,?string &$carrierSignatu
             $assignment['dispatchValues']=['driver'=>$parsed['name'],'tractor'=>$parsed['tractor'],'trailer'=>$parsed['trailer']];
         }
         return $assignment;
-    } catch (ApiError|IntegrationServiceError) {
-        return null;
-    } finally {
-        $zip->close();
-    }
+    });
 }
 
 function workspace_ezz_assignment_differences(array $current,array $previous): ?array {
