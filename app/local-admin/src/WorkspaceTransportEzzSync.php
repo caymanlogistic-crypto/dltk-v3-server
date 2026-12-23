@@ -223,31 +223,34 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
         $archiveId=(int)($archive['documentId']??0);
         $ambiguous=in_array(true,array_column($issued,'ambiguous'),true);
         $guardedId=$guarded[$id]??0;
-        if (!$exact && ($ambiguous || $guardedId === $archiveId) && ($archiveOwners[$archiveId]??[])===[(int)$id]
+        if (!$exact && ($conflict || $guardedId===$archiveId) && ($archiveOwners[$archiveId]??[])===[(int)$id]
             && !isset($linkedTrips[$id]) && empty($trip['archived']) && ($archive['status']??null)==='accepted'
             && !empty($archive['xmlDigest']) && ($archive['shipmentDate']??null)===$trip['day']
             && ($archive['container']??null)===$doc['container_number']) {
             $verified=array_filter($issued,static fn(array $candidate): bool=>(int)($candidate['archive_id']??0)===$archiveId
-                && ($candidate['ambiguous'] || $guardedId===$archiveId) && !$candidate['bound']
-                && $candidate['state']==='accepted' && !empty($candidate['reply_confirmed']));
+                && !$candidate['bound'] && $candidate['state']==='accepted' && !empty($candidate['reply_confirmed']));
             if (count($verified)===1) {
                 $title=reset($verified);
                 $parsed=$assignment($title);
                 if (isset($parsed['dispatch']) && ($parsed['titleXmlDigest']??null)===$archive['xmlDigest']) {
-                    $resolved[$id]=array_replace($resolved[$id],['status'=>'needs_review','number'=>'','documentId'=>0,
-                        'message'=>null,'entity'=>null,'historicalCandidate'=>transport_status_ezz_candidate($title,$parsed)]);
-                    continue;
+                    $resolved[$id]['historicalCandidate']=transport_status_ezz_candidate($title,$parsed);
+                    if ($ambiguous || !$conflict) {
+                        $resolved[$id]=array_replace($resolved[$id],['status'=>'needs_review','number'=>'','documentId'=>0,
+                            'message'=>null,'entity'=>null]);
+                        continue;
+                    }
                 }
             }
         }
-        if ($guardedId && !$exact) {
+        if ($guardedId && !$exact && !isset($resolved[$id]['historicalCandidate'])) {
             $resolved[$id]=array_replace($resolved[$id],['status'=>'needs_review','number'=>'','documentId'=>0,
                 'message'=>null,'entity'=>null]);
             continue;
         }
         if ($exact || !$ambiguous) {
             foreach ($issued as $candidate) {
-                if ($guardedId && (int)($candidate['archive_id']??0)===$guardedId && !$candidate['bound']) continue;
+                if ($guardedId && !isset($resolved[$id]['historicalCandidate'])
+                    && (int)($candidate['archive_id']??0)===$guardedId && !$candidate['bound']) continue;
                 $resolved[$id]['candidates'][]=transport_status_ezz_candidate($candidate,
                     $candidate['ambiguous'] ? null : $assignment($candidate));
             }
