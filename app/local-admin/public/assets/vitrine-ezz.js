@@ -241,9 +241,9 @@
     rollback.textContent = control.confirmRollback ? 'Подтвердить удаление' : (model.pendingSend ? 'Отменить черновик' : 'Откатить черновик');
     const send=dialog.querySelector('[data-ezz-send]');
     send.hidden = (!model.editable && !model.pendingSend) || Boolean(control.confirmRollback);
-    send.textContent=model.pendingSend ? (control.confirmSend ? 'Подтвердить повтор' : 'Повторить отправку')
+    send.textContent=model.sendRequiresReview ? 'Отправка после сверки ЭЗЗ'
+      : model.pendingSend ? (control.confirmSend ? 'Подтвердить повтор' : 'Повторить отправку')
       : (control.confirmSend ? 'Подписать и отправить' : 'Отправить');
-    send.title=model.sendEnabled ? '' : 'Подписание и отправка ЭЗЗ ещё не подключены';
     dialog.querySelector('[data-ezz-action-cancel]').hidden = !control.confirmRollback && !control.confirmSend;
     showHistory(dialog, model.history);
   }
@@ -298,6 +298,7 @@
       save.title='';
       send.title=model.sendEnabled ? '' : 'Подписание и отправка ЭЗЗ ещё не подключены';
     }
+    if (model.sendRequiresReview) send.title='Сверьте ЭЗЗ с текущим назначением рейса';
     const status=dialog.querySelector('[data-ezz-status-text]');
     const readinessHint='Заполните обязательные поля до 100%';
     if (model.editable && !model.state && !control.sourceChanges && !control.saving && !control.confirmSend && !control.confirmRollback) {
@@ -1103,6 +1104,11 @@
       }
       showState(dialog, model);
       control.model.remoteRefresh = model.remoteRefresh;
+      if (model.sendEnabled!==control.model.sendEnabled || model.sendRequiresReview!==control.model.sendRequiresReview) {
+        control.model.sendEnabled = model.sendEnabled;
+        control.model.sendRequiresReview = model.sendRequiresReview;
+        updateProgress(dialog);
+      }
       if (!model.editable && control.model.editable) {
         control.model = {...control.model, editable:false};
         dialog.querySelector('[data-ezz-save]').hidden = true;
