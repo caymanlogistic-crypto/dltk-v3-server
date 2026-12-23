@@ -99,4 +99,14 @@ transport_status_check(!isset(transport_status_ezz_matches([$doc],[$c=>[
 ]],static fn(array $candidate): array=>$signed['assignment'])[656]['candidates']),
     'Assignment evidence does not override ambiguous container-to-trip linkage.');
 
+$tied=$doc+['entity_id'=>str_repeat('b',32)];
+$key=implode(':',[$tied['box_id'],$tied['message_id'],$tied['entity_id']]);
+$shared=[$c=>[['id'=>656,'day'=>'2026-12-29','archived'=>false],['id'=>657,'day'=>'2026-12-29','archived'=>true]]];
+$exact=transport_status_ezz_matches([$tied],$shared,links:[$key=>[656=>true]]);
+transport_status_check(($exact[656]['status']??null)==='accepted' && !isset($exact[657]),
+    'An exact outgoing Diadoc title ID belongs only to its original trip, even when the container and dates match.');
+$ambiguous=transport_status_ezz_matches([$tied],$shared,links:[$key=>[656=>true,657=>true]]);
+transport_status_check(($ambiguous[656]['status']??null)==='needs_review'
+    && ($ambiguous[657]['status']??null)==='needs_review','Conflicting exact bindings require review.');
+
 echo "Transport status normalization and matching passed.\n";

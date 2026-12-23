@@ -49,9 +49,11 @@ function workspace_ezz_trip_documents(array $trips): array {
                 $key=workspace_ezz_candidate_key($reference);
                 $details=json_decode($row['transport_details']??'null',true);
                 $signed=$details['dispatch']??null;
-                $savedDispatch=$row['state']==='sent' ? json_decode($row['own_dispatch']??'null',true) : null;
+                $issuedDispatch=json_decode($row['own_dispatch']??'null',true);
+                $savedDispatch=$row['state']==='sent' ? $issuedDispatch : null;
                 $assignment=['carrierId'=>(int)$row['own_carrier'],'inn'=>(string)$row['own_inn'],
-                    'dispatch'=>$signed??$savedDispatch,'fromTrip'=>$signed===null && is_array($savedDispatch)];
+                    'dispatch'=>$signed??$savedDispatch,'fromTrip'=>$signed===null && is_array($savedDispatch),
+                    'dispatchValues'=>$details['dispatchValues']??null];
                 if (!isset($candidates[$key])) {
                     $candidates[$key]=$reference+['status'=>$row['state'],'number'=>$row['own_number'],
                         'date'=>workspace_trip_date_key($trip['values']['F']??null),'shipmentDate'=>workspace_trip_date_key($trip['values']['F']??null),
@@ -60,9 +62,11 @@ function workspace_ezz_trip_documents(array $trips): array {
                     $candidates[$key]['own']=true;
                     if (!$candidates[$key]['assignment'] || $signed!==null
                         || ($candidates[$key]['status']==='sent' && $assignment['fromTrip'])) {
+                        $assignment['dispatchValues']??=$candidates[$key]['assignment']['dispatchValues']??null;
                         $candidates[$key]['assignment']=$assignment;
                     }
                 }
+                $candidates[$key]['issuedDispatch']=$issuedDispatch;
             }
             $replacement=json_decode($row['replacing']??'null',true);
             foreach ($replacement['previous']??[] as $candidate) {
@@ -71,14 +75,35 @@ function workspace_ezz_trip_documents(array $trips): array {
                 }
             }
             $selection=workspace_ezz_assignment_resolve($current,$candidates);
-            if ($own && !$previous && empty($selection['replacement'])) continue;
+            if (!empty($selection['replacement'])) {
+                $stale=$selection['replacement'];
+                $activeOwn=array_filter($stale,static fn(array $candidate): bool=>!empty($candidate['own']) && empty($candidate['superseded']));
+                $comparison=count($activeOwn)===1 ? array_key_first($activeOwn)
+                    : (count($stale)===1 ? array_key_first($stale) : null);
+                $check=$comparison!==null ? array_intersect_key($stale,[$comparison=>true]) : $stale;
+                foreach ($check as $key=>$candidate) {
+                    if (workspace_ezz_replacement_changed($trip,$current,$candidate)) continue;
+                    $selection=$comparison===null ? ['review'=>true] : [];
+                    if ($key===$comparison && $candidate['status']==='accepted') {
+                        $differences=workspace_ezz_assignment_differences($current,$candidate['assignment'])??[];
+                        if ($differences && !in_array('carrier',$differences,true)) {
+                            $selection=['discrepancy'=>$differences,'comparison'=>$candidate];
+                            if (empty($candidate['own']) || !empty($candidate['superseded'])) {
+                                $selection['archive']=$candidate+['discrepancy'=>$differences];
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+            if ($own && !$previous && !$selection) continue;
             if ($editingDraft) {
                 if ($replacement) {
                     $historical??=workspace_ezz_archive_sources()['trips']??[];
                     $legacy=(int)($historical[$id]['documentId']??0);
                     $result[$id]=['draft'=>true,'mayReplace'=>(isset($selection['replacement']) || !$candidates)
                         && (!$legacy || in_array($legacy,array_column($candidates,'documentId'),true))];
-                } elseif (!empty($selection['review']) || isset($selection['current'])) {
+                } elseif (!empty($selection['review']) || isset($selection['current']) || isset($selection['discrepancy'])) {
                     $result[$id]=['draft'=>true,'review'=>true];
                 }
                 continue;
@@ -86,6 +111,8 @@ function workspace_ezz_trip_documents(array $trips): array {
             if (isset($selection['current'])) {
                 $chosen=$selection['current'];
                 if ((empty($chosen['own']) || !empty($chosen['superseded'])) && $chosen['status']==='accepted') $result[$id]=['archive'=>$chosen];
+            } elseif (!empty($selection['discrepancy'])) {
+                $result[$id]=$selection;
             } elseif (!empty($selection['review'])) {
                 $result[$id]=['review'=>true];
             } elseif (!empty($selection['replacement'])) {
@@ -102,6 +129,54 @@ function workspace_ezz_trip_documents(array $trips): array {
         }
     }
     return $result;
+}
+
+function workspace_ezz_discrepancy_comparison(array $trip,array $candidate,array $discrepancy,int $tableId): ?array {
+    if (!$discrepancy) return null;
+    $current=workspace_ezz_trip_dispatch_values($trip);
+    $currentKeys=workspace_ezz_trip_dispatch($trip);
+    $issued=$candidate['issuedDispatch']??[];
+    $fromIssue=!array_diff_key(array_fill_keys($discrepancy,true),$issued);
+    $assignment=$candidate['assignment']??[];
+    $confirmed=$assignment['dispatchValues']??$assignment['dispatch']??[];
+    $rows=[];
+    foreach (WORKSPACE_EZZ_DISCREPANCY_FIELDS as $field=>$label) {
+        if (!in_array($field,$discrepancy,true)) continue;
+        if (!workspace_can('field',$field==='driver' ? 'P' : 'O','view',$tableId)) continue;
+        $before=$fromIssue && $issued[$field]!==$currentKeys[$field] ? $issued[$field] : $current[$field];
+        $rows[]=['field'=>$label,'assigned'=>$before,'confirmed'=>$confirmed[$field]??''];
+    }
+    return ['fromIssue'=>$fromIssue,'rows'=>$rows];
+}
+
+function workspace_ezz_replacement_changed(array $trip,array $current,array $candidate): bool {
+    $assignment=$candidate['assignment'];
+    if (!empty($assignment['fromTrip'])) return true;
+    $issuedAt=null;
+    if (!empty($candidate['own'])) {
+        $reference=workspace_ezz_candidate_key($candidate);
+        $issuedAt=wquery("SELECT MIN(observed_at) FROM trip_ezz_transitions WHERE record_id=? AND state='sent'
+            AND LOWER(REPLACE(CONCAT_WS(':',reference_json->>'$.boxId',reference_json->>'$.messageId',
+                reference_json->>'$.entityId'),'-',''))=?",[$trip['id'],$reference])->fetchColumn();
+    }
+    $at=$issuedAt ?: ($candidate['issuedAt']??$candidate['observedAt']??null);
+    if (!$at) return false;
+    $since=(new DateTimeImmutable($at,new DateTimeZone('UTC')))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
+    $original=[];
+    foreach (wquery("SELECT field_key,before_value FROM change_history WHERE record_id=? AND created_at>=?
+        AND field_key IN ('O','P','S') AND COALESCE(column_label,'') NOT IN ('Статус водителя','Статус перевозчика')
+        AND NOT (before_value <=> after_value) AND COALESCE(request_id,'') NOT LIKE 'ezz.reply.%'
+        ORDER BY created_at,id",[$trip['id'],$since]) as $edit) {
+        $value=json_decode($edit['before_value']??'null',true);
+        if (is_string($value) || $value===null) $original[$edit['field_key']]??=(string)$value;
+    }
+    if (!$original) return false;
+    $before=workspace_ezz_trip_dispatch(['values'=>$original+$trip['values']]);
+    $changed=array_keys(array_diff_assoc($before,$current['dispatch']));
+    if (isset($original['S']) && vitrine_catalog_key($original['S'])!==vitrine_catalog_key((string)($trip['values']['S']??''))) {
+        $changed[]='carrier';
+    }
+    return (bool)array_intersect($changed,workspace_ezz_assignment_differences($current,$assignment)??[]);
 }
 
 function workspace_ezz_supersede(array $document,string $operation,array $initial): void {

@@ -251,8 +251,13 @@ function workspace_ezz_archived_detail(array $trip,array $archive): array {
     $changed=(isset($archive['carrierId']) && (int)$trip['carrier_id']!==$archive['carrierId'])
         || trim((string)($trip['values']['H']??''))!==$archive['container']
         || workspace_trip_date_key($trip['values']['F']??null)!==$archive['shipmentDate'];
+    $discrepancy=$archive['discrepancy']??[];
+    $displayStatus=$discrepancy ? 'discrepancy' : $status;
     return ['recordId'=>(int)$trip['id'],'rowNumber'=>(int)$trip['row_num'],'state'=>'archived',
-        'label'=>workspace_ezz_status_label($status),'statusCode'=>$status,'statusColor'=>workspace_ezz_status_color('archived',$archive),'editable'=>false,'revision'=>0,
+        'label'=>workspace_ezz_status_caption($displayStatus,$discrepancy),'statusCode'=>$displayStatus,
+        'statusColor'=>workspace_ezz_status_color($displayStatus),'editable'=>false,'revision'=>0,
+        'discrepancyComparison'=>$discrepancy
+            ? workspace_ezz_discrepancy_comparison($trip,$archive,$discrepancy,(int)workspace_table('vyvoz')['id']) : null,
         'reason'=>$changed ? 'Сверьте архивную заявку с текущими данными рейса' : '',
         'sourceMessage'=>!empty($archive['externalSync']) ? 'Контур.Диадок'
             : ($url ? '' : 'Оригинал можно запросить у администратора ЭДО.'),
