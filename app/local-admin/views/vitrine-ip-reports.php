@@ -91,6 +91,7 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
 <html lang="ru" data-color-preset="<?= ($preferences['colorPreset']['value']??$preferences['defaultColorPreset']['value']??null)==='night' ? 'night' : 'light' ?>">
 <head>
   <meta charset="utf-8">
+  <?php require __DIR__.'/favicon.php'; ?>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="app-base-path" content="<?= $escape(runtime_config()['APP_BASE_PATH']) ?>">
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">

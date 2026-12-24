@@ -8,6 +8,7 @@ $reloadUrl=app_url_path('/api/workspace/ezz-fixture?recordId='.$id);
 <html lang="ru">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <?php require __DIR__.'/favicon.php'; ?>
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
   <title>Испытательный сценарий ЭЗЗ</title>
   <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?ezz-dialog=20&ezz-cell-ellipsis=1&notice-actions=1')) ?>">

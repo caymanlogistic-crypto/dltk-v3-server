@@ -1,5 +1,9 @@
 # Server copy of DLTK V3 vitrine
 
+## Иконка вкладки
+
+Владелец выбрал вариант № 2 «Груз» для вкладки ЛК. Шаблон `views/favicon.php` подключает `favicon-cargo.svg` и резервный `favicon-cargo.ico` из `public/assets` через `app_url_path()`. При проверке откройте вход и Витрину в светлой и тёмной темах браузера. Сверьте значок на вкладке и ответы обоих ресурсов с учётом префикса сайта.
+
 PHP-FPM public root: app/local-admin/public. Requests route through public/index.php; Nginx serves assets directly. Only the working DB is used. Runtime config is in a private [workspace] INI file selected by DLTK_CONFIG_FILE. Keep config/runtime.ini, data exports, passwords and backups out of Git. UI components/styles and current keyboard/editing/live-presence behavior are preserved from the local project.
 
 Диагностика производительности открывается в меню «Система» только у `superadmin` при включённом сборе. Раздел использует общий CSS Витрины. [Контракт метрик, права и проверка](../../docs/PERFORMANCE_DIAGNOSTICS.md).
