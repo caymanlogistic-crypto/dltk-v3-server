@@ -427,7 +427,8 @@ function workspace_ezz_endpoint(string $method): never {
         if (($input['checkDuplicate']??false)===true) {
             $previous=array_map('strval',array_column($selection['previous']??[],'number'));
             $result['duplicate']=workspace_ezz_match_numbers($previous,$data['number'],null)
-                ?? workspace_ezz_duplicate($trip,$data['number'],$data['shipperBox']==='' ? workspace_ezz_sender() : ['boxId'=>$data['shipperBox']]);
+                ?? workspace_ezz_duplicate($trip,$data['number'],$data['shipperBox']==='' ? workspace_ezz_sender()
+                    : ['boxId'=>$data['shipperBox']],workspace_ezz_refused_numbers($selection));
         }
         json_response($result);
     }
@@ -514,7 +515,8 @@ function workspace_ezz_endpoint(string $method): never {
     $fields=workspace_ezz_form_fields($saved,$sources['data'],$canEdit);
     $duplicate=$replacementNumber=null;
     if ($replacementForm) {
-        [$fields['number'],$duplicate,$replacementNumber]=workspace_ezz_replacement_form_number($trip,$fields,$saved,$selection['previous']);
+        [$fields['number'],$duplicate,$replacementNumber]=workspace_ezz_replacement_form_number($trip,$fields,$saved,
+            $selection['previous'],workspace_ezz_refused_numbers($selection));
         if (isset($saved['source']['carrier']) && (int)$saved['source']['carrier']!==(int)$trip['carrier_id']) {
             $fields=array_replace($fields,array_intersect_key($sources['data'],array_fill_keys(WORKSPACE_EZZ_CARRIER_FIELDS,true)));
         }
@@ -533,7 +535,7 @@ function workspace_ezz_endpoint(string $method): never {
     $review=$changes ? ['changes'=>$changes,'token'=>workspace_ezz_review_token($document,$saved['source'],$stamp)] : null;
     $state=$document['state']??null;
     if (!$replacementForm && $showSources && $state===null) {
-        $duplicate=workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']]);
+        $duplicate=workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']],workspace_ezz_refused_numbers($selection));
     }
     $revision=$replacementForm ? $replacementRevision : (int)($document['revision']??0);
     $reply=$state==='accepted' ? wquery("SELECT IF(application_status='applied','',application_message)

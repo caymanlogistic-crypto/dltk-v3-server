@@ -128,20 +128,23 @@ function workspace_ezz_duplicate_match(string $candidate,string $number,?string 
     return null;
 }
 
-function workspace_ezz_duplicate(array $trip,string $number,array $sender): ?string {
+function workspace_ezz_duplicate(array $trip,string $number,array $sender,array $refusedNumbers=[]): ?string {
     $number=trim($number);
     if (mb_strlen($number)>WORKSPACE_EZZ_NUMBER_LENGTH || preg_match('/[\x00-\x1F\x7F]/u',$number)) $number='';
     $container=vitrine_container_input((string)($trip['values']['H']??''));
     $senderBox=workspace_ezz_archive_guid($sender['boxId']??null);
     if ($senderBox===null || ($number==='' && !$container)) return null;
-    return workspace_ezz_match_numbers(workspace_ezz_existing_numbers($trip,$senderBox,$number,$container??''),$number,$container);
+    return workspace_ezz_match_numbers(workspace_ezz_existing_numbers($trip,$senderBox,$number,$container??''),
+        $number,$container,$refusedNumbers);
 }
 
-function workspace_ezz_match_numbers(iterable $existing,string $number,?string $container): ?string {
+function workspace_ezz_match_numbers(iterable $existing,string $number,?string $container,array $refusedNumbers=[]): ?string {
+    $refused=array_fill_keys(array_map(static fn(string $value): string=>mb_strtolower(trim($value)),$refusedNumbers),true);
     $match=null;
     foreach ($existing as $used) {
         $found=workspace_ezz_duplicate_match($used,$number,$container);
         if ($found==='number') return $found;
+        if ($found==='container' && isset($refused[mb_strtolower(trim($used))])) continue;
         $match??=$found;
     }
     return $match;

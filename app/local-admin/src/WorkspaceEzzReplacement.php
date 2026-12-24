@@ -12,7 +12,7 @@ function workspace_ezz_replacement_number(string $container,array $existing): st
     }
 }
 
-function workspace_ezz_replacement_form_number(array $trip,array $fields,?array $saved,array $previous): array {
+function workspace_ezz_replacement_form_number(array $trip,array $fields,?array $saved,array $previous,array $refusedNumbers=[]): array {
     $container=trim((string)($trip['values']['H']??''));
     $container=vitrine_container_input($container) ?: $container;
     $sender=workspace_ezz_archive_guid($fields['shipperBox']);
@@ -20,16 +20,24 @@ function workspace_ezz_replacement_form_number(array $trip,array $fields,?array 
     $stamp=$saved['source']??[];
     $existing=array_map('strval',array_column($previous,'number'));
     if ($sender!==null) array_push($existing,...workspace_ezz_existing_numbers($trip,$sender,$number,$container));
-    $duplicate=workspace_ezz_match_numbers($existing,$number,$container);
+    $duplicate=workspace_ezz_match_numbers($existing,$number,$container,$refusedNumbers);
     $automatic=!$saved || $number==='' || (array_key_exists('replacementNumber',$stamp)
         ? $number===$stamp['replacementNumber']
         : ($number===($stamp['planDefaults']['number']??null)
             || preg_match('/^'.preg_quote($container,'/').'_[0-9]{14}$/iD',$number)));
     if ($automatic && (!$saved || $number==='' || $duplicate==='number')) {
         $number=workspace_ezz_replacement_number($container,$existing);
-        $duplicate=workspace_ezz_match_numbers($existing,$number,$container);
+        $duplicate=workspace_ezz_match_numbers($existing,$number,$container,$refusedNumbers);
     }
     return [$number,$duplicate,$automatic ? $number : null];
+}
+
+function workspace_ezz_refused_numbers(array $selection): array {
+    $refused=array_fill_keys($selection['refused']??[],true);
+    if (!$refused) return [];
+    return array_map(static fn(array $candidate): string=>(string)$candidate['number'],
+        array_filter($selection['previous']??[],static fn(array $candidate): bool=>
+            isset($refused[workspace_ezz_candidate_key($candidate)])));
 }
 
 function workspace_ezz_trip_documents(array $trips,?array &$accepted=null): array {
@@ -218,6 +226,7 @@ function workspace_ezz_trip_documents(array $trips,?array &$accepted=null): arra
                 if ($replacement) {
                     $result[$id]=['draft'=>true,'mayReplace'=>(isset($selection['replacement']) || !$activeCandidates)
                         && $legacyCovered];
+                    if ($knownRefusals) $result[$id]+=['refused'=>$replacement['refused'],'previous'=>$replacement['previous']];
                 } elseif (!empty($selection['review']) || isset($selection['current']) || isset($selection['discrepancy'])) {
                     $result[$id]=['draft'=>true,'review'=>true];
                 }
