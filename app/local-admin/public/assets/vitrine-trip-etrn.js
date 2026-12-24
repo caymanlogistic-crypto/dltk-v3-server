@@ -220,9 +220,9 @@
       if (!event.href) continue;
       let href;
       try { href = new URL(event.href,location.href); } catch { continue; }
-      if (!linked.has(href.href) && (href.origin===location.origin && href.pathname.endsWith('/kontur-data')
-        || href.protocol==='https:' && ['logistika.kontur.ru','diadoc.kontur.ru'].includes(href.hostname))) {
-        const link = node('a',href.origin===location.origin ? 'Открыть в данных подключений' : 'Открыть в Контуре');
+      if (!linked.has(href.href) && href.protocol==='https:'
+        && ['logistika.kontur.ru','diadoc.kontur.ru'].includes(href.hostname)) {
+        const link = node('a','Открыть в Контуре');
         link.href = href.href;
         link.target = '_blank';
         link.rel = 'noopener';

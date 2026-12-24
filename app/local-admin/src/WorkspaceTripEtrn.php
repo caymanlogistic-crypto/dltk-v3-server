@@ -288,7 +288,7 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
             if ($snapshot=workspace_trip_etrn_from_kontur($detail,$doc,$candidate)) {
                 $projection=json_decode($candidate['etrn_status_snapshot']??'null',true,64,JSON_THROW_ON_ERROR);
                 if (($projection['initialTitleId']??null)===$title['id']) $snapshot=$projection;
-                $matches[]=['doc'=>$doc+['mirror'=>$snapshot,'mirrorId'=>(int)$candidate['id']],'documentDay'=>$documentDay,'parties'=>$mirrored];
+                $matches[]=['doc'=>$doc+['mirror'=>$snapshot],'documentDay'=>$documentDay,'parties'=>$mirrored];
             }
             break;
         }
@@ -316,13 +316,6 @@ function workspace_trip_etrn_stage(?array $doc): array {
     if ($snapshot) {
         $stage=workspace_trip_etrn_status($snapshot);
         $stage['state']=$snapshot['state']??'';
-        $mirrorId=$doc['mirrorId']??$snapshot['mirrorId']??null;
-        if ($mirrorId && in_array('superadmin',workspace_current_role_codes(),true)) {
-            foreach ($stage['history'] as &$event) {
-                if (isset($event['id'])) $event['href']=app_url_path('/kontur-data?tab=etrn&id='.(int)$mirrorId);
-            }
-            unset($event);
-        }
         return $stage;
     }
     [$code,$title]=match (true) {
@@ -367,7 +360,7 @@ function workspace_trip_etrn_snapshot(array $doc): ?array {
     if ($projection && ($projection['initialTitleId']??null)===($snapshot['initialTitleId']??$doc['title_id'])) {
         $snapshot=$projection;
     }
-    return $snapshot===null ? $saved : workspace_trip_etrn_confirmed_snapshot($snapshot,$saved)+['mirrorId'=>(int)$record['id']];
+    return $snapshot===null ? $saved : workspace_trip_etrn_confirmed_snapshot($snapshot,$saved);
 }
 
 function workspace_trip_etrn_form_label(string $owner,array $stage,bool $canPrepare,bool $cancelled): string {
