@@ -17,7 +17,7 @@ foreach (WORKSPACE_TRIP_VIEW_LABELS as $view=>$label) {
       $terminal=$view==='terminal-invoices';
       $inbox=$view==='incoming-invoices';
       $permission=match(true) {
-          $inbox=>null,
+          $inbox || $view==='etrn'=>null,
           $registry=>'trip.carrier-invoices', $terminal=>'trip.terminal-invoices.view',
           default=>workspace_role_matrix_trip_view($view),
       };

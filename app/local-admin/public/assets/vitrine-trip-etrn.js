@@ -237,7 +237,7 @@
     fieldHelp.close();
     for (const {calendar} of state.inputs?.values() ?? []) calendar?.close();
     state.result = result;
-    const showDraftFields = result.editable || result.draftLocked;
+    const showDraftFields = result.editable || result.draftLocked || result.viewOnlyPreparation;
     dialog.toggleAttribute('data-etrn-status-view',!showDraftFields && !state.issuerOnly);
     state.preparationReadiness = result.preparationReadiness;
     state.preparationRestricted = result.preparationRestricted;
@@ -608,8 +608,12 @@
       if (signingTimes) {
         const complete = timeErrors.size===0;
         element.dataset.etrnSigningStatus = '';
-        element.textContent = complete ? 'Можно подписать' : state.result.konturDraft
-          ? 'Заполнить для подписания' : 'Заполнить для подписания (доступен только черновик)';
+        if (state.result.viewOnlyPreparation) {
+          element.textContent = complete ? 'Заполнено' : 'Не заполнено';
+        } else {
+          element.textContent = complete ? 'Можно подписать' : state.result.konturDraft
+            ? 'Заполнить для подписания' : 'Заполнить для подписания (доступен только черновик)';
+        }
         element.classList.toggle('is-complete',complete);
         continue;
       }
