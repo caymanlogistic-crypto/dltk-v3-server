@@ -178,10 +178,12 @@ function workspace_trip_etrn_vehicle_requires_grounds(string $ownership): bool {
 
 function workspace_trip_etrn_matching_ownership_grounds(array $fields,array $sources): array {
     $matched=[];
+    $carrierInn=$fields['carrierInn']??'';
     foreach (['vehicle','trailer'] as $name) {
         $source=$sources[$name]??[];
         $plate=workspace_fleet_plate_key($fields[$name]??'');
-        if ($plate!=='' && $plate===workspace_fleet_plate_key($source['plate']??'')
+        if ($carrierInn!=='' && $carrierInn===($source['carrierInn']??null)
+            && $plate!=='' && $plate===workspace_fleet_plate_key($source['plate']??'')
             && ($fields[$name.'Ownership']??'')===($source['ownership']??null) && !empty($source['leasingGrounds'])) {
             $matched[$name]=$source;
         }

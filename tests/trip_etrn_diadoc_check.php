@@ -57,8 +57,8 @@ $ground=[
     'parties'=>[['Inn'=>'7701234567']],
 ];
 $ownershipGrounds=[
-    'vehicle'=>['plate'=>$f['vehicle'],'ownership'=>'3','leasingGrounds'=>[$ground]],
-    'trailer'=>['plate'=>$f['trailer'],'ownership'=>'4','leasingGrounds'=>[$ground]],
+    'vehicle'=>['carrierInn'=>$f['carrierInn'],'plate'=>$f['vehicle'],'ownership'=>'3','leasingGrounds'=>[$ground]],
+    'trailer'=>['carrierInn'=>$f['carrierInn'],'plate'=>$f['trailer'],'ownership'=>'4','leasingGrounds'=>[$ground]],
 ];
 $document=new DOMDocument();
 expect_draft($document->loadXML(workspace_trip_etrn_diadoc_xml($rentedVehicles,$ownershipGrounds)),'Rental XML');
@@ -73,6 +73,17 @@ try {
 } catch (ApiError $error) {
     expect_draft($error->publicCode==='etrn_field' && ($error->details['field']??null)==='vehicleOwnership',
         'Changing the tractor invalidates the signed rental basis');
+}
+$differentCarrier=array_replace($rentedVehicles,['carrierInn'=>'7701234567']);
+expect_draft($differentCarrier['carrierInn']!==$f['carrierInn'],'Distinct test carrier');
+expect_draft(workspace_trip_etrn_matching_ownership_grounds($differentCarrier,$ownershipGrounds)===[],
+    'A different carrier cannot reuse the rental basis for either unchanged plate');
+try {
+    workspace_trip_etrn_diadoc_xml($differentCarrier,$ownershipGrounds);
+    throw new RuntimeException('Unexpected acceptance of a different carrier rental basis');
+} catch (ApiError $error) {
+    expect_draft($error->publicCode==='etrn_field' && ($error->details['field']??null)==='vehicleOwnership',
+        'Changing the carrier invalidates the signed rental basis before generating XML');
 }
 
 $withoutPhones=array_replace($f,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,WORKSPACE_ETRN_PHONE_NOT_SPECIFIED),[

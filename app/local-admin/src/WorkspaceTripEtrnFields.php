@@ -787,7 +787,8 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $fields=array_replace($fields,$confirmed);
             foreach (['tractor'=>'vehicle','trailer'=>'trailer'] as $side=>$name) {
                 if (isset($confirmed[$name.'Ownership']) && !empty($signed[$side]['leasingGrounds'])) {
-                    $ownershipGrounds[$name]=array_intersect_key($signed[$side],array_flip(['plate','ownership','leasingGrounds']));
+                    $ownershipGrounds[$name]=['carrierInn'=>$fields['carrierInn']]
+                        +array_intersect_key($signed[$side],array_flip(['plate','ownership','leasingGrounds']));
                 }
             }
             foreach ($confirmed as $name=>$value) {
