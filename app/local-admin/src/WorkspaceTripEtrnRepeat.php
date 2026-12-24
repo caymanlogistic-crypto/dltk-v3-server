@@ -7,12 +7,12 @@ function workspace_trip_etrn_repeat_available(): bool {
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='trip_etrn_previous_documents'")->fetchColumn();
 }
 
-function workspace_trip_etrn_repeat_token(?array $doc,array $stage,bool $canPrepare): ?string {
+function workspace_trip_etrn_repeat_token(?array $doc,array $stage,bool $canPrepare,?string $initialTitleId): ?string {
     if (!$canPrepare || !in_array($doc['phase']??null,['linked','external'],true)
         || !workspace_trip_etrn_uuid($doc['transportation_id']??null) || !workspace_trip_etrn_uuid($doc['title_id']??null)
         || !in_array($stage['code']??null,['reception-rejected','delivery-rejected','revoked'],true)
         || !empty($stage['unconfirmed']) || !workspace_trip_etrn_repeat_available()) return null;
-    return hash('sha256',wjson([$doc['box_id'],$doc['transportation_id'],$doc['title_id'],$doc['revision'],
+    return hash('sha256',wjson([$doc['box_id'],$doc['transportation_id'],$initialTitleId??$doc['title_id'],$doc['revision'],
         $stage['code'],$stage['updatedAt']]));
 }
 
@@ -60,16 +60,15 @@ function workspace_trip_etrn_repeat(array $table,array $record,array $body): arr
             $form=workspace_trip_etrn_view($table,$fresh,loadContracts:false,resolvedDocument:$source);
             $stage=$form['stage'];
             $currentToken=$form['repeatToken'];
-            if ($currentToken!==null && !workspace_trip_etrn_identity()['demo']) {
+            $titleId=$source['displayedTitleId']??$source['title_id']??null;
+            if ($currentToken!==null && hash_equals($currentToken,$token) && !workspace_trip_etrn_identity()['demo']) {
                 // Synchronization can change the provider status independently of the trip lock.
-                $displayed=workspace_trip_etrn_snapshot($source);
                 $mirror=wquery("SELECT source_modified,detail,etrn_status_snapshot,summary->>'$.status' AS provider_status
                     FROM kontur_logistics_transportations WHERE box_id=? AND transportation_id=? FOR UPDATE",
                     [$source['box_id'],$source['transportation_id']])->fetch();
                 // The normal status view may keep an older snapshot for its history.
-                $verified=$mirror ? workspace_trip_etrn_repeat_mirror_stage($source,$mirror,
-                    $displayed['initialTitleId']??$source['title_id']) : null;
-                $currentToken=$verified===null ? null : workspace_trip_etrn_repeat_token($source,$verified,true);
+                $verified=$mirror ? workspace_trip_etrn_repeat_mirror_stage($source,$mirror,$titleId) : null;
+                $currentToken=$verified===null ? null : workspace_trip_etrn_repeat_token($source,$verified,true,$titleId);
             }
             if ($currentToken===null || !hash_equals($currentToken,$token)) {
                 throw new ApiError('etrn_revision','Статус ЭТрН изменился. Откройте актуальную карточку.',409);
@@ -79,7 +78,7 @@ function workspace_trip_etrn_repeat(array $table,array $record,array $body): arr
             $actor=workspace_current_user()['id'];
             $stage['label']=$form['statusLabel'];
             wquery('INSERT INTO trip_etrn_previous_documents(record_id,box_id,transportation_id,title_id,stage,saved_document)
-                VALUES(?,?,?,?,?,?)',[$id,$source['box_id'],$source['transportation_id'],$source['title_id'],
+                VALUES(?,?,?,?,?,?)',[$id,$source['box_id'],$source['transportation_id'],$titleId,
                     wjson($stage),$current===null ? null : wjson($current)]);
             if ($current) {
                 wquery("UPDATE trip_etrn_drafts SET phase='discarded',operation_id=?,revision=revision+1,fields=JSON_OBJECT(),

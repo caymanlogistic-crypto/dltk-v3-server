@@ -316,10 +316,12 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
     return $match;
 }
 
-function workspace_trip_etrn_stage(?array $doc): array {
+function workspace_trip_etrn_stage(?array $doc,?string &$initialTitleId=null): array {
+    $initialTitleId=null;
     if (!$doc || $doc['phase']==='discarded') return ['label'=>'','history'=>[],'draft'=>false,'updatedAt'=>null];
     $snapshot=workspace_trip_etrn_diadoc_is_linked($doc) ? null : workspace_trip_etrn_snapshot($doc);
     if ($snapshot) {
+        $initialTitleId=workspace_trip_etrn_uuid($snapshot['initialTitleId']??null) ? $snapshot['initialTitleId'] : null;
         $stage=workspace_trip_etrn_status($snapshot);
         $stage['state']=$snapshot['state']??'';
         return $stage;
@@ -759,7 +761,6 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     }
     $incomingOnly=$projection['incomingOnly']??workspace_trip_etrn_incoming_only($table,$record,$clientNames);
     if ($incomingOnly && !in_array($doc['phase']??null,['external','linked'],true)) $doc=null;
-    $resolvedDocument=$doc;
     $owner=$projection['owner']??workspace_trip_etrn_owner($table,$record,$incomingOnly,($doc['phase']??null)==='external');
     if ($owner==='unknown' && ($doc['phase']??null)==='external') $owner='client';
     $trip=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
@@ -778,7 +779,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
     $sentEzzFields=$draftDefaults=$addressEntries=$selectedAddresses=$storedAddresses=$sourceCatalogs=[];
     $trial=workspace_trip_etrn_identity()['demo'];
-    $stage=workspace_trip_etrn_stage($doc);
+    $stage=workspace_trip_etrn_stage($doc,$initialTitleId);
+    $resolvedDocument=$doc===null ? null : $doc+['displayedTitleId'=>$initialTitleId];
     $konturDraft=$stage['draft'] && workspace_trip_etrn_kontur_saved($doc);
     $phase=$doc['phase']??null;
     $savedPreparation=$phase==='local' || $konturDraft;
@@ -1121,7 +1123,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
         'stage'=>$stage,'statusLabel'=>isset($stage['code']) || $incomingOnly && $doc===null && !$cancelled ? $cell['label']
             : workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
-        'repeatToken'=>$projection===null ? workspace_trip_etrn_repeat_token($doc,$stage,$canDraft) : null,
+        'repeatToken'=>$projection===null ? workspace_trip_etrn_repeat_token($doc,$stage,$canDraft,$initialTitleId) : null,
         'previousDocuments'=>$projection===null ? workspace_trip_etrn_previous_documents((int)$record['id']) : [],
         'statusCell'=>$cell,
         'fields'=>(object)$fields,'requiredRules'=>(object)$rules,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,
