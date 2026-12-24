@@ -265,6 +265,16 @@ expect_etrn(workspace_trip_etrn_cell_label(['label'=>'Ждём получате�
 expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses,
     ['code'=>'waiting-driver','displayTitle'=>'Т4'])===['label'=>'Ожидаем водителя · Т4','fill'=>'#D8E6F4'],
     'An edited automatic dictionary label retains its title and palette group');
+$externalLabel=workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses,
+    ['code'=>'waiting-driver','displayTitle'=>'Т4']);
+expect_etrn(workspace_trip_etrn_grid_status($externalLabel,['phase'=>'external'])===
+    ['label'=>'Вне ЛК · Ожидаем водителя · Т4','fill'=>'#D8E6F4','external'=>true]
+    && workspace_trip_etrn_grid_status(['label'=>'Завершена'],['phase'=>'external'])['label']==='Вне ЛК · Завершена',
+    'Only an external waybill gets an origin prefix before the configured status and title');
+foreach ([null,'local','pending','discarded','linked'] as $phase) {
+    expect_etrn(workspace_trip_etrn_grid_status($externalLabel,$phase===null ? null : ['phase'=>$phase])===$externalLabel,
+        'Do not mark an unlinked or locally created waybill as external');
+}
 foreach (['draft'=>'Жёлтый','checking'=>'Оранжевый','waiting-carrier'=>'Синий','completed'=>'Зелёный',
     'revoked'=>'Красный','signature-error'=>'Красный','delivery-rejected'=>'Красный'] as $code=>$color) {
     expect_etrn(workspace_trip_etrn_status_display($code,'')['fill']===workspace_directory_color($color),

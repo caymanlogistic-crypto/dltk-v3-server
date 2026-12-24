@@ -481,7 +481,9 @@ function workspace_trip_etrn_rows(array $data): array {
             $status=$preview['statusCell'];
             $row['etrnReadiness']=$status['readiness'];
         }
+        $status=workspace_trip_etrn_grid_status($status,$doc);
         $row['values']['DY']=$status['label'];
+        $row['etrnExternal']=!empty($status['external']);
         if (array_key_exists('DX',$row['values'])) {
             $row['values']['DX']=WORKSPACE_ETRN_ISSUERS[$owner]??'Выбрать';
             if ($owner!=='dltk' || !in_array($doc['phase']??null,[null,'discarded'],true)) unset($row['etrnIssuerDefault']);
@@ -1156,7 +1158,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             : workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
         'repeatToken'=>$projection===null ? workspace_trip_etrn_repeat_token($doc,$stage,$canDraft,$initialTitleId) : null,
         'previousDocuments'=>$projection===null ? workspace_trip_etrn_previous_documents((int)$record['id']) : [],
-        'statusCell'=>$cell,
+        'statusCell'=>workspace_trip_etrn_grid_status($cell,$doc),
         'fields'=>(object)$fields,'requiredRules'=>(object)$rules,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,
         'preparationReadiness'=>$readiness,
         'preparationRestricted'=>$restricted,'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($values,$fields)),
