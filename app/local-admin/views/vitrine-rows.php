@@ -134,7 +134,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                           <?= $ezzColor ? ' data-ezz-document' : '' ?>
                           <?= ($row['ezzState']??null)==='replacement' ? ' data-ezz-replacement' : '' ?>
                           <?php if (($row['ezzState']??null)==='discrepancy'): ?>
-                          data-ezz-discrepancy title="<?= $escape($row['values'][$letter]) ?>"
+                          data-ezz-discrepancy
                           <?php endif; ?>
                           <?php if ($row['ezzReadiness']!==null): ?>
                           aria-label="<?= $escape('Готовность ЭЗЗ '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['ezzReadiness']===100 ? ' data-ezz-complete' : '' ?>

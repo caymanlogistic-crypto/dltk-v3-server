@@ -4803,7 +4803,10 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 }
 .vitrine .vitrine-tariff-back svg { flex:none; }
 .vitrine [data-ezz-open][data-ezz-complete] { color:var(--p-success); font-weight:700; }
-.vitrine [data-ezz-discrepancy] { max-inline-size:100%; white-space:normal; line-height:1.15; text-align:start; }
+.vitrine .vitrine-table td[data-column="EZS"] > [data-ezz-open] {
+  display:block; max-inline-size:100%; overflow:hidden; text-overflow:ellipsis;
+  white-space:nowrap; text-align:start;
+}
 .vitrine [data-trip-etrn-record][data-etrn-readiness] { color:var(--accent); }
 .vitrine [data-trip-etrn-record][data-etrn-complete] { font-weight:700; }
 .vitrine .vitrine-search-field { position:relative; inline-size:245px; max-inline-size:100%; }
