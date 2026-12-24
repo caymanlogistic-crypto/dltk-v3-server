@@ -126,14 +126,11 @@
     button.removeAttribute('data-ezz-complete');
     button.removeAttribute('aria-label');
     button.toggleAttribute('data-ezz-discrepancy', code==='discrepancy');
-    if (code==='discrepancy') button.title=label;
-    else button.removeAttribute('title');
     showStatusColor(button,color);
   }
   function showReadiness(button,percent) {
     const label=percent+'%';
     button.removeAttribute('data-ezz-discrepancy');
-    button.removeAttribute('title');
     showStatusColor(button,null);
     if (button.textContent!==label) button.textContent=label;
     button.setAttribute('aria-label','Готовность ЭЗЗ '+label+', открыть карточку');
