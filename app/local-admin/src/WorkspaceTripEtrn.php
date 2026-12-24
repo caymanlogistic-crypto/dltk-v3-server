@@ -958,9 +958,15 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             'manual'=>array_key_exists($name,$saved) && !$stale && !$fixedTractor,
             'readOnly'=>$viewOnlyPreparation || $draftLocked || $fixedTractor || (!isset($businessDefaults[$name]) && in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)
                 && (!$diadoc || !in_array($name,['number','orderNumber','orderDate'],true)))];
-        $actualSource=$fields[$name]['manual'] ? 'Введено в черновике'
-            : ($fixedTractor ? $source : ($sourceLabels[$name]??null));
-        if (!$fields[$name]['manual'] && isset($sourceCatalogs[$name]) && !str_contains($actualSource??'',$sourceCatalogs[$name])) {
+        $fromSnapshot=array_key_exists($name,$draftSnapshot);
+        $actualSource=match(true) {
+            $fromSnapshot=>'Сохранённый черновик Т1',
+            $fields[$name]['manual']=>'Введено в черновике',
+            $fixedTractor=>$source,
+            default=>$sourceLabels[$name]??null,
+        };
+        if (!$fromSnapshot && !$fields[$name]['manual'] && isset($sourceCatalogs[$name])
+            && !str_contains($actualSource??'',$sourceCatalogs[$name])) {
             $actualSource='«'.$sourceCatalogs[$name].'»';
         }
         if ($actualSource!==null && !in_array($fields[$name]['value'],['',WORKSPACE_ETRN_PHONE_NOT_SPECIFIED],true)) {
@@ -1027,7 +1033,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
                 'confirmationIssue'=>workspace_directory_address_confirmation_issue($ordinary,$stored),
                 'canCheck'=>$editable && workspace_trip_etrn_address_can_edit($table,$side,$catalogId),
             ];
-            if (!$fields[$side]['manual'] && $fields[$side]['value']!=='') {
+            if (!array_key_exists($side,$draftSnapshot) && !$fields[$side]['manual'] && $fields[$side]['value']!=='') {
                 $directory=$side==='origin' ? 'Терминалы' : 'Точки выгрузки';
                 $addressColumn=$fields[$side]['value']===$edoAddresses[$side]['confirmedAddress']
                     ? ($side==='origin' ? 'I' : 'E').' «Адрес для ЭДО»'
