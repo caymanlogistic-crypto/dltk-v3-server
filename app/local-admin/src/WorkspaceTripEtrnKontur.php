@@ -109,6 +109,10 @@ function workspace_trip_etrn_kontur_bind(array $doc,array $input,array $saved): 
         'initialTitleId'=>$saved['draft'],'titles'=>[['id'=>$saved['draft'],'title'=>'Т1','actor'=>'Грузоотправитель',
             'status'=>'draft','label'=>'Черновик','at'=>$at,'reason'=>'']]];
     workspace_transaction(static function() use ($doc,$input,$saved,$snapshot): void {
+        if (workspace_trip_etrn_repeat_archived($doc['box_id'],$saved['transportation'])) {
+            throw new ApiError('etrn_repeat_old_document','Контур вернул предыдущую ЭТрН. Проверьте создание нового черновика.',409,
+                ['reopened'=>true]);
+        }
         wquery("UPDATE trip_etrn_drafts SET phase='linked',document_id=?,title_id=?,transportation_id=?,document_input=?,provider_snapshot=?,revision=revision+1
             WHERE record_id=? AND operation_id=? AND phase='pending'",
             [$saved['transportation'],$saved['draft'],$saved['transportation'],wjson($input),wjson($snapshot),$doc['record_id'],$doc['operation_id']]);
@@ -194,7 +198,7 @@ function workspace_trip_etrn_kontur_complete(array $doc,array $table,array $reco
         throw new ApiError('etrn_kontur_pending',
             'Контур.Логистика ещё не подтвердила сохранение. Проверьте накладную в разделе «На подпись».',503,['reopened'=>true]);
     } catch (ApiError $error) {
-        if (!$attempted) {
+        if (!$attempted && $error->publicCode!=='etrn_repeat_old_document') {
             workspace_trip_etrn_diadoc_return_to_local($doc,$input);
             throw new ApiError($error->publicCode,$error->publicMessage,$error->httpStatus,$error->details+['reopened'=>true]);
         }

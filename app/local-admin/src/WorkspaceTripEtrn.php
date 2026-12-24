@@ -14,6 +14,7 @@ require_once __DIR__.'/WorkspaceTripEtrnDiadoc.php';
 require_once __DIR__.'/WorkspaceTripEtrnKontur.php';
 require_once __DIR__.'/WorkspaceTripEtrnKonturSend.php';
 require_once __DIR__.'/WorkspaceTripEtrnSigning.php';
+require_once __DIR__.'/WorkspaceTripEtrnRepeat.php';
 
 const WORKSPACE_ETRN_ISSUERS=['dltk'=>'ДЛТК','client'=>'Клиент'];
 const WORKSPACE_ETRN_INCOMING_ONLY='Ожидаем входящую ЭТрН';
@@ -162,6 +163,11 @@ function workspace_trip_etrn_mirror_candidates(array $records,bool $forCargo=fal
             detail->>'$.transportationInfo.orderDocument.number' AS order_number,
             LOWER(detail->>'$.transportationInfo.mintransStatus.id') AS etrn_uid";
     $active="detail IS NOT NULL AND COALESCE(LOWER(summary->>'$.status'),'')<>'draftdeleted'";
+    if (workspace_trip_etrn_repeat_available()) {
+        $active.=" AND NOT EXISTS (SELECT 1 FROM trip_etrn_previous_documents previous
+            WHERE previous.box_id=kontur_logistics_transportations.box_id
+                AND previous.transportation_id=kontur_logistics_transportations.transportation_id)";
+    }
     $indexed=workspace_trip_etrn_mirror_lookup_indexed();
     $longKeys=array_filter($keys,static fn($key): bool=>mb_strlen((string)$key)>191);
     if ($indexed && !$longKeys) {
@@ -310,10 +316,12 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
     return $match;
 }
 
-function workspace_trip_etrn_stage(?array $doc): array {
+function workspace_trip_etrn_stage(?array $doc,?string &$initialTitleId=null): array {
+    $initialTitleId=null;
     if (!$doc || $doc['phase']==='discarded') return ['label'=>'','history'=>[],'draft'=>false,'updatedAt'=>null];
     $snapshot=workspace_trip_etrn_diadoc_is_linked($doc) ? null : workspace_trip_etrn_snapshot($doc);
     if ($snapshot) {
+        $initialTitleId=workspace_trip_etrn_uuid($snapshot['initialTitleId']??null) ? $snapshot['initialTitleId'] : null;
         $stage=workspace_trip_etrn_status($snapshot);
         $stage['state']=$snapshot['state']??'';
         return $stage;
@@ -742,7 +750,7 @@ function workspace_trip_etrn_prefilled_fields(array $fields,array $prefilled,arr
 }
 
 function workspace_trip_etrn_view(array $table,array $record,?array &$draftSources=null,bool $refreshParties=false,?array $projection=null,
-    ?array &$directoryCache=null,bool $loadContracts=true): array {
+    ?array &$directoryCache=null,bool $loadContracts=true,?array &$resolvedDocument=null): array {
     $doc=$projection===null ? workspace_trip_etrn_document((int)$record['id']) : $projection['doc'];
     $clientNames=$projection===null ? workspace_trip_etrn_client_names($table,[(int)$record['id']]) : null;
     if ($projection===null && in_array($doc['phase']??null,[null,'local','discarded'],true)) {
@@ -771,7 +779,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $observerDetails=$routeDetails=$operators=$sourceLabels=$partyCards=[];
     $sentEzzFields=$draftDefaults=$addressEntries=$selectedAddresses=$storedAddresses=$sourceCatalogs=[];
     $trial=workspace_trip_etrn_identity()['demo'];
-    $stage=workspace_trip_etrn_stage($doc);
+    $stage=workspace_trip_etrn_stage($doc,$initialTitleId);
+    $resolvedDocument=$doc===null ? null : $doc+['displayedTitleId'=>$initialTitleId];
     $konturDraft=$stage['draft'] && workspace_trip_etrn_kontur_saved($doc);
     $phase=$doc['phase']??null;
     $savedPreparation=$phase==='local' || $konturDraft;
@@ -1114,6 +1123,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
         'stage'=>$stage,'statusLabel'=>isset($stage['code']) || $incomingOnly && $doc===null && !$cancelled ? $cell['label']
             : workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
+        'repeatToken'=>$projection===null ? workspace_trip_etrn_repeat_token($doc,$stage,$canDraft,$initialTitleId) : null,
+        'previousDocuments'=>$projection===null ? workspace_trip_etrn_previous_documents((int)$record['id']) : [],
         'statusCell'=>$cell,
         'fields'=>(object)$fields,'requiredRules'=>(object)$rules,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,
         'preparationReadiness'=>$readiness,
@@ -1755,6 +1766,7 @@ function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $
     workspace_role_matrix_require('trip.etrn');
     $body=wbody();
     json_response(workspace_with_access_snapshot(static fn()=>match($body['intent']??null) {
+        'repeat'=>workspace_trip_etrn_repeat($table,$record,$body),
         'validatePreparation'=>workspace_trip_etrn_validate_preparation($table,$record,$body),
         'suggestEdoAddress'=>workspace_trip_etrn_suggest_edo_address($table,$record,$body,$suggestAddress),
         'checkEdoAddress'=>workspace_trip_etrn_check_edo_address($table,$record,$body,$readEdoAddress,$suggestAddress,$findAddressByFias),

@@ -1245,4 +1245,25 @@ expect_etrn(workspace_trip_etrn_confirmed_snapshot($wrongTitle,$checking)===$che
 $verifying=array_replace($recipient,['id'=>$t3,'status'=>'verifying']);
 expect_etrn(workspace_trip_etrn_status(['state'=>'d-wait-consignee-sign','titles'=>[$initial,$verifying]])['label']==='На проверке · Т3',
     'Use the actual title receiving provider validation');
+$linked=['phase'=>'linked','document_id'=>$transportation,'transportation_id'=>$transportation,'title_id'=>$t1,
+    'etrn_uid'=>null,'document_input'=>wjson(['draftProvider'=>'kontur'])];
+$providerDetail=['transportationInfo'=>['id'=>$transportation,'status'=>'WaybillReceptionRejected'],
+    'docflow'=>['titles'=>[['id'=>$t1,'type'=>'consignorReceptionTitle','status'=>'signed']]]];
+$providerRecord=['detail'=>wjson($providerDetail),'source_modified'=>'2026-12-24 07:00:00',
+    'provider_status'=>'WaybillReceptionRejected','etrn_status_snapshot'=>null];
+expect_etrn(workspace_trip_etrn_repeat_mirror_stage($linked,$providerRecord,$t1)['code']==='reception-rejected',
+    'A matching locked provider record confirms refusal');
+$providerDetail['docflow']['titles'][0]['id']=$t3;
+$providerRecord['detail']=wjson($providerDetail);
+expect_etrn(workspace_trip_etrn_repeat_mirror_stage($linked,$providerRecord,$t1)===null,
+    'An older refusal cannot confirm repeat after the provider initial title changes');
+expect_etrn(workspace_trip_etrn_repeat_mirror_stage($linked,$providerRecord,$t3)['code']==='reception-rejected',
+    'A previously confirmed provider title can replace the locally stored draft title');
+$providerRecord['provider_status']='OnTheWay';
+expect_etrn(workspace_trip_etrn_repeat_mirror_stage($linked,$providerRecord,$t3)===null,
+    'A disagreement between the latest summary and raw detail cannot confirm repeat');
+$providerRecord['provider_status']='WaybillReceptionRejected';
+$providerRecord['etrn_status_snapshot']=wjson(['unconfirmed'=>true]);
+expect_etrn(workspace_trip_etrn_repeat_mirror_stage($linked,$providerRecord,$t3)===null,
+    'The unconfirmed mirror cannot authorize repeat even if cached details show a refusal');
 echo "ЭТрН · календарь, массы, валидация и состояния Т1–Т7 проверены.\n";
