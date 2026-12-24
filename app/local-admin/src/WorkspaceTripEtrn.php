@@ -1269,6 +1269,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             throw new ApiError('etrn_not_ready','Черновик можно сохранить при 100% готовности. Сейчас '.$readiness.'%.',422,
                 ['readiness'=>$readiness,'field'=>$invalidFields[0]??$missingFields[0]??null,'preparationRestricted'=>$restricted]);
         }
+        $effective=workspace_trip_etrn_diadoc_with_directives($effective);
         $missing=[];
         $requiredDiadoc=$diadoc ? workspace_trip_etrn_diadoc_required($effective) : [];
         $addressModes=workspace_trip_etrn_address_modes($effective);

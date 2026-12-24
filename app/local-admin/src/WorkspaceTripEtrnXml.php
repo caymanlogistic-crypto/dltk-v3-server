@@ -192,7 +192,17 @@ function workspace_trip_etrn_xml_contract(string $label): array {
     return $details;
 }
 
+const WORKSPACE_ETRN_DEFAULT_DIRECTIVES='Отсутствуют';
+
+function workspace_trip_etrn_diadoc_with_directives(array $fields): array {
+    if (trim($fields['directives']??'')==='') {
+        $fields['directives']=WORKSPACE_ETRN_DEFAULT_DIRECTIVES;
+    }
+    return $fields;
+}
+
 function workspace_trip_etrn_diadoc_xml(array $f): string {
+    $f=workspace_trip_etrn_diadoc_with_directives($f);
     $f+=array_fill_keys(array_keys(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS),'')+['container'=>''];
     $values=$f;
     $addressModes=[];

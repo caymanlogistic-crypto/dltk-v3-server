@@ -302,6 +302,21 @@ expect_draft(isset($pending['loaderInn'],$pending['loadingOwnerName']) && worksp
 $ready=$f;
 $ready['customerContract']='ДЛ-107 от 15.11.2026';
 $contractXml=new DOMDocument();
+foreach ([''=>'Отсутствуют','  '=>'Отсутствуют','Беречь от влаги'=>'Беречь от влаги'] as $entry=>$expected) {
+    $data=new SimpleXMLElement(workspace_trip_etrn_diadoc_xml(array_replace($ready,['directives'=>$entry])));
+    expect_draft((string)$data->xpath('//ConsignorDirectives')[0]['TransportationDirectives']===$expected,
+        'Fill absent directions and preserve entered directions');
+}
+foreach (['',' УкНормПрвз=""'] as $legacyAttribute) {
+    $legacyDirectives='<Файл><Документ><УказГО СвПломба="54"'.$legacyAttribute.'/></Документ></Файл>';
+    $defaultDirectives='<Файл><Документ><УказГО СвПломба="54" УкНормПрвз="Отсутствуют"/></Документ></Файл>';
+    $canonical=workspace_trip_etrn_kontur_business_xml($legacyDirectives,completeMissingDirectives:true);
+    expect_draft($canonical===workspace_trip_etrn_kontur_business_xml($defaultDirectives),
+        'A saved empty directions attribute can be completed during signing');
+    expect_draft($canonical!==workspace_trip_etrn_kontur_business_xml(str_replace('СвПломба="54"','СвПломба="45"',$defaultDirectives))
+        && $canonical!==workspace_trip_etrn_kontur_business_xml(str_replace('Отсутствуют','Беречь от влаги',$defaultDirectives)),
+        'Preserve the checks for explicit directions and neighboring attributes');
+}
 expect_draft($contractXml->loadXML(workspace_trip_etrn_diadoc_xml($ready)),'Generate T1 with numbered contract');
 $contract=new DOMXPath($contractXml);
 expect_draft($contract->evaluate('string(//ForwardingContract/@DocumentNumber)')==='ДЛ-107'
