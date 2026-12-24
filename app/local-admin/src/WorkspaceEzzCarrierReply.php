@@ -56,9 +56,12 @@ function workspace_ezz_reply_details(array $reply): array {
         'driverDetails'=>$reply['driverDetails']??[]];
 }
 
+const WORKSPACE_EZZ_REPLY_MISSING_DETAILS_SQL="transport_details IS NULL OR transport_details->'$.driverDetails' IS NULL
+    OR (JSON_TYPE(transport_details->'$.driverDetails')='OBJECT' AND transport_details->'$.driverDetails.licenseDate' IS NULL)";
+
 function workspace_ezz_reply_pending_details(int $recordId,?string $titleId): array {
     if (!$titleId) return [];
-    $pending=wquery("SELECT transport_details IS NULL OR transport_details->'$.driverDetails' IS NULL AS transport,
+    $pending=wquery("SELECT (".WORKSPACE_EZZ_REPLY_MISSING_DETAILS_SQL.") AS transport,
         signed_at IS NULL AS signingTime FROM trip_ezz_carrier_replies WHERE record_id=? AND title_id=?",
         [$recordId,$titleId])->fetch();
     return array_filter($pending ?: []);
@@ -123,7 +126,8 @@ function workspace_ezz_reply_parse(string $xml,string $senderTitle): array {
         'license'=>workspace_ezz_driver_license((string)$driver['СерВУ'].(string)$driver['НомВУ']),
         'phones'=>$phones,
         'driverDetails'=>$fio && count($fio)===1 ? ['phones'=>$phones,
-            'licenseSeries'=>trim((string)$driver['СерВУ']),'licenseNumber'=>trim((string)$driver['НомВУ'])] : [],
+            'licenseSeries'=>trim((string)$driver['СерВУ']),'licenseNumber'=>trim((string)$driver['НомВУ']),
+            'licenseDate'=>trim((string)$driver['ДатаВыдВУ'])] : [],
         'tractor'=>$singleTractor ? (string)$vehicles->ТС['РегНомер'] : '',
         'trailer'=>$singleVehicleGroup && $trailers<=1 ? (string)($vehicles->Прицеп['РегНомер']??'') : null,
         'transport'=>$transport,

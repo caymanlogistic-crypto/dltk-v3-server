@@ -62,6 +62,16 @@ expect_etrn(workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assigned
     'A hidden driver or vehicle does not expose T2 values.');
 [$limited]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,true,false,false,false);
 expect_etrn($limited===['driver'=>'Другой Тестовый Водитель'],'Respect phone and driver-document permissions.');
+$signedVehicles['driverDetails']['licenseDate']='15.06.2024';
+[$signedDate,$clear]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,true,false,true,true);
+expect_etrn($signedDate['driverLicenseDate']==='2024-06-15' && in_array('driverLicenseDate',$clear,true),
+    'Replace a previous driver’s date with the date from the signed reply.');
+[$limited]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,true,false,true,false);
+expect_etrn(!isset($limited['driverLicenseDate']),'Apply the existing licence permissions to the signed date.');
+$signedVehicles['driverDetails']['licenseDate']='31.02.2024';
+[$invalidDate]=workspace_trip_etrn_signed_dispatch_fields($signedVehicles,$assignedTransport,true,false,true,true);
+expect_etrn(!isset($invalidDate['driverLicenseDate']) && $invalidDate['driverLicenseNumber']==='000123',
+    'Ignore an invalid signed date and retain the other valid licence fields.');
 $signedVehicles['driverDetails']=['licenseSeries'=>'9900'];
 $assignedTransport['driver']='Другой Тестовый Водитель';
 $assignedTransport['driverLicenseSeries']='7700';

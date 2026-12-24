@@ -846,7 +846,9 @@ function workspace_trip_etrn_ezz_sources(array $table,int $recordId,array $field
     }
     if (($selected['assignment']['inn']??'')!==$fields['carrierInn']
         || ($own && workspace_ezz_candidate_key($selected)!==workspace_ezz_candidate_key($own))) return [];
-    if (isset($details['driverDetails']) || !workspace_ezz_synced_status_available()) return $details;
+    // Older saved replies can have the licence number but omit the date that is present in the archive.
+    $driverDetails=$details['driverDetails']??null;
+    if ($driverDetails===[] || isset($driverDetails['licenseDate']) || !workspace_ezz_synced_status_available()) return $details;
     $ids=array_map('integration_diadoc_id',[$selected['box'],$selected['message'],$selected['entity']]);
     if (!in_array(null,$ids,true)) {
         $archive=wquery("SELECT t.box_id,t.message_id,t.entity_id,t.state,t.reply_confirmed,m.archive_version
@@ -947,7 +949,14 @@ function workspace_trip_etrn_signed_dispatch_fields(array $signed,array $fields,
                 break;
             }
         }
-        if ($documentsVisible && count($license)===2) $result+=$license;
+        if ($documentsVisible && count($license)===2) {
+            $date=(string)($driverDetails['licenseDate']??'');
+            if (preg_match('/^([0-9]{2})\.([0-9]{2})\.([0-9]{4})$/D',$date,$parts)) {
+                $date=$parts[3].'-'.$parts[2].'-'.$parts[1];
+            }
+            if (workspace_trip_move_date_valid($date)) $license['driverLicenseDate']=$date;
+            $result+=$license;
+        }
     }
     if (!$vehiclesVisible) return [$result,$changed];
     foreach (['tractor'=>'vehicle','trailer'=>'trailer'] as $side=>$prefix) {

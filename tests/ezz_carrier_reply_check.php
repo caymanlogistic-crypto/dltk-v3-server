@@ -15,7 +15,7 @@ $xml=<<<'XML'
   <Документ КНД="1110362">
     <ИдИнфГО ИдФайлИнфГО="ON_ZAKZVGO_TRAINING"/>
     <СодИнфПрв СодОпер="1">
-      <СвВодит СерВУ="7700" НомВУ="187500">
+      <СвВодит СерВУ="7700" НомВУ="187500" ДатаВыдВУ="15.06.2024">
         <Тлф>+79000001875</Тлф>
         <ФИО Фамилия="Учебный" Имя="Рейс" Отчество="Испытатель"/>
       </СвВодит>
@@ -32,7 +32,9 @@ $reply=workspace_ezz_reply_parse($xml,$title);
 check_ezz_reply($reply['state']==='accepted' && $reply['name']==='Учебный Рейс Испытатель','Expected one driver.');
 check_ezz_reply($reply['license']==='7700187500' && $reply['phones']===['+79000001875'],'Expected driver identifiers.');
 check_ezz_reply(workspace_ezz_reply_details($reply)['driverDetails']===['phones'=>['+79000001875'],
-    'licenseSeries'=>'7700','licenseNumber'=>'187500'],'Retain separate driver license parts for T1.');
+    'licenseSeries'=>'7700','licenseNumber'=>'187500','licenseDate'=>'15.06.2024'],'Retain the driver license fields for T1.');
+$withoutDate=workspace_ezz_reply_parse(str_replace(' ДатаВыдВУ="15.06.2024"','',$xml),$title);
+check_ezz_reply($withoutDate['driverDetails']['licenseDate']==='','A signed reply can omit the license date.');
 check_ezz_reply(workspace_ezz_driver_license('аб 123456')==='АБ123456'
     && workspace_ezz_driver_license('АБ-123456')!==workspace_ezz_driver_license('ВГ 123456'),
     'Preserve the letters of the driver-license series.');
