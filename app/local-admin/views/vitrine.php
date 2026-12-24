@@ -373,7 +373,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz && isset($currentTable['id'])):
       require_once __DIR__.'/../src/WorkspaceTripEtrn.php';
       if (workspace_trip_etrn_can_view($currentTable)): ?>
-      <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-etrn.js?v=98')) ?>"></script>
+      <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-etrn.js?v=100')) ?>"></script>
       <?php endif; ?>
   <?php endif; ?>
   <?php endif; ?>

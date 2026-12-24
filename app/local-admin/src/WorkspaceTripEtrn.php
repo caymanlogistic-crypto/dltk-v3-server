@@ -14,6 +14,7 @@ require_once __DIR__.'/WorkspaceTripEtrnDiadoc.php';
 require_once __DIR__.'/WorkspaceTripEtrnKontur.php';
 require_once __DIR__.'/WorkspaceTripEtrnKonturSend.php';
 require_once __DIR__.'/WorkspaceTripEtrnSigning.php';
+require_once __DIR__.'/WorkspaceTripEtrnRepeat.php';
 
 const WORKSPACE_ETRN_ISSUERS=['dltk'=>'ДЛТК','client'=>'Клиент'];
 const WORKSPACE_ETRN_INCOMING_ONLY='Ожидаем входящую ЭТрН';
@@ -162,6 +163,11 @@ function workspace_trip_etrn_mirror_candidates(array $records,bool $forCargo=fal
             detail->>'$.transportationInfo.orderDocument.number' AS order_number,
             LOWER(detail->>'$.transportationInfo.mintransStatus.id') AS etrn_uid";
     $active="detail IS NOT NULL AND COALESCE(LOWER(summary->>'$.status'),'')<>'draftdeleted'";
+    if (workspace_trip_etrn_repeat_available()) {
+        $active.=" AND NOT EXISTS (SELECT 1 FROM trip_etrn_previous_documents previous
+            WHERE previous.box_id=kontur_logistics_transportations.box_id
+                AND previous.transportation_id=kontur_logistics_transportations.transportation_id)";
+    }
     $indexed=workspace_trip_etrn_mirror_lookup_indexed();
     $longKeys=array_filter($keys,static fn($key): bool=>mb_strlen((string)$key)>191);
     if ($indexed && !$longKeys) {
@@ -732,7 +738,7 @@ function workspace_trip_etrn_prefilled_fields(array $fields,array $prefilled,arr
 }
 
 function workspace_trip_etrn_view(array $table,array $record,?array &$draftSources=null,bool $refreshParties=false,?array $projection=null,
-    ?array &$directoryCache=null,bool $loadContracts=true): array {
+    ?array &$directoryCache=null,bool $loadContracts=true,?array &$resolvedDocument=null): array {
     $doc=$projection===null ? workspace_trip_etrn_document((int)$record['id']) : $projection['doc'];
     $clientNames=$projection===null ? workspace_trip_etrn_client_names($table,[(int)$record['id']]) : null;
     if ($projection===null && in_array($doc['phase']??null,[null,'local','discarded'],true)) {
@@ -743,6 +749,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     }
     $incomingOnly=$projection['incomingOnly']??workspace_trip_etrn_incoming_only($table,$record,$clientNames);
     if ($incomingOnly && !in_array($doc['phase']??null,['external','linked'],true)) $doc=null;
+    $resolvedDocument=$doc;
     $owner=$projection['owner']??workspace_trip_etrn_owner($table,$record,$incomingOnly,($doc['phase']??null)==='external');
     if ($owner==='unknown' && ($doc['phase']??null)==='external') $owner='client';
     $trip=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
@@ -1100,6 +1107,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
         'stage'=>$stage,'statusLabel'=>isset($stage['code']) || $incomingOnly && $doc===null && !$cancelled ? $cell['label']
             : workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
+        'repeatToken'=>$projection===null ? workspace_trip_etrn_repeat_token($doc,$stage,$canDraft) : null,
+        'previousDocuments'=>$projection===null ? workspace_trip_etrn_previous_documents((int)$record['id']) : [],
         'statusCell'=>$cell,
         'fields'=>(object)$fields,'requiredRules'=>(object)$rules,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,
         'preparationReadiness'=>$readiness,
@@ -1739,6 +1748,7 @@ function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $
     workspace_role_matrix_require('trip.etrn');
     $body=wbody();
     json_response(workspace_with_access_snapshot(static fn()=>match($body['intent']??null) {
+        'repeat'=>workspace_trip_etrn_repeat($table,$record,$body),
         'validatePreparation'=>workspace_trip_etrn_validate_preparation($table,$record,$body),
         'suggestEdoAddress'=>workspace_trip_etrn_suggest_edo_address($table,$record,$body,$suggestAddress),
         'checkEdoAddress'=>workspace_trip_etrn_check_edo_address($table,$record,$body,$readEdoAddress,$suggestAddress,$findAddressByFias),
