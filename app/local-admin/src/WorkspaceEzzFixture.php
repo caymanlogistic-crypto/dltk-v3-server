@@ -73,13 +73,24 @@ function workspace_ezz_record_observation(array $document,array $provider): void
     if ((int)$provider['revision']<=(int)$document['revision']) return;
     $recordId=(int)$document['record_id'];
     $reference=workspace_ezz_reference($provider);
+    $payload=$provider['payload_json'];
+    $version=workspace_ezz_version($payload);
+    $eventReference=$reference;
+    if ($document['state']===null && $provider['state']==='draft') {
+        $superseded=workspace_ezz_version($document['payload_json'])['source']['replacement']['supersededPrior']
+            ?? $version['source']['replacement']['supersededPrior']??null;
+        if ($superseded!==null) $eventReference['supersededPrior']=$superseded;
+    }
+    if (isset($version['source']['replacement']['supersededPrior'])) {
+        unset($version['source']['replacement']['supersededPrior']);
+        $payload=workspace_ezz_version_json($version);
+    }
     wquery('UPDATE trip_ezz_documents SET revision=?,state=?,payload_json=?,pending_json=NULL,send_pending_json=NULL,status_checked_at=NULL,
         box_id=?,message_id=?,entity_id=?,title_id=?,external_uuid=?,reason=? WHERE record_id=?',
-        [$provider['revision'],$provider['state'],$provider['payload_json'],...array_values($reference),$provider['reason'],$recordId]);
+        [$provider['revision'],$provider['state'],$payload,...array_values($reference),$provider['reason'],$recordId]);
     wquery('INSERT INTO trip_ezz_transitions (record_id,revision,state,reference_json,reason) VALUES (?,?,?,?,?)',
-        [$recordId,$provider['revision'],$provider['state'],wjson($reference),$provider['reason']]);
+        [$recordId,$provider['revision'],$provider['state'],wjson($eventReference),$provider['reason']]);
     if ($provider['state']==='draft') {
-        $version=workspace_ezz_version($provider['payload_json']);
         $choice=$version['source']['contractChoice']??null;
         if ($choice && isset($document['pending_json'])
             && (workspace_ezz_version($document['pending_json'])['source']['contractChoice']??null)==$choice) {

@@ -9,6 +9,14 @@ function ezz_defaults_assert(bool $passed,string $message): void {
     if (!$passed) throw new RuntimeException($message);
 }
 
+foreach (glob(__DIR__.'/../app/local-admin/src/WorkspaceEzz*.php') as $path) {
+    $module=file_get_contents($path);
+    ezz_defaults_assert(!preg_match('/\b(?:UPDATE\s+|(?:DELETE\s+FROM|REPLACE\s+INTO|TRUNCATE\s+TABLE)\s+)trip_ezz_transitions\b/i',$module),
+        basename($path).' must append EZZ audit events without rewriting existing rows.');
+    ezz_defaults_assert(!preg_match('/\b(?:DELETE\s+FROM|REPLACE\s+INTO|TRUNCATE\s+TABLE)\s+trip_ezz_carrier_replies\b/i',$module),
+        basename($path).' must reset the existing carrier reply row with UPDATE.');
+}
+
 ezz_defaults_assert(workspace_ezz_preview_allowed(true,false)
     && !workspace_ezz_preview_allowed(false,false)
     && !workspace_ezz_preview_allowed(true,true)
