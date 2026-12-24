@@ -267,7 +267,7 @@ function workspace_trip_etrn_kontur_prepare_send(array $table,array $record,arra
                 throw new ApiError('etrn_send','Подписант черновика отличается от представителя по МЧД. Сверьте подписанта в черновике.',422);
             }
         }
-        $userXml=workspace_trip_etrn_diadoc_xml($fields+['container'=>$input['container']]);
+        $userXml=workspace_trip_etrn_diadoc_xml($fields+['container'=>$input['container']],$input['ownershipGrounds']??[]);
         $userXml=workspace_trip_etrn_kontur_signer_xml($userXml,$doc['box_id'],$profile);
         $generated=$request('generate',['doc'=>$doc,'xml'=>$userXml,'observers'=>$input['observerParties']??[]]);
         $title=workspace_trip_etrn_kontur_submission($generated,$fields['consignorEdo'],$identity['inn'],$doc['operation_id']);

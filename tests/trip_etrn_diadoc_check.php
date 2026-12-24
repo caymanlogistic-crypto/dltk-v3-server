@@ -51,6 +51,30 @@ foreach (['Нет','Да'] as $forwarder) {
     if ($schema) expect_draft($document->schemaValidate($schema),'Published UserDataXsd validates the result');
 }
 
+$rentedVehicles=array_replace($f,['vehicleOwnership'=>'3','trailerOwnership'=>'4']);
+$ground=[
+    'document'=>['DocumentName'=>'Учебный договор','DocumentNumber'=>'QA-RENT-1','DocumentDate'=>'15.06.2024'],
+    'parties'=>[['Inn'=>'7701234567']],
+];
+$ownershipGrounds=[
+    'vehicle'=>['plate'=>$f['vehicle'],'ownership'=>'3','leasingGrounds'=>[$ground]],
+    'trailer'=>['plate'=>$f['trailer'],'ownership'=>'4','leasingGrounds'=>[$ground]],
+];
+$document=new DOMDocument();
+expect_draft($document->loadXML(workspace_trip_etrn_diadoc_xml($rentedVehicles,$ownershipGrounds)),'Rental XML');
+$xpath=new DOMXPath($document);
+expect_draft($xpath->evaluate('string(//Vehicle/LeasingOrRentGrounds/LeasingOrRentGround/@DocumentNumber)')==='QA-RENT-1'
+    && $xpath->evaluate('string(//Trailer/LeasingOrRentGrounds/LeasingOrRentGround/PartiesRequisites/PartiesRequisite/@Inn)')==='7701234567',
+    'Rental and lease documents are attached to the matching equipment');
+if ($schema) expect_draft($document->schemaValidate($schema),'Published UserDataXsd validates the rental documents');
+try {
+    workspace_trip_etrn_diadoc_xml(array_replace($rentedVehicles,['vehicle'=>'Т975ВК997']),$ownershipGrounds);
+    throw new RuntimeException('Unexpected acceptance of a different tractor');
+} catch (ApiError $error) {
+    expect_draft($error->publicCode==='etrn_field' && ($error->details['field']??null)==='vehicleOwnership',
+        'Changing the tractor invalidates the signed rental basis');
+}
+
 $withoutPhones=array_replace($f,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,WORKSPACE_ETRN_PHONE_NOT_SPECIFIED),[
     'loaderMode'=>'2','loaderName'=>'Учебный исполнитель','loaderInn'=>'7707083893',
     'loadingOwnerMode'=>'2','loadingOwnerName'=>'Учебный владелец','loadingOwnerInn'=>'7721581040',

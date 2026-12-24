@@ -659,7 +659,8 @@ function workspace_trip_etrn_phone_values(array $values,array $fields): array {
 }
 
 function workspace_trip_etrn_draft_readiness(array $fields,array $effective,array $confirmation,string $ownInn,
-    ?array &$invalidFields=null,?array &$missingFields=null,?bool &$restricted=null,?array $confirmedAddresses=null): int {
+    ?array &$invalidFields=null,?array &$missingFields=null,?bool &$restricted=null,?array $confirmedAddresses=null,
+    array $ownershipGrounds=[]): int {
     $visible=$fields;
     $fields+=array_fill_keys(array_keys(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS),[]);
     foreach ($fields as $name=>&$field) {
@@ -668,6 +669,15 @@ function workspace_trip_etrn_draft_readiness(array $fields,array $effective,arra
     }
     unset($field);
     $readiness=workspace_trip_etrn_readiness($fields,$effective,$ownInn,$invalidFields,$missing,$confirmedAddresses);
+    $grounds=workspace_trip_etrn_matching_ownership_grounds($effective,$ownershipGrounds);
+    foreach (['vehicle','trailer'] as $name) {
+        $field=$name.'Ownership';
+        if (!empty($effective[$name]) && workspace_trip_etrn_vehicle_requires_grounds($effective[$field]??'')
+            && !isset($grounds[$name])) {
+            if (!in_array($field,$invalidFields,true)) $invalidFields[]=$field;
+            $readiness=min($readiness,99);
+        }
+    }
     $missingFields=array_values(array_intersect($missing,array_keys($visible)));
     $restricted=count($missingFields)!==count($missing);
     return $readiness;
@@ -703,7 +713,7 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     [$effective,,$confirmation]=workspace_trip_etrn_draft_values($fields,$sources,$manualSources,$draftSources['saved'],
         $draftSources['documentInput'],$edits);
     $readiness=workspace_trip_etrn_draft_readiness($fields,$effective,$confirmation,workspace_trip_etrn_identity()['inn'],
-        $invalidFields,$missingFields,$restricted,$draftSources['confirmedAddresses']);
+        $invalidFields,$missingFields,$restricted,$draftSources['confirmedAddresses'],$draftSources['ownershipGrounds']);
     if ($invalidEdits) {
         if (array_diff($invalidEdits,WORKSPACE_ETRN_SIGNING_TIME_FIELDS)) $readiness=min($readiness,99);
         $invalidFields=array_values(array_unique([...$invalidFields,...$invalidEdits]));
@@ -782,9 +792,10 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $pending=($doc['phase']??null)==='pending';
     $pendingAddresses=$pending ? ($documentInput['directoryAddressSources']??null) : null;
     $legacyPending=$pending && $pendingAddresses===null;
+    $ownershipGrounds=[];
     $sources=$loadPreparation ? workspace_trip_etrn_source_values($table,$record,$observerDetails,$routeDetails,$operators,true,
         $sourceLabels,$partyCards,$canDraft && $diadoc && $pending,$directoryCache,$sentEzzFields,$draftDefaults,$addressEntries,
-        $sourceCatalogs) : [];
+        $sourceCatalogs,ownershipGrounds:$ownershipGrounds) : [];
     $businessDefaults=[];
     foreach (['cargoCondition','package','seal','weightMethod'] as $name) {
         if (!$loadPreparation || !$trial) continue;
@@ -998,6 +1009,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $draftSources['contractIdentities']=$contractIdentities;
     $draftSources['saved']=$saved;
     $draftSources['documentInput']=$documentInput??[];
+    $draftSources['ownershipGrounds']=$savedPreparation && isset($documentInput['ownershipGrounds'])
+        ? $documentInput['ownershipGrounds'] : $ownershipGrounds;
     $draftSources['addressEntries']=$addressEntries;
     $draftSources['ordinaryAddresses']=$ordinaryAddresses;
     $confirmedAddresses=[];
@@ -1052,7 +1065,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $restricted=false;
     if ($displayDraftFields) {
         $readiness=workspace_trip_etrn_draft_readiness($fields,array_intersect_key($values,$fields),$requiredConfirmation,
-            workspace_trip_etrn_identity()['inn'],$invalidFields,$missingFields,$restricted,$confirmedAddresses);
+            workspace_trip_etrn_identity()['inn'],$invalidFields,$missingFields,$restricted,$confirmedAddresses,$draftSources['ownershipGrounds']);
     }
     if ($editable) {
         $cell=['label'=>$readiness.'%','fill'=>null,'readiness'=>$readiness];
@@ -1084,6 +1097,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     if ($defaultContract!==null) $defaultSources['customerContract']=$defaultContract;
     $draftSources['defaultSources']=$defaultSources;
     $sourceInputs=[$sources,$manualSources,$observerDetails,$routeDetails];
+    if ($ownershipGrounds) $sourceInputs[]=$ownershipGrounds;
     // Saving a manual value changes the draft, without changing its trip sources.
     $tripTransportDefaults=workspace_trip_etrn_default_transport($sources,[],$appliedCommonDefaults);
     if ($tripTransportDefaults) $sourceInputs[]=$tripTransportDefaults;
@@ -1277,6 +1291,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             $effective=array_replace($effective,array_intersect_key($previousInput['fields'],$visible));
             $pairConfirmation=[];
         }
+        $ownershipGrounds=workspace_trip_etrn_matching_ownership_grounds($effective,$draftSources['ownershipGrounds']);
         $choice=workspace_trip_etrn_contract_selection($form,$effective,$body['contractSelection']??null,$draftSources['contractIdentities'],
             isset($manual['customerContract']) && $manual['customerContract']!==($visible['customerContract']['value']??''));
         $stored=array_replace($stored,$manual);
@@ -1289,7 +1304,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             throw new ApiError('etrn_field','Масса нетто превышает массу брутто.',422,['field'=>'net']);
         }
         $readiness=workspace_trip_etrn_draft_readiness($visible,$effective,$pairConfirmation,$identity['inn'],
-            $invalidFields,$missingFields,$restricted,$draftSources['confirmedAddresses']);
+            $invalidFields,$missingFields,$restricted,$draftSources['confirmedAddresses'],$ownershipGrounds);
         if ($readiness!==100) {
             throw new ApiError('etrn_not_ready','Черновик можно сохранить при 100% готовности. Сейчас '.$readiness.'%.',422,
                 ['readiness'=>$readiness,'field'=>$invalidFields[0]??$missingFields[0]??null,'preparationRestricted'=>$restricted]);
@@ -1319,7 +1334,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             try {
                 $draftFields=$effective;
                 foreach (workspace_trip_etrn_signing_time_errors($effective) as $name=>$issue) $draftFields[$name]='';
-                $diadocXml=workspace_trip_etrn_diadoc_xml($draftFields+['container'=>$form['container']]);
+                $diadocXml=workspace_trip_etrn_diadoc_xml($draftFields+['container'=>$form['container']],$ownershipGrounds);
                 if ($draftFields!==$effective) $missing[]='Время погрузки';
             } catch (ApiError $error) {
                 if ($error->publicCode!=='etrn_field') throw $error;
@@ -1351,6 +1366,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             'fields'=>$konturReady ? $draftFields : (($next==='local' || !$missing) ? $effective : null),
             'observerParties'=>$observerDetails,'container'=>$form['container'],'fixedTractor'=>true,
             'directoryAddressSources'=>[]];
+        if ($ownershipGrounds) $documentInput['ownershipGrounds']=$ownershipGrounds;
         if ($identity['demo']) $documentInput['commonDefaults']=$previousInput['commonDefaults']??[];
         foreach (['origin','destination'] as $side) {
             if (($sources[$side]??'')==='') continue;

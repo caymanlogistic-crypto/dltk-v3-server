@@ -507,8 +507,9 @@ function workspace_trip_etrn_vehicle_sources(array $table,array $values,array $l
 function workspace_trip_etrn_source_values(array $table,array $record,?array &$observerDetails=null,?array &$routeDetails=null,
     ?array &$operators=null,bool $diadoc=false,?array &$sourceLabels=null,?array &$partyCards=null,bool $freshObservers=false,
     ?array &$directoryCache=null,?array &$sentEzzFields=null,?array &$draftDefaults=null,?array &$addressEntries=null,
-    ?array &$sourceCatalogs=null): array {
+    ?array &$sourceCatalogs=null,?array &$ownershipGrounds=null): array {
     $addressEntries=[];
+    $ownershipGrounds=[];
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $links=vitrine_catalog_links($table);
     $references=wquery('SELECT field_key,entry_id FROM record_references WHERE record_id=?',[$record['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -784,6 +785,11 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
                 }
             }
             $fields=array_replace($fields,$confirmed);
+            foreach (['tractor'=>'vehicle','trailer'=>'trailer'] as $side=>$name) {
+                if (isset($confirmed[$name.'Ownership']) && !empty($signed[$side]['leasingGrounds'])) {
+                    $ownershipGrounds[$name]=array_intersect_key($signed[$side],array_flip(['plate','ownership','leasingGrounds']));
+                }
+            }
             foreach ($confirmed as $name=>$value) {
                 $sourceLabels[$name]='Т2 ЭЗЗ';
                 unset($sourceCatalogs[$name]);
@@ -846,9 +852,16 @@ function workspace_trip_etrn_ezz_sources(array $table,int $recordId,array $field
     }
     if (($selected['assignment']['inn']??'')!==$fields['carrierInn']
         || ($own && workspace_ezz_candidate_key($selected)!==workspace_ezz_candidate_key($own))) return [];
-    // Older saved replies can have the licence number but omit the date that is present in the archive.
+    // Older saved replies may omit fields that are present in the signed archive.
     $driverDetails=$details['driverDetails']??null;
-    if ($driverDetails===[] || isset($driverDetails['licenseDate']) || !workspace_ezz_synced_status_available()) return $details;
+    $missingGrounds=false;
+    foreach (['tractor','trailer'] as $side) {
+        if (in_array($details[$side]['ownership']??null,['3','4','5'],true) && !isset($details[$side]['leasingGrounds'])) {
+            $missingGrounds=true;
+        }
+    }
+    if ((!$missingGrounds && ($driverDetails===[] || isset($driverDetails['licenseDate'])))
+        || !workspace_ezz_synced_status_available()) return $details;
     $ids=array_map('integration_diadoc_id',[$selected['box'],$selected['message'],$selected['entity']]);
     if (!in_array(null,$ids,true)) {
         $archive=wquery("SELECT t.box_id,t.message_id,t.entity_id,t.state,t.reply_confirmed,m.archive_version
