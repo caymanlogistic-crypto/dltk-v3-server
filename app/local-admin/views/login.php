@@ -8,6 +8,7 @@ $path = static fn(string $value): string => $escape(app_url_path($value));
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <?php require __DIR__.'/favicon.php'; ?>
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="app-base-path" content="<?= $escape(runtime_config()['APP_BASE_PATH']) ?>">
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+putenv('DLTK_CONFIG_FILE='.__DIR__.'/../config/runtime.example.ini');
 require __DIR__.'/../app/local-admin/src/bootstrap.php';
 
 function access_page_check(bool $ok,string $label): void {
@@ -44,4 +45,9 @@ $recovery=ob_get_clean();
 access_page_check(str_contains($recovery,'Сеанс Витрины изменился')
     && str_contains($recovery,'href="/dltk-v3/vitrine?catalog=clients"')
     && str_contains($recovery,'data-vitrine-catalog'), 'Existing embedded tab recovery');
+foreach ([$denied,$recovery] as $page) {
+    access_page_check(substr_count($page,'rel="icon" href="/dltk-v3/assets/favicon-cargo.ico"')===1
+        && substr_count($page,'rel="icon" href="/dltk-v3/assets/favicon-cargo.svg"')===1,
+        'One cargo icon per format under the application prefix');
+}
 echo "Workspace access page checks passed\n";
