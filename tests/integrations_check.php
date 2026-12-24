@@ -32,6 +32,7 @@ $config=$directory.'/runtime.ini';
 $settings=[
     'APP_URL'=>'http://127.0.0.1:10080','WS_URL'=>'ws://127.0.0.1:10081',
     'DB_NAME'=>'unused','DB_USER'=>'unused','DB_PASSWORD'=>'','PRIVATE_DIR'=>str_replace('\\','/',$directory),
+    'ONEC_LIVE_ALLOWED_URL'=>'https://allowed-onec.example/accforward/odata/standard.odata/',
 ];
 file_put_contents($config,"[workspace]\n".implode("\n",array_map(
     static fn(string $name,string $value): string=>$name.'="'.$value.'"',array_keys($settings),array_values($settings))));
@@ -329,6 +330,24 @@ try {
     $liveEndpoint=integration_onec_parameters(INTEGRATION_ONEC_LIVE_PROVIDER);
     verify($liveEndpoint['transport']==='direct' && $liveEndpoint['url']!==INTEGRATION_ONEC_URL
         && str_starts_with($liveEndpoint['url'],'https://'),'Live 1C uses its own HTTPS publication independently of demo VPN');
+    $liveUrl=$settings['ONEC_LIVE_ALLOWED_URL'];
+    $savedAddress=integrations_save(INTEGRATION_ONEC_LIVE_PROVIDER,$live['version'],true,['apiUrl'=>rtrim($liveUrl,'/')]);
+    verify(integrations_status(INTEGRATION_ONEC_LIVE_PROVIDER,$savedAddress)['saved']['apiUrl']
+        && integrations_reveal(INTEGRATION_ONEC_LIVE_PROVIDER,'apiUrl',$savedAddress['version'])===$liveUrl
+        && integration_onec_parameters(INTEGRATION_ONEC_LIVE_PROVIDER)['url']===$liveUrl
+        && integration_onec_parameters('onec-demo')['url']===INTEGRATION_ONEC_URL,
+        'Live 1C saves the normalized approved URL and demo retains its route');
+    foreach (['http://allowed-onec.example/accforward/odata/standard.odata/',
+        'https://other.invalid/accforward/odata/standard.odata/',
+        'https://allowed-onec.example:444/accforward/odata/standard.odata/',
+        $liveUrl.'?x=1',str_replace('/accforward/','/../',$liveUrl)] as $rejectedUrl) {
+        try {
+            integrations_save(INTEGRATION_ONEC_LIVE_PROVIDER,$savedAddress['version'],true,['apiUrl'=>$rejectedUrl]);
+            throw new RuntimeException('An unapproved live OData URL was saved');
+        } catch (ApiError $error) { verify($error->httpStatus===422,'An unapproved endpoint returns validation error'); }
+    }
+    verify(integrations_reveal(INTEGRATION_ONEC_LIVE_PROVIDER,'apiUrl',$savedAddress['version'])===$liveUrl,
+        'Rejected edits preserve the stored live publication');
     $kontur=integrations_save(INTEGRATION_KONTUR_PROVIDER,0,false,['apiKey'=>$fakeApiKey]);
     $konturStatus=integrations_status(INTEGRATION_KONTUR_PROVIDER,$kontur);
     verify($konturStatus['saved']['apiKey'] && !$konturStatus['enabled']

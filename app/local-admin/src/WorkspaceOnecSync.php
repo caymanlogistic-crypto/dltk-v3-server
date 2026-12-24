@@ -350,9 +350,8 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
         $provider=onec_sync_provider();
         $documentStart=onec_sync_document_start($initialDate);
         if ($documentStart===null) return 'awaiting_initial_import';
-        $parameters=integration_onec_parameters($provider);
-        // Keep only the routing mode and public endpoint in the import journal.
-        $journalParameters=array_intersect_key($parameters,array_flip(['url','transport','proxyPort','provider']))
+        $route=integration_onec_sync_route($provider);
+        $journalParameters=$route
             +['operation'=>'sync','method'=>'GET','odataLogin'=>'','documentStart'=>$documentStart];
         $id=onec_sync_claim($journalParameters,$initialDate!==null);
         if ($id===null) return 'idle';
@@ -363,6 +362,10 @@ function onec_sync_run(?callable $transport=null, ?string $initialDate=null): st
         };
         $progress();
         $keys=integrations_enabled_keys($provider);
+        $parameters=integration_onec_parameters($provider,$keys);
+        if ($parameters['url']!==($route['url']??null)) {
+            throw new IntegrationServiceError('configuration','Адрес OData изменился во время запуска. Повторите загрузку.');
+        }
         $fetch=static function (string $resource,string $path) use ($transport,$keys,$parameters): array {
             $results=($transport??'integration_onec_http')([$resource=>$parameters['url'].$path],$keys,
                 $parameters['proxyPort']??null,$parameters['transport']);

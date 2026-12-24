@@ -116,10 +116,13 @@ function onec_receivables_postings(iterable $source,array $accounts): array {
     return $balances;
 }
 
-function onec_receivables_fetch(DateTimeImmutable $balanceAt,array &$checks,?callable $transport=null): array {
+function onec_receivables_fetch(DateTimeImmutable $balanceAt,array &$checks,?callable $transport=null,?string $expectedUrl=null): array {
     $provider=onec_sync_provider();
-    $parameters=integration_onec_parameters($provider);
     $keys=integrations_enabled_keys($provider);
+    $parameters=integration_onec_parameters($provider,$keys);
+    if ($expectedUrl!==null && $parameters['url']!==$expectedUrl) {
+        throw new IntegrationServiceError('configuration','Адрес OData изменился во время запуска. Повторите загрузку.');
+    }
     $fetch=static function (string $resource,string $path) use ($transport,$keys,$parameters): array {
         $responses=($transport??'integration_onec_http')([$resource=>$parameters['url'].$path],$keys,
             $parameters['proxyPort']??null,$parameters['transport']);
