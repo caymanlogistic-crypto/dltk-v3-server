@@ -12,32 +12,36 @@ function workspace_ezz_replacement_number(string $container,array $existing): st
     }
 }
 
-function workspace_ezz_replacement_form_number(array $trip,array $fields,?array $saved,array $previous,array $refusedNumbers=[]): array {
+function workspace_ezz_replacement_form_number(array $trip,array $fields,?array $saved,array $previous,array $refusedTitles=[]): array {
     $container=trim((string)($trip['values']['H']??''));
     $container=vitrine_container_input($container) ?: $container;
     $sender=workspace_ezz_archive_guid($fields['shipperBox']);
     $number=$fields['number'];
     $stamp=$saved['source']??[];
-    $existing=array_map('strval',array_column($previous,'number'));
-    if ($sender!==null) array_push($existing,...workspace_ezz_existing_numbers($trip,$sender,$number,$container));
-    $duplicate=workspace_ezz_match_numbers($existing,$number,$container,$refusedNumbers);
+    $reserved=array_map('strval',array_column($previous,'number'));
+    $otherTitles=array_filter($previous,static fn(array $candidate): bool=>!isset($refusedTitles[workspace_ezz_candidate_key($candidate)]));
+    $existing=array_map('strval',array_column($otherTitles,'number'));
+    if ($sender!==null) array_push($existing,...workspace_ezz_existing_numbers($trip,$sender,$number,$container,$refusedTitles));
+    $duplicate=workspace_ezz_match_numbers($reserved,$number,null)??workspace_ezz_match_numbers($existing,$number,$container);
     $automatic=!$saved || $number==='' || (array_key_exists('replacementNumber',$stamp)
         ? $number===$stamp['replacementNumber']
         : ($number===($stamp['planDefaults']['number']??null)
             || preg_match('/^'.preg_quote($container,'/').'_[0-9]{14}$/iD',$number)));
     if ($automatic && (!$saved || $number==='' || $duplicate==='number')) {
-        $number=workspace_ezz_replacement_number($container,$existing);
-        $duplicate=workspace_ezz_match_numbers($existing,$number,$container,$refusedNumbers);
+        $number=workspace_ezz_replacement_number($container,array_merge($reserved,$existing));
+        $duplicate=workspace_ezz_match_numbers($existing,$number,$container);
     }
     return [$number,$duplicate,$automatic ? $number : null];
 }
 
-function workspace_ezz_refused_numbers(array $selection): array {
-    $refused=array_fill_keys($selection['refused']??[],true);
-    if (!$refused) return [];
-    return array_map(static fn(array $candidate): string=>(string)$candidate['number'],
-        array_filter($selection['previous']??[],static fn(array $candidate): bool=>
-            isset($refused[workspace_ezz_candidate_key($candidate)])));
+function workspace_ezz_refused_titles(array $selection): array {
+    $keys=array_fill_keys($selection['refused']??[],true);
+    $titles=[];
+    foreach ($selection['previous']??[] as $candidate) {
+        $key=workspace_ezz_candidate_key($candidate);
+        if (isset($keys[$key])) $titles[$key]=(string)$candidate['number'];
+    }
+    return $titles;
 }
 
 function workspace_ezz_trip_documents(array $trips,?array &$accepted=null): array {
@@ -373,13 +377,14 @@ function workspace_ezz_historical_discrepancy(array $trip,array $current,array $
 
 function workspace_ezz_supersede(array $document,string $operation,array $initial,bool $fromRefusal=false): void {
     $id=(int)$document['record_id'];
-    $reply=wquery('SELECT title_id,signed_at,application_status,application_message,transport_details
-        FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() ?: null;
-    $previous=['operationId'=>$document['operation_id'],'payload'=>workspace_ezz_document_version($document),
-        'reply'=>$reply];
-    if ($fromRefusal) $previous['repeatedAfterRefusal']=true;
-    wquery("UPDATE trip_ezz_transitions SET reference_json=JSON_SET(reference_json,'$.superseded',CAST(? AS JSON))
-        WHERE record_id=? AND revision=?",[wjson($previous),$id,$document['revision']]);
+    if (!$fromRefusal) {
+        $reply=wquery('SELECT title_id,signed_at,application_status,application_message,transport_details
+            FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() ?: null;
+        $previous=['operationId'=>$document['operation_id'],'payload'=>workspace_ezz_document_version($document),
+            'reply'=>$reply];
+        wquery("UPDATE trip_ezz_transitions SET reference_json=JSON_SET(reference_json,'$.superseded',CAST(? AS JSON))
+            WHERE record_id=? AND revision=?",[wjson($previous),$id,$document['revision']]);
+    }
     wquery('DELETE FROM trip_ezz_carrier_replies WHERE record_id=?',[$id]);
     wquery("UPDATE trip_ezz_documents SET operation_id=?,state=NULL,payload_json=?,pending_json=NULL,
         send_pending_json=NULL,status_checked_at=NULL,box_id=NULL,message_id=NULL,entity_id=NULL,title_id=NULL,

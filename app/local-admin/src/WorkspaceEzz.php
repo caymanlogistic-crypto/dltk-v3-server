@@ -326,8 +326,7 @@ function workspace_ezz_history(int $recordId,int $revision): array {
             AND reply.title_id=JSON_UNQUOTE(JSON_EXTRACT(transition.reference_json,'$.titleId'))
         WHERE transition.record_id=? AND transition.revision<=? AND transition.revision>COALESCE((
             SELECT MAX(prior.revision) FROM trip_ezz_transitions prior WHERE prior.record_id=transition.record_id
-                 AND prior.reference_json->'$.superseded' IS NOT NULL
-                 AND prior.reference_json->'$.superseded.repeatedAfterRefusal' IS NULL),0)
+                 AND prior.reference_json->'$.superseded' IS NOT NULL),0)
         ORDER BY transition.revision",[$recordId,$revision])->fetchAll();
     $prior=array_column($events,'state','revision');
     $firstRevision=(int)($events[0]['revision']??0);
@@ -428,7 +427,7 @@ function workspace_ezz_endpoint(string $method): never {
             $previous=array_map('strval',array_column($selection['previous']??[],'number'));
             $result['duplicate']=workspace_ezz_match_numbers($previous,$data['number'],null)
                 ?? workspace_ezz_duplicate($trip,$data['number'],$data['shipperBox']==='' ? workspace_ezz_sender()
-                    : ['boxId'=>$data['shipperBox']],workspace_ezz_refused_numbers($selection));
+                    : ['boxId'=>$data['shipperBox']],workspace_ezz_refused_titles($selection));
         }
         json_response($result);
     }
@@ -516,7 +515,7 @@ function workspace_ezz_endpoint(string $method): never {
     $duplicate=$replacementNumber=null;
     if ($replacementForm) {
         [$fields['number'],$duplicate,$replacementNumber]=workspace_ezz_replacement_form_number($trip,$fields,$saved,
-            $selection['previous'],workspace_ezz_refused_numbers($selection));
+            $selection['previous'],workspace_ezz_refused_titles($selection));
         if (isset($saved['source']['carrier']) && (int)$saved['source']['carrier']!==(int)$trip['carrier_id']) {
             $fields=array_replace($fields,array_intersect_key($sources['data'],array_fill_keys(WORKSPACE_EZZ_CARRIER_FIELDS,true)));
         }
@@ -535,7 +534,7 @@ function workspace_ezz_endpoint(string $method): never {
     $review=$changes ? ['changes'=>$changes,'token'=>workspace_ezz_review_token($document,$saved['source'],$stamp)] : null;
     $state=$document['state']??null;
     if (!$replacementForm && $showSources && $state===null) {
-        $duplicate=workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']],workspace_ezz_refused_numbers($selection));
+        $duplicate=workspace_ezz_duplicate($trip,$fields['number'],['boxId'=>$fields['shipperBox']],workspace_ezz_refused_titles($selection));
     }
     $revision=$replacementForm ? $replacementRevision : (int)($document['revision']??0);
     $reply=$state==='accepted' ? wquery("SELECT IF(application_status='applied','',application_message)

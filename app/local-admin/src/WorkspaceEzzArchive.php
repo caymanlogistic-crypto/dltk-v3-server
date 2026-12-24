@@ -128,29 +128,28 @@ function workspace_ezz_duplicate_match(string $candidate,string $number,?string 
     return null;
 }
 
-function workspace_ezz_duplicate(array $trip,string $number,array $sender,array $refusedNumbers=[]): ?string {
+function workspace_ezz_duplicate(array $trip,string $number,array $sender,array $refusedTitles=[]): ?string {
     $number=trim($number);
     if (mb_strlen($number)>WORKSPACE_EZZ_NUMBER_LENGTH || preg_match('/[\x00-\x1F\x7F]/u',$number)) $number='';
     $container=vitrine_container_input((string)($trip['values']['H']??''));
     $senderBox=workspace_ezz_archive_guid($sender['boxId']??null);
     if ($senderBox===null || ($number==='' && !$container)) return null;
-    return workspace_ezz_match_numbers(workspace_ezz_existing_numbers($trip,$senderBox,$number,$container??''),
-        $number,$container,$refusedNumbers);
+    return workspace_ezz_match_numbers($refusedTitles,$number,null)
+        ?? workspace_ezz_match_numbers(workspace_ezz_existing_numbers($trip,$senderBox,$number,$container??'',$refusedTitles),
+            $number,$container);
 }
 
-function workspace_ezz_match_numbers(iterable $existing,string $number,?string $container,array $refusedNumbers=[]): ?string {
-    $refused=array_fill_keys(array_map(static fn(string $value): string=>mb_strtolower(trim($value)),$refusedNumbers),true);
+function workspace_ezz_match_numbers(iterable $existing,string $number,?string $container): ?string {
     $match=null;
     foreach ($existing as $used) {
         $found=workspace_ezz_duplicate_match($used,$number,$container);
         if ($found==='number') return $found;
-        if ($found==='container' && isset($refused[mb_strtolower(trim($used))])) continue;
         $match??=$found;
     }
     return $match;
 }
 
-function workspace_ezz_existing_numbers(array $trip,string $senderBox,string $number,string $container): iterable {
+function workspace_ezz_existing_numbers(array $trip,string $senderBox,string $number,string $container,array $refusedTitles=[]): iterable {
     $compactBox=str_replace('-','',$senderBox);
     $local=wquery("SELECT COALESCE(payload_json->>'$.number',payload_json->>'$.data.number') AS number
         FROM trip_ezz_documents WHERE record_id<>? AND box_id IN (?,?) AND message_id IS NOT NULL AND state IS NOT NULL
@@ -161,7 +160,8 @@ function workspace_ezz_existing_numbers(array $trip,string $senderBox,string $nu
         [(int)$trip['id'],$senderBox,$compactBox,(int)$trip['id'],$senderBox,$compactBox]);
     foreach ($local as $document) yield (string)$document['number'];
     // The indexed number is truncated by sync. Confirm exact matches with the full number from the payload.
-    $rows=wquery("SELECT COALESCE(NULLIF(payload->>'$.DocumentNumber',''),document_number) AS number FROM diadoc_documents
+    $rows=wquery("SELECT box_id,message_id,entity_id,COALESCE(NULLIF(payload->>'$.DocumentNumber',''),document_number) AS number
+        FROM diadoc_documents
         WHERE box_id=? AND document_type='LogisticsOrderRequest' AND document_direction='Outbound'
         AND (document_number IN (?,?) OR document_number LIKE ? ESCAPE '!' OR document_number LIKE ? ESCAPE '!')
         AND payload->>'$.FileName' LIKE 'ON!_ZAKZVGO!_%' ESCAPE '!'
@@ -169,7 +169,13 @@ function workspace_ezz_existing_numbers(array $trip,string $senderBox,string $nu
         AND COALESCE(payload->>'$.IsDeleted','false')='false' AND COALESCE(payload->>'$.IsTest','false')='false'",
         [str_replace('-','',$senderBox),mb_substr($number,0,255),$container,
             $container==='' ? '' : $container.'!_%',$container==='' ? '' : $container.'-%']);
-    foreach ($rows as $document) yield (string)$document['number'];
+    foreach ($rows as $document) {
+        $candidate=(string)$document['number'];
+        $identity=workspace_ezz_candidate_key(['box'=>$document['box_id'],'message'=>$document['message_id'],
+            'entity'=>$document['entity_id']]);
+        if (isset($refusedTitles[$identity])) continue;
+        yield $candidate;
+    }
 }
 
 function workspace_ezz_require_unissued(int $id,bool $forSending=false,array $selection=[]): void {
