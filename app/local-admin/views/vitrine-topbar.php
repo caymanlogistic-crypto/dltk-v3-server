@@ -58,10 +58,11 @@
         </div>
       </details>
       <?php endif; ?>
-      <?php if (!$analyticsView && empty($ipReportsView)): ?>
+      <?php if (!$embeddedCatalog): ?>
       <details class="vitrine-folder" id="vitrine-display-menu">
         <summary class="nav-item is-parent"><?= $navFolder ?><span class="nav-label">Отображение данных</span><?= $navChevron ?></summary>
         <div class="vitrine-dropdown" aria-label="Отображение данных">
+          <?php if (!$analyticsView && empty($ipReportsView)): ?>
           <?php if (!$roleMatrixView && $preferences && workspace_role_matrix_can('display.system')):
               $layoutQuery=$_GET;
               unset($layoutQuery['layoutScope'],$layoutQuery['from'],$layoutQuery['viewport'],$layoutQuery['columnSettings']);
@@ -94,6 +95,11 @@
           <?php if (!empty($preferences['tripVatDisplay']) && !$systemLayout && workspace_role_matrix_can('display.personal')): ?>
           <a class="nav-sub-item" href="#trip-vat-display" data-display-open="trip-vat" aria-haspopup="dialog">Автовыв. НДС</a>
           <?php endif; ?>
+          <?php endif; ?>
+          <?php if (workspace_announcements_can_send()): ?>
+          <a class="nav-sub-item" href="#workspace-announcements" data-announcement-open="compose" aria-haspopup="dialog">Центр уведомлений</a>
+          <?php endif; ?>
+          <a class="nav-sub-item" href="#workspace-announcements" data-announcement-open="mine" aria-haspopup="dialog">Мои уведомления</a>
         </div>
       </details>
       <?php endif; ?>

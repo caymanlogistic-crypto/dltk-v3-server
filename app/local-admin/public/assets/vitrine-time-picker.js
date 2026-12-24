@@ -271,6 +271,7 @@
         open();
       }
     });
+    return {close};
   }
 
   window.addEventListener('vitrine-editor-opened',event => {
@@ -279,7 +280,10 @@
     const kind = cell?.dataset.compactInput;
     if (field && (slot || kind==='time' || kind==='time-range')) attach(panel,field,slot,kind);
   });
-  window.VitrineTimePicker = Object.freeze({attachDateTime:(panel,field)=>attach(panel,field,false,'datetime-local')});
+  window.VitrineTimePicker = Object.freeze({
+    attachDateTime:(panel,field)=>attach(panel,field,false,'datetime-local'),
+    attachTime:(panel,field)=>attach(panel,field,false,'time'),
+  });
   window.addEventListener('vitrine-date-opening',()=>active?.close());
   window.addEventListener('vitrine-editor-closed',()=>active?.close());
   window.addEventListener('resize',()=>active?.close());

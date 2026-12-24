@@ -81,6 +81,12 @@ function trip_registry_allowed(): bool {
     return (bool)array_intersect(workspace_current_role_codes(),['logist','directory_senior_logist','superadmin']);
 }
 
+function workspace_announcements_can_send(): bool {
+    return (bool)array_intersect(workspace_current_role_codes(),[
+        'admin','superadmin','directory_analytics','directory_senior_logist','directory_senior_manager',
+    ]);
+}
+
 function workspace_password_verify(string $password,string $hash): bool {
     if(str_starts_with($hash,'pbkdf2_sha256$')){ $p=explode('$',$hash);return count($p)===4&&hash_equals($p[3],hash_pbkdf2('sha256',$password,$p[2],(int)$p[1],64)); }
     return password_verify($password,$hash);

@@ -117,7 +117,7 @@
     close.setAttribute('aria-label', 'Закрыть уведомление');
     close.textContent = options.closeLabel || '×';
     let actionLink;
-    if (options.action || options.closeLabel) {
+    if (options.action || options.closeLabel || options.button) {
       const actions = document.createElement('div');
       actions.className = 'vitrine-catalog-actions toast-actions';
       if (options.action) {
@@ -127,9 +127,11 @@
         actionLink.textContent = options.action.label;
         actions.append(actionLink);
       }
+      if (options.button) actions.append(options.button);
       if (options.closeLabel) actions.append(close);
       content.append(actions);
     }
+    if (options.footer) content.append(options.footer);
     toast.append(icon, content);
     if (!options.closeLabel) toast.append(close);
     host.prepend(toast);
@@ -180,9 +182,13 @@
         closed = true; toast.remove();
         if (restoreFocus) {
           const target = neighbor?.querySelector('[data-planex-close]');
-          if (target?.isConnected) target.focus({preventScroll: true});
-          else if (opener?.isConnected && opener !== document.body) opener.focus({preventScroll: true});
-          if (document.activeElement===document.body) options.focusFallback?.()?.focus({preventScroll: true});
+          const host = notificationHost();
+          const returnTarget = [target,opener].find(element=>element?.isConnected &&
+            element!==document.body && host.contains(element));
+          returnTarget?.focus({preventScroll:true});
+          if (document.activeElement===document.body || !host.contains(document.activeElement)) {
+            options.focusFallback?.()?.focus({preventScroll:true});
+          }
         }
         return;
       }
@@ -242,13 +248,13 @@
       templateResolver = callback;
     },
     show({tone = 'success', title, message, eventKey, variables, large = false, dedupeKey,
-      content, action, closeLabel, persistent = false, onDismiss, focusFallback, workItem = false} = {}) {
+      content, action, button, footer, closeLabel, persistent = false, onDismiss, focusFallback, workItem = false} = {}) {
       if (!Object.hasOwn(labels, tone)) throw new TypeError('Unknown notification tone');
       const body = String(message ?? '').trim();
       if (!body) return;
       const original = {tone, title: String(title ?? labels[tone].title), message: body};
       return present(resolveText(original, eventKey, variables),large,dedupeKey,
-        {content,action,closeLabel,persistent,onDismiss,focusFallback,workItem});
+        {content,action,button,footer,closeLabel,persistent,onDismiss,focusFallback,workItem});
     }
   });
 })();
