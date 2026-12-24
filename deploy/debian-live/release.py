@@ -254,11 +254,6 @@ class Release:
         archive = self.archive(target)
         check(digest(archive)==evidence['sha256'], 'Actions archive differs from fetched SHA')
         slot = self.active.parent / ('previous-'+target)
-        if slot.exists():
-            check((self.state/('reverted-'+target+'.json')).exists() and identify(slot)==target,
-                  'Unexpected occupied release slot')
-            retained = slot.with_name(slot.name + '.trial-' + str(time.time_ns()))
-            slot.rename(retained)
         # Keep partially built trees distinct from the rollback slot.
         stage=Path(tempfile.mkdtemp(prefix='.lk-stage-',dir=self.active.parent))
         try:
@@ -270,6 +265,10 @@ class Release:
             self.validate(base,prior['files'])
             check(self.head()==target, 'Main advanced before switch')
             pending=evidence | {'oldFiles':prior['files'],'base':base,'tree':self.tree(target),'prepared':int(time.time())}
+            if slot.exists() or slot.is_symlink():
+                check(identify(slot)==target and manifest(slot)==files, 'Unexpected occupied release slot')
+                # A crash can land after staging but before creation of the intent journal.
+                slot.rename(slot.with_name(slot.name + '.retained-' + str(time.time_ns())))
             stage.rename(slot)
             save(self.pending,pending)
         finally:

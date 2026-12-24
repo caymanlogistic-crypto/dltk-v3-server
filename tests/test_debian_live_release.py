@@ -77,6 +77,40 @@ class ReleaseContract(unittest.TestCase):
                     self.assertEqual(active[op.active],HEAD if finished else BASE)
                     op.recover()
 
+    def test_retry_after_crash_before_intent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            op=live.Release.__new__(live.Release)
+            op.state=root
+            op.history=root/'current.json'
+            op.pending=root/'pending.json'
+            op.active=root/'code'
+            op.active.mkdir()
+            slot=root/('previous-'+HEAD)
+            slot.mkdir()
+            (slot/'proof').write_text('known')
+            op.history.write_text('{"sha":"'+BASE+'","tree":"tree","files":{}}')
+            op.cfg={'baseline':BASE,'original_main':BASE,'workflow_digest':live.digest(b'flow')}
+            op.head=lambda:HEAD
+            op.tree=lambda sha:'tree'
+            op.proof=lambda sha:{'sha':sha,'sha256':live.digest(b'archive')}
+            op.archive=lambda sha:b'archive'
+            op.validate=lambda *args:None
+            op.git=lambda *args,**kwargs:BASE.encode() if '--first-parent' in args else {'rev-parse':HEAD.encode(),'rev-list':(HEAD+' '+BASE+' '+BASE+'\n').encode(),
+                                            'show':b'flow'}.get(args[0],b'')
+            target={'docs/change.md':'new'}
+            def fingerprint(path):
+                return target if (path/'proof').read_text()=='known' else {'unexpected':'file'}
+            with patch.object(live,'unpack',return_value=target),patch.object(live,'exchange') as switch,patch.object(live,'identify',return_value=HEAD),patch.object(live,'manifest',side_effect=fingerprint),patch.object(live,'sync_dir'):
+                (slot/'proof').write_text('foreign')
+                with self.assertRaises(live.ReleaseError):
+                    op.publish(HEAD)
+                switch.assert_not_called()
+                (slot/'proof').write_text('known')
+                self.assertEqual(op.publish(HEAD),'finished')
+                switch.assert_called_once_with(op.active,slot)
+                self.assertEqual(len(list(root.glob('previous-*.retained-*'))),1)
+
     def test_foreign_transition_stops_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
