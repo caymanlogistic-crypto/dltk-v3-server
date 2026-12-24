@@ -172,10 +172,42 @@ function workspace_trip_etrn_xml_address(DOMElement $parent,string $tag,array $f
         'City'=>$fields[$name.'City'],'Street'=>$fields[$name.'Street'],'Building'=>$fields[$name.'Building']]);
 }
 
-function workspace_trip_etrn_xml_vehicle(DOMElement $parent,string $tag,array $fields,string $name): void {
-    workspace_trip_etrn_xml_node($parent,$tag,['Number'=>workspace_fleet_plate_compact($fields[$name]),
+function workspace_trip_etrn_vehicle_requires_grounds(string $ownership): bool {
+    return in_array($ownership,['3','4','5'],true);
+}
+
+function workspace_trip_etrn_matching_ownership_grounds(array $fields,array $sources): array {
+    $matched=[];
+    $carrierInn=$fields['carrierInn']??'';
+    foreach (['vehicle','trailer'] as $name) {
+        $source=$sources[$name]??[];
+        $plate=workspace_fleet_plate_key($fields[$name]??'');
+        if ($carrierInn!=='' && $carrierInn===($source['carrierInn']??null)
+            && $plate!=='' && $plate===workspace_fleet_plate_key($source['plate']??'')
+            && ($fields[$name.'Ownership']??'')===($source['ownership']??null) && !empty($source['leasingGrounds'])) {
+            $matched[$name]=$source;
+        }
+    }
+    return $matched;
+}
+
+function workspace_trip_etrn_xml_vehicle(DOMElement $parent,string $tag,array $fields,string $name,array $grounds): void {
+    $vehicle=workspace_trip_etrn_xml_node($parent,$tag,['Number'=>workspace_fleet_plate_compact($fields[$name]),
         'Ownership'=>$fields[$name.'Ownership'],'Type'=>$fields[$name.'Type'],'Model'=>$fields[$name.'Model'],
         'MaxWeight'=>str_replace(',','.',$fields[$name.'MaxWeight']),'Capacity'=>str_replace(',','.',$fields[$name.'Capacity'])]);
+    $ownershipField=$name.'Ownership';
+    if (!workspace_trip_etrn_vehicle_requires_grounds($fields[$ownershipField])) return;
+    if (!$grounds) {
+        $equipment=$name==='vehicle' ? 'тягача' : 'прицепа';
+        throw new ApiError('etrn_field','В Т2 ЭЗЗ нет подтверждённых реквизитов договора на '.$equipment.'. Сверьте основание владения.',
+            422,['field'=>$ownershipField]);
+    }
+    $list=workspace_trip_etrn_xml_node($vehicle,'LeasingOrRentGrounds');
+    foreach ($grounds as $ground) {
+        $document=workspace_trip_etrn_xml_node($list,'LeasingOrRentGround',$ground['document']);
+        $parties=workspace_trip_etrn_xml_node($document,'PartiesRequisites');
+        foreach ($ground['parties'] as $party) workspace_trip_etrn_xml_node($parties,'PartiesRequisite',$party);
+    }
 }
 
 function workspace_trip_etrn_xml_name(string $text): array {
@@ -201,7 +233,7 @@ function workspace_trip_etrn_diadoc_with_directives(array $fields): array {
     return $fields;
 }
 
-function workspace_trip_etrn_diadoc_xml(array $f): string {
+function workspace_trip_etrn_diadoc_xml(array $f,array $ownershipGrounds=[]): string {
     $f=workspace_trip_etrn_diadoc_with_directives($f);
     $f+=array_fill_keys(array_keys(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS),'')+['container'=>''];
     $values=$f;
@@ -266,8 +298,10 @@ function workspace_trip_etrn_diadoc_xml(array $f): string {
         workspace_trip_etrn_xml_node(workspace_trip_etrn_xml_node($driver,'Phones'),'Phone',[],$f['driverPhone']);
     }
     $vehicle=workspace_trip_etrn_xml_node($waybill,'VehicleInfo');
-    workspace_trip_etrn_xml_vehicle($vehicle,'Vehicle',$f,'vehicle');
-    if ($f['trailer']!=='') workspace_trip_etrn_xml_vehicle(workspace_trip_etrn_xml_node($vehicle,'Trailers'),'Trailer',$f,'trailer');
+    $grounds=workspace_trip_etrn_matching_ownership_grounds($f,$ownershipGrounds);
+    workspace_trip_etrn_xml_vehicle($vehicle,'Vehicle',$f,'vehicle',$grounds['vehicle']['leasingGrounds']??[]);
+    if ($f['trailer']!=='') workspace_trip_etrn_xml_vehicle(workspace_trip_etrn_xml_node($vehicle,'Trailers'),'Trailer',$f,
+        'trailer',$grounds['trailer']['leasingGrounds']??[]);
     $times=[];
     foreach (['StatedArrivalDateTime'=>'loadingPlan','ActualArrivalDateTime'=>'loadingArrival',
         'ActualDepartureDateTime'=>'loadingDeparture'] as $name=>$field) {

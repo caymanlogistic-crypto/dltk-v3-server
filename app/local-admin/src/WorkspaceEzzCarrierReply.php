@@ -40,6 +40,26 @@ function workspace_ezz_reply_vehicle(SimpleXMLElement $vehicle): array {
     $details=['plate'=>$plate];
     $ownership=(string)$vehicle['ТипВлад'];
     if (preg_match('/^[1-5]$/D',$ownership)) $details['ownership']=$ownership;
+    if (in_array($ownership,['3','4','5'],true)) {
+        $details['leasingGrounds']=[];
+        foreach ($vehicle->ОснАрЛиз as $ground) {
+            $document=['Id'=>trim((string)$ground['ИдДок']),'DocumentName'=>trim((string)$ground['НаимДок']),
+                'DocumentNumber'=>trim((string)$ground['НомерДок']),'DocumentDate'=>trim((string)$ground['ДатаДок'])];
+            $parties=[];
+            foreach ($ground->ИдРекСост as $party) {
+                $inn=trim((string)($party->ИННЮЛ??$party->ИННФЛ??''));
+                if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) continue;
+                $parties[$inn]=['Inn'=>$inn];
+            }
+            $date=$document['DocumentDate'];
+            $validDate=preg_match('/^(\d{2})\.(\d{2})\.(\d{4})$/D',$date,$parts)
+                && checkdate((int)$parts[2],(int)$parts[1],(int)$parts[3]);
+            if (($document['Id']!=='' || $document['DocumentName']!=='' && $document['DocumentNumber']!=='' && $validDate)
+                && $parties) {
+                $details['leasingGrounds'][]=['document'=>$document,'parties'=>array_values($parties)];
+            }
+        }
+    }
     if (count($vehicle->ПарТС)!==1) return $details;
     foreach (['brand'=>'Марка','type'=>'Тип','weight'=>'Грузопод','volume'=>'Вместим'] as $name=>$attribute) {
         $value=trim((string)$vehicle->ПарТС[$attribute]);
@@ -57,7 +77,9 @@ function workspace_ezz_reply_details(array $reply): array {
 }
 
 const WORKSPACE_EZZ_REPLY_MISSING_DETAILS_SQL="transport_details IS NULL OR transport_details->'$.driverDetails' IS NULL
-    OR (JSON_TYPE(transport_details->'$.driverDetails')='OBJECT' AND transport_details->'$.driverDetails.licenseDate' IS NULL)";
+    OR (JSON_TYPE(transport_details->'$.driverDetails')='OBJECT' AND transport_details->'$.driverDetails.licenseDate' IS NULL)
+    OR (JSON_UNQUOTE(transport_details->'$.tractor.ownership') IN ('3','4','5') AND transport_details->'$.tractor.leasingGrounds' IS NULL)
+    OR (JSON_UNQUOTE(transport_details->'$.trailer.ownership') IN ('3','4','5') AND transport_details->'$.trailer.leasingGrounds' IS NULL)";
 
 function workspace_ezz_reply_pending_details(int $recordId,?string $titleId): array {
     if (!$titleId) return [];
