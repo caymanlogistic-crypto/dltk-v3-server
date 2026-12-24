@@ -998,7 +998,14 @@
     const hasReadiness = Number.isInteger(readiness);
     const ready = readiness===100;
     const label = button.querySelector('[data-etrn-status-label]') ?? button;
-    label.textContent = result.statusCell.label;
+    const {origin,label:statusText} = result.statusCell;
+    if (origin && statusText.startsWith(origin)) {
+      const prefix = document.createElement('strong');
+      prefix.textContent = origin;
+      label.replaceChildren(prefix,statusText.slice(origin.length));
+    } else {
+      label.textContent = statusText;
+    }
     label.classList.toggle('vitrine-tariff-back',hasReadiness);
     button.toggleAttribute('data-etrn-readiness',hasReadiness);
     button.toggleAttribute('data-etrn-complete',ready);

@@ -19,6 +19,13 @@ function workspace_trip_etrn_cell_status(string $label,array $entries,array $sta
         : ['label'=>$label,'fill'=>''];
 }
 
+function workspace_trip_etrn_grid_status(array $cell,?array $doc): array {
+    if (($doc['phase']??null)!=='external' || $cell['label']==='') return $cell;
+    $cell['origin']='Вне ЛК';
+    $cell['label']=$cell['origin'].' · '.$cell['label'];
+    return $cell;
+}
+
 function workspace_trip_etrn_status(array $snapshot): array {
     $state=$snapshot['state']??'';
     $titles=$snapshot['titles']??[];

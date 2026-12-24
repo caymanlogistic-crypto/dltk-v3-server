@@ -234,6 +234,24 @@ function workspace_trip_etrn_known_party_conflict(array $sources,array $document
     return false;
 }
 
+// Without an unloading date, a container found only in free text or in the order is insufficient.
+function workspace_trip_etrn_numbered_loading_allowed(string $container,array $candidate,array $info): bool {
+    if (!preg_match('/^[A-Z]{4}[0-9]{7}$/D',$container)) return false;
+    $number=workspace_trip_etrn_container_key($candidate['number']??'');
+    $order=workspace_trip_etrn_container_key($candidate['order_number']??'');
+    if ($number!==$container.'_00001' || !in_array($order,['',$container,$number],true)) return false;
+    $detailNumber=workspace_trip_etrn_container_key($info['waybillDocument']['number']??'');
+    if ($detailNumber!==$number || !workspace_trip_etrn_uuid($candidate['etrn_uid']??null)
+        || $candidate['etrn_uid']==='00000000-0000-0000-0000-000000000000'
+        || !empty($info['isTrashed']) || !empty($info['isTest'])
+        || !empty($info['hasUnsignedReceptionRevision']) || !empty($info['hasUnsignedDeliveryRevision'])) return false;
+    $points=$info['routePoints']??[];
+    return in_array(lcfirst($info['status']??''),['onTheWay','waybillDeliveryWaitConsigneeConfirmation',
+        'waybillDeliveryWaitConsigneeSignature','waybillDeliveryWaitDriverConfirmation',
+        'waybillDeliveryWaitCarrierSignature','completed'],true)
+        && is_array($points) && count($points)===2 && array_column($points,'type')===['loading','unloading'];
+}
+
 function workspace_trip_etrn_existing(array $table,array $record,array $candidates,?array $sources=null,?array &$directoryCache=null,
     ?array $clientNames=null): ?array {
     if (!$candidates) return null;
@@ -277,7 +295,17 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
         if (count($deliveryDates)>1) continue;
         $usesLoadingDay=$deliveryDates===[];
         $documentDay=$deliveryDates[0]??null;
-        if ($usesLoadingDay && !$allowMissingConsignor && !$legacy) {
+        if ($usesLoadingDay && !$allowMissingConsignor) {
+            if ($legacy) {
+                if (count($candidates[$number])!==1 || !workspace_trip_etrn_numbered_loading_allowed($number,$candidate,$info)
+                    || workspace_fleet_plate_format($sources['vehicle']??'')===null) continue;
+                foreach ($parties as $inn) {
+                    if (!preg_match(WORKSPACE_ETRN_MATCH_INN_PATTERN,$inn)) continue 2;
+                }
+                $initial=array_filter($detail['docflow']['titles']??[],static fn(array $t): bool=>
+                    lcfirst($t['type']??'')==='consignorReceptionTitle');
+                if (count($initial)!==1) continue;
+            }
             $documentDay=workspace_trip_etrn_loading_day($info,$slot,$sources['vehicle']??'');
         }
         if ($documentDay===null || !workspace_trip_etrn_match_day($date,$documentDay)) continue;
@@ -293,6 +321,9 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
                 'cargo'=>$signed ? workspace_trip_etrn_kontur_cargo($info) : []];
             if ($snapshot=workspace_trip_etrn_from_kontur($detail,$doc,$candidate)) {
                 $projection=json_decode($candidate['etrn_status_snapshot']??'null',true,64,JSON_THROW_ON_ERROR);
+                if ($usesLoadingDay && $legacy && $projection!==null
+                    && (!empty($projection['unconfirmed']) || ($projection['transportationId']??null)!==$doc['transportation_id']
+                        || ($projection['initialTitleId']??null)!==$title['id'] || ($projection['state']??null)!==$snapshot['state'])) continue 2;
                 if (($projection['initialTitleId']??null)===$title['id']) $snapshot=$projection;
                 $matches[]=['doc'=>$doc+['mirror'=>$snapshot],'documentDay'=>$documentDay,'parties'=>$mirrored];
             }
@@ -450,7 +481,9 @@ function workspace_trip_etrn_rows(array $data): array {
             $status=$preview['statusCell'];
             $row['etrnReadiness']=$status['readiness'];
         }
+        $status=workspace_trip_etrn_grid_status($status,$doc);
         $row['values']['DY']=$status['label'];
+        $row['etrnOrigin']=$status['origin']??null;
         if (array_key_exists('DX',$row['values'])) {
             $row['values']['DX']=WORKSPACE_ETRN_ISSUERS[$owner]??'Выбрать';
             if ($owner!=='dltk' || !in_array($doc['phase']??null,[null,'discarded'],true)) unset($row['etrnIssuerDefault']);
@@ -1125,7 +1158,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             : workspace_trip_etrn_form_label($owner,$stage,$canDraft,$cancelled),
         'repeatToken'=>$projection===null ? workspace_trip_etrn_repeat_token($doc,$stage,$canDraft,$initialTitleId) : null,
         'previousDocuments'=>$projection===null ? workspace_trip_etrn_previous_documents((int)$record['id']) : [],
-        'statusCell'=>$cell,
+        'statusCell'=>workspace_trip_etrn_grid_status($cell,$doc),
         'fields'=>(object)$fields,'requiredRules'=>(object)$rules,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,
         'preparationReadiness'=>$readiness,
         'preparationRestricted'=>$restricted,'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($values,$fields)),

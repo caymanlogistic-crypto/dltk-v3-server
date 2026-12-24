@@ -265,6 +265,16 @@ expect_etrn(workspace_trip_etrn_cell_label(['label'=>'Ждём получате�
 expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses,
     ['code'=>'waiting-driver','displayTitle'=>'Т4'])===['label'=>'Ожидаем водителя · Т4','fill'=>'#D8E6F4'],
     'An edited automatic dictionary label retains its title and palette group');
+$externalLabel=workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses,
+    ['code'=>'waiting-driver','displayTitle'=>'Т4']);
+expect_etrn(workspace_trip_etrn_grid_status($externalLabel,['phase'=>'external'])===
+    ['label'=>'Вне ЛК · Ожидаем водителя · Т4','fill'=>'#D8E6F4','origin'=>'Вне ЛК']
+    && workspace_trip_etrn_grid_status(['label'=>'Завершена'],['phase'=>'external'])['label']==='Вне ЛК · Завершена',
+    'Only an external waybill gets an origin prefix before the configured status and title');
+foreach ([null,'local','pending','discarded','linked'] as $phase) {
+    expect_etrn(workspace_trip_etrn_grid_status($externalLabel,$phase===null ? null : ['phase'=>$phase])===$externalLabel,
+        'Do not mark an unlinked or locally created waybill as external');
+}
 foreach (['draft'=>'Жёлтый','checking'=>'Оранжевый','waiting-carrier'=>'Синий','completed'=>'Зелёный',
     'revoked'=>'Красный','signature-error'=>'Красный','delivery-rejected'=>'Красный'] as $code=>$color) {
     expect_etrn(workspace_trip_etrn_status_display($code,'')['fill']===workspace_directory_color($color),
@@ -366,6 +376,23 @@ expect_etrn(workspace_trip_etrn_weight_number('50 000,001')===null,'Decimal weig
 $cargo=['cargoInfo'=>['cargoItems'=>[['numberOfCargoSpaces'=>227,
     'plannedWeight'=>['gross'=>['unit'=>'kilograms','value'=>14530]]]],'declaredCargo'=>['totalNumberCargoSpaces'=>1]]];
 expect_etrn(workspace_trip_etrn_kontur_cargo($cargo)===['cargoPlaces'=>'227','gross'=>'14530'],'Cargo line count and weight without invented net');
+$numbered=['number'=>'TEST1234567_00001','order_number'=>'TEST1234567_00001','etrn_uid'=>'11111111-1111-4111-8111-111111111111'];
+$route=['waybillDocument'=>['number'=>$numbered['number']],'status'=>'onTheWay','routePoints'=>[['type'=>'loading'],['type'=>'unloading']]];
+expect_etrn(workspace_trip_etrn_numbered_loading_allowed('TEST1234567',$numbered,$route),'Allow a first numbered waybill');
+foreach (['number'=>'TEST1234567_00002','order_number'=>'TEST9876543_00001','etrn_uid'=>null] as $field=>$value) {
+    expect_etrn(!workspace_trip_etrn_numbered_loading_allowed('TEST1234567',[$field=>$value]+$numbered,$route),
+        'Ambiguous numbered waybill: '.$field);
+}
+foreach (['TEST1234567 extra','prefix TEST1234567_00001','123','TEST1234567_000010','TEST1234567_00001_2'] as $badNumber) {
+    expect_etrn(!workspace_trip_etrn_numbered_loading_allowed('TEST1234567',['number'=>$badNumber]+$numbered,$route),
+        'Do not match by a container in the order alone: '.$badNumber);
+}
+foreach (['waybillDocument'=>['number'=>'TEST9876543_00001'],'status'=>'Archived','isTest'=>true,'isTrashed'=>true,
+    'hasUnsignedReceptionRevision'=>true,'hasUnsignedDeliveryRevision'=>true,
+    'routePoints'=>[...$route['routePoints'],['type'=>'unloading']]] as $field=>$value) {
+    expect_etrn(!workspace_trip_etrn_numbered_loading_allowed('TEST1234567',$numbered,[$field=>$value]+$route),
+        'An unsafe or ambiguous route cannot use the numbered fallback: '.$field);
+}
 $loading=['vehicles'=>['currentVehicle'=>['vehicle'=>['registrationNumber'=>'Т974ВК997']]],
     'routePoints'=>[['type'=>'loading','actionStartedAt'=>'2026-12-12T21:15:00Z']]];
 expect_etrn(workspace_trip_etrn_loading_day($loading,'с 10 до 12 - 13.12.26','T 974 BK 997')==='2026-12-13',
