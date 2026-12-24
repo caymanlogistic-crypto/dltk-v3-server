@@ -363,22 +363,20 @@ function workspace_ezz_historical_discrepancy(array $trip,array $current,array $
     return ['discrepancy'=>$differences,'comparison'=>$candidate,'archive'=>$candidate+['discrepancy'=>$differences]];
 }
 
-function workspace_ezz_supersede(array $document,string $operation,array $initial,bool $fromRefusal=false): void {
+function workspace_ezz_superseded_snapshot(array $document): array {
+    $payload=workspace_ezz_document_version($document);
+    unset($payload['source']['replacement']['supersededPrior']);
+    $reply=wquery('SELECT title_id,signed_at,application_status,application_message,transport_details
+        FROM trip_ezz_carrier_replies WHERE record_id=?',[(int)$document['record_id']])->fetch() ?: null;
+    return ['operationId'=>$document['operation_id'],'payload'=>$payload,'reply'=>$reply];
+}
+
+function workspace_ezz_supersede(array $document,string $operation,array $initial): void {
     $id=(int)$document['record_id'];
-    if ($fromRefusal) {
-        wquery("UPDATE trip_ezz_carrier_replies SET pending_trip_snapshot=NULL,post_attempted=FALSE,
-            post_content=NULL,review_draft_json=NULL,review_kind=NULL,original_title_file=NULL,original_draft_id=NULL,
-            title_id=NULL,signed_at=NULL,transport_details=NULL,application_status=NULL,application_message=''
-            WHERE record_id=?",[$id]);
-    } else {
-        $reply=wquery('SELECT title_id,signed_at,application_status,application_message,transport_details
-            FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() ?: null;
-        $previous=['operationId'=>$document['operation_id'],'payload'=>workspace_ezz_document_version($document),
-            'reply'=>$reply];
-        wquery("UPDATE trip_ezz_transitions SET reference_json=JSON_SET(reference_json,'$.superseded',CAST(? AS JSON))
-            WHERE record_id=? AND revision=?",[wjson($previous),$id,$document['revision']]);
-        wquery('DELETE FROM trip_ezz_carrier_replies WHERE record_id=?',[$id]);
-    }
+    wquery("UPDATE trip_ezz_carrier_replies SET pending_trip_snapshot=NULL,post_attempted=FALSE,
+        post_content=NULL,review_draft_json=NULL,review_kind=NULL,original_title_file=NULL,original_draft_id=NULL,
+        title_id=NULL,signed_at=NULL,transport_details=NULL,application_status=NULL,application_message=''
+        WHERE record_id=?",[$id]);
     wquery("UPDATE trip_ezz_documents SET operation_id=?,state=NULL,payload_json=?,pending_json=NULL,
         send_pending_json=NULL,status_checked_at=NULL,box_id=NULL,message_id=NULL,entity_id=NULL,title_id=NULL,
         external_uuid=NULL,reason='' WHERE record_id=?",[$operation,workspace_ezz_version_json($initial),$id]);

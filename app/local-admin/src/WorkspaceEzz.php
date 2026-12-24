@@ -325,8 +325,9 @@ function workspace_ezz_history(int $recordId,int $revision): array {
         LEFT JOIN trip_ezz_carrier_replies reply ON transition.state='accepted' AND reply.record_id=transition.record_id
             AND reply.title_id=JSON_UNQUOTE(JSON_EXTRACT(transition.reference_json,'$.titleId'))
         WHERE transition.record_id=? AND transition.revision<=? AND transition.revision>COALESCE((
-            SELECT MAX(prior.revision) FROM trip_ezz_transitions prior WHERE prior.record_id=transition.record_id
-                 AND prior.reference_json->'$.superseded' IS NOT NULL),0)
+            SELECT MAX(CASE WHEN prior.reference_json->'$.superseded' IS NOT NULL THEN prior.revision
+                WHEN prior.reference_json->'$.supersededPrior' IS NOT NULL THEN prior.revision-1 END)
+            FROM trip_ezz_transitions prior WHERE prior.record_id=transition.record_id),0)
         ORDER BY transition.revision",[$recordId,$revision])->fetchAll();
     $prior=array_column($events,'state','revision');
     $firstRevision=(int)($events[0]['revision']??0);
@@ -797,8 +798,10 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         }
         if ($remote) workspace_ezz_diadoc_check_boxes($payload['shipperBox'],$payload['carrierBox']);
         $operation=$replacing ? workspace_ezz_uuid() : ($document['operation_id']??workspace_ezz_uuid());
-        if ($replacing && $document && $document['state']!==null) {
-            workspace_ezz_supersede($document,$operation,['data'=>$initial,'source'=>$wanted['source']],$repeating);
+        $superseding=$replacing && $document && $document['state']!==null;
+        if ($superseding) {
+            if (!$repeating) $wanted['source']['replacement']['supersededPrior']=workspace_ezz_superseded_snapshot($document);
+            workspace_ezz_supersede($document,$operation,['data'=>$initial,'source'=>$wanted['source']]);
         } elseif ($replacing && $document) {
             $operation=$document['operation_id'];
         }
@@ -821,7 +824,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         } elseif ($replacePending) {
             wquery('UPDATE trip_ezz_documents SET pending_json=? WHERE record_id=?',[workspace_ezz_version_json($wanted),$recordId]);
         }
-        if ($replacePending) workspace_ezz_capture_reply_snapshot($current,$repeating);
+        if ($replacePending) workspace_ezz_capture_reply_snapshot($current,$superseding);
         $db->commit();
     } catch (Throwable $error) {
         if ($db->inTransaction()) $db->rollBack();
