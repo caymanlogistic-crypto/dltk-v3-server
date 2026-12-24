@@ -14,12 +14,13 @@ function workspace_ezz_trip_snapshot(array $trip): string {
     return hash('sha256',wjson([(int)$trip['carrier_id'],$cells,$refs,$protected]));
 }
 
-function workspace_ezz_capture_reply_snapshot(array $trip): void {
+function workspace_ezz_capture_reply_snapshot(array $trip,bool $newAttempt=false): void {
     $snapshot=workspace_ezz_trip_snapshot($trip);
     wquery('INSERT INTO trip_ezz_carrier_replies(record_id,trip_snapshot,pending_trip_snapshot) VALUES (?,?,?)
         ON DUPLICATE KEY UPDATE pending_trip_snapshot=VALUES(pending_trip_snapshot),
+        trip_snapshot=IF(?,VALUES(trip_snapshot),trip_snapshot),
         post_attempted=FALSE,post_content=NULL,review_draft_json=NULL,review_kind=NULL',
-        [$trip['id'],$snapshot,$snapshot]);
+        [$trip['id'],$snapshot,$snapshot,$newAttempt ? 1 : 0]);
 }
 
 function workspace_ezz_reply_xml(string $xml): SimpleXMLElement {

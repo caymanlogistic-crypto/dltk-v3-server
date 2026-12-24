@@ -15,6 +15,17 @@ ezz_defaults_assert(workspace_ezz_preview_allowed(true,false)
     && !workspace_ezz_preview_allowed(false,true),
     'Preview on an accessible trip requires EZZ access and an offline transport.');
 
+$refusal=['number'=>'QARU0012345_00001','box'=>'00000000000000000000000000000001',
+    'message'=>'00000000000000000000000000000002','entity'=>'00000000000000000000000000000003'];
+$anotherTitle=array_replace($refusal,['message'=>'00000000000000000000000000000004']);
+$pendingTitle=array_replace($refusal,['box'=>null,'message'=>null,'entity'=>null]);
+$refusedKeys=[workspace_ezz_candidate_key($refusal)];
+ezz_defaults_assert(workspace_ezz_match_numbers([$refusal],'QARU0012345_00002','QARU0012345',$refusedKeys)===null
+    && workspace_ezz_match_numbers([$refusal,$anotherTitle],'QARU0012345_00002','QARU0012345',$refusedKeys)==='container'
+    && workspace_ezz_match_numbers([$refusal,$pendingTitle],'QARU0012345_00002','QARU0012345',$refusedKeys)==='container'
+    && workspace_ezz_match_numbers([$refusal],'QARU0012345_00001','QARU0012345',$refusedKeys)==='number',
+    'A verified refusal suppresses container warnings only for its own title, and its number remains reserved.');
+
 $palette=array_column(workspace_palette(),'fill','name');
 foreach (['saving'=>'Жёлтый','draft'=>'Жёлтый','sending'=>'Оранжевый','sent'=>'Синий',
     'accepted'=>'Зелёный','rejected'=>'Красный','archived'=>'Серый'] as $state=>$name) {

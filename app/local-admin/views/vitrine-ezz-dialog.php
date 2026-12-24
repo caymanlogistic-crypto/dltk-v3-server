@@ -30,6 +30,7 @@
       <button class="btn btn-secondary" type="button" data-ezz-action-cancel hidden>Отмена</button>
       <button class="btn btn-danger" type="button" data-ezz-rollback hidden>Откатить черновик</button>
       <button class="btn btn-secondary" type="submit" data-ezz-save hidden>Черновик</button>
+      <button class="btn btn-primary" type="button" data-ezz-repeat hidden>Повторная отправка</button>
       <button class="btn btn-primary" type="button" data-ezz-send hidden>Отправить</button>
     </footer>
   </form>
