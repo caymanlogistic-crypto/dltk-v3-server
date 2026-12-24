@@ -21,7 +21,7 @@ $firstView=true;
       $billingTab=$view==='client-billing';
       $inbox=$view==='incoming-invoices';
       $permission=match(true) {
-          $inbox=>null,
+          $inbox || $view==='etrn'=>null,
           $carrier=>'trip.carrier-invoices', $terminal=>'trip.terminal-invoices.view',
           default=>workspace_role_matrix_trip_view($view),
       };

@@ -220,9 +220,9 @@
       if (!event.href) continue;
       let href;
       try { href = new URL(event.href,location.href); } catch { continue; }
-      if (!linked.has(href.href) && (href.origin===location.origin && href.pathname.endsWith('/kontur-data')
-        || href.protocol==='https:' && ['logistika.kontur.ru','diadoc.kontur.ru'].includes(href.hostname))) {
-        const link = node('a',href.origin===location.origin ? 'Открыть в данных подключений' : 'Открыть в Контуре');
+      if (!linked.has(href.href) && href.protocol==='https:'
+        && ['logistika.kontur.ru','diadoc.kontur.ru'].includes(href.hostname)) {
+        const link = node('a','Открыть в Контуре');
         link.href = href.href;
         link.target = '_blank';
         link.rel = 'noopener';
@@ -237,7 +237,7 @@
     fieldHelp.close();
     for (const {calendar} of state.inputs?.values() ?? []) calendar?.close();
     state.result = result;
-    const showDraftFields = result.editable || result.draftLocked;
+    const showDraftFields = result.editable || result.draftLocked || result.viewOnlyPreparation;
     dialog.toggleAttribute('data-etrn-status-view',!showDraftFields && !state.issuerOnly);
     state.preparationReadiness = result.preparationReadiness;
     state.preparationRestricted = result.preparationRestricted;
@@ -608,8 +608,12 @@
       if (signingTimes) {
         const complete = timeErrors.size===0;
         element.dataset.etrnSigningStatus = '';
-        element.textContent = complete ? 'Можно подписать' : state.result.konturDraft
-          ? 'Заполнить для подписания' : 'Заполнить для подписания (доступен только черновик)';
+        if (state.result.viewOnlyPreparation) {
+          element.textContent = complete ? 'Заполнено' : 'Не заполнено';
+        } else {
+          element.textContent = complete ? 'Можно подписать' : state.result.konturDraft
+            ? 'Заполнить для подписания' : 'Заполнить для подписания (доступен только черновик)';
+        }
         element.classList.toggle('is-complete',complete);
         continue;
       }
