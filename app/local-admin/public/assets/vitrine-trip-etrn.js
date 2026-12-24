@@ -1006,7 +1006,6 @@
       ? 'ЭТрН готова к сохранению черновика, 100%, открыть карточку' : 'Готовность ЭТрН '+readiness+'%, открыть карточку');
     else button.removeAttribute('aria-label');
     if (ready) button.title = 'Можно сохранить черновик ЭТрН';
-    else if (result.statusCell.external) button.title = result.statusCell.label;
     else button.removeAttribute('title');
     const cell = button.closest('td');
     const fill = result.statusCell.fill;

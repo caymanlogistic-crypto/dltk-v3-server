@@ -113,7 +113,6 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                 <?php if ($etrnColor!==''): ?>data-status-color="<?= $escape($etrnColor) ?>"<?php endif; ?><?= $cellStyle!=='' ? ' style="' . $escape($cellStyle) . '"' : '' ?>>
               <?php if ($letter==='DY' && !empty($row['tripEtrnAction']) && !$exportTripValues): ?>
               <button type="button" data-trip-etrn-record="<?= $row['tripEtrnAction'] ?>"
-                      <?php if (!empty($row['etrnExternal'])): ?>title="<?= $escape($row['values']['DY']) ?>"<?php endif; ?>
                       <?php if (isset($row['etrnReadiness'])): ?>
                       data-etrn-readiness aria-label="<?= $escape($row['etrnReadiness']===100 ? 'ЭТрН готова к сохранению черновика, 100%, открыть карточку' : 'Готовность ЭТрН '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['etrnReadiness']===100 ? ' data-etrn-complete title="Можно сохранить черновик ЭТрН"' : '' ?>
                       <?php endif; ?>
