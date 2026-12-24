@@ -29,8 +29,7 @@ function onec_receivables_claim(bool $latest): ?array {
         }
         $zone=new DateTimeZone('Europe/Moscow');
         $balanceAt=$latest ? new DateTimeImmutable('now',$zone) : (new DateTimeImmutable($key,$zone))->modify('+1 day');
-        $parameters=array_intersect_key(integration_onec_parameters(onec_sync_provider()),
-            array_flip(['url','transport','proxyPort','provider']))
+        $parameters=integration_onec_sync_route(onec_sync_provider())
             +['operation'=>'sync','method'=>'GET','odataLogin'=>'','balanceAt'=>$balanceAt->format('Y-m-d H:i:s')]
             +($latest ? [] : ['reportDate'=>$key]);
         $source='Дебиторская задолженность 1С · '.match (true) {
@@ -50,7 +49,7 @@ function onec_receivables_claim(bool $latest): ?array {
                 WHERE report_key=?',[$run,$key]);
         }
         $db->commit();
-        return ['key'=>$key,'run'=>$run,'balanceAt'=>$balanceAt];
+        return ['key'=>$key,'run'=>$run,'balanceAt'=>$balanceAt,'sourceUrl'=>$parameters['url']??null];
     } catch (Throwable $error) {
         $db->rollBack();
         throw $error;
@@ -92,7 +91,10 @@ function onec_receivables_sync_run(?callable $transport=null): string {
             $checks=[];
             $started=hrtime(true);
             try {
-                $balances=onec_receivables_fetch($claim['balanceAt'],$checks,$transport);
+                if ($claim['sourceUrl']===null) {
+                    throw new IntegrationServiceError('configuration','Проверьте разрешённый адрес OData боевой 1С.');
+                }
+                $balances=onec_receivables_fetch($claim['balanceAt'],$checks,$transport,$claim['sourceUrl']);
                 onec_receivables_store($claim,$balances,$checks,$started);
                 if ($state==='idle') $state='ok';
             } catch (Throwable $error) {

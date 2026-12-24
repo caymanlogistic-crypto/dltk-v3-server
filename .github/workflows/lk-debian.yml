@@ -1,0 +1,90 @@
+name: Verify LK and publish Debian archive
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: lk-debian-live-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Test runtimes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq php-cli php-curl php-mbstring php-xml php-zip
+          python3 -m venv .ci-venv
+          .ci-venv/bin/pip install -q -r requirements.txt
+      - name: Syntax and regression checks
+        run: |
+          find app -name '*.php' -print0 | xargs -0 -n 1 php -l
+          find app -name '*.js' -print0 | xargs -0 -n 1 node --check
+          python3 - <<'PY'
+          import ast
+          from pathlib import Path
+          for folder in ['tools','deploy','tests']:
+              for file in Path(folder).rglob('*.py'):
+                  ast.parse(file.read_text(encoding='utf-8'),filename=str(file))
+          PY
+          php -r 'exit(class_exists("ZipArchive") && class_exists("DOMDocument") ? 0 : 1);'
+          php tests/vitrine_clipboard_check.php
+          php tests/vitrine_drafts_check.php
+          php tests/vitrine_realtime_projection_check.php
+          php tests/workspace_role_matrix_check.php
+          php tests/vitrine_quick_terminal_tariff_check.php
+          php tests/runtime_config_check.php
+          php tests/workspace_access_page_check.php
+          php tests/workspace_activity_check.php
+          php tests/workspace_role_matrix_check.php
+          php tests/workspace_undo_delivery_check.php
+          php tests/vitrine_terminal_storage_check.php
+          php tests/workspace_reports_check.php
+          php tests/workspace_analytics_check.php
+          node tests/workspace_activity_client_check.cjs
+          node tests/vitrine_tab_gate_check.cjs
+          node tests/vitrine_realtime_projection_check.cjs
+          node tests/vitrine_directory_export_check.cjs
+          node tests/vitrine_container_paste_check.cjs
+          node tests/vitrine_offscreen_copy_check.cjs
+          php tests/workspace_directory_excel_header_check.php
+          php tests/workspace_undo_scope_check.php
+          php tests/onec_data_sync_check.php
+          php tests/onec_receivables_check.php
+          php tests/trip_etrn_drafts_check.php
+          php tests/trip_etrn_diadoc_check.php
+          php tests/contracts_check.php
+          .ci-venv/bin/python -m unittest discover -s tests -p 'test_server_*.py'
+      - name: Load WebSocket policy from release archive
+        run: |
+          release_source=$(mktemp -d)
+          git archive HEAD tools/workspace_realtime.py tools/performance_wire.py config/workspace_raw_event_visibility.sql | tar -x -C "$release_source"
+          PYTHONPATH="$release_source/tools" .ci-venv/bin/python -c 'import workspace_realtime as live; assert live.RAW_EVENT_VISIBILITY'
+      - name: Exercise Debian release gates
+        run: python3 -B -m unittest discover -s tests -p test_debian_live_release.py
+      - name: Package the exact checked commit
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: package
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p artifacts
+          git -c tar.umask=0002 -c core.autocrlf=false -c core.eol=lf archive --format=tar --output="artifacts/lk-$GITHUB_SHA.tar" "$GITHUB_SHA"
+          cd artifacts
+          sha256sum "lk-$GITHUB_SHA.tar" > "lk-$GITHUB_SHA.sha256"
+          echo "digest=$(cut -d' ' -f1 "lk-$GITHUB_SHA.sha256")" >> "$GITHUB_OUTPUT"
+      - name: Publish the checked Debian build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lk-debian-${{ github.sha }}-${{ steps.package.outputs.digest }}
+          path: artifacts/lk-*
+          if-no-files-found: error
+          retention-days: 7

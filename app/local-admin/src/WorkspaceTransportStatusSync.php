@@ -21,11 +21,12 @@ function transport_status_etrn_tick(?callable $transport=null): array {
     $scope=(string)wquery('SELECT DATABASE()')->fetchColumn();
     $lock='dltk.kontur.'.substr(hash('sha256',$scope),0,40);
     if ((int)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1) return ['status'=>'busy','count'=>0];
+    $count=0;
     try {
         $key=integrations_enabled_keys(INTEGRATION_KONTUR_PROVIDER)['apiKey'];
         $organization=integration_kontur_organization($key,$transport);
         $box=strtolower($organization['diadocBoxId']);
-        $org=wquery('SELECT synced_through FROM kontur_logistics_organizations WHERE box_id=?',[$box])->fetch();
+        $org=wquery('SELECT synced_through,event_cursor FROM kontur_logistics_organizations WHERE box_id=?',[$box])->fetch();
         $saved=wquery("SELECT synced_through FROM transport_status_cursors WHERE provider='kontur' AND box_id=?",[$box])->fetchColumn();
         $utc=new DateTimeZone('UTC');
         $now=new DateTimeImmutable('now',$utc);
@@ -34,7 +35,6 @@ function transport_status_etrn_tick(?callable $transport=null): array {
         $from=$previous ? (new DateTimeImmutable($previous,$utc))->modify('-2 minutes') : transport_status_first_day($begin);
         if ($from >= $now) return ['status'=>'ok','count'=>0];
         $end=min($now,$from->modify('+1 day'));
-        $count=0;
         foreach ([null,'Archived'] as $status) {
             foreach (kontur_sync_transportations($key,$from,$end,$transport,$status) as $item) {
                 if (kontur_sync_in_document_period($item,$begin)) $count+=(int)kontur_sync_store_transportation($box,$key,$item,$transport);
@@ -45,9 +45,20 @@ function transport_status_etrn_tick(?callable $transport=null): array {
         wquery("INSERT INTO transport_status_cursors (provider,box_id,start_day,synced_through)
             VALUES ('kontur',?,?,?) AS fresh ON DUPLICATE KEY UPDATE synced_through=fresh.synced_through",
             [$box,$begin->format('Y-m-d'),$end->format('Y-m-d H:i:s')]);
+        if (wquery("SELECT 1 FROM trip_etrn_drafts WHERE box_id=? AND phase IN ('pending','linked')
+            AND document_input->>'$.draftProvider'='kontur' LIMIT 1",[$box])->fetchColumn()) {
+            // Both synchronization jobs share the same lock and the same complete event stream.
+            $events=0;
+            $cursor=kontur_sync_events($box,$key,$begin,$org['event_cursor']??null,$transport,$events,$count,maxPages:5);
+            wquery('UPDATE kontur_logistics_organizations SET event_cursor=? WHERE box_id=?',[$cursor,$box]);
+        }
         return ['status'=>$end<$now ? 'partial' : 'ok','count'=>$count];
     } finally {
-        wquery('SELECT RELEASE_LOCK(?)',[$lock]);
+        try {
+            if ($count>0) kontur_sync_touch_etrn_status();
+        } finally {
+            wquery('SELECT RELEASE_LOCK(?)',[$lock]);
+        }
     }
 }
 

@@ -14,9 +14,9 @@ function diadoc_sync_start(): DateTimeImmutable {
     return $date;
 }
 
-function integration_diadoc_http(string $url, array $headers, ?string $post=null, int $limit=16777216): string {
+function integration_diadoc_http(string $url, array $headers, ?string $post=null, int $limit=16777216, int $timeout=60): string {
     return integration_http_bytes(INTEGRATION_DIADOC_TITLE,$url,$headers,$post,$limit,
-        captureValidationBody:str_starts_with($url,INTEGRATION_DIADOC_API.'/'));
+        timeout:$timeout,captureValidationBody:str_starts_with($url,INTEGRATION_DIADOC_API.'/'));
 }
 
 function integration_diadoc_json(string $body): array {
@@ -69,12 +69,12 @@ function integration_diadoc_cached_access(array $entry): ?string {
         && preg_match('/^[A-Za-z0-9._~+\/=\-]{8,8192}$/D',$access) ? $access : null;
 }
 
-function integration_diadoc_request(string $access,string $path,array $params=[],?array $post=null,bool $binary=false): array|string {
+function integration_diadoc_request(string $access,string $path,array $params=[],?array $post=null,bool $binary=false,int $timeout=60): array|string {
     $url=INTEGRATION_DIADOC_API.$path.($params ? '?'.http_build_query($params,'','&',PHP_QUERY_RFC3986) : '');
     $headers=['Authorization: Bearer '.$access,'Accept: '.($binary ? 'application/octet-stream' : 'application/json')];
     if ($post!==null) $headers[]='Content-Type: application/json';
     $body=integration_diadoc_http($url,$headers,$post===null ? null : json_encode($post,JSON_THROW_ON_ERROR),
-        $binary ? 134217728 : 67108864);
+        $binary ? 134217728 : 67108864,$timeout);
     return $binary ? $body : integration_diadoc_json($body);
 }
 

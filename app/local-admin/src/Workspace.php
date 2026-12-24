@@ -81,6 +81,12 @@ function trip_registry_allowed(): bool {
     return (bool)array_intersect(workspace_current_role_codes(),['logist','directory_senior_logist','superadmin']);
 }
 
+function workspace_announcements_can_send(): bool {
+    return (bool)array_intersect(workspace_current_role_codes(),[
+        'admin','superadmin','directory_analytics','directory_senior_logist','directory_senior_manager',
+    ]);
+}
+
 function workspace_password_verify(string $password,string $hash): bool {
     if(str_starts_with($hash,'pbkdf2_sha256$')){ $p=explode('$',$hash);return count($p)===4&&hash_equals($p[3],hash_pbkdf2('sha256',$password,$p[2],(int)$p[1],64)); }
     return password_verify($password,$hash);
@@ -256,11 +262,12 @@ const WORKSPACE_TRIP_SETTLEMENT_COLUMNS=[...WORKSPACE_TRIP_TRANSPORT_INVOICE_COL
     WORKSPACE_TRIP_IDLE_INVOICE_COLUMN,...WORKSPACE_TRIP_IDLE_INVOICE_FACTS];
 const WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS=[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'AZ','BA','BB','BC','BD','BE','BF',
     ...WORKSPACE_TRIP_EXPENSES_SUMMARY_ORDER,...WORKSPACE_TRIP_EXPENSES_OPERATION_ORDER,'BK','BM','BN','BO','BP','BQ','BR','BS','BT','BU','BV'];
-const WORKSPACE_ETRN_LEGACY_COLUMNS=['DW','F','H','B','S','DY'];
+const WORKSPACE_ETRN_TRIP_COLUMNS=['DW','F','H','B','S'];
+const WORKSPACE_ETRN_LEGACY_COLUMNS=[...WORKSPACE_ETRN_TRIP_COLUMNS,'DY'];
 const WORKSPACE_ETRN_SOURCE_COLUMNS=['DX','E','K','L','C','W','I','AI','J','AJ','AK','O','P','Q','R',
     'AA','AB','AC','AD','AE','AF','AG','DP'];
 const WORKSPACE_TRIP_VIEW_COLUMNS=[
-    'etrn'=>[...WORKSPACE_ETRN_LEGACY_COLUMNS,...WORKSPACE_ETRN_SOURCE_COLUMNS],
+    'etrn'=>[...WORKSPACE_ETRN_TRIP_COLUMNS,'EZS','DY',...WORKSPACE_ETRN_SOURCE_COLUMNS],
     'ezz'=>WORKSPACE_EZZ_DEFAULT_COLUMNS,
     'terminal-expenses'=>WORKSPACE_TRIP_EXPENSES_DEFAULT_COLUMNS,
     'counterparty-settlements'=>[...WORKSPACE_TRIP_VIEW_COMMON_COLUMNS,'X','Y','Z','DF','CZ','DB','DH','DG',WORKSPACE_TRIP_IDLE_INVOICE_COLUMN],
@@ -289,8 +296,12 @@ function workspace_trip_settlement_columns_unavailable_to_tab(): array {
 
 function workspace_project_trip_api_columns(array $columns): array {
     if (($_GET['tripView']??null)==='etrn') {
-        return ($_GET['tripEtrnAllColumns']??null)==='1' ? $columns : array_values(array_filter($columns,
-            static fn(array $column): bool=>in_array($column['letter'],WORKSPACE_ETRN_LEGACY_COLUMNS,true)));
+        if (($_GET['tripEtrnAllColumns']??null)!=='1') {
+            return array_values(array_filter($columns,static fn(array $column): bool=>
+                in_array($column['letter'],WORKSPACE_ETRN_LEGACY_COLUMNS,true)));
+        }
+        return ($_GET['tripEtrnEzzColumn']??null)==='1' ? $columns : array_values(array_filter($columns,
+            static fn(array $column): bool=>$column['letter']!=='EZS'));
     }
     $services=($_GET['tripServiceColumns']??null)==='1';
     $operations=($_GET['tripOperationColumns']??null)==='1';
@@ -332,8 +343,9 @@ function workspace_trip_view_columns(array $columns,string $view,bool $includeAd
         foreach (WORKSPACE_TRIP_VIEW_COLUMNS['etrn'] as $letter) {
             $column=match($letter) {
                 'DW'=>['letter'=>'DW','label'=>'Рейс','filter'=>false],
+                'EZS'=>workspace_ezz_status_column()+['displayLetter'=>'T'],
                 'DY'=>isset($byLetter['U']) ? array_replace($byLetter['U'],
-                    ['letter'=>'DY','displayLetter'=>'U','label'=>'Статус ЭТрН','filter'=>false]) : null,
+                    ['letter'=>'DY','displayLetter'=>'U','label'=>WORKSPACE_ETRN_STATUS_TITLE,'filter'=>false]) : null,
                 default=>$byLetter[$letter]??null,
             };
             if ($column===null) continue;
@@ -364,10 +376,11 @@ function workspace_trip_view_grid(array $grid): array {
         workspace_trip_etrn_require($grid);
     } elseif ($view==='ezz') workspace_ezz_require($grid,($_GET['archive']??null)==='1');
     else workspace_role_matrix_require(workspace_role_matrix_trip_view($view));
-    return workspace_trip_view_layout($grid,$view);
+    $etrnShowEzz=$view==='etrn' && workspace_ezz_can_view($grid) && workspace_can('field','EZS','view',$grid['id']);
+    return workspace_trip_view_layout($grid,$view,$etrnShowEzz);
 }
 
-function workspace_trip_view_layout(array $grid,string $view): array {
+function workspace_trip_view_layout(array $grid,string $view,bool $etrnShowEzz=false): array {
     $grid['columns']=workspace_trip_view_columns($grid['columns'],$view);
     if ($grid['slug']==='vyvoz' && in_array($view,['','main'],true)
         && !in_array($_GET['archive']??null,['1','all'],true) && workspace_ezz_can_view($grid)
@@ -383,7 +396,15 @@ function workspace_trip_view_layout(array $grid,string $view): array {
     $grid['defaultHiddenColumns']=array_values(array_diff(
         array_column($grid['columns'],'letter'),WORKSPACE_TRIP_VIEW_COLUMNS[$view]
     ));
-    if ($view==='etrn') $grid['columnVisibilityVersion']=2;
+    if ($view==='etrn') {
+        $grid['ezzInEtrn']=$etrnShowEzz;
+        if (!$grid['ezzInEtrn']) {
+            $grid['columns']=array_values(array_filter($grid['columns'],static fn(array $column): bool=>$column['letter']!=='EZS'));
+        }
+        $grid['columnVisibilityVersion']=2;
+        $grid['columnOrderVersion']=1;
+        $grid['columnOrderBefore']=['DY'=>['EZS']];
+    }
     if ($view==='ezz') $grid['columnVisibilityVersion']=1;
     if ($view==='terminal-expenses') {
         $grid['columnOrderVersion']=2;

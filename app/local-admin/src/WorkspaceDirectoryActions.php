@@ -93,7 +93,11 @@ function workspace_catalog_row_action(string $directory, array $body): array {
             );
         }
         if ($kind==='carriers') {
-            $payload['carrierDetails']=workspace_carrier_details(['B'=>$values['B']??'','edoId'=>$values['C']??'']);
+            $details=['B'=>$values['B']??'','edoId'=>$values['C']??''];
+            if (array_key_exists(WORKSPACE_CARRIER_PHONE_COLUMN,$values)) {
+                $details['phone']=$values[WORKSPACE_CARRIER_PHONE_COLUMN];
+            }
+            $payload['carrierDetails']=$details;
             $payload['logist']=$values['E']??'';
         }
         $normalized=match ($kind) {

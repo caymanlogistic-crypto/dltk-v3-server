@@ -262,23 +262,25 @@
           const reason=tripReviewLabels.get(item.tripReviewReason);
           const revocation=['revoked','revoke_pending'].includes(item.workflow?.state)
             ? window.VitrineDiadocWorkflowLabel(item.workflow) : item.tripReviewReason==='revoked' ? reason : '';
-          if (item.hasTripReview || item.newServiceCount || item.rateState==='posted' || reason) {
-            const label=revocation || (item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
+          if (item.hubTripCheck || item.hasTripReview || item.newServiceCount || item.rateState==='posted' || reason) {
+            const label=item.hubTripCheck?.label ?? (revocation || (item.rateState==='posted' && !item.newServiceCount ? 'Разнесено' : item.newServiceCount
               ? `Услуг ${item.newServiceCount} · рейсов ${item.newTripCount}`
-              : reason ?? 'Проверить рейсы');
+              : reason ?? 'Проверить рейсы'));
             const matched=link(label,
               local({document:item.id,before:filters.before,services:'matched'}));
             matched.dataset.diadocInvoiceDocument=item.id;
             matched.dataset.diadocInvoiceTrips=item.title||title;
             matched.dataset.diadocInvoiceMatched='';
             matched.setAttribute('aria-haspopup','dialog');
-            window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
+            if (!item.hubTripCheck) window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
             cells.push(matched);
           } else cells.push('—');
           if (Object.hasOwn(item,'responsibleManager')) cells.push(item.responsibleManager);
         }
         if (decisionDialog) cells.push(decisionCell(item,data.carrierChoices??[]));
         const entry=row(index,cells);
+        const tripCheck=entry.querySelector('[data-diadoc-invoice-matched]');
+        if (tripCheck && item.hubTripCheck) window.VitrineDiadocPaintHubTripCheck(tripCheck,item.hubTripCheck);
         return item.transferRevision || item.recallRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }
       return row(index,[documentLink,date(item.date),item.carrier,item.type,proposals(item.lines),recognition(item)]);

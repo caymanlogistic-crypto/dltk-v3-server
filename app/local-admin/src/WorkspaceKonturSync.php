@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/Integrations.php';
 require_once __DIR__.'/WorkspaceCrone.php';
 require_once __DIR__.'/WorkspaceKonturEpl.php';
+require_once __DIR__.'/WorkspaceTripEtrnStatus.php';
 
 const KONTUR_SYNC_PAGE_SIZE=100;
 const KONTUR_SYNC_MAX_SKIP=9799;
@@ -76,7 +77,7 @@ function kontur_sync_split_window(string $key,DateTimeImmutable $from,DateTimeIm
     yield from kontur_sync_transportations($key,$boundary,$to,$transport,$status);
 }
 
-function kontur_sync_store_transportation(string $box,string $key,mixed $item,?callable $transport): bool {
+function kontur_sync_store_transportation(string $box,string $key,mixed $item,?callable $transport,bool $deletedFromEvent=false): bool {
     if (!is_array($item) || !integration_kontur_uuid($item['id']??null)
         || !is_string($item['status']??null) || !is_string($item['lastModified']??null)
         || !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/D',$item['lastModified'])) {
@@ -84,30 +85,66 @@ function kontur_sync_store_transportation(string $box,string $key,mixed $item,?c
     }
     $id=strtolower($item['id']);
     $modified=(new DateTimeImmutable($item['lastModified']))->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s.u');
-    $old=wquery('SELECT source_modified, summary, archive_present FROM kontur_logistics_transportations
+    $old=wquery('SELECT source_modified, summary, detail, archive_retry_at, etrn_status_snapshot FROM kontur_logistics_transportations
         WHERE box_id=? AND transportation_id=?',[$box,$id])->fetch();
+    if ($deletedFromEvent && $old) {
+        $previousSummary=json_decode($old['summary'],true,64,JSON_THROW_ON_ERROR);
+        if ($old['source_modified']===$modified && ($previousSummary['status']??null)!=='DraftDeleted') return false;
+        $item+=$previousSummary;
+    }
     $summary=wjson($item);
     if ($old && ($old['source_modified']>$modified || ($old['source_modified']===$modified
-        && json_decode($old['summary'],true,64,JSON_THROW_ON_ERROR)==$item))) return false;
+        && json_decode($old['summary'],true,64,JSON_THROW_ON_ERROR)==$item
+        && empty(json_decode($old['etrn_status_snapshot']??'null',true,64,JSON_THROW_ON_ERROR)['unconfirmed'])))) return false;
     $detail=null;
-    try {
+    $data=null;
+    if (!$deletedFromEvent) try {
         $data=integration_kontur_get($key,'/v2/transportations/'.$id,$transport);
-        if (!is_array($data['transportationInfo']??null) || !is_array($data['docflow']??null)) {
+        if (!is_array($data['transportationInfo']??null) || ($data['transportationInfo']['id']??null)!==$id
+            || !is_array($data['docflow']??null)) {
             throw new IntegrationServiceError('response','Контур.Логистика вернула неверные сведения о перевозке.',200);
+        }
+        $detailModified=$data['transportationInfo']['lastModified']??null;
+        if (is_string($detailModified) && strtotime($detailModified)!==false
+            && new DateTimeImmutable($detailModified)<new DateTimeImmutable($item['lastModified'])) {
+            throw new IntegrationServiceError('response','Контур.Логистика ещё не обновила карточку перевозки.',200);
         }
         $detail=wjson($data);
     } catch (IntegrationServiceError $error) {
-        if ($item['status']!=='DraftDeleted' || $error->httpStatus!==404) throw $error;
+        if (strcasecmp($item['status'],'DraftDeleted')!==0 || $error->httpStatus!==404) throw $error;
     }
-    $hasTitles=$detail!==null && !empty($data['docflow']['titles']);
-    $archiveModified=$old['archive_present']??null;
-    $retry=$hasTitles ? gmdate('Y-m-d H:i:s') : null;
+    $snapshot=workspace_trip_etrn_mirror_snapshot($id,$modified,$data,$old ?: null);
+    if (!empty($snapshot['unconfirmed'])) $detail=null;
+    $retry=!empty($snapshot['unconfirmed']) ? ($old['archive_retry_at']??null)
+        : ($detail!==null && !empty($data['docflow']['titles']) ? gmdate('Y-m-d H:i:s') : null);
+    // The full import and the scheduled refresh share the MySQL advisory lock.
+    // The clock comparison also protects this UPSERT if two feeds overlap.
     wquery('INSERT INTO kontur_logistics_transportations
-        (box_id, transportation_id, source_modified, summary, detail, archive_present, archive_retry_at)
-        VALUES (?,?,?,?,?,?,?) AS fresh ON DUPLICATE KEY UPDATE source_modified=fresh.source_modified, summary=fresh.summary,
-        detail=COALESCE(fresh.detail,kontur_logistics_transportations.detail), archive_present=fresh.archive_present,
-        archive_retry_at=fresh.archive_retry_at',[$box,$id,$modified,$summary,$detail,$archiveModified,$retry]);
+        (box_id, transportation_id, source_modified, summary, detail, archive_retry_at, etrn_status_snapshot)
+        VALUES (?,?,?,?,?,?,?) AS fresh ON DUPLICATE KEY UPDATE
+        summary=IF(fresh.source_modified>=kontur_logistics_transportations.source_modified,fresh.summary,kontur_logistics_transportations.summary),
+        detail=IF(fresh.source_modified>=kontur_logistics_transportations.source_modified,
+            COALESCE(fresh.detail,kontur_logistics_transportations.detail),kontur_logistics_transportations.detail),
+        archive_retry_at=IF(fresh.source_modified>=kontur_logistics_transportations.source_modified,
+            fresh.archive_retry_at,kontur_logistics_transportations.archive_retry_at),
+        etrn_status_snapshot=IF(fresh.source_modified>=kontur_logistics_transportations.source_modified,
+            COALESCE(fresh.etrn_status_snapshot,kontur_logistics_transportations.etrn_status_snapshot),kontur_logistics_transportations.etrn_status_snapshot),
+        source_modified=GREATEST(fresh.source_modified,kontur_logistics_transportations.source_modified)',
+        [$box,$id,$modified,$summary,$detail,$retry,$snapshot ? wjson($snapshot) : null]);
     return true;
+}
+
+function kontur_sync_draft_deletion(array $event): ?array {
+    $details=$event['details']['detailsExtended']??[];
+    $modified=$event['occurredAtUtc']??$event['dateTimeUtc']??null;
+    if (($event['newStatus']??null)!=='DraftDeleted' || ($event['eventType']??null)!=='DraftAction'
+        || ($details['draftActionType']??null)!=='Deleted' || !integration_kontur_uuid($event['transportationId']??null)
+        || !integration_kontur_uuid($details['draftId']??null) || !is_string($modified)
+        || !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/D',$modified)) {
+        return null;
+    }
+    return ['id'=>strtolower($event['transportationId']),'draftId'=>strtolower($details['draftId']),
+        'status'=>'DraftDeleted','lastModified'=>$modified];
 }
 
 function kontur_sync_remove_old_archive(string $box,string $id,string $modified,?string $previous): void {
@@ -172,7 +209,8 @@ function kontur_sync_retry_archives(string $box,string $key,callable $archive,in
     return ['saved'=>$saved,'denied'=>count($accessHttp),'deniedHttp'=>count($codes)===1 ? reset($codes) : null];
 }
 
-function kontur_sync_events(string $box,string $key,DateTimeImmutable $begin,?string $cursor,?callable $transport,int &$count): string {
+function kontur_sync_events(string $box,string $key,DateTimeImmutable $begin,?string $cursor,?callable $transport,int &$count,
+    ?int &$draftChanges=null,?int $maxPages=null): string {
     do {
         $filter=$cursor===null ? ['FromDt'=>$begin->format(DATE_ATOM)] : ['FromId'=>$cursor];
         $page=integration_kontur_get($key,'/v1/transportations/events?'.http_build_query(
@@ -193,11 +231,27 @@ function kontur_sync_events(string $box,string $key,DateTimeImmutable $begin,?st
             wquery('INSERT INTO kontur_logistics_events (box_id,event_key,transportation_id,happened_at,payload)
                 VALUES (?,?,?,?,?) AS fresh ON DUPLICATE KEY UPDATE payload=fresh.payload',
                 [$box,$eventKey,strtolower($event['transportationId']),$event['dateTimeUtc'],$payload]);
+            $deleted=kontur_sync_draft_deletion($event);
+            if ($deleted && wquery("SELECT 1 FROM trip_etrn_drafts
+                WHERE box_id=? AND transportation_id=? AND title_id=? AND document_id=transportation_id
+                AND phase='linked' AND document_input->>'$.draftProvider'='kontur' LIMIT 1",
+                [$box,$deleted['id'],$deleted['draftId']])->fetchColumn()) {
+                unset($deleted['draftId']);
+                if (kontur_sync_store_transportation($box,$key,$deleted,$transport,deletedFromEvent:true)) {
+                    $draftChanges=($draftChanges??0)+1;
+                }
+            }
             ++$count;
         }
         $cursor=$next;
-    } while ($events!==[]);
+    } while ($events!==[] && ($maxPages===null || --$maxPages>0));
     return $cursor;
+}
+
+function kontur_sync_touch_etrn_status(): void {
+    wquery("INSERT INTO workspace_meta (`key`,value)
+        VALUES ('etrn_status_revision',JSON_QUOTE(CAST(UTC_TIMESTAMP(6) AS CHAR))) AS fresh
+        ON DUPLICATE KEY UPDATE value=fresh.value");
 }
 
 function kontur_sync_claim(DateTimeImmutable $begin): ?int {
@@ -243,6 +297,7 @@ function kontur_sync_run(?callable $transport=null,?callable $archive=null): str
     $begin=kontur_sync_document_start();
     $lock='dltk.kontur.'.substr(hash('sha256',(string)workspace_db()->query('SELECT DATABASE()')->fetchColumn()),0,40);
     if ((int)wquery('SELECT GET_LOCK(?,0)',[$lock])->fetchColumn()!==1) return 'busy';
+    $draftChanges=0;
     try {
         $id=kontur_sync_claim($begin);
         if ($id===null) return 'idle';
@@ -286,7 +341,7 @@ function kontur_sync_run(?callable $transport=null,?callable $archive=null): str
             $stageStarted=hrtime(true);
             $count=0;
             $updated=null;
-            $cursor=kontur_sync_events($box,$key,$begin,$state['event_cursor']??null,$transport,$count);
+            $cursor=kontur_sync_events($box,$key,$begin,$state['event_cursor']??null,$transport,$count,$draftChanges);
             $checks[]=integration_kontur_diagnostics($resource,$stageStarted,null,$count)+['updated'=>$count];
 
             $resource='Архивы ЭТрН';
@@ -359,6 +414,10 @@ function kontur_sync_run(?callable $transport=null,?callable $archive=null): str
             return $outcome;
         }
     } finally {
-        wquery('SELECT RELEASE_LOCK(?)',[$lock]);
+        try {
+            if ($draftChanges>0) kontur_sync_touch_etrn_status();
+        } finally {
+            wquery('SELECT RELEASE_LOCK(?)',[$lock]);
+        }
     }
 }

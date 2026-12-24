@@ -20,25 +20,28 @@ class Element extends EventTarget {
 const unchecked = 'Проверка ещё не проводилась.';
 const lastCheck = {outcome:'ok',message:'Telegram подтвердил данные бота.'};
 const checked = lastCheck.message+' 03.12.2026 10:00 МСК';
-const provider = {version:1,enabled:true,saved:{token:true},canCheck:true,lastCheck:null,checkText:unchecked};
+const provider = {version:1,enabled:true,saved:{apiUrl:true},canCheck:true,lastCheck:null,checkText:unchecked};
 const items = new Map(['toggle','save','check','cancel','status'].map(name=>[name,new Element()]));
 items.get('toggle').setAttribute('aria-pressed','true');
 items.get('status').textContent = unchecked;
 const eye = new Element();
 const field = Object.assign(new Element(),{
-  type:'password',placeholder:'Сохранён',dataset:{integrationKey:'token',integrationKeyLabel:'Токен бота'},
+  type:'password',placeholder:'Сохранён',dataset:{integrationKey:'apiUrl',integrationKeyLabel:'Адрес OData'},
   parentElement:{querySelector:()=>eye},
+  focus() { document.activeElement = field; },
 });
 const row = Object.assign(new Element(),{
-  dataset:{integrationProvider:'telegram',integrationTitle:'Telegram',integrationVersion:'1'},
+  dataset:{integrationProvider:'onec-live',integrationTitle:'1С ДЛТК (Боевая)',integrationVersion:'1'},
   querySelector:selector=>items.get(selector.slice(18,-1)),
   querySelectorAll:()=>[field],
+  contains(element) { return element===field; },
 });
 const table = Object.assign(new Element(),{querySelectorAll:()=>[row]});
 const form = new Element();
 const document = Object.assign(new Element(),{
   querySelector:selector=>selector.endsWith('.vitrine-table') ? table : {content:''},
   getElementById:()=>form,
+  activeElement:null,body:new Element(),
 });
 const browser = new Element();
 const requests = [], refreshes = [];
@@ -51,6 +54,7 @@ browser.fetch = async (_,options)=>{
   if (fail) {
     field.value = '';
     field.dispatchEvent(new Event('input'));
+    document.activeElement = document.body;
     return {ok:false,json:async()=>({error:{message:'Проверьте формат ключей.'}})};
   }
   if (body.action==='check') Object.assign(provider,{lastCheck,checkText:checked});
@@ -78,6 +82,19 @@ const submit = ()=>form.dispatchEvent(new Event('submit',{cancelable:true}));
 const next = ()=>new Promise(setImmediate);
 
 (async ()=>{
+  table.closest = selector=>selector.includes('[data-integration-provider="onec-live"] .auth-password-toggle') ? eye : null;
+  for (const key of ['Enter',' ']) {
+    let propagationStopped = false;
+    const keydown = new Event('keydown',{cancelable:true});
+    Object.defineProperties(keydown,{
+      key:{value:key},
+      stopPropagation:{value:()=>{ propagationStopped = true; }},
+    });
+    table.dispatchEvent(keydown);
+    assert.equal(propagationStopped,true,'The live 1C reveal button keeps its keyboard activation in the integration grid');
+    assert.equal(keydown.defaultPrevented,false,'The reveal button uses the native button action');
+  }
+
   click('check');
   await next();
   assert.equal(items.get('status').textContent,checked,JSON.stringify(notices));
@@ -98,6 +115,7 @@ const next = ()=>new Promise(setImmediate);
   await next();
   assert.equal(refreshes.length,1);
   assert.equal(field.value,'Synthetic replacement');
+  assert.equal(document.activeElement,field,'Rejected OData address returns focus to the retained draft');
   assert.equal(items.get('save').disabled,false);
   assert.equal(items.get('cancel').disabled,false);
   assert.equal(items.get('check').disabled,true);

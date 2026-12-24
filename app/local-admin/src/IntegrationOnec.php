@@ -41,9 +41,30 @@ function integration_onec_field_valid(string $field, string $value): bool {
         : strlen($value)<=256 && !preg_match('/[\x00-\x1f\x7f]/',$value);
 }
 
-function integration_onec_parameters(string $provider='onec-demo'): array {
+function integration_onec_live_url_normalize(string $value): ?string {
+    $value=trim($value);
+    if (strlen($value)>256 || !preg_match('~\Ahttps://[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::443)?/(?:[a-z0-9_-]+/)+odata/standard\.odata/?\z~i',$value)) {
+        return null;
+    }
+    $parts=parse_url($value);
+    if (!filter_var($parts['host'],FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME)) return null;
+    return 'https://'.strtolower($parts['host']).rtrim($parts['path'],'/').'/';
+}
+
+function integration_onec_live_url_allowed(string $value): bool {
+    $url=integration_onec_live_url_normalize($value);
+    $approved=integration_onec_live_url_normalize(runtime_config()['ONEC_LIVE_ALLOWED_URL']??'');
+    return $url!==null && ($url===INTEGRATION_ONEC_LIVE_URL || $url===$approved);
+}
+
+function integration_onec_parameters(string $provider='onec-demo', ?array $keys=null): array {
     if ($provider===INTEGRATION_ONEC_LIVE_PROVIDER) {
-        return ['url'=>INTEGRATION_ONEC_LIVE_URL,'transport'=>'direct','provider'=>$provider];
+        $keys??=integrations_read(true)[$provider]['keys'];
+        $stored=$keys['apiUrl']??INTEGRATION_ONEC_LIVE_URL;
+        if (!is_string($stored) || !integration_onec_live_url_allowed($stored)) {
+            throw new IntegrationServiceError('configuration','Проверьте разрешённый адрес OData боевой 1С.');
+        }
+        return ['url'=>integration_onec_live_url_normalize($stored),'transport'=>'direct','provider'=>$provider];
     }
     $config=runtime_config();
     $mode=$config['ONEC_DEMO_TRANSPORT']??'vpn';
@@ -57,6 +78,15 @@ function integration_onec_parameters(string $provider='onec-demo'): array {
         'vpnLogin'=>$config['ONEC_DEMO_VPN_LOGIN']??'',
         'proxyPort'=>$port===false ? null : $port,
     ];
+}
+
+function integration_onec_sync_route(string $provider): array {
+    try {
+        return array_intersect_key(integration_onec_parameters($provider),array_flip(['url','transport','proxyPort','provider']));
+    } catch (IntegrationServiceError $error) {
+        if ($error->kind!=='configuration') throw $error;
+        return ['transport'=>'direct','provider'=>$provider];
+    }
 }
 
 function integration_onec_resource_url(string $resource, array $query): string {
@@ -235,18 +265,19 @@ function integration_onec_http(array $urls, array $keys, ?int $port, string $tra
 
 function integration_onec_run(array $requests, array $keys, string $source, ?callable $transport=null,
     string $provider='onec-demo'): array {
-    $parameters=integration_onec_parameters($provider);
-    $urls=[];
-    foreach ($requests as $resource=>$query) {
-        $urls[$resource]=$parameters['url'].integration_onec_resource_path($resource,$query);
-    }
-    $parameters['odataLogin']=$provider===INTEGRATION_ONEC_LIVE_PROVIDER ? '' : ($keys['login']??'');
-    $parameters['method']='GET';
     $actor=workspace_current_user();
     $started=hrtime(true);
     $state='ok';
     $details=[];
+    $parameters=['method'=>'GET','provider'=>$provider];
+    $results=[];
     try {
+        $parameters+=integration_onec_parameters($provider,$keys);
+        $parameters['odataLogin']=$provider===INTEGRATION_ONEC_LIVE_PROVIDER ? '' : ($keys['login']??'');
+        $urls=[];
+        foreach ($requests as $resource=>$query) {
+            $urls[$resource]=$parameters['url'].integration_onec_resource_path($resource,$query);
+        }
         $results=($transport??'integration_onec_http')($urls,$keys,$parameters['proxyPort']??null,$parameters['transport']);
         foreach ($requests as $resource=>$query) {
             $result=$results[$resource];
@@ -255,6 +286,9 @@ function integration_onec_run(array $requests, array $keys, string $source, ?cal
                 'http'=>$result['http'],'outcome'=>$result['outcome'],'durationMs'=>$result['durationMs'],
                 'rowCount'=>$result['rowCount']];
         }
+    } catch (IntegrationServiceError $error) {
+        $results=[];
+        $state=isset(INTEGRATION_ONEC_OUTCOMES[$error->kind]) ? $error->kind : 'configuration';
     } catch (Throwable) {
         $results=[];
         $state='unavailable';

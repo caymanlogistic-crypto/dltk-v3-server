@@ -14,6 +14,7 @@ require_once __DIR__.'/WorkspaceDiadocRatePosting.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceApproval.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflow.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceMonitor.php';
+require_once __DIR__.'/WorkspaceDiadocHubTripCheck.php';
 
 function diadoc_invoice_summary_manage_allowed(string $bucket): bool {
     return $bucket!=='unclassified' && (diadoc_rate_full_archive_allowed() || diadoc_rate_override_allowed($bucket));
@@ -447,7 +448,8 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $documents[]=$document;
     }
     $trips=diadoc_invoice_trip_lookup($containers,$terminal,$directories);
-    $inputs=$verifiedOriginals=$recoveryOriginals=$inboxOriginals=$recalledNeedsOriginal=[];
+    $inputs=$verifiedOriginals=$recoveryOriginals=$inboxOriginals=$recalledNeedsOriginal=$hubTrips=[];
+    $showHubTripCheck=$allowTransfer && !$workingInbox && !$forDiscrepancies && !$monitor;
     $verifyTransfer=$allowTransfer && $newRules;
     $receipts=$bucket==='unclassified' ? [] : diadoc_rate_receipts(array_keys($readings));
     $transferSources=[];
@@ -495,6 +497,12 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                 $inboxOriginals[$id]=diadoc_invoice_catalog_original_verified($evidence,$input,$terminal);
             }
         }
+        if ($showHubTripCheck && !isset($receipts[$id]) && ($evidence['serviceReview']??null)!=='revoked'
+            && empty($originals[$id]['revoked']) && empty($originals[$id]['review_revoked'])) {
+            $hubTrips[$id]=diadoc_invoice_hub_trip_evidence($evidence)+diadoc_invoice_trip_hub_services($evidence);
+            $hubTrips[$id]['sourceTotal']=empty($originals[$id]['archive_pending'])
+                ? diadoc_invoice_hub_source_total($evidence) : null;
+        }
         $summary=diadoc_invoice_trip_matched_services($evidence);
         $document['newServiceCount']=$summary['serviceCount'];
         $document['newTripCount']=$summary['tripCount'];
@@ -534,6 +542,14 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
                 }
             }
             $comparison=diadoc_rate_comparison($document,$inputs[$id]??[],$rates,$table,$bucket,$saved);
+            if (isset($hubTrips[$id])) {
+                $review=$hubTrips[$id];
+                $totalsDiffer=diadoc_invoice_hub_totals_differ($comparison,$rates,$document['sellerInn'],$terminal,$review['sourceTotal'],
+                    !empty($inputs[$id]['confirmedAmounts']),diadoc_rate_cached_currency($originals[$id]),
+                    isset($transferConflicts[$id]));
+                $document['hubTripCheck']=diadoc_invoice_hub_trip_check($review,$review['tripCount'],
+                    $review['serviceCount']>$review['identifiedServiceCount'],$totalsDiffer);
+            }
             if (isset($recoveryKinds[$id])) {
                 $status=diadoc_invoice_catalog_recovery_status($recoveryKinds[$id],$originals[$id],$document,$comparison,
                     $bucket,$directories,$recoveryOriginals[$id]??false);

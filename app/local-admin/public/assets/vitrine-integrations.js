@@ -148,6 +148,7 @@
       if (pendingWrites.has(provider) || !active()) return;
       const previousCheckText = status.textContent;
       const submittedDraft = action==='save' ? new Map(drafts.get(provider)) : null;
+      let restoreAddressFocus = false;
       disclosed?.hide();
       pendingWrites.add(provider);
       update();
@@ -179,12 +180,15 @@
           if (submittedDraft?.size) {
             drafts.set(provider,submittedDraft);
             liveRows.get(provider)?.restoreDraft(submittedDraft);
+            restoreAddressFocus = provider==='onec-live' && submittedDraft.has('apiUrl');
           }
           notice(error.message,'danger');
         }
       } finally {
         pendingWrites.delete(provider);
-        liveRows.get(provider)?.update();
+        const current = liveRows.get(provider);
+        current?.update();
+        if (restoreAddressFocus) current?.focusAddress();
       }
     }
 
@@ -211,6 +215,12 @@
       row,render,update,
       restoreDraft(draft) {
         for (const {input,key} of fields) input.value = draft.get(key) ?? '';
+      },
+      focusAddress() {
+        const focused = document.activeElement;
+        if (!focused || focused===document.body || row.contains(focused)) {
+          fields.find(({key}) => key==='apiUrl')?.input.focus({preventScroll:true});
+        }
       },
       clear() {
         controls.abort();
@@ -240,7 +250,7 @@
   });
   on(table,'keydown',event => {
     if (!event.altKey && ['Enter',' ','Tab'].includes(event.key)
-        && event.target.closest('[data-integration-check], [data-integration-save], [data-integration-cancel], [data-integration-toggle]')) {
+        && event.target.closest('[data-integration-check], [data-integration-save], [data-integration-cancel], [data-integration-toggle], [data-integration-provider="onec-live"] .auth-password-toggle')) {
       event.stopPropagation();
       return;
     }

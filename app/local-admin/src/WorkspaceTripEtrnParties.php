@@ -352,6 +352,13 @@ function workspace_trip_etrn_gar_component_key(string $value): string {
     $value=preg_replace('/^(?:р-н|район)\.?\h+(.+)$/ui','$1 район',trim($value));
     $value=preg_replace('/^(?:квартал)(?=\h)/ui','кв-л',$value);
     $value=preg_replace('/^Москва\h+г\.?$/ui','Москва',$value);
+    foreach (['шоссе'=>'ш(?:оссе)?','улица'=>'ул(?:ица)?','переулок'=>'пер(?:еулок)?',
+        'проспект'=>'проспект|пр-кт|пр-т','проезд'=>'проезд|пр-д','набережная'=>'наб(?:ережная)?',
+        'бульвар'=>'бульвар|б-р','площадь'=>'пл(?:ощадь)?'] as $label=>$spelling) {
+        $type='(?:'.$spelling.')';
+        $value=preg_replace('/^'.$type.'\.?\h+(.+)$/ui',$label.' $1',$value);
+        $value=preg_replace('/^(.+?)\h+'.$type.'\.?$/ui',$label.' $1',$value);
+    }
     foreach (['городской округ'=>'(?:г\.?\h*о\.?|городской\h+округ)',
         'муниципальный округ'=>'(?:м\.?\h*о\.?|муниципальный\h+округ)'] as $label=>$spelling) {
         $value=preg_replace('/^'.$spelling.'\h+(.+)$/ui',$label.' $1',$value);
@@ -372,7 +379,66 @@ function workspace_trip_etrn_gar_building_matches(string $input,string $type,str
         || (in_array($type,['д','дом'],true) && $key===workspace_trip_etrn_gar_building_key($number));
 }
 
-function workspace_trip_etrn_gar_response_code(string $address,array $resolved): string {
+function workspace_trip_etrn_gar_split_address(string $address): array {
+    $address=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
+    $components=array_values(array_filter(array_map('trim',explode(',',$address)),'strlen'));
+    $building=array_pop($components)??'';
+    while ($components && preg_match('/^(?:корп(?:ус)?|к|стр(?:оение)?)\.?\h*\d/ui',$building)
+        && preg_match('/^(?:(?:д(?:ом)?|влд?|владение|корп(?:ус)?|к|стр(?:оение)?)\.?\h*)?\d/ui',end($components))) {
+        $building=array_pop($components).' '.$building;
+    }
+    return [$components,$building];
+}
+
+function workspace_trip_etrn_gar_municipal_context(string $address,array $resolved): ?array {
+    $district=$resolved['MunicipalDistrict']??[];
+    $settlement=$resolved['Settlement']??[];
+    if (!empty($resolved['City']['Name'])
+        || !in_array($district['Abbreviation']??null,['м.о.','муниципальный округ','г.о.','городской округ'],true)
+        || !is_string($district['Name']??null) || $district['Name']===''
+        || !is_string($settlement['Name']??null) || $settlement['Name']==='') return null;
+    [$parts,$building]=workspace_trip_etrn_gar_split_address($address);
+    $settlementKeys=[
+        workspace_trip_etrn_gar_component_key($settlement['Name']),
+        workspace_trip_etrn_gar_component_key(($settlement['Abbreviation']??'').' '.$settlement['Name']),
+    ];
+    $city=null;
+    foreach ($parts as $index=>$part) {
+        if (!preg_match('/^(?:г|город)\.?\h+\p{L}/ui',$part)) continue;
+        if ($city!==null) return null;
+        $city=$index;
+    }
+    if ($city===null || !isset($parts[$city+1])
+        || !in_array(workspace_trip_etrn_gar_component_key($parts[$city+1]),$settlementKeys,true)) return null;
+
+    $cityName=$parts[$city];
+    $districtName=$district['Abbreviation'].' '.$district['Name'];
+    $parts[$city]=$districtName;
+    if (preg_match('/^\s*(\d{6})[\s,]+/u',$address,$zip)) array_unshift($parts,$zip[1]);
+    $parts[]=$building;
+    return ['address'=>implode(', ',$parts),'city'=>$cityName,'municipality'=>$districtName];
+}
+
+function workspace_trip_etrn_gar_municipal_context_matches(array $data,array $candidate,array $context): bool {
+    if (count($data)!==1 || !is_array($data[0]??null)) return false;
+    $data=$data[0];
+    $municipal=$data['divisions']['municipal']??[];
+    $administrative=$data['divisions']['administrative']??[];
+    $city=$administrative['city']['name_with_type']??null;
+    $settlement=$municipal['settlement']['name_with_type']??null;
+    $municipality=$municipal['area']['name_with_type']??null;
+    $region=$data['region_kladr_id']??null;
+    if (!is_string($city) || !is_string($settlement) || !is_string($municipality) || !is_string($region)) return false;
+    $key='workspace_trip_etrn_gar_component_key';
+    return workspace_trip_etrn_gar_id($data['fias_id']??null)===$candidate['konturFiasId']
+        && in_array($data['fias_level']??null,['8',8],true)
+        && substr($region,0,2)===$candidate['parts']['Region']
+        && $key($city)===$key($context['city'])
+        && $key($settlement)===$key($candidate['parts']['City'])
+        && $key($municipality)===$key($context['municipality']);
+}
+
+function workspace_trip_etrn_gar_response_code(string $address,array $resolved,bool $allowMunicipalCityAlias=true): string {
     $code=workspace_trip_etrn_gar_id($resolved['FiasId']??null);
     $house=$resolved['Garhouse']['Number']??'';
     $region=$resolved['RegionCode']??null;
@@ -382,13 +448,7 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
     $houseType=$resolved['Garhouse']['Abbreviation'];
     $foundZip=preg_match('/^\s*(\d{6})(?:\D|$)/u',$address,$zip)===1;
     if ($foundZip && $zip[1]!==($resolved['ZipCode']??null)) return '';
-    $address=preg_replace('/^\s*\d{6}[\s,]+/u','',$address);
-    $components=array_values(array_filter(array_map('trim',explode(',',$address)),'strlen'));
-    $building=array_pop($components)??'';
-    while ($components && preg_match('/^(?:корп(?:ус)?|к|стр(?:оение)?)\.?\h*\d/ui',$building)
-        && preg_match('/^(?:(?:д(?:ом)?|влд?|владение|корп(?:ус)?|к|стр(?:оение)?)\.?\h*)?\d/ui',end($components))) {
-        $building=array_pop($components).' '.$building;
-    }
+    [$components,$building]=workspace_trip_etrn_gar_split_address($address);
     // A house, a structure and a plot with the same number are different objects.
     for ($index=1;$index<=2;$index++) {
         $number=$resolved['Garhouse']['AddNumber'.$index]??'';
@@ -406,6 +466,15 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
         if (in_array($name,['City','Settlement','Street','PlanningStructure'],true)) $keys[]=workspace_trip_etrn_gar_component_key($value);
         if ($name==='MunicipalDistrict' && $region==='77' && preg_match('/^муниципальный\h+округ\h+(.+)$/ui',$value,$district)) {
             $keys[]=workspace_trip_etrn_gar_component_key($district[1].' район');
+        }
+        if ($name==='MunicipalDistrict' && empty($resolved['District']['Name'])
+            && in_array($abbr,['м.о.','м.р-н','муниципальный округ','муниципальный район'],true)) {
+            $keys[]=workspace_trip_etrn_gar_component_key($value.' район');
+        }
+        if ($allowMunicipalCityAlias && $name==='MunicipalDistrict' && empty($resolved['City']['Name']) && !empty($resolved['Settlement']['Name'])
+            && in_array($abbr,['м.о.','муниципальный округ'],true)) {
+            // Some address suggestions name the municipality as a city. The separate settlement must still match.
+            $keys[]=workspace_trip_etrn_gar_component_key('г '.$value);
         }
         $parts[$name]=array_unique($keys);
     }
@@ -431,8 +500,8 @@ function workspace_trip_etrn_gar_response_code(string $address,array $resolved):
     return $code;
 }
 
-function workspace_trip_etrn_gar_read_address(string $address,?bool $administrative=null): array {
-    $params=['address'=>preg_replace('/^\s*\d{6}[\s,]+/u','',$address)];
+function workspace_trip_etrn_gar_read_address(string $address,?bool $administrative=null,bool $includePostalCode=false): array {
+    $params=['address'=>$includePostalCode ? $address : preg_replace('/^\s*\d{6}[\s,]+/u','',$address)];
     if ($administrative!==null) $params['isAdministrativeDivision']=$administrative ? 'true' : 'false';
     $query=http_build_query($params,'','&',PHP_QUERY_RFC3986);
     $lookup=static function(string $access) use($query): array {
@@ -453,71 +522,4 @@ function workspace_trip_etrn_gar_lookup(string $address,bool $refresh): string {
     return workspace_trip_etrn_party_lookup('diadoc',['gar-address-v1',$address],$refresh,
         static fn(): string=>workspace_trip_etrn_gar_response_code($address,workspace_trip_etrn_gar_read_address($address)),
         positiveTtl:7776000);
-}
-
-function workspace_trip_etrn_catalog_updates(string $role,array $card,array $sources,array $values,array $labels): array {
-    if (($sources[$role.'Inn']??null)!==$card['inn'] || ($values[$role.'Inn']??null)!==$card['inn']) return [];
-    $changes=[];
-    $kppField=$role.'Kpp';
-    $edoField=$role.'Edo';
-    $branch=$sources[$kppField]??'';
-    if ($branch!==($values[$kppField]??'')) return [];
-    if ($card['kpp']==='' && $branch!=='' && ($labels[$kppField]??null)==='DaData') $changes['kpp']=$branch;
-    $cardBranch=$changes['kpp']??$card['kpp'];
-    if ($card['edo']==='' && ($labels[$edoField]??null)==='Контур.Диадок'
-        && ($sources[$edoField]??'')!=='' && $sources[$edoField]===($values[$edoField]??null)
-        && $cardBranch===$branch && ($branch!=='' || strlen($card['inn'])===12)) {
-        $changes['edo']=$sources[$edoField];
-    }
-    return $changes;
-}
-
-function workspace_trip_etrn_catalog_candidates(array $cards,array $sources,array $values,array $labels): array {
-    $candidates=[];
-    foreach ($cards as $role=>$card) {
-        $changes=workspace_trip_etrn_catalog_updates($role,$card,$sources,$values,$labels);
-        if (!$changes) continue;
-        $catalog=(string)$card['catalogId'];
-        if (!workspace_catalog_matrix_can_edit($card['kind']) || !workspace_can('catalog',$catalog,'edit')) continue;
-        $candidates[$card['id']][$role]=$card+['changes'=>$changes];
-    }
-    ksort($candidates,SORT_NUMERIC);
-    return $candidates;
-}
-
-function workspace_trip_etrn_save_catalog_party(array $roles): bool {
-    ['id'=>$id,'catalogId'=>$catalog,'kind'=>$kind,'inn'=>$inn,'kpp'=>$kpp,'revision'=>$revision]=reset($roles);
-    $entry=wquery("SELECT e.name,e.revision,e.active FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
-        WHERE e.id=? AND e.catalog_id=? AND c.kind=? FOR UPDATE",[$id,$catalog,$kind])->fetch();
-    if (!$entry || !$entry['active'] || (int)$entry['revision']!==$revision
-        || workspace_row_deleted('catalog_deleted_client_',$id)) return false;
-    $payload=['catalogId'=>$catalog,'id'=>$id,'revision'=>$revision,'name'=>$entry['name']];
-    $carrier=$kind==='carriers';
-    $profile=$carrier ? workspace_carrier_entry_details($id) : workspace_client_catalog_metadata('edo_party_'.$id);
-    $branchField=$carrier ? 'kpp' : 'C';
-    $idField=$carrier ? 'edoId' : 'F';
-    if (($profile['B']??'')!==$inn || ($profile[$branchField]??'')!==$kpp) return false;
-    $changes=[];
-    foreach ($roles as $role) {
-        if (!$carrier && ($profile[$role['cardRole']]??null)!=='Да') return false;
-        foreach ($role['changes'] as $field=>$value) {
-            if (isset($changes[$field]) && $changes[$field]!==$value) return false;
-            $changes[$field]=$value;
-        }
-    }
-    $edo=$changes['edo']??null;
-    if ($edo!==null) {
-        $operator=strtolower((string)($profile['operatorCode']??''));
-        if (!empty($profile[$idField]) || (!$carrier && $operator!=='' && $operator!==strtolower(substr($edo,0,3)))) return false;
-        $profile[$idField]=$edo;
-    }
-    if ($carrier) {
-        workspace_catalog_write($payload+['carrierDetails'=>$profile],confirmedCarrierKpp:$changes['kpp']??null);
-    } else {
-        $profile['C']=$changes['kpp']??$kpp;
-        if (wquery('SELECT 1 FROM catalog_entries WHERE catalog_id=? AND normalized=? AND id<>?',
-            [$catalog,workspace_edo_party_key($entry['name'],$profile),$id])->fetchColumn()) return false;
-        workspace_catalog_write($payload+['edoParty'=>$profile]);
-    }
-    return true;
 }

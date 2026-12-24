@@ -299,9 +299,9 @@ function workspace_trip_transport_add_option(array $body): array {
         $carriers=vitrine_trip_people_catalog_names($catalogId);
         $savedCarrier=workspace_trip_transport_saved_carrier($links['S'],$row['recordId'],$carriers,workspace_string($values['S']));
         workspace_trip_transport_require_expense($values,$carrierId===$savedCarrier);
-        $entry=workspace_carrier_fleet_entry($catalogId,$carrierId);
+        $entry=workspace_carrier_fleet_entry($catalogId,$carrierId,true);
         if (!$entry['active']) throw new ApiError('forbidden','Перевозчик доступен только для просмотра.',403);
-        $state=workspace_client_catalog_metadata('carrier_fleet_'.$carrierId);
+        $state=workspace_client_catalog_metadata('carrier_fleet_'.$carrierId,true);
         $previous=workspace_carrier_fleet_lists($state);
         $lists=$previous;
         $lists[$type]=workspace_carrier_fleet_validate([...$previous[$type],$vehicle],$previous[$type],$type==='trailers');

@@ -32,6 +32,7 @@ $config=$directory.'/runtime.ini';
 $settings=[
     'APP_URL'=>'http://127.0.0.1:10080','WS_URL'=>'ws://127.0.0.1:10081',
     'DB_NAME'=>'unused','DB_USER'=>'unused','DB_PASSWORD'=>'','PRIVATE_DIR'=>str_replace('\\','/',$directory),
+    'ONEC_LIVE_ALLOWED_URL'=>'https://allowed-onec.example/accforward/odata/standard.odata/',
 ];
 file_put_contents($config,"[workspace]\n".implode("\n",array_map(
     static fn(string $name,string $value): string=>$name.'="'.$value.'"',array_keys($settings),array_values($settings))));
@@ -282,6 +283,14 @@ try {
     verify($bounded===[],'Reject the full raw page before filtering invalid records');
     $address=integration_dadata_suggest_addresses($fakeApiKey,'Synthetic address',3,$mock);
     verify(count($address)===1 && $address[0]['fias_id']==='qa','Addresses use normalized fields');
+    $houseId='00000000-0000-4000-8000-000000000001';
+    $officialAddress=integration_dadata_find_address_by_fias($fakeApiKey,$houseId,static function($service,$url,$payload) use($houseId) {
+        verify(str_ends_with($url,'/findById/address') && $payload===['query'=>$houseId],
+            'An official address lookup submits only the building FIAS ID');
+        return ['suggestions'=>[['data'=>['fias_id'=>$houseId,'fias_level'=>'8','divisions'=>['municipal'=>[]]]]]];
+    });
+    verify(($officialAddress[0]['fias_id']??null)===$houseId && isset($officialAddress[0]['divisions']),
+        'The address lookup preserves structured administrative and municipal components');
     $disabled=integrations_save('telegram',1,false,['token'=>'  ']);
     verify($disabled['keys']['token']===$fakeToken && $disabled['lastCheck']['outcome']==='ok','Blank save preserves keys and check result');
     try { integrations_enabled_keys('telegram'); throw new RuntimeException('Disabled integration was returned'); }
@@ -321,6 +330,24 @@ try {
     $liveEndpoint=integration_onec_parameters(INTEGRATION_ONEC_LIVE_PROVIDER);
     verify($liveEndpoint['transport']==='direct' && $liveEndpoint['url']!==INTEGRATION_ONEC_URL
         && str_starts_with($liveEndpoint['url'],'https://'),'Live 1C uses its own HTTPS publication independently of demo VPN');
+    $liveUrl=$settings['ONEC_LIVE_ALLOWED_URL'];
+    $savedAddress=integrations_save(INTEGRATION_ONEC_LIVE_PROVIDER,$live['version'],true,['apiUrl'=>rtrim($liveUrl,'/')]);
+    verify(integrations_status(INTEGRATION_ONEC_LIVE_PROVIDER,$savedAddress)['saved']['apiUrl']
+        && integrations_reveal(INTEGRATION_ONEC_LIVE_PROVIDER,'apiUrl',$savedAddress['version'])===$liveUrl
+        && integration_onec_parameters(INTEGRATION_ONEC_LIVE_PROVIDER)['url']===$liveUrl
+        && integration_onec_parameters('onec-demo')['url']===INTEGRATION_ONEC_URL,
+        'Live 1C saves the normalized approved URL and demo retains its route');
+    foreach (['http://allowed-onec.example/accforward/odata/standard.odata/',
+        'https://other.invalid/accforward/odata/standard.odata/',
+        'https://allowed-onec.example:444/accforward/odata/standard.odata/',
+        $liveUrl.'?x=1',str_replace('/accforward/','/../',$liveUrl)] as $rejectedUrl) {
+        try {
+            integrations_save(INTEGRATION_ONEC_LIVE_PROVIDER,$savedAddress['version'],true,['apiUrl'=>$rejectedUrl]);
+            throw new RuntimeException('An unapproved live OData URL was saved');
+        } catch (ApiError $error) { verify($error->httpStatus===422,'An unapproved endpoint returns validation error'); }
+    }
+    verify(integrations_reveal(INTEGRATION_ONEC_LIVE_PROVIDER,'apiUrl',$savedAddress['version'])===$liveUrl,
+        'Rejected edits preserve the stored live publication');
     $kontur=integrations_save(INTEGRATION_KONTUR_PROVIDER,0,false,['apiKey'=>$fakeApiKey]);
     $konturStatus=integrations_status(INTEGRATION_KONTUR_PROVIDER,$kontur);
     verify($konturStatus['saved']['apiKey'] && !$konturStatus['enabled']
@@ -346,6 +373,15 @@ try {
     ],$begin),'The waybill date takes precedence over the time of creation');
     $first=['id'=>'11111111-2222-4333-8444-555555555555'];
     $second=['id'=>'99999999-2222-4333-8444-555555555555'];
+    $deletion=['transportationId'=>$first['id'],'eventType'=>'DraftAction','newStatus'=>'DraftDeleted',
+        'dateTimeUtc'=>'2026-10-02T00:01:00Z','occurredAtUtc'=>'2026-10-02T00:00:00Z',
+        'details'=>['detailsExtended'=>['draftId'=>$second['id'],'draftActionType'=>'Deleted']]];
+    verify(kontur_sync_draft_deletion($deletion)===['id'=>$first['id'],'draftId'=>$second['id'],
+        'status'=>'DraftDeleted','lastModified'=>$deletion['occurredAtUtc']],
+        'A deletion event identifies the transportation and its draft and uses the occurrence time');
+    verify(kontur_sync_draft_deletion(['newStatus'=>'OnTheWay']+$deletion)===null
+        && kontur_sync_draft_deletion(['details'=>['detailsExtended'=>['draftActionType'=>'Deleted']]]+$deletion)===null,
+        'An ongoing transportation or an event without a draft ID is not a confirmed deletion');
     $skips=[];
     $pageTransport=static function(string $service,string $url) use ($first,$second,&$skips): array {
         parse_str(parse_url($url,PHP_URL_QUERY),$query);

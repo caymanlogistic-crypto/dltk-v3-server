@@ -4,6 +4,8 @@ declare(strict_types=1);
 const WORKSPACE_TERMINAL_REQUISITE_LABELS = ['E'=>'Адрес загрузки','F'=>'ИНН','G'=>'КПП','H'=>'Владелец терминала'];
 const WORKSPACE_TERMINAL_ADDRESS_LIMIT = 1024;
 const WORKSPACE_TERMINAL_REQUISITE_READ_ONLY = 'Реквизит доступен для просмотра.';
+const WORKSPACE_DIRECTORY_EDO_COLUMNS = ['terminals-main'=>'I','unload-points'=>'E'];
+const WORKSPACE_DIRECTORY_EDO_READ_ONLY = 'Адрес сохраняется после проверки в ДаДате.';
 const WORKSPACE_MARGIN_RULE_LABELS = ['A'=>'Дата начала','D'=>'Юрлицо','E'=>'Граница дохода, ₽',
     'B'=>'Ниже границы, %','C'=>'Ниже границы, минимум ₽',
     'F'=>'От границы, %','G'=>'От границы, минимум ₽'];
@@ -99,18 +101,19 @@ function workspace_catalog_directory_model(): array {
     $labels = match ($catalog['kind']) {
         'clients'=>['A'=>'Клиент','B'=>'Менеджер']+WORKSPACE_CLIENT_REQUISITE_LABELS,
         'carriers'=>['A'=>'Перевозчик','B'=>'ИНН','C'=>'Идентификатор ЭДО','D'=>'Оператор ЭДО','E'=>'Логист','F'=>'Транспорт перевозчика']+
-            WORKSPACE_CARRIER_REQUISITE_LABELS,
+            WORKSPACE_CARRIER_REQUISITE_LABELS+[WORKSPACE_CARRIER_PHONE_COLUMN=>'Телефон'],
         'edo-operators'=>['A'=>'Код','B'=>'Оператор ЭДО'],
         'edo-counterparties'=>['A'=>'Название','B'=>'ИНН','C'=>'КПП','D'=>'ОГРН','E'=>'Оператор ЭДО','F'=>'ID ЭДО']
             +workspace_edo_party_roles()+[WORKSPACE_EDO_PARTY_PHONE_COLUMN=>'Телефон'],
         'margin-rules'=>WORKSPACE_MARGIN_RULE_LABELS,
         'status'=>['A'=>'Статус','B'=>'Цвет'],
-        'assignment-statuses','etrn-statuses','etrn-signing-statuses','ezz-statuses'=>['A'=>'Статус','B'=>'Цвет'],
+        'assignment-statuses','etrn-statuses','etrn-signing-statuses',WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG=>['A'=>'Статус','B'=>'Цвет'],
         'terminals-main'=>['A'=>'Терминал','B'=>'Цвет','C'=>'Тарифы','D'=>'Скидки']+
-            (workspace_catalog_shows_terminal_requisites($catalog['kind']) ? WORKSPACE_TERMINAL_REQUISITE_LABELS : []),
+            (workspace_catalog_shows_terminal_requisites($catalog['kind'])
+                ? ['E'=>'Адрес загрузки','I'=>'Адрес для ЭДО']+WORKSPACE_TERMINAL_REQUISITE_LABELS : []),
         'container-types'=>['A'=>'Тип контейнера','B'=>'Цвет типа','C'=>'Порог веса, кг','D'=>'Цвет превышения']+WORKSPACE_CONTAINER_DIMENSION_LABELS,
         'trip-customs-modes'=>['A'=>'Режим'],
-        'unload-points'=>['A'=>'Клиент','B'=>'Адрес','C'=>'Контакты','D'=>'Цвет'],
+        'unload-points'=>['A'=>'Клиент','B'=>'Адрес','E'=>'Адрес для ЭДО','C'=>'Контакты','D'=>'Цвет'],
         'dropoff-points'=>['A'=>'Точка сдачи','B'=>'Адрес','C'=>'Контакты','D'=>'Постоянная инструкция'],
         'fleet-drivers'=>['A'=>'Фамилия','B'=>'Имя','C'=>'Отчество','D'=>'Телефон','E'=>'Доп. телефон']+
             array_map(static fn(array $field): string=>$field[0], workspace_driver_directory_fields()),
@@ -125,7 +128,12 @@ function workspace_catalog_directory_model(): array {
     foreach ($labels as $letter=>$label) {
         $column=compact('letter','label');
         $kind=$catalog['kind'];
+        if ($letter===(WORKSPACE_DIRECTORY_EDO_COLUMNS[$kind]??null)) {
+            $column+=['readOnly'=>WORKSPACE_DIRECTORY_EDO_READ_ONLY,'export'=>false];
+        }
+        if ($kind==='unload-points' && $letter==='C') $column['kind']='unload-contacts';
         if (($kind==='managers' && $letter==='E') ||
+            ($kind==='carriers' && $letter===WORKSPACE_CARRIER_PHONE_COLUMN) ||
             ($kind==='edo-counterparties' && $letter===WORKSPACE_EDO_PARTY_PHONE_COLUMN) ||
             (in_array($kind,WORKSPACE_FLEET_KINDS,true) && in_array($letter,workspace_fleet_phone_columns($kind),true))) {
             $column['compactInput']='phone';
@@ -175,7 +183,6 @@ function workspace_catalog_directory_model(): array {
         }
         $columns[]=$column;
     }
-    if ($catalog['kind']==='unload-points') $columns[2]['kind']='unload-contacts';
     return ['id'=>0,'catalogId'=>(int)$id,'catalogKind'=>$catalog['kind'],'slug'=>'catalog-entries-'.$id,
         'title'=>workspace_catalog_display_title($catalog['kind'],$catalog['title']),'columns'=>$columns]+
         (match ($catalog['kind']) {
@@ -241,6 +248,11 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         $documentRows=workspace_fleet_documents();
     }
     if (!$archive) $entries=workspace_directory_order_entries($entries,$id);
+    $edoColumn=$unload || $terminalDetails!==null ? WORKSPACE_DIRECTORY_EDO_COLUMNS[$kind] : null;
+    if ($edoColumn!==null) {
+        require_once __DIR__.'/WorkspaceDirectoryAddressNormalization.php';
+        $edoRecords=workspace_directory_address_records(array_map('workspace_directory_address_entry_key',array_column($entries,'id')));
+    }
     $palette = array_column(workspace_palette(),'name','fill');
     $rows = $rowIds = [];
     $requested = $requestedRows === null ? null : array_fill_keys($requestedRows,true);
@@ -265,6 +277,11 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         if (workspace_catalog_has_palette($kind)) $values['B'] = $palette[$entry['color']??''] ?? '';
         if (isset($terminalPrices)) $values['D']=$terminalPrices['discounts'][$entryId]??'—';
         if ($terminalDetails!==null) $values+=workspace_terminal_requisite_values($terminalDetails,$entryId);
+        if ($edoColumn!==null) {
+            $ordinary=$unload ? $entry['address'] : ($values['E']??'');
+            $stored=$edoRecords[workspace_directory_address_entry_key($entryId)]??null;
+            $values[$edoColumn]=workspace_directory_edo_address($ordinary,$stored)['address']??'';
+        }
         if ($kind==='clients') $values+=['B'=>$clientManagers[$entryId] ?? '']+($clientRequisites[$entryId]??[])+$emptyClientRequisites;
         if ($kind==='carriers') $values+=($carrierValues[$entryId]??workspace_carrier_values([]));
         if ($driverCatalog && !$showDocuments) {
@@ -279,7 +296,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
         }
         $rowIds[] = $entryId;
         if (!$complete && ($requested === null ? count($rows)>=100 : !isset($requested[$entryId]))) continue;
-        $row = ['rowIndex'=>$entryId,'rowLabel'=>count($rowIds),'values'=>$values,'rowActions'=>$canEdit && $kind!=='ezz-statuses',
+        $row = ['rowIndex'=>$entryId,'rowLabel'=>count($rowIds),'values'=>$values,'rowActions'=>$canEdit && !in_array($kind,[WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG],true),
             'singleLine'=>array_fill_keys(array_keys($values),true),'baseHash'=>workspace_catalog_directory_hash($id,$entryId),
             'edits'=>array_fill_keys(array_keys($values),['revision'=>(int)$entry['revision']])];
         if (isset($terminalPrices)) unset($row['singleLine']['D'],$row['edits']['D']);
@@ -365,7 +382,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             }
         }
         if ($unload) {
-            $row['singleLine']=['A'=>true,'D'=>true];
+            $row['singleLine']=['A'=>true,'D'=>true,'E'=>true];
             $row['choices']['D']=$choices;
             $row['catalogFills']['D']=$entry['color']??'';
             $row['readOnly']['A']='Клиент сохранённой точки закреплён.';
@@ -374,6 +391,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
                 $row['rowActions']=true;
             }
         }
+        if ($edoColumn!==null) unset($row['edits'][$edoColumn]);
         $rows[] = $row;
     }
     if ($kind==='fleet-drivers') {
@@ -397,7 +415,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             FROM workspace_meta WHERE `key`=?",['catalog_details_'.$id])->fetch());
     return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>workspace_palette(),
         'catalogGrid'=>['id'=>$id,'archive'=>$archive,'showAll'=>$showAll,'search'=>$search,'canEdit'=>$canEdit,
-            'canAdd'=>$canEdit && $kind!=='ezz-statuses',
+            'canAdd'=>$canEdit && !in_array($kind,[WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG],true),
             'syncLabel'=>$canEdit && function_exists('workspace_catalog_source_label') ? workspace_catalog_source_label($id) : null,
             'carrierFleet'=>$kind==='carriers','clientManagers'=>$clientManagerCard,
             'hasDetails'=>(bool)$details,'unkeyedCount'=>(int)($details['unkeyedCount'] ?? 0),
@@ -444,6 +462,9 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     $entry = wquery('SELECT * FROM catalog_entries WHERE catalog_id=? AND id=? AND active=TRUE',[$id,$body['row']])->fetch();
     if (!$entry) throw new ApiError('not_found','Запись не найдена.',404);
     $kind = $model['catalogKind'];
+    if ($column===(WORKSPACE_DIRECTORY_EDO_COLUMNS[$kind]??null)) {
+        throw new ApiError('forbidden',WORKSPACE_DIRECTORY_EDO_READ_ONLY,403);
+    }
     if ($kind==='carriers' && ($column==='F' || isset(WORKSPACE_CARRIER_REQUISITE_LABELS[$column]))) {
         throw new ApiError('forbidden',$column==='F' ? 'Откройте транспорт из ячейки.' : 'Реквизит доступен для просмотра.',403);
     }
@@ -641,12 +662,17 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         $catalogStyle=['catalogFill'=>$payload['color']];
     }
     elseif (workspace_catalog_has_palette($kind)) $payload['color'] = $fill = workspace_directory_color($value);
-    elseif ($kind==='carriers' && in_array($column,['B','C'],true)) {
+    elseif ($kind==='carriers' && in_array($column,['B','C',WORKSPACE_CARRIER_PHONE_COLUMN],true)) {
         $details=workspace_carrier_entry_details((int)$entry['id']);
-        $field=$column==='C' ? 'edoId' : 'B';
+        $field=match ($column) {
+            'C'=>'edoId',
+            WORKSPACE_CARRIER_PHONE_COLUMN=>'phone',
+            default=>'B',
+        };
         $details[$field]=$value;
         $payload['carrierDetails']=workspace_carrier_details($details);
         $value=$payload['carrierDetails'][$field];
+        if ($field==='phone') $value=workspace_phone_display($value);
         if ($column==='C') $updatedValues=['D'=>workspace_carrier_edo_operator($value)];
     } elseif ($kind==='clients' && isset(WORKSPACE_CLIENT_REQUISITE_LABELS[$column])) {
         $payload['clientRequisites']=workspace_client_validate_requisites([$column=>$value]);

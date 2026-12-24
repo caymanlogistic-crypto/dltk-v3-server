@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/bootstrap.php';
+require_once __DIR__.'/../app/local-admin/src/Vitrine.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceEzz.php';
-require_once __DIR__.'/../app/local-admin/src/WorkspaceTripExpenseVat.php';
 
 function check_ezz_reply(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -15,13 +15,18 @@ $xml=<<<'XML'
   <Документ КНД="1110362">
     <ИдИнфГО ИдФайлИнфГО="ON_ZAKZVGO_TRAINING"/>
     <СодИнфПрв СодОпер="1">
-      <СвВодит СерВУ="7700" НомВУ="187500">
+      <СвВодит СерВУ="7700" НомВУ="187500" ДатаВыдВУ="15.06.2024">
         <Тлф>+79000001875</Тлф>
         <ФИО Фамилия="Учебный" Имя="Рейс" Отчество="Испытатель"/>
       </СвВодит>
       <СвТС>
         <ТС РегНомер="А187АА77" ТипВлад="1"><ПарТС Тип="Тягач" Марка="КамАЗ" Грузопод="20.00" Вместим="80.00"/></ТС>
-        <Прицеп РегНомер="АА187577" ТипВлад="3"><ПарТС Тип="Полуприцеп" Марка="НЕФАЗ" Грузопод="25.00" Вместим="100.00"/></Прицеп>
+        <Прицеп РегНомер="АА187577" ТипВлад="3">
+          <ПарТС Тип="Полуприцеп" Марка="НЕФАЗ" Грузопод="25.00" Вместим="100.00"/>
+          <ОснАрЛиз НаимДок="Договор аренды" НомерДок="Учебный" ДатаДок="15.06.2024">
+            <ИдРекСост><ИННЮЛ>7701234567</ИННЮЛ></ИдРекСост>
+          </ОснАрЛиз>
+        </Прицеп>
       </СвТС>
       <РазмПлатРасчет КодОКВ="643" СтТовБезНДС="50000.00" НалСт="20/120" СтТовУчНал="60000.00"/>
     </СодИнфПрв>
@@ -31,13 +36,20 @@ XML;
 $reply=workspace_ezz_reply_parse($xml,$title);
 check_ezz_reply($reply['state']==='accepted' && $reply['name']==='Учебный Рейс Испытатель','Expected one driver.');
 check_ezz_reply($reply['license']==='7700187500' && $reply['phones']===['+79000001875'],'Expected driver identifiers.');
+check_ezz_reply(workspace_ezz_reply_details($reply)['driverDetails']===['phones'=>['+79000001875'],
+    'licenseSeries'=>'7700','licenseNumber'=>'187500','licenseDate'=>'15.06.2024'],'Retain the driver license fields for T1.');
+$withoutDate=workspace_ezz_reply_parse(str_replace(' ДатаВыдВУ="15.06.2024"','',$xml),$title);
+check_ezz_reply($withoutDate['driverDetails']['licenseDate']==='','A signed reply can omit the license date.');
 check_ezz_reply(workspace_ezz_driver_license('аб 123456')==='АБ123456'
     && workspace_ezz_driver_license('АБ-123456')!==workspace_ezz_driver_license('ВГ 123456'),
     'Preserve the letters of the driver-license series.');
 check_ezz_reply($reply['tractor']==='А187АА77' && $reply['trailer']==='АА187577','Expected vehicle and trailer.');
 check_ezz_reply($reply['transport']===[
     'tractor'=>['plate'=>'А187АА77','ownership'=>'1','brand'=>'КамАЗ','type'=>'Тягач','weight'=>'20.00','volume'=>'80.00'],
-    'trailer'=>['plate'=>'АА187577','ownership'=>'3','brand'=>'НЕФАЗ','type'=>'Полуприцеп','weight'=>'25.00','volume'=>'100.00'],
+    'trailer'=>['plate'=>'АА187577','ownership'=>'3','leasingGrounds'=>[
+        ['document'=>['Id'=>'','DocumentName'=>'Договор аренды','DocumentNumber'=>'Учебный','DocumentDate'=>'15.06.2024'],
+            'parties'=>[['Inn'=>'7701234567']]],
+    ],'brand'=>'НЕФАЗ','type'=>'Полуприцеп','weight'=>'25.00','volume'=>'100.00'],
 ],'Preserve signed tractor and trailer properties independently.');
 $invalidTransport=str_replace(['ТипВлад="3"','Грузопод="25.00"'],['ТипВлад="9"','Грузопод="-25.00"'],$xml);
 $invalidDetails=workspace_ezz_reply_parse($invalidTransport,$title)['transport']['trailer'];
@@ -46,6 +58,9 @@ check_ezz_reply(!isset($invalidDetails['ownership']) && !isset($invalidDetails['
 check_ezz_reply($reply['gross']===6_000_000 && $reply['rate']==='20','Expected inclusive amount and VAT.');
 $secondDriver=str_replace('</СвВодит>','</СвВодит><СвВодит><ФИО Фамилия="Тест" Имя="Водитель"/></СвВодит>',$xml);
 check_ezz_reply(workspace_ezz_reply_parse($secondDriver,$title)['name']==='','Do not choose one driver from several.');
+$ambiguousVehicles=str_replace('</СвТС>','</СвТС><СвТС><ТС РегНомер="А189АА77"/></СвТС>',$xml);
+$ambiguousReply=workspace_ezz_reply_parse($ambiguousVehicles,$title);
+check_ezz_reply($ambiguousReply['tractor']==='' && $ambiguousReply['trailer']===null,'Do not choose a plate from several vehicle groups.');
 $inconsistent=str_replace('60000.00','62000.00',$xml);
 check_ezz_reply(workspace_ezz_reply_parse($inconsistent,$title)['gross']===null,'Reject inconsistent inclusive VAT.');
 foreach (['-50000.00','50000000','50000.005'] as $invalidNet) {
@@ -70,8 +85,31 @@ $message=['Entities'=>[
     ['EntityType'=>'Signature','ParentEntityId'=>'t2','SignerBoxId'=>$sender],
 ]];
 check_ezz_reply(workspace_ezz_diadoc_reply_entity($message,'t1',$carrier)===null,'Ignore a reply signed from a different box.');
-$message['Entities'][1]['SignerBoxId']=$carrier;
-check_ezz_reply(workspace_ezz_diadoc_reply_entity($message,'t1',$carrier)['EntityId']==='t2','Read the signed carrier title.');
+$message['Entities'][1]=['EntityType'=>'Signature','EntityId'=>'carrier-signature','ParentEntityId'=>'t2','SignerBoxId'=>$carrier];
+$message['Entities'][]=['EntityType'=>'Signature','EntityId'=>'sender-signature','ParentEntityId'=>'t1','SignerBoxId'=>$sender];
+$message['Entities'][]=['EntityType'=>'Signature','EntityId'=>'approval','ParentEntityId'=>'t2',
+    'SignerBoxId'=>$carrier,'IsApprovementSignature'=>true];
+$carrierTitle=workspace_ezz_diadoc_reply_entity($message,'t1',$carrier);
+check_ezz_reply($carrierTitle['EntityId']==='t2','Read the signed carrier title.');
+$signingTime=workspace_ezz_diadoc_signing_time('test-access',$sender,'message-1',$carrierTitle,
+    static function (string $access,string $path,array $params) use ($sender): array {
+        check_ezz_reply($path==='/GetSignatureInfo'
+            && $params===['boxId'=>$sender,'messageId'=>'message-1','entityId'=>'carrier-signature'],
+            'Read signing metadata of the exact carrier signature.');
+        return ['SigningTime'=>['Ticks'=>638932562862009225],
+            'SignatureVerificationTime'=>['Ticks'=>638932598860000000]];
+    });
+check_ezz_reply($signingTime==='2025-09-12 06:44:46','Store provider signing time in UTC.');
+check_ezz_reply(workspace_ezz_diadoc_signing_time('test-access',$sender,'message-1',$carrierTitle,
+    static fn(): array=>['SignatureVerificationTime'=>['Ticks'=>638932598860000000]])===null,
+    'Missing signing time must not use verification time.');
+check_ezz_reply(workspace_ezz_diadoc_signing_time('test-access',$sender,'message-1',$carrierTitle,
+    static fn(): never=>throw new IntegrationServiceError('network','Unavailable'))===null,
+    'Unavailable metadata must not block processing a confirmed title.');
+$ambiguousTitle=['carrierSignatureIds'=>['carrier-signature','second-signature']]+$carrierTitle;
+check_ezz_reply(workspace_ezz_diadoc_signing_time('test-access',$sender,'message-1',$ambiguousTitle,
+    static fn(): never=>throw new LogicException('Ambiguous signature lookup'))===null,
+    'An ambiguous signature must not supply a signing time.');
 $epd=workspace_ezz_diadoc_epd_status(['LastOuterDocflows'=>[
     ['OuterDocflow'=>['DocflowNamedId'=>'AnotherFlow','Status'=>['Type'=>'Error']]],
     ['OuterDocflow'=>['DocflowNamedId'=>'KlMt','Status'=>['Type'=>'Success','NamedId'=>'4000211050']]],
@@ -282,5 +320,60 @@ check_ezz_reply(str_contains(workspace_ezz_diadoc_error_message(new IntegrationS
     'Explain provider permission errors in operational terms.');
 check_ezz_reply(workspace_ezz_diadoc_error_message(new IntegrationServiceError('configuration','Проверьте ящик.'))==='Проверьте ящик.',
     'Keep existing application diagnostics.');
+
+$sentEvent=['revision'=>2,'state'=>'sent','title'=>'Т1','label'=>'Заказ-заявка отправлена'];
+$signedEvent=['revision'=>3,'state'=>'accepted','title'=>'Т2','label'=>'Подписана',
+    'signedAt'=>'2026-12-22T20:40:15Z'];
+$comparison=[['field'=>'ПП','assigned'=>'АА187577','confirmed'=>'']];
+$history=workspace_ezz_history_discrepancy([$sentEvent,$signedEvent],$comparison,'2026-12-23T00:00:00Z');
+check_ezz_reply($history[0]===$sentEvent && count($history)===2 && $history[1]['label']==='Подписано с расхождениями'
+    && $history[1]['signedAt']===$signedEvent['signedAt'] && $history[1]['comparison']===$comparison,
+    'Replace the T2 event caption and keep the actual signing time and T1 event.');
+$history=workspace_ezz_history_discrepancy([$sentEvent],$comparison,'2026-12-23T00:00:00Z');
+check_ezz_reply($history[1]['title']==='Т2' && $history[1]['comparison']===$comparison && $history[1]['signedAt']===null,
+    'A verified external T2 is shown without a signing time when only its observation time is known.');
+$observedEvent=array_diff_key($signedEvent,['signedAt'=>true])+['observedAt'=>'2026-12-23T00:00:00Z'];
+$history=workspace_ezz_history_discrepancy([$sentEvent,$observedEvent],$comparison,null);
+check_ezz_reply(count($history)===2 && $history[1]['signedAt']===null,
+    'The time a known T2 was observed is not shown as its signing time.');
+
+$archiveTitle=workspace_ezz_reply_xml(<<<'XML'
+<Файл ИдФайл="ON_ZAKZVGO_2BM-TRAINING-CARRIER_2BM-TRAINING-SHIPPER_0_20261220_00000000-0000-0000-0000-000000000001">
+  <Документ КНД="1110361" НаимЭкСубСост="Учебный отправитель" ВрИнфГО="11:00:00">
+    <ДогОргПрвз НаимДок="Договор перевозки" НомерДок="40-А" ДатаДок="01.12.2026"/>
+    <СодИнфГО НомЗак="TSTU1111111_00001" ДатаЗак="20.12.2026" УкНормПрвз="Отсутствуют" ПрвзПищПрод="Отсутствуют">
+      <СвГО><ИдСв><СвЮЛУч НаимОрг="Учебный отправитель" ИННЮЛ="1234567890"/></ИдСв><Конт><Тлф>1234567890</Тлф></Конт></СвГО>
+      <СвПрв><ИдСв><СвИП ИННФЛ="123456789012"><ФИО Фамилия="Учебный" Имя="Перевозчик"/></СвИП></ИдСв></СвПрв>
+      <ПунктПод ДатВрПод="21.12.2026T09:30:00+05:00" НалКоорТочВрПод="1">
+        <АдрПунктПод><Адрес><АдрИнф АдрТекст="Учебный адрес подачи"/></Адрес></АдрПунктПод>
+      </ПунктПод>
+      <АдрПункт Опер="Выгрузка" ПорНомПункт="3"><АдресПункт><Адрес><АдрИнф АдрТекст="Вторая выгрузка"/></Адрес></АдресПункт></АдрПункт>
+      <АдрПункт Опер="Погрузка" ПорНомПункт="1" ДатВрОпер="21.12.2026T09:30:00+05:00" НалКоорТочВрОпер="1">
+        <АдресПункт><Адрес><АдрИнф АдрТекст="Учебная погрузка"/></Адрес></АдресПункт><ОргВладИнфр НаимВладИнфр="Учебный терминал" ИННВладИнфр="1234567891"/>
+      </АдрПункт>
+      <АдрПункт Опер="Выгрузка" ПорНомПункт="2"><АдресПункт><Адрес><АдрРФ Город="Пермь" Улица="Учебная" Дом="1"/></Адрес></АдресПункт></АдрПункт>
+      <ОпГруз НаимГруз="Контейнер" СостГруз="Исправное" ВидТар="CN" КолГрМест="1" МетОпрМасс="03" Объем="67" РаспрГр="0" ДелГр="0">
+        <МасГруз МасНетЗнач="0" МасБрутЗнач="22000"/><РазмерГрМест ДлЗнач="12.032" ШирЗнач="2.352" ВысЗнач="2.698"/>
+      </ОпГруз>
+      <ПарТСПрвз Тип="Тягач" Грузопод="20" Вместим="67"/>
+    </СодИнфГО>
+  </Документ>
+</Файл>
+XML);
+$archivedFields=workspace_ezz_archive_title_fields($archiveTitle,['FromBoxId'=>str_repeat('a',32),'ToBoxId'=>str_repeat('b',32)]);
+check_ezz_reply($archivedFields['number']==='TSTU1111111_00001' && $archivedFields['date']==='2026-12-20'
+    && $archivedFields['creator']==='Учебный отправитель' && $archivedFields['carrierName']==='Учебный Перевозчик'
+    && $archivedFields['recipientParticipant']==='2BM-TRAINING-CARRIER' && $archivedFields['contractNumber']==='40-А',
+    'Read the saved title parties and order instead of current trip data.');
+check_ezz_reply($archivedFields['supplyTime']==='2026-12-21T07:30' && $archivedFields['points'][0]['owner']==='Учебный терминал'
+    && $archivedFields['points'][1]['address']==='Пермь, Учебная, 1' && $archivedFields['points'][2]['address']==='Вторая выгрузка',
+    'Read archive addresses and point order, converting the title time to Moscow.');
+check_ezz_reply($archivedFields['cargoNet']==='0' && $archivedFields['cargoGross']==='22000'
+    && $archivedFields['distribution']==='Possible' && $archivedFields['divisibility']==='Indivisible'
+    && $archivedFields['vehicleWeight']==='20' && !array_key_exists('other',$archivedFields),
+    'Read cargo and vehicle requirements from the archive and keep absent optional data empty.');
+$archiveSent=workspace_ezz_archive_original_history([],['payload'=>json_encode(['SendTimestampTicks'=>639335365150000000],JSON_THROW_ON_ERROR)],'sent');
+check_ezz_reply(count($archiveSent)===1 && $archiveSent[0]['title']==='Т1' && $archiveSent[0]['observedAt']==='2026-12-22T11:41:55+00:00',
+    'Use the actual send timestamp for the archived T1 history.');
 
 echo "EZZ carrier reply checks passed\n";

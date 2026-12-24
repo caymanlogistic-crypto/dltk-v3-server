@@ -102,7 +102,8 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
               <?php else: ?><?= $escape($row['values']['DX']??'') ?><?php endif; ?>
             </td>
             <?php continue; endif;
-              if (($data['table']['tripView']??null)==='etrn'):
+              if (($data['table']['tripView']??null)==='etrn' && $letter!=='EZS'):
+              $value=$row['values'][$letter]??'';
               $etrnColor=$letter==='DY' && !$exportTripValues ? ($row['catalogFills']['DY']??'') : '';
               $cellStyle=$etrnColor!=='' ? '--status-fill: '.$etrnColor : '';
             ?>
@@ -113,10 +114,10 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
               <?php if ($letter==='DY' && !empty($row['tripEtrnAction']) && !$exportTripValues): ?>
               <button type="button" data-trip-etrn-record="<?= $row['tripEtrnAction'] ?>"
                       <?php if (isset($row['etrnReadiness'])): ?>
-                      data-etrn-readiness aria-label="<?= $escape($row['etrnReadiness']===100 ? 'ЭТрН готова к выпуску, 100%, открыть карточку' : 'Готовность ЭТрН '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['etrnReadiness']===100 ? ' data-etrn-complete title="Готово к выпуску ЭТрН"' : '' ?>
+                      data-etrn-readiness aria-label="<?= $escape($row['etrnReadiness']===100 ? 'ЭТрН готова к сохранению черновика, 100%, открыть карточку' : 'Готовность ЭТрН '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['etrnReadiness']===100 ? ' data-etrn-complete title="Можно сохранить черновик ЭТрН"' : '' ?>
                       <?php endif; ?>
                       aria-haspopup="dialog" aria-controls="trip-etrn-dialog"><span data-etrn-status-label<?= isset($row['etrnReadiness']) ? ' class="vitrine-tariff-back"' : '' ?>><?= $escape($row['values']['DY']) ?></span></button>
-              <?php else: ?><?= $escape($row['values'][$letter]??'') ?><?php endif; ?>
+              <?php else: ?><?= $escape($value) ?><?php endif; ?>
             </td>
             <?php continue; endif;
               if ((($data['table']['tripView']??null)==='ezz' || $letter==='EZS') && !$exportTripValues): ?>
@@ -131,6 +132,10 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
                 <?php if ($letter==='EZS' && !empty($row['ezzAction'])): ?>
                   <button<?= $ezzColor ? '' : ' class="vitrine-tariff-back"' ?> type="button" data-ezz-open="<?= (int)$row['recordId'] ?>"
                           <?= $ezzColor ? ' data-ezz-document' : '' ?>
+                          <?= ($row['ezzState']??null)==='replacement' ? ' data-ezz-replacement' : '' ?>
+                          <?php if (($row['ezzState']??null)==='discrepancy'): ?>
+                          data-ezz-discrepancy
+                          <?php endif; ?>
                           <?php if ($row['ezzReadiness']!==null): ?>
                           aria-label="<?= $escape('Готовность ЭЗЗ '.$row['values'][$letter].', открыть карточку') ?>"<?= $row['ezzReadiness']===100 ? ' data-ezz-complete' : '' ?>
                           <?php endif; ?>

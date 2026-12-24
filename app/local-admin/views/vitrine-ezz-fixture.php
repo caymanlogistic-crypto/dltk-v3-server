@@ -10,8 +10,8 @@ $reloadUrl=app_url_path('/api/workspace/ezz-fixture?recordId='.$id);
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="<?= $escape(csrf_token()) ?>">
   <title>Испытательный сценарий ЭЗЗ</title>
-  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css')) ?>">
-  <script defer src="<?= $escape(app_url_path('/assets/vitrine-ezz.js?v=77')) ?>"></script>
+  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?ezz-dialog=20&ezz-cell-ellipsis=1&notice-actions=1')) ?>">
+  <script defer src="<?= $escape(app_url_path('/assets/vitrine-ezz.js?v=91')) ?>"></script>
 </head>
 <body>
 <main class="content ui-detail-card">

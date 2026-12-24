@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceTripExpenseVat.php';
+
 function workspace_ezz_trip_snapshot(array $trip): string {
     $values=$trip['values'];
     $cells=wquery("SELECT field_key,revision FROM cell_versions WHERE record_id=?
@@ -12,12 +14,13 @@ function workspace_ezz_trip_snapshot(array $trip): string {
     return hash('sha256',wjson([(int)$trip['carrier_id'],$cells,$refs,$protected]));
 }
 
-function workspace_ezz_capture_reply_snapshot(array $trip): void {
+function workspace_ezz_capture_reply_snapshot(array $trip,bool $newAttempt=false): void {
     $snapshot=workspace_ezz_trip_snapshot($trip);
     wquery('INSERT INTO trip_ezz_carrier_replies(record_id,trip_snapshot,pending_trip_snapshot) VALUES (?,?,?)
         ON DUPLICATE KEY UPDATE pending_trip_snapshot=VALUES(pending_trip_snapshot),
+        trip_snapshot=IF(?,VALUES(trip_snapshot),trip_snapshot),
         post_attempted=FALSE,post_content=NULL,review_draft_json=NULL,review_kind=NULL',
-        [$trip['id'],$snapshot,$snapshot]);
+        [$trip['id'],$snapshot,$snapshot,$newAttempt ? 1 : 0]);
 }
 
 function workspace_ezz_reply_xml(string $xml): SimpleXMLElement {
@@ -38,6 +41,26 @@ function workspace_ezz_reply_vehicle(SimpleXMLElement $vehicle): array {
     $details=['plate'=>$plate];
     $ownership=(string)$vehicle['ТипВлад'];
     if (preg_match('/^[1-5]$/D',$ownership)) $details['ownership']=$ownership;
+    if (in_array($ownership,['3','4','5'],true)) {
+        $details['leasingGrounds']=[];
+        foreach ($vehicle->ОснАрЛиз as $ground) {
+            $document=['Id'=>trim((string)$ground['ИдДок']),'DocumentName'=>trim((string)$ground['НаимДок']),
+                'DocumentNumber'=>trim((string)$ground['НомерДок']),'DocumentDate'=>trim((string)$ground['ДатаДок'])];
+            $parties=[];
+            foreach ($ground->ИдРекСост as $party) {
+                $inn=trim((string)($party->ИННЮЛ??$party->ИННФЛ??''));
+                if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) continue;
+                $parties[$inn]=['Inn'=>$inn];
+            }
+            $date=$document['DocumentDate'];
+            $validDate=preg_match('/^(\d{2})\.(\d{2})\.(\d{4})$/D',$date,$parts)
+                && checkdate((int)$parts[2],(int)$parts[1],(int)$parts[3]);
+            if (($document['Id']!=='' || $document['DocumentName']!=='' && $document['DocumentNumber']!=='' && $validDate)
+                && $parties) {
+                $details['leasingGrounds'][]=['document'=>$document,'parties'=>array_values($parties)];
+            }
+        }
+    }
     if (count($vehicle->ПарТС)!==1) return $details;
     foreach (['brand'=>'Марка','type'=>'Тип','weight'=>'Грузопод','volume'=>'Вместим'] as $name=>$attribute) {
         $value=trim((string)$vehicle->ПарТС[$attribute]);
@@ -48,10 +71,28 @@ function workspace_ezz_reply_vehicle(SimpleXMLElement $vehicle): array {
     return $details;
 }
 
-function workspace_ezz_reply_transport_pending(int $recordId,?string $titleId): bool {
-    return $titleId!==null && (bool)wquery("SELECT 1 FROM trip_ezz_carrier_replies
-        WHERE record_id=? AND title_id=? AND application_status='applied' AND transport_details IS NULL",
-        [$recordId,$titleId])->fetchColumn();
+function workspace_ezz_reply_details(array $reply): array {
+    return ($reply['transport']??[])+['dispatch'=>workspace_ezz_dispatch($reply['name'],$reply['tractor'],$reply['trailer']),
+        'dispatchValues'=>['driver'=>$reply['name'],'tractor'=>$reply['tractor'],'trailer'=>$reply['trailer']],
+        'driverDetails'=>$reply['driverDetails']??[]];
+}
+
+const WORKSPACE_EZZ_REPLY_MISSING_DETAILS_SQL="transport_details IS NULL OR transport_details->'$.driverDetails' IS NULL
+    OR (JSON_TYPE(transport_details->'$.driverDetails')='OBJECT' AND transport_details->'$.driverDetails.licenseDate' IS NULL)
+    OR (JSON_UNQUOTE(transport_details->'$.tractor.ownership') IN ('3','4','5') AND transport_details->'$.tractor.leasingGrounds' IS NULL)
+    OR (JSON_UNQUOTE(transport_details->'$.trailer.ownership') IN ('3','4','5') AND transport_details->'$.trailer.leasingGrounds' IS NULL)";
+
+function workspace_ezz_reply_pending_details(int $recordId,?string $titleId): array {
+    if (!$titleId) return [];
+    $pending=wquery("SELECT (".WORKSPACE_EZZ_REPLY_MISSING_DETAILS_SQL.") AS transport,
+        signed_at IS NULL AS signingTime FROM trip_ezz_carrier_replies WHERE record_id=? AND title_id=?",
+        [$recordId,$titleId])->fetch();
+    return array_filter($pending ?: []);
+}
+
+function workspace_ezz_reply_store_signature_time(int $recordId,string $titleId,string $signedAt): void {
+    wquery('UPDATE trip_ezz_carrier_replies SET signed_at=? WHERE record_id=? AND title_id=? AND signed_at IS NULL',
+        [$signedAt,$recordId,$titleId]);
 }
 
 function workspace_ezz_reply_parse(string $xml,string $senderTitle): array {
@@ -69,8 +110,9 @@ function workspace_ezz_reply_parse(string $xml,string $senderTitle): array {
 
     $driver=$data->СвВодит;
     $vehicles=$data->СвТС;
-    $singleTractor=count($vehicles??[])===1 && count($vehicles->ТС??[])===1;
-    $trailers=count($vehicles->Прицеп??[]);
+    $singleVehicleGroup=count($vehicles??[])===1;
+    $singleTractor=$singleVehicleGroup && count($vehicles->ТС??[])===1;
+    $trailers=$singleVehicleGroup ? count($vehicles->Прицеп??[]) : 0;
     $transport=[];
     if ($singleTractor && $trailers<=1) {
         $transport=['tractor'=>workspace_ezz_reply_vehicle($vehicles->ТС),
@@ -79,7 +121,9 @@ function workspace_ezz_reply_parse(string $xml,string $senderTitle): array {
     $payment=$data->РазмПлатРасчет;
     $fio=count($driver??[])===1 ? $driver->ФИО : null;
     $phones=[];
-    foreach ($driver->Тлф??[] as $phone) $phones[]=(string)$phone;
+    if ($fio && count($fio)===1) {
+        foreach ($driver->Тлф??[] as $phone) $phones[]=trim((string)$phone);
+    }
     $rate=trim(mb_strtolower((string)$payment['НалСт']));
     $rate=match ($rate) {
         'без ндс','безндс','без налога (ндс)'=>'none',
@@ -104,8 +148,11 @@ function workspace_ezz_reply_parse(string $xml,string $senderTitle): array {
         'name'=>$fio && count($fio)===1 ? trim(implode(' ',[(string)$fio['Фамилия'],(string)$fio['Имя'],(string)$fio['Отчество']])) : '',
         'license'=>workspace_ezz_driver_license((string)$driver['СерВУ'].(string)$driver['НомВУ']),
         'phones'=>$phones,
+        'driverDetails'=>$fio && count($fio)===1 ? ['phones'=>$phones,
+            'licenseSeries'=>trim((string)$driver['СерВУ']),'licenseNumber'=>trim((string)$driver['НомВУ']),
+            'licenseDate'=>trim((string)$driver['ДатаВыдВУ'])] : [],
         'tractor'=>$singleTractor ? (string)$vehicles->ТС['РегНомер'] : '',
-        'trailer'=>$trailers<=1 ? (string)($vehicles->Прицеп['РегНомер']??'') : null,
+        'trailer'=>$singleVehicleGroup && $trailers<=1 ? (string)($vehicles->Прицеп['РегНомер']??'') : null,
         'transport'=>$transport,
         'rate'=>$rate,'gross'=>$grossMinor,'currency'=>(string)$payment['КодОКВ']];
 }
@@ -169,7 +216,7 @@ function workspace_ezz_reply_apply(array $table,array $trip,array $document,stri
         application_status=VALUES(application_status),application_message=VALUES(application_message),transport_details=VALUES(transport_details)',
         [$id,$previous['trip_snapshot']??workspace_ezz_trip_snapshot($trip),$titleId,
             $message==='' ? 'applied' : 'review',$message ?: 'Водитель, машина и расход сверены с рейсом.',
-            wjson((object)($reply['transport']??[]))]);
+            wjson(workspace_ezz_reply_details($reply))]);
 }
 
 function workspace_ezz_reply_write(array $table,array $trip,string $titleId,array $reply): void {

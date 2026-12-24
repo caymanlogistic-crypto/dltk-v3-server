@@ -51,12 +51,73 @@ foreach (['Нет','Да'] as $forwarder) {
     if ($schema) expect_draft($document->schemaValidate($schema),'Published UserDataXsd validates the result');
 }
 
+$rentedVehicles=array_replace($f,['vehicleOwnership'=>'3','trailerOwnership'=>'4']);
+$ground=[
+    'document'=>['DocumentName'=>'Учебный договор','DocumentNumber'=>'QA-RENT-1','DocumentDate'=>'15.06.2024'],
+    'parties'=>[['Inn'=>'7701234567']],
+];
+$ownershipGrounds=[
+    'vehicle'=>['carrierInn'=>$f['carrierInn'],'plate'=>$f['vehicle'],'ownership'=>'3','leasingGrounds'=>[$ground]],
+    'trailer'=>['carrierInn'=>$f['carrierInn'],'plate'=>$f['trailer'],'ownership'=>'4','leasingGrounds'=>[$ground]],
+];
+$document=new DOMDocument();
+expect_draft($document->loadXML(workspace_trip_etrn_diadoc_xml($rentedVehicles,$ownershipGrounds)),'Rental XML');
+$xpath=new DOMXPath($document);
+expect_draft($xpath->evaluate('string(//Vehicle/LeasingOrRentGrounds/LeasingOrRentGround/@DocumentNumber)')==='QA-RENT-1'
+    && $xpath->evaluate('string(//Trailer/LeasingOrRentGrounds/LeasingOrRentGround/PartiesRequisites/PartiesRequisite/@Inn)')==='7701234567',
+    'Rental and lease documents are attached to the matching equipment');
+if ($schema) expect_draft($document->schemaValidate($schema),'Published UserDataXsd validates the rental documents');
+try {
+    workspace_trip_etrn_diadoc_xml(array_replace($rentedVehicles,['vehicle'=>'Т975ВК997']),$ownershipGrounds);
+    throw new RuntimeException('Unexpected acceptance of a different tractor');
+} catch (ApiError $error) {
+    expect_draft($error->publicCode==='etrn_field' && ($error->details['field']??null)==='vehicleOwnership',
+        'Changing the tractor invalidates the signed rental basis');
+}
+$differentCarrier=array_replace($rentedVehicles,['carrierInn'=>'7701234567']);
+expect_draft($differentCarrier['carrierInn']!==$f['carrierInn'],'Distinct test carrier');
+expect_draft(workspace_trip_etrn_matching_ownership_grounds($differentCarrier,$ownershipGrounds)===[],
+    'A different carrier cannot reuse the rental basis for either unchanged plate');
+try {
+    workspace_trip_etrn_diadoc_xml($differentCarrier,$ownershipGrounds);
+    throw new RuntimeException('Unexpected acceptance of a different carrier rental basis');
+} catch (ApiError $error) {
+    expect_draft($error->publicCode==='etrn_field' && ($error->details['field']??null)==='vehicleOwnership',
+        'Changing the carrier invalidates the signed rental basis before generating XML');
+}
+
 $withoutPhones=array_replace($f,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,WORKSPACE_ETRN_PHONE_NOT_SPECIFIED),[
     'loaderMode'=>'2','loaderName'=>'Учебный исполнитель','loaderInn'=>'7707083893',
     'loadingOwnerMode'=>'2','loadingOwnerName'=>'Учебный владелец','loadingOwnerInn'=>'7721581040',
 ]);
 $garCode='00000000-0000-4000-8000-000000000001';
-$mixedAddress=array_replace($f,['destinationAddressCode'=>$garCode,'destinationZip'=>'','destinationBuilding'=>'']);
+$municipalSettlementAddress='142324, Московская обл, г Чехов, деревня Люторецкое, тер Промзона Люторецкое, влд 1а стр 1';
+$municipalSettlementGar=[
+    'FiasId'=>$garCode,'ZipCode'=>'142324','RegionCode'=>'50',
+    'MunicipalDistrict'=>['Abbreviation'=>'м.о.','Name'=>'Чехов'],
+    'Settlement'=>['Abbreviation'=>'д.','Name'=>'Люторецкое'],
+    'PlanningStructure'=>['Abbreviation'=>'тер.','Name'=>'Промзона Люторецкое'],
+    'Garhouse'=>['Abbreviation'=>'влд','Number'=>'1а','AddAbbreviation1'=>'стр','AddNumber1'=>'1'],
+];
+expect_draft(workspace_trip_etrn_gar_response_code($municipalSettlementAddress,$municipalSettlementGar)===$garCode,
+    'A matching municipal district can explain a city label when GAR identifies the separate settlement');
+foreach ([
+    ['г Чехов','г Серпухов'],['г Чехов','Чехов'],['деревня Люторецкое, ',''],
+    ['деревня Люторецкое','деревня Другая'],['тер Промзона Люторецкое','тер Складская'],
+    ['влд 1а','д 1а'],['влд 1а','влд 2а'],['стр 1','стр 2'],['142324','142325'],['Московская обл','Московская обл, г Москва'],
+] as [$from,$to]) {
+    expect_draft(workspace_trip_etrn_gar_response_code(str_replace($from,$to,$municipalSettlementAddress),$municipalSettlementGar)==='',
+        'The municipal alias does not accept a missing or conflicting address component: '.$from.' → '.$to);
+}
+expect_draft(workspace_trip_etrn_gar_response_code($municipalSettlementAddress,
+    ['Settlement'=>[]]+$municipalSettlementGar)===''
+    && workspace_trip_etrn_gar_response_code($municipalSettlementAddress,
+        ['City'=>['Abbreviation'=>'г.','Name'=>'Другой город']]+$municipalSettlementGar)==='',
+    'The municipal alias requires a separate settlement and does not stand in for an explicit GAR city');
+
+$mixedAddress=array_replace($f,[
+    'origin'=>'','destination'=>'','destinationAddressCode'=>$garCode,'destinationZip'=>'','destinationBuilding'=>'',
+]);
 $mixedDocument=new DOMDocument();
 expect_draft($mixedDocument->loadXML(workspace_trip_etrn_diadoc_xml($mixedAddress)),'Mixed address XML');
 $mixedXpath=new DOMXPath($mixedDocument);
@@ -64,8 +125,62 @@ expect_draft($mixedXpath->evaluate('string(//DeliveryAddres/AddressLogisticsWayb
     && $mixedXpath->evaluate('count(//ActualLoadingAddress/AddressLogisticsWaybill/RussianAddress)')===1.0
     && !in_array('destinationZip',workspace_trip_etrn_diadoc_required($mixedAddress),true)
     && in_array('originZip',workspace_trip_etrn_diadoc_required($mixedAddress),true),
-    'The code replaces only the matching side of the address');
+    'Older inputs without address lines retain the GAR code and structured-address alternatives');
 if ($schema) expect_draft($mixedDocument->schemaValidate($schema),'Published UserDataXsd allows mixed GAR and structured addresses');
+
+$textAddress=$f;
+$routeText=[
+    'origin'=>'Московская область, д. Валищево, тер. промпарка «Валищево», д. 4 стр. 2',
+    'destination'=>'г. Ногинск, склад «Учебный & Партнёры», д. 15',
+];
+foreach ($routeText as $side=>$address) {
+    $textAddress[$side]=$address;
+    foreach (WORKSPACE_ETRN_ADDRESS_PARTS as $part) $textAddress[$side.$part]='';
+}
+$textAddress['originZip']='ошибочный индекс из неполного разбора';
+$textDocument=new DOMDocument();
+expect_draft($textDocument->loadXML(workspace_trip_etrn_diadoc_xml($textAddress)),'Text address XML');
+$textXpath=new DOMXPath($textDocument);
+foreach (['origin'=>'ActualLoadingAddress','destination'=>'DeliveryAddres'] as $side=>$tag) {
+    $addressNode='//'.$tag.'/AddressLogisticsWaybill/ForeignAddress';
+    expect_draft($textXpath->evaluate('string('.$addressNode.'/@Country)')==='643'
+        && $textXpath->evaluate('string('.$addressNode.'/@Address)')===$routeText[$side],
+        'The whole '.$side.' address is encoded once, including quotes and ampersands');
+    expect_draft(!in_array($side.'Zip',workspace_trip_etrn_diadoc_required($textAddress),true)
+        && $textXpath->evaluate('count(//'.$tag.'/@Comment)')===0.0,'Text parts are neither sent nor required');
+}
+if ($schema) expect_draft($textDocument->schemaValidate($schema),'Published UserDataXsd allows Russian free-text addresses');
+$fullAddresses=array_replace($f,$routeText,['originAddressCode'=>$garCode,'destinationAddressCode'=>$garCode]);
+expect_draft(workspace_trip_etrn_address_modes($fullAddresses)===['origin'=>'code','destination'=>'code'],
+    'Existing address evidence still enters readiness separately from the XML format');
+$fullAddressDocument=new DOMDocument();
+expect_draft($fullAddressDocument->loadXML(workspace_trip_etrn_diadoc_xml($fullAddresses)),'Full route XML');
+$fullAddressXpath=new DOMXPath($fullAddressDocument);
+foreach (['origin'=>'ActualLoadingAddress','destination'=>'DeliveryAddres'] as $side=>$tag) {
+    $addressNode='//'.$tag.'/AddressLogisticsWaybill';
+    expect_draft($fullAddressXpath->evaluate('count('.$addressNode.'/*)')===1.0
+        && $fullAddressXpath->evaluate('string('.$addressNode.'/ForeignAddress/@Country)')==='643'
+        && $fullAddressXpath->evaluate('string('.$addressNode.'/ForeignAddress/@Address)')===$routeText[$side]
+        && $fullAddressXpath->evaluate('count(//'.$tag.'/@Comment)')===0.0,
+        'A complete '.$side.' route is sent as one address line even with a GAR code and full structured address');
+}
+if ($schema) expect_draft($fullAddressDocument->schemaValidate($schema),'Published UserDataXsd allows text for both addresses');
+$routeOnlyFields=array_fill_keys(array_keys(array_intersect_key($textAddress,array_flip([
+    'origin','destination','originZip','originRegion','originCity','originStreet','originBuilding',
+    'destinationZip','destinationRegion','destinationCity','destinationStreet','destinationBuilding',
+]))),[]);
+$routeReadiness=static fn(array $values): int=>workspace_trip_etrn_readiness(
+    array_map(static fn(string $value): array=>['value'=>$value],array_intersect_key($values,$routeOnlyFields)),$values
+);
+expect_draft($routeReadiness($textAddress)===100,
+    'Both full address lines cover their structured parts and count towards draft availability');
+foreach (['','порожний','г. Тест, ул. Складская, д. 1 +79990000001',"г. Тест, д. 1\nг. Тест, д. 2"] as $invalidLine) {
+    $invalidAddress=array_replace($textAddress,['destination'=>$invalidLine]);
+    expect_draft(workspace_trip_etrn_address_mode($invalidAddress,'destination')==='structured'
+        && $routeReadiness($invalidAddress)<100,
+        'A blank address, transport note, contact or multiple lines do not count as one textual delivery address');
+}
+
 $phoneDocument=new DOMDocument();
 expect_draft($phoneDocument->loadXML(workspace_trip_etrn_diadoc_xml($withoutPhones)),'Valid XML with phone defaults');
 $phoneXpath=new DOMXPath($phoneDocument);
@@ -79,16 +194,16 @@ $draft='00000000-0000-4000-8000-000000000002';
 $entity='00000000-0000-4000-8000-000000000003';
 $stored=['phase'=>'linked','diadoc_box_id'=>$box,'diadoc_message_id'=>$draft,'diadoc_entity_id'=>$entity,
     'updated_at'=>'2026-12-13 12:00:00'];
-expect_draft(workspace_trip_etrn_stage($stored,'dltk')['label']==='Создан черновик в Диадоке',
-    'A confirmed Diadoc draft retains its distinct status after reopening');
+expect_draft(workspace_trip_etrn_stage($stored)['label']==='Черновик · Т1',
+    'A confirmed Diadoc draft retains its draft status after reopening');
 $konturStored=['phase'=>'linked','document_id'=>$box,'title_id'=>$draft,'transportation_id'=>$box,
     'provider_snapshot'=>null,'document_input'=>wjson(['draftProvider'=>'kontur']),'updated_at'=>'2026-12-13 12:00:00',
     'mirror'=>['state'=>'new','titles'=>[],'updatedAt'=>'2026-12-13T12:00:00Z']];
 expect_draft(workspace_trip_etrn_kontur_saved($konturStored)
-    && workspace_trip_etrn_stage($konturStored,'dltk')['label']==='Создан черновик в Контур.Логистике',
-    'An active draft retains its Logistics label with synced data');
+    && workspace_trip_etrn_stage($konturStored)['label']==='Черновик · Т1',
+    'An active draft retains its draft status with synced data');
 $signedKontur=['mirror'=>['state'=>'on-the-way','titles'=>[],'updatedAt'=>'2026-12-13T12:05:00Z']]+$konturStored;
-expect_draft(workspace_trip_etrn_stage($signedKontur,'dltk')['label']==='Ждём получателя · Т3',
+expect_draft(workspace_trip_etrn_stage($signedKontur)['label']==='Ждём получателя · Т3',
     'A signed Logistics draft follows the synced stage');
 $fileId='ON_TRNACLGROT_0_'.$f['consignorEdo'].'_0_20261213_'.$draft;
 $generated='<Файл ИдФайл="'.$fileId.'" ВерсФорм="5.01"><Документ КНД="1110339"><СодИнфГО><СвГО>'
@@ -219,4 +334,70 @@ expect_draft($pending===$manualSources && !workspace_trip_etrn_pair_active('load
 expect_draft(isset($pending['loaderInn'],$pending['loadingOwnerName']) && workspace_trip_etrn_pair_active('loaderInn',$active)
     && workspace_trip_etrn_pair_active('loadingOwnerName',$active),'Switching back requires the original confirmation again');
 
-echo "Diadoc unsigned T1 checks passed.\n";
+$ready=$f;
+$ready['customerContract']='ДЛ-107 от 15.11.2026';
+$contractXml=new DOMDocument();
+foreach ([''=>'Отсутствуют','  '=>'Отсутствуют','Беречь от влаги'=>'Беречь от влаги'] as $entry=>$expected) {
+    $data=new SimpleXMLElement(workspace_trip_etrn_diadoc_xml(array_replace($ready,['directives'=>$entry])));
+    expect_draft((string)$data->xpath('//ConsignorDirectives')[0]['TransportationDirectives']===$expected,
+        'Fill absent directions and preserve entered directions');
+}
+foreach (['',' УкНормПрвз=""'] as $legacyAttribute) {
+    $legacyDirectives='<Файл><Документ><УказГО СвПломба="54"'.$legacyAttribute.'/></Документ></Файл>';
+    $defaultDirectives='<Файл><Документ><УказГО СвПломба="54" УкНормПрвз="Отсутствуют"/></Документ></Файл>';
+    $canonical=workspace_trip_etrn_kontur_business_xml($legacyDirectives,completeMissingDirectives:true);
+    expect_draft($canonical===workspace_trip_etrn_kontur_business_xml($defaultDirectives),
+        'A saved empty directions attribute can be completed during signing');
+    expect_draft($canonical!==workspace_trip_etrn_kontur_business_xml(str_replace('СвПломба="54"','СвПломба="45"',$defaultDirectives))
+        && $canonical!==workspace_trip_etrn_kontur_business_xml(str_replace('Отсутствуют','Беречь от влаги',$defaultDirectives)),
+        'Preserve the checks for explicit directions and neighboring attributes');
+}
+expect_draft($contractXml->loadXML(workspace_trip_etrn_diadoc_xml($ready)),'Generate T1 with numbered contract');
+$contract=new DOMXPath($contractXml);
+expect_draft($contract->evaluate('string(//ForwardingContract/@DocumentNumber)')==='ДЛ-107'
+    && $contract->evaluate('string(//ForwardingContract/@DocumentDate)')==='15.11.2026',
+    'Transmit the contract number and date as separate attributes');
+$facts=workspace_trip_etrn_kontur_loading_facts(['loadingPlan'=>'2026-12-22T13:00','loadingTimezone'=>'+03:00'],
+    '<Файл><Документ><СвПогруз ФДатВрПриб="22.12.2026T10:07:25+00:00" НалКоорТочВрФПогр="1" '
+    .'ФДатВрУбыт="22.12.2026T10:41:08+00:00" НалКоорТочВрФУбыт="1"/></Документ></Файл>');
+expect_draft($facts['loadingArrival']==='2026-12-22T13:07:25' && $facts['loadingDeparture']==='2026-12-22T13:41:08',
+    'Preserve the documented actual times and their precision when converting to the loading time zone');
+expect_draft(!array_key_exists('loadingArrival',workspace_trip_etrn_kontur_loading_facts(['loadingPlan'=>'2026-12-22T13:00'],
+    '<Файл><Документ><СвПогруз ЗаявПогр="22.12.2026T13:00:00+03:00"/></Документ></Файл>')),
+    'Do not substitute the planning slot for an actual time');
+$formal='<Файл><Документ КНД="1110339" ДатИнфГО="22.12.2026"><СвТрН><Груз Масс="8"/></СвТрН>'
+    .'<Подписант СтатПодп="2"><СвДовер ИдентДовер="1185ce14-919d-4238-87cb-fbaf35f607a5" ДатаДовер="15.11.2026"/></Подписант>'
+    .'</Документ></Файл>';
+workspace_trip_etrn_kontur_check_signer_xml($formal,['fullId'=>['RegistrationNumber'=>'1185ce14-919d-4238-87cb-fbaf35f607a5']]);
+expect_draft(workspace_trip_etrn_kontur_business_xml($formal)
+    ===workspace_trip_etrn_kontur_business_xml(str_replace('22.12.2026','23.12.2026',$formal)),
+    'An updated title-generation timestamp does not change the business content');
+expect_draft(workspace_trip_etrn_kontur_business_xml($formal)
+    !==workspace_trip_etrn_kontur_business_xml(str_replace('Масс="8"','Масс="9"',$formal)),
+    'A change to the payload still invalidates the consent');
+$oldContract='<Файл><Документ><ДогУслПер НаимДок="ДЛ-107 от 15.11.2026"/></Документ></Файл>';
+$splitContract=str_replace('/>',' НомерДок="ДЛ-107" ДатаДок="15.11.2026"/>',$oldContract);
+expect_draft(workspace_trip_etrn_kontur_business_xml($oldContract)===workspace_trip_etrn_kontur_business_xml($splitContract)
+    && workspace_trip_etrn_kontur_business_xml($oldContract)
+        !==workspace_trip_etrn_kontur_business_xml(str_replace('НомерДок="ДЛ-107"','НомерДок="ДЛ-108"',$splitContract)),
+    'Only identical derived details may complete a legacy contract');
+$draftMarkup='<Файл><Документ Масса="55"><СвПогруз/></Документ></Файл>';
+$completeMarkup='<Файл><Документ Масса="55"><СвПогруз ЗаявПогр="22.12.2026T13:00:00+03:00" НалКоорТочВрЗаяв="1" '
+    .'ФДатВрПриб="22.12.2026T10:07:25+00:00" НалКоорТочВрФПогр="1" '
+    .'ФДатВрУбыт="22.12.2026T14:41:08+03:00" НалКоорТочВрФУбыт="1"/></Документ></Файл>';
+$editedTimes=['loadingPlan'=>'2026-12-22T13:00','loadingArrival'=>'2026-12-22T13:07:25','loadingDeparture'=>'2026-12-22T14:41:08'];
+workspace_trip_etrn_kontur_check_edited_times($completeMarkup,$editedTimes,'+03:00');
+expect_draft(workspace_trip_etrn_kontur_business_xml($draftMarkup,$editedTimes)
+    ===workspace_trip_etrn_kontur_business_xml($completeMarkup,$editedTimes),'Only entered dates are excluded from draft comparison.');
+expect_draft(workspace_trip_etrn_kontur_business_xml($draftMarkup,$editedTimes)
+    !==workspace_trip_etrn_kontur_business_xml(str_replace('Масса="55"','Масса="60"',$completeMarkup),$editedTimes),
+    'Generated cargo edits remain detectable.');
+try {
+    workspace_trip_etrn_kontur_check_edited_times($completeMarkup,['loadingPlan'=>'2026-12-22T13:30'],'+03:00');
+    throw new LogicException('A different generated submission time must fail.');
+} catch (ApiError $error) {
+    expect_draft($error->httpStatus===409 && $error->details['field']==='loadingPlan','The generated time must match what was confirmed.');
+}
+
+
+echo "Diadoc T1 XML checks passed.\n";

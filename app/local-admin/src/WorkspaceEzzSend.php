@@ -17,7 +17,7 @@ function workspace_ezz_sendable_document(array $table,int $id,mixed $revision,bo
         workspace_role_matrix_require('trip.ezz');
     }
     $trip=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true,$lock)[$id]??null);
-    workspace_ezz_require_unissued($id,forSending:true);
+    workspace_ezz_require_unissued($id,forSending:true,selection:workspace_ezz_trip_documents([$trip])[$id]??[]);
     $document=workspace_ezz_document($id,$lock);
     if (!$document || $document['state']!=='draft' || (int)$document['revision']!==$revision
         || $document['pending_json']!==null) {

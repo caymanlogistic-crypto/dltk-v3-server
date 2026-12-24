@@ -16,7 +16,7 @@ const INTEGRATION_FIELDS=[
     'kontur-logistics'=>['apiKey'],
     'diadoc'=>['clientId','clientSecret','refreshToken'],
     INTEGRATION_IP_REPORTS_PROVIDER=>['apiUrl','token'],
-    INTEGRATION_ONEC_LIVE_PROVIDER=>['login','password'],
+    INTEGRATION_ONEC_LIVE_PROVIDER=>['login','password','apiUrl'],
 ];
 const INTEGRATION_REQUIRED_FIELDS=[
     'telegram'=>['token'],
@@ -153,13 +153,19 @@ function integrations_save(string $provider, int $version, bool $enabled, array 
         if ($value==='') continue;
         $valid=match ($provider) {
             'mail'=>integration_mail_field_valid($field,$value),
-            'onec-demo',INTEGRATION_ONEC_LIVE_PROVIDER=>integration_onec_field_valid($field,$value),
+            'onec-demo'=>integration_onec_field_valid($field,$value),
+            INTEGRATION_ONEC_LIVE_PROVIDER=>$field==='apiUrl'
+                ? integration_onec_live_url_allowed($value) : integration_onec_field_valid($field,$value),
             INTEGRATION_IP_REPORTS_PROVIDER=>integration_ip_reports_field_valid($field,$value),
             default=>integration_key_valid($field,$value,$provider),
         };
         if (!$valid) {
+            if ($provider===INTEGRATION_ONEC_LIVE_PROVIDER && $field==='apiUrl') {
+                throw new ApiError('integration_input','Укажите адрес OData боевой 1С, разрешённый в настройках сервера.',422);
+            }
             throw new ApiError('integration_input','Проверьте формат ключей.',422);
         }
+        if ($provider===INTEGRATION_ONEC_LIVE_PROVIDER && $field==='apiUrl') $value=integration_onec_live_url_normalize($value);
         $trimmed[$field]=$value;
     }
     return integrations_edit(static function(array $state) use ($provider,$version,$enabled,$trimmed): array {
