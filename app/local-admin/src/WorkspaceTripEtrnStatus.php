@@ -21,7 +21,8 @@ function workspace_trip_etrn_cell_status(string $label,array $entries,array $sta
 
 function workspace_trip_etrn_grid_status(array $cell,?array $doc): array {
     if (($doc['phase']??null)!=='external' || $cell['label']==='') return $cell;
-    $cell['label']='Вне ЛК · '.$cell['label'];
+    $cell['origin']='Вне ЛК';
+    $cell['label']=$cell['origin'].' · '.$cell['label'];
     return $cell;
 }
 

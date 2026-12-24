@@ -268,7 +268,7 @@ expect_etrn(workspace_trip_etrn_cell_status('Ждём водителя · Т4',$
 $externalLabel=workspace_trip_etrn_cell_status('Ждём водителя · Т4',$statuses,
     ['code'=>'waiting-driver','displayTitle'=>'Т4']);
 expect_etrn(workspace_trip_etrn_grid_status($externalLabel,['phase'=>'external'])===
-    ['label'=>'Вне ЛК · Ожидаем водителя · Т4','fill'=>'#D8E6F4']
+    ['label'=>'Вне ЛК · Ожидаем водителя · Т4','fill'=>'#D8E6F4','origin'=>'Вне ЛК']
     && workspace_trip_etrn_grid_status(['label'=>'Завершена'],['phase'=>'external'])['label']==='Вне ЛК · Завершена',
     'Only an external waybill gets an origin prefix before the configured status and title');
 foreach ([null,'local','pending','discarded','linked'] as $phase) {

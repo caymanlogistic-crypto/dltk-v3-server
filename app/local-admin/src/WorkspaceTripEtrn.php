@@ -483,6 +483,7 @@ function workspace_trip_etrn_rows(array $data): array {
         }
         $status=workspace_trip_etrn_grid_status($status,$doc);
         $row['values']['DY']=$status['label'];
+        $row['etrnOrigin']=$status['origin']??null;
         if (array_key_exists('DX',$row['values'])) {
             $row['values']['DX']=WORKSPACE_ETRN_ISSUERS[$owner]??'Выбрать';
             if ($owner!=='dltk' || !in_array($doc['phase']??null,[null,'discarded'],true)) unset($row['etrnIssuerDefault']);
