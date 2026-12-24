@@ -795,7 +795,7 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
 
 function workspace_trip_etrn_ezz_sources(array $table,int $recordId,array $fields,array $route,array $operators,
     array &$sentFields): array {
-    if ($fields['carrierInn']==='' || !workspace_ezz_can_view($table)) return [];
+    if ($fields['carrierInn']==='') return [];
     $saved=wquery("SELECT d.payload_json,d.state,d.box_id,d.message_id,d.entity_id,d.title_id AS document_title,
         d.pending_json IS NOT NULL OR d.send_pending_json IS NOT NULL AS pending,r.transport_details FROM trip_ezz_documents d
         LEFT JOIN trip_ezz_carrier_replies r ON d.state='accepted' AND r.record_id=d.record_id
@@ -803,7 +803,8 @@ function workspace_trip_etrn_ezz_sources(array $table,int $recordId,array $field
         WHERE d.record_id=? AND d.state IN ('sent','accepted') AND d.message_id<>'' AND d.entity_id<>''",[$recordId])->fetch();
     if (!$saved && (!workspace_ezz_synced_status_available()
         || !wquery('SELECT 1 FROM trip_ezz_synced_status WHERE record_id=? AND evidence IS NOT NULL',[$recordId])->fetchColumn())) return [];
-    $trip=workspace_ezz_trips($table,[$recordId],byRecord:true,assignedOnly:true)[$recordId]??null;
+    // Prefilling an accessible T1 reads the trip and does not require rights to manage its EZZ.
+    $trip=workspace_ezz_trips($table,[$recordId],byRecord:true)[$recordId]??null;
     if ($trip===null || workspace_trip_etrn_incoming_only_client($trip['client_name']??null,
         workspace_string($trip['values']['B']??''))) return [];
     $version=$saved ? workspace_ezz_version($saved['payload_json']) : [];
@@ -813,7 +814,7 @@ function workspace_trip_etrn_ezz_sources(array $table,int $recordId,array $field
     $numberContainers=workspace_trip_etrn_document_containers((string)($data['number']??''))
         ?: workspace_trip_etrn_document_containers((string)($stamp['planDefaults']['number']??''));
     if ($saved && ($data['carrierInn']??'')!==$fields['carrierInn']) return [];
-    if ($saved && $numberContainers===[$container]) {
+    if ($saved && $numberContainers===[$container] && workspace_ezz_can_view($table)) {
         $candidates=workspace_trip_etrn_sent_ezz_fields($data,$stamp,$fields,$route,$trip['values'],$operators);
         $definitions=WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS;
         foreach ($candidates as $name=>$value) {
