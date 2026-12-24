@@ -24,6 +24,7 @@
       <div class="vitrine-transport-actions">
         <button type="button" class="btn btn-secondary" data-cell-history-close autofocus>Закрыть</button>
         <button type="button" class="btn btn-danger" data-etrn-discard hidden>Откатить черновик</button>
+        <button type="button" class="btn btn-primary btn-primary-success" data-etrn-repeat hidden>Создать повторную ЭТрН</button>
         <button type="submit" class="btn btn-secondary" data-etrn-save hidden>Черновик</button>
         <button type="button" class="btn btn-primary btn-primary-success" data-etrn-send hidden>Подписать и отправить</button>
         <button type="button" class="btn btn-primary" data-etrn-trial-sign hidden>Учебная подпись</button>

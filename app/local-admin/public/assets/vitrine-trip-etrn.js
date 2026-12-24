@@ -34,6 +34,7 @@
   const addressSubmit = addressDialog.querySelector('[data-etrn-address-submit]');
   const addressSubmitLabel = addressSubmit.querySelector('[data-etrn-address-submit-label]');
   const discard = dialog.querySelector('[data-etrn-discard]');
+  const repeat = dialog.querySelector('[data-etrn-repeat]');
   const discardDialog = document.getElementById('trip-etrn-discard-dialog');
   const discardTitle = discardDialog.querySelector('#trip-etrn-discard-title');
   const discardQuestion = discardDialog.querySelector('#trip-etrn-discard-question');
@@ -199,10 +200,31 @@
     return new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Moscow'}).format(date);
   }
 
-  function renderHistory(events) {
-    history.hidden = !events.length;
+  function renderHistory(events,previous=[]) {
+    history.hidden = !events.length && !previous.length;
     historyList.replaceChildren();
     const linked = new Set();
+    for (const earlier of previous) {
+      const item = node('li');
+      const heading = node('div',null,'vitrine-etrn-history-heading');
+      heading.append(node('strong','Предыдущая ЭТрН · '+earlier.label));
+      const date = eventDate(earlier.at);
+      if (date) {
+        const time = node('time',date,'cell-muted');
+        time.dateTime = earlier.at;
+        heading.append(time);
+      }
+      item.append(heading);
+      if (earlier.history.length) {
+        const titles = node('ul');
+        for (const event of earlier.history) {
+          const date = eventDate(event.at);
+          titles.append(node('li',[event.title,event.label,event.actor,date,event.reason].filter(Boolean).join(' · ')));
+        }
+        item.append(titles);
+      }
+      historyList.append(item);
+    }
     for (const event of events) {
       const item = node('li');
       const heading = node('div',null,'vitrine-etrn-history-heading');
@@ -270,7 +292,7 @@
     const existing = fields.querySelectorAll('details[data-etrn-group]');
     const expanded = existing.length ? Array.from(existing).find(section=>section.open)?.dataset.etrnGroup : groups[0][0];
     fields.replaceChildren();
-    renderHistory(state.issuerOnly ? [] : result.stage.history);
+    renderHistory(state.issuerOnly ? [] : result.stage.history, state.issuerOnly ? [] : result.previousDocuments);
     if (state.issuerOnly || result.owner==='unknown' && result.issuerEditable) {
       if (result.issuerEditable) {
         const initial = issuerOptions.some(option=>option.value===result.owner) ? result.owner : '';
@@ -357,6 +379,8 @@
 
   function renderActions(state) {
     const confirming = Boolean(state.confirmSign);
+    repeat.hidden = confirming || state.issuerOnly || !state.result.repeatToken;
+    repeat.disabled = state.busy;
     send.hidden = confirming || state.issuerOnly || Boolean(state.issuerPicker)
       || !(state.result.canPrepareAndSignT1 || state.result.canSendT1 || state.result.sendT1Pending);
     send.textContent = state.result.sendT1Pending ? 'Проверить отправку' : 'Подписать и отправить';
@@ -393,7 +417,7 @@
     trialQuestion.textContent = open ? 'Подтвердите подпись '+state.result.trialSigning.title+' в учебном контуре.' : '';
     trialQuestion.hidden = !open;
     fields.hidden = open;
-    history.hidden = open || !state.result.stage.history.length;
+    history.hidden = open || (!state.result.stage.history.length && !state.result.previousDocuments?.length);
     renderActions(state);
     (open ? close : trialSign.hidden ? close : trialSign).focus();
   }
@@ -1040,7 +1064,7 @@
     summary.textContent = 'Рейс '+button.closest('td').dataset.row;
     status.hidden = true;
     error.hidden = true;
-    save.hidden = send.hidden = history.hidden = discard.hidden = true;
+    save.hidden = send.hidden = history.hidden = discard.hidden = repeat.hidden = true;
     draftReadiness.hidden = true;
     trialSign.hidden = trialConfirm.hidden = trialQuestion.hidden = true;
     close.removeAttribute('aria-describedby');
@@ -1249,6 +1273,7 @@
           || JSON.stringify(current.stage)===JSON.stringify(previous.stage)
           && current.statusCell.label===previous.statusCell.label && current.statusCell.fill===previous.statusCell.fill
           && current.canDiscard===previous.canDiscard && current.canSendT1===previous.canSendT1
+          && current.repeatToken===previous.repeatToken
           && current.sendT1Pending===previous.sendT1Pending && current.revision===previous.revision) return;
       const historyHref = history.contains(document.activeElement) ? document.activeElement.href : null;
       render(state,current);
@@ -1388,6 +1413,33 @@
     updateProgress(state);
     error.hidden = true;
     openDiscard(state);
+  });
+
+  repeat.addEventListener('click',async ()=>{
+    const state = active;
+    if (!state?.result?.repeatToken || state.busy) return;
+    state.busy = repeat.disabled = close.disabled = true;
+    error.hidden = true;
+    const restoreStatus = showWorking(state,'Открываем новый Т1…');
+    try {
+      const result = await getResult(state,{intent:'repeat',record:state.result.record,repeatToken:state.result.repeatToken});
+      if (active!==state) return;
+      restoreStatus();
+      render(state,result);
+      updateRow(state,result);
+      title.focus({preventScroll:true});
+    } catch (problem) {
+      if (active===state) {
+        restoreStatus();
+        showError(problem.message);
+      }
+    } finally {
+      if (active===state) {
+        state.busy = close.disabled = false;
+        renderActions(state);
+      }
+      restoreStatus();
+    }
   });
   async function signT1(prepared) {
     if (!window.cadesplugin) {
