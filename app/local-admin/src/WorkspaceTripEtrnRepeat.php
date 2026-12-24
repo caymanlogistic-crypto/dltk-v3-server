@@ -34,6 +34,17 @@ function workspace_trip_etrn_previous_documents(int $recordId): array {
     },$previous);
 }
 
+function workspace_trip_etrn_repeat_mirror_stage(array $doc,array $mirror,string $displayedTitleId): ?array {
+    if ($mirror['detail']===null) return null;
+    $projection=json_decode($mirror['etrn_status_snapshot']??'null',true,64,JSON_THROW_ON_ERROR);
+    if (!empty($projection['unconfirmed'])) return null;
+    $detail=json_decode($mirror['detail'],true,64,JSON_THROW_ON_ERROR);
+    $providerStatus=(string)($detail['transportationInfo']['status']??'');
+    if ($providerStatus==='' || strcasecmp($providerStatus,(string)$mirror['provider_status'])!==0) return null;
+    $snapshot=workspace_trip_etrn_from_kontur($detail,$doc+['konturDraftBound'=>workspace_trip_etrn_kontur_saved($doc)],$mirror);
+    return $snapshot!==null && $snapshot['initialTitleId']===$displayedTitleId ? workspace_trip_etrn_status($snapshot) : null;
+}
+
 function workspace_trip_etrn_repeat(array $table,array $record,array $body): array {
     workspace_role_matrix_require('trip.etrn.prepare');
     $id=(int)$record['id'];
@@ -51,17 +62,14 @@ function workspace_trip_etrn_repeat(array $table,array $record,array $body): arr
             $currentToken=$form['repeatToken'];
             if ($currentToken!==null && !workspace_trip_etrn_identity()['demo']) {
                 // Synchronization can change the provider status independently of the trip lock.
-                $mirror=wquery("SELECT id,source_modified,detail,etrn_status_snapshot,summary->>'$.status' AS provider_status
+                $displayed=workspace_trip_etrn_snapshot($source);
+                $mirror=wquery("SELECT source_modified,detail,etrn_status_snapshot,summary->>'$.status' AS provider_status
                     FROM kontur_logistics_transportations WHERE box_id=? AND transportation_id=? FOR UPDATE",
                     [$source['box_id'],$source['transportation_id']])->fetch();
-                if ($mirror && $mirror['detail']!==null) {
-                    unset($source['mirror']);
-                    $source['mirrorRecord']=$mirror;
-                    $stage=workspace_trip_etrn_stage($source);
-                    $currentToken=workspace_trip_etrn_repeat_token($source,$stage,true);
-                } else {
-                    $currentToken=null;
-                }
+                // The normal status view may keep an older snapshot for its history.
+                $verified=$mirror ? workspace_trip_etrn_repeat_mirror_stage($source,$mirror,
+                    $displayed['initialTitleId']??$source['title_id']) : null;
+                $currentToken=$verified===null ? null : workspace_trip_etrn_repeat_token($source,$verified,true);
             }
             if ($currentToken===null || !hash_equals($currentToken,$token)) {
                 throw new ApiError('etrn_revision','Статус ЭТрН изменился. Откройте актуальную карточку.',409);
