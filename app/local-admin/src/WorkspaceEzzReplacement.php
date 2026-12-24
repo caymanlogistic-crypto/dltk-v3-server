@@ -139,6 +139,9 @@ function workspace_ezz_trip_documents(array $trips,?array &$accepted=null): arra
                         'container'=>(string)($trip['values']['H']??''),'assignment'=>$assignment,'own'=>true,'verifiedAssignment'=>true];
                 } else {
                     $candidates[$key]['own']=true;
+                    if ($row['state']==='rejected' && $candidates[$key]['status']==='sent') {
+                        $candidates[$key]['status']='rejected';
+                    }
                     if (!$candidates[$key]['assignment'] || $signed!==null
                         || ($candidates[$key]['status']==='sent' && $assignment['fromTrip'])) {
                         $assignment['dispatchValues']??=$candidates[$key]['assignment']['dispatchValues']??null;
@@ -153,7 +156,27 @@ function workspace_ezz_trip_documents(array $trips,?array &$accepted=null): arra
                     $candidates[workspace_ezz_candidate_key($candidate)]??=$candidate+['superseded'=>true];
                 }
             }
-            $selection=workspace_ezz_assignment_resolve($current,$candidates);
+            $knownRefusals=array_fill_keys($replacement['refused']??[],true);
+            $activeCandidates=array_filter($candidates,static fn(array $candidate,string $key): bool=>
+                !isset($knownRefusals[$key]) || !in_array($candidate['status'],['sent','rejected'],true),ARRAY_FILTER_USE_BOTH);
+            $ownKey=workspace_ezz_candidate_key($reference);
+            $refusals=array_filter($activeCandidates,static fn(array $candidate): bool=>$candidate['status']==='rejected');
+            $legacy=(int)($archive['documentId']??0);
+            $legacyCovered=!$legacy || in_array($legacy,array_column($candidates,'documentId'),true);
+            if (!$editingDraft && $own && $row['state']==='rejected' && isset($refusals[$ownKey])
+                && !in_array(null,array_map('workspace_ezz_archive_guid',$reference),true)
+                && count($refusals)===count($activeCandidates) && $legacyCovered) {
+                foreach ($replacement['previous']??[] as $candidate) {
+                    $key=workspace_ezz_candidate_key($candidate);
+                    if (isset($knownRefusals[$key]) && $candidate['status']==='rejected') $refusals[$key]=$candidate;
+                }
+                $keys=array_keys($refusals);
+                sort($keys);
+                $result[$id]=['repeat'=>true,'previous'=>array_values($refusals),'refused'=>$keys,
+                    'token'=>hash('sha256',wjson(['repeat',$id,(int)$row['revision'],$current,$ownKey,$keys]))];
+                continue;
+            }
+            $selection=workspace_ezz_assignment_resolve($current,$activeCandidates);
             if (!empty($selection['review']) && !$editingDraft && $row['state']===null) {
                 $verified=workspace_ezz_verified_archive_match($current,$archive,$candidates);
                 if ($verified!==null) $selection=['current'=>$verified];
@@ -191,11 +214,10 @@ function workspace_ezz_trip_documents(array $trips,?array &$accepted=null): arra
                 }
             }
             if ($own && !$previous && !$selection) continue;
-            if ($editingDraft) {
+            if ($editingDraft || ($row['state']===null && $knownRefusals)) {
                 if ($replacement) {
-                    $legacy=(int)($archive['documentId']??0);
-                    $result[$id]=['draft'=>true,'mayReplace'=>(isset($selection['replacement']) || !$candidates)
-                        && (!$legacy || in_array($legacy,array_column($candidates,'documentId'),true))];
+                    $result[$id]=['draft'=>true,'mayReplace'=>(isset($selection['replacement']) || !$activeCandidates)
+                        && $legacyCovered];
                 } elseif (!empty($selection['review']) || isset($selection['current']) || isset($selection['discrepancy'])) {
                     $result[$id]=['draft'=>true,'review'=>true];
                 }
@@ -217,8 +239,7 @@ function workspace_ezz_trip_documents(array $trips,?array &$accepted=null): arra
                 $result[$id]=['review'=>true];
             } elseif (!empty($selection['replacement'])) {
                 // Older historical linkage without matching provider evidence remains a duplicate guard.
-                $legacy=(int)($archive['documentId']??0);
-                if ($legacy && !in_array($legacy,array_column($candidates,'documentId'),true)) continue;
+                if (!$legacyCovered) continue;
                 $keys=array_keys($selection['replacement']);
                 sort($keys);
                 $result[$id]=['replacement'=>true,'revision'=>(int)$row['revision'],
@@ -341,12 +362,13 @@ function workspace_ezz_historical_discrepancy(array $trip,array $current,array $
     return ['discrepancy'=>$differences,'comparison'=>$candidate,'archive'=>$candidate+['discrepancy'=>$differences]];
 }
 
-function workspace_ezz_supersede(array $document,string $operation,array $initial): void {
+function workspace_ezz_supersede(array $document,string $operation,array $initial,bool $fromRefusal=false): void {
     $id=(int)$document['record_id'];
     $reply=wquery('SELECT title_id,signed_at,application_status,application_message,transport_details
         FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() ?: null;
     $previous=['operationId'=>$document['operation_id'],'payload'=>workspace_ezz_document_version($document),
         'reply'=>$reply];
+    if ($fromRefusal) $previous['repeatedAfterRefusal']=true;
     wquery("UPDATE trip_ezz_transitions SET reference_json=JSON_SET(reference_json,'$.superseded',CAST(? AS JSON))
         WHERE record_id=? AND revision=?",[wjson($previous),$id,$document['revision']]);
     wquery('DELETE FROM trip_ezz_carrier_replies WHERE record_id=?',[$id]);

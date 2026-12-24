@@ -136,7 +136,8 @@
     button.setAttribute('aria-label','Готовность ЭЗЗ '+label+', открыть карточку');
     button.toggleAttribute('data-ezz-complete',percent===100);
   }
-  const detailUrl = (dialog, id) => dialog.dataset.endpoint + '?recordId=' + encodeURIComponent(id);
+  const detailUrl = (dialog, id, repeatToken) => dialog.dataset.endpoint + '?recordId=' + encodeURIComponent(id)
+    + (repeatToken ? '&repeat=' + encodeURIComponent(repeatToken) : '');
   const notify = message => window.PlanexNotifications?.show({tone: 'danger', message});
   const eventTime = new Intl.DateTimeFormat('ru-RU', {dateStyle:'short',timeStyle:'medium',timeZone:'Europe/Moscow'});
   const sourceFields = {
@@ -218,6 +219,7 @@
   }
 
   function showGridState(model) {
+    if (model.repeatPreparation) return;
     for (const button of tripButtons(model.recordId)) {
       button.toggleAttribute('data-ezz-replacement',model.statusCode==='replacement');
       if (model.state || model.pendingRemote || model.pendingSend || model.statusCode==='replacement') {
@@ -258,6 +260,7 @@
       setStatus(dialog, message, inline ? detail : '');
     }
     showGridState(model);
+    dialog.querySelector('[data-ezz-repeat]').hidden = !model.repeatToken;
     const rollback = dialog.querySelector('[data-ezz-rollback]');
     rollback.hidden = !model.canRollback || Boolean(control.confirmSend);
     rollback.textContent = control.confirmRollback ? 'Подтвердить удаление' : (model.pendingSend ? 'Отменить черновик' : 'Откатить черновик');
@@ -672,6 +675,7 @@
     dialog.querySelector('[data-ezz-rollback]').hidden = true;
     dialog.querySelector('[data-ezz-action-cancel]').hidden = true;
     dialog.querySelector('[data-ezz-send]').hidden = true;
+    dialog.querySelector('[data-ezz-repeat]').hidden = true;
     let shown=false;
     const isCurrent=()=>dialog.isConnected && controls.get(dialog)===control && !control.load.signal.aborted && (!shown || dialog.open);
     const show=()=>{
@@ -695,6 +699,30 @@
       }
     } finally {
       clearTimeout(loadingTimer);
+    }
+  }
+
+  async function repeatAfterRefusal(dialog) {
+    const control = controls.get(dialog);
+    const button = dialog.querySelector('[data-ezz-repeat]');
+    if (!control?.model?.repeatToken || control.saving) return;
+    control.saving = button.disabled = true;
+    const errorBox = dialog.querySelector('[data-ezz-error]');
+    errorBox.hidden = true;
+    try {
+      const model = await request(detailUrl(dialog, control.id, control.model.repeatToken), undefined, control.load.signal);
+      if (!dialog.open || controls.get(dialog) !== control) return;
+      control.lookupCarrierFields = false;
+      render(dialog, model);
+      dialog.querySelector('[data-ezz-close]').focus({preventScroll:true});
+    } catch (error) {
+      if (dialog.open && controls.get(dialog) === control) {
+        errorBox.textContent = error.message;
+        errorBox.hidden = false;
+      }
+    } finally {
+      control.saving = button.disabled = false;
+      if (dialog.open && controls.get(dialog) === control) updateProgress(dialog);
     }
   }
 
@@ -746,7 +774,8 @@
   async function refreshSources(dialog, control, data) {
     const enteredNumber=data.number;
     const validationRevision=control.validationRevision;
-    const latest = await request(detailUrl(dialog, control.id));
+    const latest = await request(detailUrl(dialog, control.id,
+      control.model.repeatPreparation ? control.model.replacementToken : null));
     if (!latest.editable || latest.revision !== control.model.revision) {
       throw new Error('Черновик уже изменился. Откройте актуальный документ.');
     }
@@ -1133,15 +1162,17 @@
       ((!control.model.state && !control.model.remoteRefresh) || control.confirmRollback || control.confirmSend))) return;
     control.checkClient = false;
     control.refreshing = true;
+    const displayed = control.model;
     try {
       const model = control.model.remoteRefresh && !verifyClient
         ? await request(dialog.dataset.endpoint, {action:'refresh',recordId:Number(control.id)})
-        : await request(detailUrl(dialog, control.id));
-      if (!dialog.open || controls.get(dialog) !== control || control.saving
+        : await request(detailUrl(dialog, control.id, displayed.repeatPreparation ? displayed.replacementToken : null));
+      if (!dialog.open || controls.get(dialog) !== control || control.saving || control.model !== displayed
         || control.confirmRollback || control.confirmSend) return;
       if (Boolean(model.pendingRemote)!==Boolean(control.model.pendingRemote)
         || Boolean(model.pendingSend)!==Boolean(control.model.pendingSend)
         || Boolean(model.remoteReview)!==Boolean(control.model.remoteReview)
+        || model.repeatToken!==control.model.repeatToken
         || (control.awaitingSave && model.revision > control.model.revision)) {
         control.awaitingSave = false;
         render(dialog, model);
@@ -1325,6 +1356,7 @@
     if (!dialog) return;
     if (event.target.closest('[data-ezz-close]') && !controls.get(dialog)?.saving) closeDialog(dialog);
     if (event.target.closest('[data-ezz-rollback]')) void rollbackDraft(dialog);
+    if (event.target.closest('[data-ezz-repeat]')) void repeatAfterRefusal(dialog);
     if (event.target.closest('[data-ezz-send]')) void sendDraft(dialog);
     if (event.target.closest('[data-ezz-action-cancel]')) cancelConfirmedAction(dialog);
   });
@@ -1451,7 +1483,7 @@
   async function resolveCarrierField(dialog, control, model, key, lookup) {
     try {
       const latest = await request(detailUrl(dialog, control.id), {...lookup, recordId:Number(control.id),
-        carrierId:model.sourceCarrier});
+        carrierId:model.sourceCarrier, repeat:model.repeatPreparation ? model.replacementToken : undefined});
       if (!dialog.open || controls.get(dialog)!==control || control.model!==model || control.saving
           || latest.revision!==model.revision || latest.preview!==model.preview || latest.editable!==model.editable
           || latest.sourceCarrier!==model.sourceCarrier) return;

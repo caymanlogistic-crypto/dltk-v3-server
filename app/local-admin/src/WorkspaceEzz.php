@@ -164,6 +164,10 @@ function workspace_ezz_grid_documents(array $trips,?array &$archives=null,?array
     $archives=workspace_ezz_archived_trips($recordIds);
     if ($loadSyncedOwn) $syncedOwn=workspace_ezz_synced_own_statuses($recordIds);
     foreach (workspace_ezz_trip_documents($trips) as $id=>$selected) {
+        if (isset($selected['repeat'])) {
+            unset($archives[$id]);
+            continue;
+        }
         unset($archives[$id],$syncedOwn[$id]);
         if (isset($selected['discrepancy'])) {
             $discrepancies[$id]=$selected['discrepancy'];
@@ -322,7 +326,8 @@ function workspace_ezz_history(int $recordId,int $revision): array {
             AND reply.title_id=JSON_UNQUOTE(JSON_EXTRACT(transition.reference_json,'$.titleId'))
         WHERE transition.record_id=? AND transition.revision<=? AND transition.revision>COALESCE((
             SELECT MAX(prior.revision) FROM trip_ezz_transitions prior WHERE prior.record_id=transition.record_id
-                AND prior.reference_json->'$.superseded' IS NOT NULL),0)
+                 AND prior.reference_json->'$.superseded' IS NOT NULL
+                 AND prior.reference_json->'$.superseded.repeatedAfterRefusal' IS NULL),0)
         ORDER BY transition.revision",[$recordId,$revision])->fetchAll();
     $prior=array_column($events,'state','revision');
     $firstRevision=(int)($events[0]['revision']??0);
@@ -332,7 +337,8 @@ function workspace_ezz_history(int $recordId,int $revision): array {
         $revision=(int)$event['revision'];
         $item=['revision'=>$revision,'state'=>$state,'title'=>in_array($state,['draft','sent','rolled_back'],true) ? 'Т1' : 'Т2',
             'label'=>match ($state) {
-                'draft'=>$revision===$firstRevision || ($prior[$revision-1]??null)==='rolled_back' ? 'Черновик создан' : 'Сохранена версия черновика',
+                'draft'=>$revision===$firstRevision || in_array($prior[$revision-1]??null,['rolled_back','rejected'],true)
+                    ? 'Черновик создан' : 'Сохранена версия черновика',
                 'sent'=>'Заказ-заявка отправлена',
                 'rolled_back'=>'Черновик удалён, данные ЭЗЗ сохранены в ЛК',
                 default=>workspace_ezz_status_label($state)??'',
@@ -382,6 +388,13 @@ function workspace_ezz_endpoint(string $method): never {
     $parallel=[];
     $archive=workspace_ezz_archived_trips([$id],$parallel)[$id]??null;
     $selection=workspace_ezz_trip_documents([$trip])[$id]??[];
+    $repeatToken=$input['repeat']??null;
+    $canRepeat=$mayManage && workspace_ezz_transport_enabled() && workspace_ezz_restriction_code($trip)===''
+        && isset($selection['repeat']);
+    $repeating=$repeatToken!==null;
+    if ($repeating && (!$canRepeat || !is_string($repeatToken) || !hash_equals($selection['token'],$repeatToken))) {
+        throw new ApiError('ezz_changed','Откройте актуальную карточку ЭЗЗ и повторите действие.',409);
+    }
     $replacement=isset($selection['replacement']);
     if ($selection) $archive=$selection['archive']??null;
     if ($archive!==null) {
@@ -455,18 +468,23 @@ function workspace_ezz_endpoint(string $method): never {
             workspace_ezz_save($table,$trip,$input);
         }
     }
-    if ($method==='GET' && $trip['mayManage'] && workspace_ezz_fixture_enabled()) workspace_ezz_observe($table,$id);
+    if ($method==='GET' && !$repeating && $trip['mayManage'] && workspace_ezz_fixture_enabled()) workspace_ezz_observe($table,$id);
     if ($method==='POST') {
         $trip=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true)[$id]??null);
         $selection=workspace_ezz_trip_documents([$trip])[$id]??[];
         $replacement=isset($selection['replacement']);
+        $canRepeat=$mayManage && workspace_ezz_transport_enabled() && workspace_ezz_restriction_code($trip)===''
+            && isset($selection['repeat']);
+        if ($repeating && (!$canRepeat || !hash_equals($selection['token'],$repeatToken))) {
+            throw new ApiError('ezz_changed','Откройте актуальную карточку ЭЗЗ и повторите действие.',409);
+        }
         $parallel=[];
         $archive=$selection ? ($selection['archive']??null) : (workspace_ezz_archived_trips([$id],$parallel)[$id]??null);
         if ($archive!==null) json_response(workspace_ezz_archived_detail($trip,$archive));
         if (!empty($selection['review']) && empty($selection['draft'])) json_response(workspace_ezz_ambiguous_detail($trip));
     }
     $document=workspace_ezz_document($id);
-    $replacementForm=$replacement && $mayManage && workspace_ezz_transport_enabled() && workspace_ezz_restriction_code($trip)==='';
+    $replacementForm=$repeating || ($replacement && $mayManage && workspace_ezz_transport_enabled() && workspace_ezz_restriction_code($trip)==='');
     $replacementRevision=(int)($document['revision']??0);
     if ($replacementForm && ($document['state']??null)!==null) $document=null;
     $queue=workspace_ezz_diadoc_enabled() && (!$replacementForm || $document!==null)
@@ -526,11 +544,11 @@ function workspace_ezz_endpoint(string $method): never {
         && !$changes && ($state!=='draft' || !$errors) && $mayManage
         ? workspace_ezz_provider_url($document) : null;
     $observed=workspace_ezz_synced_own_statuses([$id])[$id]??null;
-    $status=$replacementForm ? 'replacement' : ($pendingSend ? 'sending' : ($pendingRemote ? 'saving' : ($observed??$state)));
+    $status=$repeating ? null : ($replacementForm ? 'replacement' : ($pendingSend ? 'sending' : ($pendingRemote ? 'saving' : ($observed??$state))));
     $discrepancy=$selection['discrepancy']??[];
     if ($discrepancy) $status='discrepancy';
     $comparison=workspace_ezz_discrepancy_comparison($trip,$selection['comparison']??[],$discrepancy,(int)$table['id']);
-    $history=$replacementForm ? [] : workspace_ezz_history_discrepancy(workspace_ezz_history($id,$revision),
+    $history=$replacementForm && !$repeating ? [] : workspace_ezz_history_discrepancy(workspace_ezz_history($id,$revision),
         $comparison,$selection['comparison']['observedAt']??null,$selection['comparison']??[]);
     $label=workspace_ezz_status_caption($status??($canPreview ? 'preview' : 'preparing'),$discrepancy);
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
@@ -560,6 +578,8 @@ function workspace_ezz_endpoint(string $method): never {
         ] : []),
         'replacementToken'=>$replacementForm ? $selection['token'] : null,
         'replacementNumber'=>$replacementNumber,
+        'repeatToken'=>$canRepeat && !$repeating ? $selection['token'] : null,
+        'repeatPreparation'=>$repeating,
         'fields'=>workspace_ezz_field_definitions($fields),'data'=>$fields,'errors'=>(object)$errors,
         'readiness'=>$canPreview || $canEdit ? min($review ? 99 : 100,workspace_ezz_readiness($fields,$errors)) : null,
         'loadingOwnerLookup'=>$mayManage && $showSources && $document===null,
@@ -680,6 +700,8 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
             || !hash_equals($selection['token'],$input['replacementToken']))) {
             throw new ApiError('ezz_changed','Назначение или ЭЗЗ рейса изменились. Откройте актуальную карточку.',409);
         }
+        $repeating=$replacing && isset($selection['repeat']);
+        if ($repeating) $selection['replacement']=true;
         workspace_ezz_require_unissued($recordId,selection:$replacing ? $selection : array_diff_key($selection,['replacement'=>true]));
         $sources=workspace_ezz_source_snapshot($table,$current);
         $stamp=$sources['stamp'];
@@ -715,6 +737,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         $wanted=['data'=>$payload,'source'=>$stamp];
         if ($replacing) $wanted['source']['replacement']=['previous'=>$selection['previous']];
         elseif (isset($prior['source']['replacement'])) $wanted['source']['replacement']=$prior['source']['replacement'];
+        if ($repeating) $wanted['source']['replacement']['refused']=$selection['refused'];
         if (isset($wanted['source']['replacement'])) {
             $automaticNumber=$replacing ? ($input['replacementNumber']??null) : ($prior['source']['replacementNumber']??null);
             $wanted['source']['replacementNumber']=$payload['number']===$automaticNumber ? $automaticNumber : null;
@@ -775,7 +798,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         if ($remote) workspace_ezz_diadoc_check_boxes($payload['shipperBox'],$payload['carrierBox']);
         $operation=$replacing ? workspace_ezz_uuid() : ($document['operation_id']??workspace_ezz_uuid());
         if ($replacing && $document && $document['state']!==null) {
-            workspace_ezz_supersede($document,$operation,['data'=>$initial,'source'=>$wanted['source']]);
+            workspace_ezz_supersede($document,$operation,['data'=>$initial,'source'=>$wanted['source']],$repeating);
         } elseif ($replacing && $document) {
             $operation=$document['operation_id'];
         }
