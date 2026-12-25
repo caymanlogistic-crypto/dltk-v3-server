@@ -291,6 +291,9 @@
     else if (value && (Array.from(value).length < 8 || new TextEncoder().encode(value).length > 72)) {
       throw new Error('Пароль должен содержать от 8 символов и занимать до 72 байт.');
     }
+    if (value && field.carrierKpp && !/^[0-9]{9}$/.test(value)) {
+      throw new Error('КПП перевозчика должен содержать 9 цифр.');
+    }
     if (value && field.compactInput) {
       const input=window.VitrineCompactInput[field.compactInput];
       const raw=input.read(value);

@@ -107,7 +107,8 @@ function workspace_catalog_save(array $b, ?string $deleteReason=null): array {
     return workspace_transaction(static fn()=>workspace_catalog_write($b,$deleteReason));
 }
 
-function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $confirmedCarrierKpp=null): array {
+function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $confirmedCarrierKpp=null,
+    ?array $carrierNameEdit=null): array {
     $cid=(int)($b['catalogId']??0);$catalog=wquery('SELECT * FROM catalogs WHERE id=?',[$cid])->fetch();if(!$catalog||workspace_catalog_kind_retired($catalog['kind']))throw new ApiError('not_found','Справочник не найден.',404);
     workspace_require_catalog_directory($catalog['kind']);
     if (!workspace_catalog_matrix_can_edit($catalog['kind'])) {
@@ -238,10 +239,17 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
         $beforeCarrier=$carrierDetails!==null && $old ? workspace_carrier_entry_details((int)$old['id']) : workspace_carrier_details([]);
         if ($carrierDetails!==null) {
             $carrierDetails['C']=$beforeCarrier['C']; // Preserve the archived source text.
-            $carrierDetails['kpp']=$carrierDetails['B']===$beforeCarrier['B'] ? ($confirmedCarrierKpp??$beforeCarrier['kpp']) : '';
+            $carrierDetails['kpp']=$confirmedCarrierKpp??($carrierDetails['B']===$beforeCarrier['B'] ? $beforeCarrier['kpp'] : '');
             if (!array_key_exists('phone',$b['carrierDetails'])) $carrierDetails['phone']=$beforeCarrier['phone'];
         }
         $carrierChanged=$carrierDetails!==null && $beforeCarrier!==$carrierDetails;
+        $nameChanges=[];
+        if ($carrierNameEdit && $catalog['kind']==='carriers') {
+            $fleet=$old ? workspace_client_catalog_metadata('carrier_fleet_'.$old['id'],true) : [];
+            $oldNames=['legalName'=>workspace_carrier_official_name($carrierDetails??workspace_carrier_entry_details((int)$old['id']),$fleet),
+                'workingName'=>trim($fleet['workingName']??'')];
+            $nameChanges=array_diff_assoc($carrierNameEdit,$oldNames);
+        }
         $ruleChanged=$marginRule!==null && $marginRule!==$beforeRule;
         $beforeDropoff=$dropoffProfile!==null && $old ? workspace_dropoff_profiles($cid)[(int)$old['id']]??[] : [];
         $dropoffChanged=$dropoffProfile!==null && $beforeDropoff!==$dropoffProfile;
@@ -258,7 +266,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
             $beforeTerminalAddress=workspace_terminal_requisite_text((string)($details['entries'][$entryId][0]['values'][1]??''));
         }
         $terminalAddressChanged=$terminalAddress!==null && $terminalAddress!==$beforeTerminalAddress;
-        if($deleteReason===null&&$old&&$old['name']===$name&&$old['normalized']===$norm&&$old['color']===$color&&(bool)$old['active']===$active&&!$managerChanged&&!$requisitesChanged&&!$logistChanged&&!$dropoffChanged&&!$carrierChanged&&!$ruleChanged&&!$partyChanged&&!$containerChanged&&!$terminalAddressChanged){return ['id'=>(int)$old['id'],'revision'=>(int)$old['revision']];}
+        if($deleteReason===null&&$old&&$old['name']===$name&&$old['normalized']===$norm&&$old['color']===$color&&(bool)$old['active']===$active&&!$managerChanged&&!$requisitesChanged&&!$logistChanged&&!$dropoffChanged&&!$carrierChanged&&!$nameChanges&&!$ruleChanged&&!$partyChanged&&!$containerChanged&&!$terminalAddressChanged){return ['id'=>(int)$old['id'],'revision'=>(int)$old['revision']];}
         if($old){wquery('UPDATE catalog_entries SET name=?,normalized=?,color=?,active=?,revision=? WHERE id=?',[$name,$norm,$color,(int)$active,$revision,$old['id']]);$id=(int)$old['id'];}
         else{wquery('INSERT INTO catalog_entries(catalog_id,name,normalized,color,active) VALUES(?,?,?,?,?)',[$cid,$name,$norm,$color,(int)$active]);$id=(int)workspace_db()->lastInsertId();}
         if($managerChanged)workspace_client_set_manager($cid,$id,$manager);
@@ -291,6 +299,14 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
                 ['margin_rule_'.$id,wjson($marginRule)]);
             if ($before!==null) $before['marginRule']=$beforeRule;
             $after['marginRule']=$marginRule;
+        }
+        if ($nameChanges) {
+            $fleet=array_replace($fleet,$nameChanges);
+            if (isset($nameChanges['legalName'])) unset($fleet['legalNameDadata']);
+            $fleet['revision']=(int)($fleet['revision']??0)+1;
+            wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',['carrier_fleet_'.$id,wjson($fleet)]);
+            if ($before!==null) $before+=array_intersect_key($oldNames,$nameChanges);
+            $after+=$nameChanges;
         }
         if ($carrierChanged) {
             wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',

@@ -108,6 +108,16 @@ function workspace_catalog_row_action(string $directory, array $body): array {
         $previous = wquery('SELECT id,revision FROM catalog_entries WHERE catalog_id=? AND normalized=? AND active=FALSE',
             [$catalogId,$normalized])->fetch();
         if ($previous) $payload += ['id'=>(int)$previous['id'],'revision'=>(int)$previous['revision']];
+        if ($kind==='carriers' && array_intersect_key($values,WORKSPACE_CARRIER_REQUISITE_LABELS)) {
+            $names=[];
+            foreach (['G'=>'legalName','H'=>'workingName'] as $column=>$field) {
+                if (trim($values[$column]??'')!=='') $names[$field]=workspace_carrier_requisite_name($values[$column]);
+            }
+            $kpp=trim($values['J']??'');
+            $payload['carrierDetails']['kpp']=$kpp;
+            return workspace_transaction(static fn()=>workspace_catalog_write($payload,
+                confirmedCarrierKpp:$kpp!=='' ? $kpp : null,carrierNameEdit:$names));
+        }
         return workspace_catalog_save($payload);
     }
     $entry = wquery('SELECT * FROM catalog_entries WHERE catalog_id=? AND id=?',[$catalogId,$body['row']])->fetch();
