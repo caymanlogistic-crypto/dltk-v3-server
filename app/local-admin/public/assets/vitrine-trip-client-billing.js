@@ -780,19 +780,21 @@
       ready:'Черновик Диадока ожидает сохранения.', pending:'Результат сохранения черновика Диадока уточняется.',
       rejected:'Ошибка сохранения черновика Диадока.', saved:'Черновик Диадока сохранён.'
     };
-    const rollbackConfirmation = state.demoTransport
+    const external = state.demoTransport || state.liveTransport;
+    const rollbackConfirmation = external
       ? (state.diadocId
         ? 'Черновик Диадока будет убран в корзину, а счёт 1С помечен на удаление. Затем рейсы вернутся в очередь.'
         : 'Счёт 1С будет помечен на удаление. Затем рейсы вернутся в очередь.')
       : 'Черновик Диадока и счёт 1С будут отменены. После этого рейсы вернутся в очередь.';
-    const rollbackOnec = state.demoTransport
+    const rollbackOnec = external
       ? (state.diadocId
         ? 'Черновик Диадока уже в корзине. Осталось пометить счёт 1С на удаление.'
         : 'Осталось пометить счёт 1С на удаление.')
       : 'Черновик Диадока уже убран. Осталось отменить счёт в 1С.';
     const status = [
-      state.demoTransport ? '1С ДЛТК (Демо). Черновик Диадока без отправки.'
-        : state.transport ? 'Учебное подключение.' : 'Испытательное подключение для записи не настроено.',
+      state.liveTransport ? '1С ДЛТК (Боевая). Счёт без проведения. Черновик Диадока без отправки.'
+        : state.demoTransport ? '1С ДЛТК (Демо). Черновик Диадока без отправки.'
+        : state.transport ? 'Учебное подключение.' : 'Выставление через это подключение недоступно.',
       confirmingRollback ? rollbackConfirmation
         : state.rollback === 'done' ? 'Счёт отменён. Рейсы вернутся в очередь.'
         : state.rollback === 'onec' ? rollbackOnec
@@ -1181,8 +1183,9 @@
     setBusy(true);
     try {
       if (confirmingRollback) {
-        const onecRollback = state.demoTransport ? 'Помечаем счёт на удаление в 1С' : 'Отменяем счёт в 1С';
-        const diadocRollback = state.demoTransport && !state.diadocId ? 'Начинаем откат' : 'Убираем черновик Диадока';
+        const external = state.demoTransport || state.liveTransport;
+        const onecRollback = external ? 'Помечаем счёт на удаление в 1С' : 'Отменяем счёт в 1С';
+        const diadocRollback = external && !state.diadocId ? 'Начинаем откат' : 'Убираем черновик Диадока';
         await runOperation(state.rollback === 'onec' ? 1 : 0,state.rollback === 'onec' ? onecRollback : diadocRollback,async()=>{
             if (!state.rollback || state.rollback === 'diadoc') {
               state = await request({action:'rollback',step:'diadoc',id:state.id,revision:state.revision,confirmed:true});
@@ -1218,7 +1221,7 @@
           : state.onec === 'pending' ? 'Проверяем счёт в 1С' : 'Создаём счёт в 1С',async()=>{
           const issue = state.onec !== 'saved';
           if (issue) state = await request({action:'issue',onecOnly:true,id:state.id,revision:state.revision,
-            confirmed:confirming,confirmedTotals:state.totals,invoiceDate});
+            confirmed:confirming,liveConfirmed:state.liveTransport === true,confirmedTotals:state.totals,invoiceDate});
           if (state.onec === 'saved' && (!issue || state.diadoc === 'ready')) {
             operationStep(1,state.diadoc === 'pending' ? 'Проверяем черновик Диадока' : 'Сохраняем черновик Диадока');
             state = await request({action:'diadoc',id:state.id,revision:state.revision});

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceOnecPages.php';
+require_once __DIR__.'/WorkspaceTripBillingTransport.php';
 require_once __DIR__.'/WorkspaceContracts.php';
 require_once __DIR__.'/WorkspaceClientInvoiceSources.php';
 require_once __DIR__.'/WorkspaceTripBillingComposition.php';
@@ -168,6 +169,13 @@ function client_invoice_json(array $row): array {
     return json_decode($row['payload'],true,64,JSON_THROW_ON_ERROR);
 }
 
+function client_invoice_onec_prefix(): string {
+    if (!trip_billing_live_configured()) return '';
+    $prefix=onec_data_schema_prefix();
+    if ($prefix==='') throw new ApiError('billing_configuration','Подключите справочники боевой 1С.',503);
+    return $prefix;
+}
+
 function client_invoice_buyers(string $inn,?string $ref=null): array {
     return $inn==='' ? [] : (client_invoice_buyers_by_inn([$inn],$ref)[$inn]??[]);
 }
@@ -178,16 +186,17 @@ function client_invoice_buyers_by_inn(array $inns,?string $ref=null): array {
     $slots=implode(',',array_fill(0,count($inns),'?'));
     $byRef=$ref===null ? '' : ' AND ref_key=?';
     $params=$ref===null ? $inns : [...$inns,$ref];
+    $prefix=client_invoice_onec_prefix();
     static $indexedInn=null;
-    $indexedInn??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
-        AND TABLE_NAME='onec_data_records' AND INDEX_NAME='onec_billing_buyer_inn' LIMIT 1")->fetchColumn();
+    $indexedInn??=(bool)wquery("SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=?
+        AND TABLE_NAME='onec_data_records' AND INDEX_NAME='onec_billing_buyer_inn' LIMIT 1",[rtrim($prefix,'.') ?: runtime_config()['DB_NAME']])->fetchColumn();
     $inn="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"'))";
     $indexFilter='';
     if ($indexedInn && max(array_map('strlen',$inns))<=32) {
         $indexFilter=" AND counterparty_inn IN ($slots)";
         $params=[...$inns,...$params];
     }
-    foreach (wquery("SELECT ref_key,payload FROM onec_data_records WHERE resource='counterparties' AND source_present=1
+    foreach (wquery("SELECT ref_key,payload FROM {$prefix}onec_data_records WHERE resource='counterparties' AND source_present=1
         $indexFilter AND $inn IN ($slots)$byRef ORDER BY ref_key",$params) as $record) {
         $p=client_invoice_json($record);
         if (!empty($p['IsFolder']) || !empty($p['DeletionMark'])) continue;
@@ -198,6 +207,7 @@ function client_invoice_buyers_by_inn(array $inns,?string $ref=null): array {
 }
 
 function client_invoice_latest_history(array $buyers): array {
+    $prefix=client_invoice_onec_prefix();
     if (!$buyers) return [];
     $known=array_fill_keys($buyers,true);
     $slots=implode(',',array_fill(0,count($buyers),'?'));
@@ -205,7 +215,7 @@ function client_invoice_latest_history(array $buyers): array {
     $legacy="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент\"'))";
     $latest=[];
     foreach (wquery("SELECT record_date,record_key,$current AS buyer_key,$legacy AS legacy_buyer_key
-        FROM onec_data_records WHERE resource='outgoing' AND source_present=1
+        FROM {$prefix}onec_data_records WHERE resource='outgoing' AND source_present=1
         AND ($current IN ($slots) OR $legacy IN ($slots))
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Posted'))='true'
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.DeletionMark'))='false'",[...$buyers,...$buyers]) as $record) {
@@ -222,7 +232,7 @@ function client_invoice_latest_history(array $buyers): array {
     $keys=array_values(array_unique(array_column($latest,'record_key')));
     $slots=implode(',',array_fill(0,count($keys),'?'));
     $payloads=array_column(wquery("SELECT ref_key,payload,record_date,record_key,$current AS buyer_key,$legacy AS legacy_buyer_key
-        FROM onec_data_records WHERE resource='outgoing' AND source_present=1 AND record_key IN ($slots)
+        FROM {$prefix}onec_data_records WHERE resource='outgoing' AND source_present=1 AND record_key IN ($slots)
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Posted'))='true'
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.DeletionMark'))='false'",$keys)->fetchAll(),null,'record_key');
     $history=[];
@@ -236,6 +246,7 @@ function client_invoice_latest_history(array $buyers): array {
 }
 
 function client_invoice_history(?string $buyer,bool $latestOnly=false): array {
+    $prefix=client_invoice_onec_prefix();
     if ($buyer===null) return [];
     $where="WHERE resource='outgoing' AND source_present=1
         AND (JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент_Key\"'))=? OR JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент\"'))=?)
@@ -246,13 +257,13 @@ function client_invoice_history(?string $buyer,bool $latestOnly=false): array {
         strcmp((string)$right['record_date'],(string)$left['record_date']) ?: strcmp($left['record_key'],$right['record_key']);
     if ($latestOnly) {
         $latest=null;
-        foreach (wquery("SELECT record_date,record_key FROM onec_data_records $where",[$buyer,$buyer]) as $record) {
+        foreach (wquery("SELECT record_date,record_key FROM {$prefix}onec_data_records $where",[$buyer,$buyer]) as $record) {
             if ($latest===null || $compare($record,$latest)<0) $latest=$record;
         }
-        return $latest ? wquery("SELECT $columns FROM onec_data_records $where AND record_key=?",
+        return $latest ? wquery("SELECT $columns FROM {$prefix}onec_data_records $where AND record_key=?",
             [$buyer,$buyer,$latest['record_key']])->fetchAll() : [];
     }
-    $rows=wquery("SELECT $columns FROM onec_data_records $where",[$buyer,$buyer])->fetchAll();
+    $rows=wquery("SELECT $columns FROM {$prefix}onec_data_records $where",[$buyer,$buyer])->fetchAll();
     // Keep wide JSON documents out of the MySQL sort buffer.
     usort($rows,$compare);
     return $rows;
@@ -263,6 +274,7 @@ function client_invoice_references(?string $buyer): array {
 }
 
 function client_invoice_references_for_contexts(array $contexts): array {
+    $prefix=client_invoice_onec_prefix();
     if (!$contexts) return [];
     $buyers=[];
     foreach ($contexts as $context) {
@@ -270,7 +282,7 @@ function client_invoice_references_for_contexts(array $contexts): array {
     }
     $issuer=['organizations'=>[],'currencies'=>[]];
     foreach (array_keys($issuer) as $resource) {
-        foreach (wquery('SELECT ref_key,payload FROM onec_data_records WHERE resource=? AND source_present=1',[$resource]) as $row) {
+        foreach (wquery("SELECT ref_key,payload FROM {$prefix}onec_data_records WHERE resource=? AND source_present=1",[$resource]) as $row) {
             $p=client_invoice_json($row);
             if (empty($p['DeletionMark']) && empty($p['IsFolder'])) {
                 $issuer[$resource][$row['ref_key']]=$p['Description']??'';
@@ -285,7 +297,7 @@ function client_invoice_references_for_contexts(array $contexts): array {
         $slots=implode(',',array_fill(0,count($keys),'?'));
         $owner="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Owner_Key'))";
         $counterparty="JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Контрагент_Key\"'))";
-        foreach (wquery("SELECT payload FROM onec_data_records WHERE resource='contracts' AND source_present=1
+        foreach (wquery("SELECT payload FROM {$prefix}onec_data_records WHERE resource='contracts' AND source_present=1
             AND ($owner IN ($slots) OR $counterparty IN ($slots)) ORDER BY record_date DESC,ref_key", [...$keys,...$keys]) as $row) {
             $p=client_invoice_json($row);
             $choice=workspace_contract_identity($p);
@@ -359,7 +371,8 @@ function client_invoice_remember_contract(array $details,array $input): void {
 
 function client_invoice_products(?array $ids=null,string $search=''): array {
     if ($ids===[]) return [];
-    $sql="SELECT ref_key,payload FROM onec_data_records WHERE resource='products' AND source_present=1
+    $prefix=client_invoice_onec_prefix();
+    $sql="SELECT ref_key,payload FROM {$prefix}onec_data_records WHERE resource='products' AND source_present=1
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"Услуга\"'))='true'
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.DeletionMark'))='false'
         AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.IsFolder'))='false'";
@@ -388,12 +401,13 @@ function client_invoice_products(?array $ids=null,string $search=''): array {
 }
 
 function client_invoice_base_history_products(): array {
+    $prefix=client_invoice_onec_prefix();
     $refs=[];
     foreach (wquery("SELECT DISTINCT
             JSON_UNQUOTE(JSON_EXTRACT(l.payload,'$.\"Номенклатура_Key\"')) AS product_key,
             JSON_UNQUOTE(JSON_EXTRACT(l.payload,'$.\"Номенклатура\"')) AS product_ref
-        FROM onec_data_records i
-        JOIN onec_data_records l ON l.resource='outgoingLines' AND l.ref_key=i.ref_key AND l.source_present=1
+        FROM {$prefix}onec_data_records i
+        JOIN {$prefix}onec_data_records l ON l.resource='outgoingLines' AND l.ref_key=i.ref_key AND l.source_present=1
         WHERE i.resource='outgoing' AND i.source_present=1 AND i.record_date>=?
         AND COALESCE(TRIM(JSON_UNQUOTE(JSON_EXTRACT(l.payload,'$.\"СтавкаНДС\"'))),'') NOT IN ('НДС0','0','0%')
         AND JSON_UNQUOTE(JSON_EXTRACT(i.payload,'$.Posted'))='true'
@@ -455,7 +469,7 @@ function client_invoice_previous_requisites(array $latest): array {
 function client_invoice_suggestion(array $history,array $baseCodes=[]): array {
     $latest=$history ? client_invoice_json($history[0]) : [];
     $lines=[];
-    $invoiceLines=onec_data_lines('outgoingLines',$history);
+    $invoiceLines=onec_data_lines('outgoingLines',$history,client_invoice_onec_prefix());
     foreach ($history as $invoice) {
         foreach ($invoiceLines[$invoice['ref_key']]??[] as $line) {
             $key=onec_data_guid($line['Номенклатура_Key']??null) ?? onec_data_guid($line['Номенклатура']??null);
@@ -567,6 +581,7 @@ function client_invoice_details(array $client,array $input,bool $allowIncomplete
 }
 
 function client_invoice_validate_billing_requisites(array $client,array $details,array $buyers,array $refs): array {
+    $prefix=client_invoice_onec_prefix();
     $buyer=$details['buyer']??'';
     if (!isset($buyers[$buyer])) {
         throw new ApiError('invalid_invoice','Выберите покупателя 1С и КПП в шаблоне счёта клиента.');
@@ -579,7 +594,7 @@ function client_invoice_validate_billing_requisites(array $client,array $details
             throw new ApiError('invalid_invoice','Проверьте договор, поставщика и валюту в шаблоне счёта клиента.');
         }
     }
-    $contractRow=wquery("SELECT payload FROM onec_data_records WHERE resource='contracts' AND ref_key=?
+    $contractRow=wquery("SELECT payload FROM {$prefix}onec_data_records WHERE resource='contracts' AND ref_key=?
         AND source_present=1 LIMIT 1",[$details['contract']])->fetch();
     $contract=$contractRow ? client_invoice_json($contractRow) : [];
     $contractBuyer=onec_data_guid($contract['Owner_Key']??null) ?? onec_data_guid($contract['Контрагент_Key']??null);
@@ -589,7 +604,7 @@ function client_invoice_validate_billing_requisites(array $client,array $details
         || ($contractCurrency!==null && $contractCurrency!==$details['currency'])) {
         throw new ApiError('invalid_invoice','Договор должен соответствовать покупателю, организации и валюте счёта.');
     }
-    $currencyRow=wquery("SELECT payload FROM onec_data_records WHERE resource='currencies' AND ref_key=?
+    $currencyRow=wquery("SELECT payload FROM {$prefix}onec_data_records WHERE resource='currencies' AND ref_key=?
         AND source_present=1 LIMIT 1",[$details['currency']])->fetch();
     $currency=$currencyRow ? client_invoice_json($currencyRow) : [];
     if ((string)($currency['Code']??'')!=='643') {
@@ -673,7 +688,7 @@ function client_invoice_saved_state(array $client): array {
         $ref=onec_data_guid($template[$field]??null);
         if ($ref!==null && empty($template[$field.'Label'])) $missingLabels[$resource]=[$ref=>true];
     }
-    $labels=onec_data_catalog_labels($missingLabels);
+    $labels=onec_data_catalog_labels($missingLabels,client_invoice_onec_prefix());
     $references=[];
     foreach ($fields as $field=>$resource) {
         $value=$template[$field]??'';

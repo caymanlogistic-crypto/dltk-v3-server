@@ -6,15 +6,64 @@ require_once __DIR__.'/IntegrationOnec.php';
 require_once __DIR__.'/IntegrationDiadoc.php';
 require_once __DIR__.'/WorkspaceTripBillingPrint.php';
 
+// Keep one approved base URL throughout issuance, printing and rollback.
+function trip_billing_onec_route(): array {
+    static $route=null;
+    if ($route!==null) return $route;
+    if (!trip_billing_onec_enabled()) {
+        throw new ApiError('billing_unavailable','Подключение для выставления счетов отключено.',503);
+    }
+    $provider=trip_billing_live_enabled() ? INTEGRATION_ONEC_LIVE_PROVIDER : 'onec-demo';
+    $keys=integrations_enabled_keys($provider);
+    $mode=integration_onec_parameters($provider,$keys);
+    if ($provider===INTEGRATION_ONEC_LIVE_PROVIDER
+        && integration_onec_live_url_normalize($mode['url'])===integration_onec_live_url_normalize(INTEGRATION_ONEC_URL)) {
+        throw new ApiError('billing_configuration','Проверьте адрес рабочей базы 1С.',503);
+    }
+    return $route=['keys'=>$keys,'mode'=>$mode,'source'=>trip_billing_onec_source($provider,$mode['url'])];
+}
+
+function trip_billing_onec_source(string $provider,string $url): string {
+    return $provider==='onec-demo' ? 'onec-demo' : $provider.':'.hash('sha256',$url);
+}
+
+function trip_billing_same_source(array $details,string $source): bool {
+    // All snapshots made before the live switch originated in the demo database.
+    return ($details['onecSource']??'onec-demo')===$source;
+}
+
+function trip_billing_require_source(array $details): void {
+    if (!is_array($details['demoPayload']??null) || !trip_billing_same_source($details,trip_billing_onec_route()['source'])) {
+        throw new ApiError('billing_unavailable','Счёт относится к другой базе 1С. Проверьте подключение.',409);
+    }
+}
+
+// Incoming supplier invoices still use the separate demo publication.
 function trip_billing_demo_onec_request(
     string $method,string $url,?array $payload=null,?string $version=null,int $responseLimit=2000000
 ): array {
-    $keys=integrations_enabled_keys('onec-demo');
-    $mode=integration_onec_parameters();
+    $route=['keys'=>integrations_enabled_keys('onec-demo'),'mode'=>integration_onec_parameters()];
+    return trip_billing_onec_http($route,$method,$url,$payload,$version,$responseLimit);
+}
+
+function trip_billing_onec_request(
+    string $method,string $url,?array $payload=null,?string $version=null,int $responseLimit=2000000
+): array {
+    return trip_billing_onec_http(trip_billing_onec_route(),$method,$url,$payload,$version,$responseLimit);
+}
+
+function trip_billing_onec_http(
+    array $route,string $method,string $url,?array $payload,?string $version,int $responseLimit
+): array {
+    $keys=$route['keys'];
+    $mode=$route['mode'];
+    if (!str_starts_with($url,$mode['url'])) {
+        throw new LogicException('Invoice request outside the selected 1C publication.');
+    }
     $proxy=$mode['proxyPort']??null;
     $direct=$mode['transport']==='direct';
     if (!$direct && ($mode['transport']!=='vpn' || $proxy===null)) {
-        throw new IntegrationServiceError('configuration','Маршрут к тестовой 1С не настроен.');
+        throw new IntegrationServiceError('configuration','Маршрут к 1С не настроен.');
     }
     $body='';
     $headers=['Accept: application/json'];
@@ -43,14 +92,14 @@ function trip_billing_demo_onec_request(
     $options[CURLOPT_HTTPHEADER]=$headers;
     $handle=curl_init($url);
     if ($handle===false || !curl_setopt_array($handle,$options) || !curl_exec($handle)) {
-        throw new IntegrationServiceError('unavailable','Тестовая 1С не подтвердила результат запроса.');
+        throw new IntegrationServiceError('unavailable','1С не подтвердила результат запроса.');
     }
     $data=json_decode($body,true);
     return ['http'=>curl_getinfo($handle,CURLINFO_RESPONSE_CODE),'data'=>is_array($data) ? $data : []];
 }
 
-function trip_billing_demo_onec_url(?string $ref=null): string {
-    $collection=INTEGRATION_ONEC_URL.rawurlencode(INTEGRATION_ONEC_RESOURCES['outgoing'][0]);
+function trip_billing_onec_url(?string $ref=null): string {
+    $collection=trip_billing_onec_route()['mode']['url'].rawurlencode(INTEGRATION_ONEC_RESOURCES['outgoing'][0]);
     if ($ref!==null) {
         if (onec_data_guid($ref)!==$ref) throw new LogicException('Invalid 1C reference');
         $collection.="(guid'$ref')";
@@ -58,7 +107,7 @@ function trip_billing_demo_onec_url(?string $ref=null): string {
     return $collection.'?$format=json';
 }
 
-function trip_billing_demo_onec_payload(string $ref,string $date,array $details): array {
+function trip_billing_demo_onec_payload(string $ref,string $date,array $details,bool $live=false): array {
     $items=[];
     foreach ($details['lines'] as $index=>$line) {
         $totals=client_invoice_totals([$line]);
@@ -71,7 +120,8 @@ function trip_billing_demo_onec_payload(string $ref,string $date,array $details)
             'СтавкаНДС'=>$line['vat']==='none' ? 'БезНДС' : 'НДС'.$line['vat']];
     }
     $total=client_invoice_totals($details['lines']);
-    return ['Ref_Key'=>$ref,'Date'=>$date,'Комментарий'=>'ЛК ДЛТК · ТЕСТ · '.$ref,'Posted'=>false,
+    $comment=($live ? 'ЛК ДЛТК · ' : 'ЛК ДЛТК · ТЕСТ · ').$ref;
+    return ['Ref_Key'=>$ref,'Date'=>$date,'Комментарий'=>$comment,'Posted'=>false,
         'Организация_Key'=>$details['seller'],'Контрагент_Key'=>$details['buyer'],
         'ДоговорКонтрагента_Key'=>$details['contract'],'ВалютаДокумента_Key'=>$details['currency'],
         'СуммаВключаетНДС'=>false,'КурсВзаиморасчетов'=>1,'КратностьВзаиморасчетов'=>1,
@@ -104,12 +154,14 @@ function trip_billing_demo_onec_matches(array $data,array $payload): bool {
 
 function trip_billing_demo_onec(array $payload,bool $lookup,?callable $beforeCreate=null): array {
     $ref=$payload['Ref_Key'];
-    $url=trip_billing_demo_onec_url($ref);
-    $read=trip_billing_demo_onec_request('GET',$url);
+    $url=trip_billing_onec_url($ref);
+    $read=trip_billing_onec_request('GET',$url);
     if ($read['http']===404) {
+        // After a timeout, a live retry can only look up the original Ref_Key.
+        if ($lookup && trip_billing_live_enabled()) return ['status'=>'pending'];
         if ($beforeCreate!==null) $beforeCreate();
-        $created=trip_billing_demo_onec_request('POST',trip_billing_demo_onec_url(),$payload);
-        $read=trip_billing_demo_onec_request('GET',$url);
+        $created=trip_billing_onec_request('POST',trip_billing_onec_url(),$payload);
+        $read=trip_billing_onec_request('GET',$url);
         if (!$lookup && $read['http']===404 && in_array($created['http'],[400,401,403,405,415,422],true)) {
             return ['status'=>'rejected'];
         }
@@ -245,8 +297,8 @@ function trip_billing_demo_remove(string $provider,?string $ref,array $payload,?
         throw new ApiError('billing_rollback','Диадок не подтвердил удаление исходного неотправленного черновика.',409);
     }
     if ($ref===null || $ref!==$payload['Ref_Key']) throw new LogicException('Unexpected rollback reference');
-    $url=trip_billing_demo_onec_url($ref);
-    $first=trip_billing_demo_onec_request('GET',$url);
+    $url=trip_billing_onec_url($ref);
+    $first=trip_billing_onec_request('GET',$url);
     if ($first['http']===200 && ($first['data']['Posted']??null)===false
         && trip_billing_demo_onec_matches($first['data']??[],$payload)) {
         if (empty($first['data']['DeletionMark'])) {
@@ -254,12 +306,12 @@ function trip_billing_demo_remove(string $provider,?string $ref,array $payload,?
             if (!is_string($version) || $version==='') {
                 throw new ApiError('billing_rollback','1С не выдала версию счёта для отмены.',409);
             }
-            trip_billing_demo_onec_request('PATCH',$url,['DeletionMark'=>true],$version);
-            $first=trip_billing_demo_onec_request('GET',$url);
+            trip_billing_onec_request('PATCH',$url,['DeletionMark'=>true],$version);
+            $first=trip_billing_onec_request('GET',$url);
         }
         if ($first['http']===200 && ($first['data']['Ref_Key']??null)===$ref
             && ($first['data']['Комментарий']??null)===$payload['Комментарий']
             && ($first['data']['DeletionMark']??false)===true && ($first['data']['Posted']??null)===false) return;
     }
-    throw new ApiError('billing_rollback','Тестовая 1С не подтвердила отмену именно этого счёта.',409);
+    throw new ApiError('billing_rollback','1С не подтвердила отмену именно этого счёта.',409);
 }

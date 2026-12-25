@@ -6,8 +6,8 @@ function trip_billing_print_reference(string $entity,mixed $value,?string $field
     if ($ref===null) throw new ApiError('billing_pdf','Для печати не заполнены реквизиты в 1С.',409);
     $query=['$format'=>'json'];
     if ($fields!==null) $query['$select']=$fields;
-    $url=INTEGRATION_ONEC_URL.rawurlencode($entity)."(guid'$ref')?".http_build_query($query,'','&',PHP_QUERY_RFC3986);
-    $response=trip_billing_demo_onec_request('GET',$url);
+    $url=trip_billing_onec_route()['mode']['url'].rawurlencode($entity)."(guid'$ref')?".http_build_query($query,'','&',PHP_QUERY_RFC3986);
+    $response=trip_billing_onec_request('GET',$url);
     $row=$response['data'];
     if ($response['http']!==200 || ($row['Ref_Key']??null)!==$ref || (!$allowArchived && !empty($row['DeletionMark']))) {
         throw new ApiError('billing_pdf','Реквизиты для печати счёта недоступны в 1С.',409);
@@ -46,9 +46,9 @@ function trip_billing_print_signers(array $invoice): array {
         for ($skip=0;$skip<500 && count($fallback+$people)<count($roles);$skip+=100) {
             $query=['$format'=>'json','$orderby'=>'Period desc','$top'=>100,'$skip'=>$skip,
                 '$select'=>'Period,СтруктурнаяЕдиница,СтруктурнаяЕдиница_Type,ОтветственноеЛицо,ФизическоеЛицо_Key'];
-            $url=INTEGRATION_ONEC_URL.rawurlencode('InformationRegister_ОтветственныеЛицаОрганизаций')
+            $url=trip_billing_onec_route()['mode']['url'].rawurlencode('InformationRegister_ОтветственныеЛицаОрганизаций')
                 .'?'.http_build_query($query,'','&',PHP_QUERY_RFC3986);
-            $response=trip_billing_demo_onec_request('GET',$url);
+            $response=trip_billing_onec_request('GET',$url);
             $rows=$response['data']['value']??null;
             if ($response['http']!==200 || !is_array($rows)) {
                 throw new ApiError('billing_pdf','Не удалось получить ответственных за счёт из 1С.',409);
@@ -81,11 +81,12 @@ function trip_billing_print_signers(array $invoice): array {
 
 function trip_billing_print_data(array $record): array {
     $details=trip_billing_details($record);
+    trip_billing_require_source($details);
     $ref=$record['onec_id'];
-    $response=trip_billing_demo_onec_request('GET',trip_billing_demo_onec_url($ref));
+    $response=trip_billing_onec_request('GET',trip_billing_onec_url($ref));
     $invoice=$response['data'];
     if ($response['http']!==200 || !is_array($details['demoPayload']??null)
-        || !trip_billing_demo_onec_matches($invoice,$details['demoPayload'])
+        || ($invoice['Posted']??null)!==false || !trip_billing_demo_onec_matches($invoice,$details['demoPayload'])
         || ($invoice['Number']??null)!==$record['onec_number'] || !empty($invoice['DeletionMark'])) {
         throw new ApiError('billing_pdf','1С не подтвердила реквизиты и строки исходного счёта для печати.',409);
     }
