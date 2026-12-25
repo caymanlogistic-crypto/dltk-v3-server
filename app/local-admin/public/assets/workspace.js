@@ -27,8 +27,13 @@
  async function api(path,body,observeResponse) {
    if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
    const response=await fetch(window.DltkPaths.path('/api/workspace/'+path),{credentials:'same-origin',...(body===undefined?{}:{method:'POST',keepalive:/^analytics-(?:widths|order)\?/.test(path),headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)})});
-   const data=await response.json();
+   const data=await response.json().catch(()=>null);
    if (!usable()) throw new DOMException('Витрина закрыта.', 'AbortError');
+   if (!data || typeof data!=='object') {
+     if (response.status===429) throw Error('Слишком много запросов. Повторите действие через несколько секунд.');
+     if (response.status===401 || response.redirected) throw Error('Войдите в систему ещё раз.');
+     throw Error('Сервер не подтвердил действие. Повторите попытку.');
+   }
    if (!response.ok||data.error) {
      const {message,code,details}=data.error??{};
      throw Object.assign(Error(message||'Ошибка запроса.'),{code,details});
@@ -71,7 +76,20 @@
    return;
  }
  if (root.hasAttribute('data-vitrine-ip-reports')) {
-   const {attachColumns,attachDivider}=window.WorkspaceAnalyticsColumns.create(api,error);
+   const {attachColumns,attachDivider,flushWidths}=window.WorkspaceAnalyticsColumns.create(api,error);
+   // A hard reload can request the document before the outgoing page's keepalive POST.
+   // Carry only the affected scope names across that navigation, never the values.
+   const pendingKey='ip-widths:'+window.DltkPaths.base+':'+document.querySelector('meta[name="vitrine-navigation-account"]').content;
+   let interrupted=[];
+   try {
+     interrupted=JSON.parse(sessionStorage.getItem(pendingKey)||'[]');
+     sessionStorage.removeItem(pendingKey);
+   } catch { /* Storage is optional. */ }
+   const initialWidths=element=>{
+     const {ipWidths,ipColumnLayout,ipMonthDivider}=element.dataset;
+     if (Array.isArray(interrupted) && interrupted.includes(ipColumnLayout||ipMonthDivider)) return undefined;
+     return ipWidths ? JSON.parse(ipWidths) : undefined;
+   };
    const editable=root.closest('.analytics-page').dataset.analyticsWidthScope!=='readonly';
    const monthLayout=root.querySelector('[data-ip-panel-minimum]');
    if (monthLayout) monthLayout.style.setProperty('--analytics-panel-min',`${monthLayout.dataset.ipPanelMinimum}px`);
@@ -87,30 +105,61 @@
        table.style.setProperty('--ip-table-minimum',`${minimumTableWidth}px`);
      }
      const minimumColumnWidths=columns.map(column=>Number(column.dataset.ipColumnMinimum)||0);
-     attachColumns({scope:wrap.dataset.ipColumnLayout,wrap,columns,headers,weights,editable,minimumTableWidth,minimumColumnWidths});
+     attachColumns({scope:wrap.dataset.ipColumnLayout,initialWidths:initialWidths(wrap),wrap,columns,headers,weights,editable,
+       minimumTableWidth,minimumColumnWidths});
    }
+   // The next page reads preferences during rendering. Finish outstanding edits first.
+   let navigation=0;
+   function navigateAfterSave(go) {
+     const ticket=++navigation;
+     let {pending}=flushWidths(true);
+     if (!pending) return false;
+     const finish=async ()=>{
+       // Edits can continue while another column is being saved.
+       while (pending) {
+         if (!await pending || ticket!==navigation) return;
+         pending=flushWidths().pending;
+       }
+       go();
+     };
+     finish().catch(error);
+     return true;
+   }
+   window.addEventListener('pagehide',()=>{
+     const scopes=flushWidths().scopes;
+     if (scopes.length) {
+       try { sessionStorage.setItem(pendingKey,JSON.stringify(scopes)); } catch { /* Storage is optional. */ }
+     }
+   });
    const gutter=root.querySelector('[data-ip-month-divider]');
    if (gutter) {
      const container=gutter.parentElement;
-     attachDivider({scope:gutter.dataset.ipMonthDivider,container,gutter,list:gutter.previousElementSibling,editable});
+     attachDivider({scope:gutter.dataset.ipMonthDivider,initialWidths:initialWidths(gutter),container,gutter,
+       list:gutter.previousElementSibling,editable});
      const panel=gutter.nextElementSibling;
      const close=panel.querySelector('[data-ip-month-close]');
      const closePanel=()=>location.replace(close.href);
      close.addEventListener('click',event=>{
        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
        event.preventDefault();
-       closePanel();
+       if (!navigateAfterSave(closePanel)) closePanel();
      });
      root.addEventListener('keydown',event=>{
        if (event.key!=='Escape' || event.defaultPrevented) return;
        event.preventDefault();
-       closePanel();
+       if (!navigateAfterSave(closePanel)) closePanel();
      });
      panel.querySelector('h2').focus();
    } else if (location.hash.startsWith('#ip-month-')) {
      const monthLink=document.getElementById(location.hash.slice(1));
      if (root.contains(monthLink)) monthLink.focus({preventScroll:true});
    }
+   root.addEventListener('click',event=>{
+     if (event.defaultPrevented || event.button!==0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+     const link=event.target.closest('a[href]');
+     if (!link || link.target || link.hasAttribute('download')) return;
+     if (navigateAfterSave(()=>location.assign(link.href))) event.preventDefault();
+   });
    return;
  }
  function modal(title){const d=el('dialog','ws-dialog'),h=el('header','modal-head'),b=el('div','modal-body'),f=el('footer','modal-foot');h.append(el('h2','',title),button('Закрыть',()=>d.close()));d.append(h,b,f);document.body.append(d);d.addEventListener('close',()=>d.remove());d.showModal();return{d,b,f};}

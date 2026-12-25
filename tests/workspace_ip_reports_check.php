@@ -330,6 +330,12 @@ foreach ([['amount_basis'=>'gross'],['source_basis'=>'erp'],['missing_sources'=>
     }
 }
 
+function workspace_analytics_width_preferences(array $query,?array $body): array {
+    if ($query['direction']!=='ip' || $query['part']!=='divider' || $body!==null) {
+        throw new RuntimeException('Unexpected month divider preference scope');
+    }
+    return ['widths'=>(object)['c0'=>535],'defaults'=>(object)[]];
+}
 $ipReport=['month'=>'2026-11','months'=>['2026-11']];
 $escape=static fn(string $value): string=>htmlspecialchars($value,ENT_QUOTES,'UTF-8');
 $ipUrl=static fn(string $id,?string $month=null,?string $view=null): string=>'/ip-reports?'.http_build_query(
@@ -513,6 +519,7 @@ if ($tables['Счета']['headings']!==['Счёт 1С','Дата счёта','�
     || str_contains($rentPanel,'Суммы за месяц услуг.') || substr_count($rentPanel,'Регистр оплаты счетов 1С ещё не загружен.')!==1
     || !$tables['Отчёт по месяцам услуг']['rowLinks'][0]['active']
     || !str_contains($rentPanel,'class="analytics-panel"') || !str_contains($rentPanel,'data-ip-month-divider')
+    || !str_contains($rentPanel,'data-ip-widths="{&quot;widths&quot;:{&quot;c0&quot;:535},&quot;defaults&quot;:{}}"')
     || !str_contains($rentPanel,'#ip-month-2026-10') || str_contains($rentPanel,'<dialog')) {
     throw new RuntimeException('The selected rent month must show the six summary columns with net amounts');
 }

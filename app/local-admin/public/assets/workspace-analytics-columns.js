@@ -28,7 +28,7 @@
     const layouts=new Map();
     const orders=new Map();
 
-    function layout(scope) {
+    function layout(scope,initialWidths) {
       if (layouts.has(scope)) return layouts.get(scope);
       const endpoint='analytics-widths?'+scope;
       const state={saved:{},defaults:{},draft:new Map(),watchers:new Set()};
@@ -41,12 +41,15 @@
       state.read=key=>state.draft.has(key)
         ? state.draft.get(key).width??(system ? null : state.defaults[key])
         : state.saved[key]??state.defaults[key];
-      let queue=api(endpoint).then(receive).catch(error).finally(redraw);
-      state.save=(key,width)=>{
-        state.draft.set(key,{width});
-        redraw();
+      let queue=Promise.resolve();
+      if (initialWidths) receive(initialWidths);
+      else queue=api(endpoint).then(receive).catch(error).finally(redraw);
+      let timer=null,failed=false;
+      function persist() {
+        timer=null;
+        failed=false;
         queue=queue.then(async ()=>{
-          if (!state.draft.size) return;
+          if (!state.draft.size) return true;
           const batch=new Map(state.draft);
           const widths=Object.fromEntries(Array.from(batch,([column,change])=>[column,change.width]));
           try {
@@ -54,11 +57,29 @@
             for (const [column,change] of batch) {
               if (state.draft.get(column)===change) state.draft.delete(column);
             }
+            failed=false;
           } catch (failure) {
+            failed=true;
             error(failure);
           }
           redraw();
+          return !failed;
         });
+      }
+      state.save=(key,width)=>{
+        state.draft.set(key,{width});
+        redraw();
+        if (!initialWidths) return persist();
+        // One POST for a series of arrow keys. A month link flushes the last value.
+        clearTimeout(timer);
+        timer=setTimeout(persist,180);
+      };
+      state.flush=retry=>{
+        if (timer!==null || (retry && failed)) {
+          clearTimeout(timer);
+          persist();
+        }
+        return state.draft.size ? queue : null;
       };
       layouts.set(scope,state);
       return state;
@@ -334,8 +355,8 @@
       };
     }
 
-    function attachColumns({scope,wrap,columns,headers,keys=headers.map((_,index)=>'c'+index),weights,editable,minimumTableWidth=0,minimumColumnWidths=[]}) {
-      const state=layout(scope);
+    function attachColumns({scope,initialWidths,wrap,columns,headers,keys=headers.map((_,index)=>'c'+index),weights,editable,minimumTableWidth=0,minimumColumnWidths=[]}) {
+      const state=layout(scope,initialWidths);
       const availableWidth=()=>minimumTableWidth ? Math.max(wrap.clientWidth,minimumTableWidth)
         : Math.max(wrap.clientWidth,wrap.querySelector('table')?.clientWidth??0);
       const min=index=>minimumColumnWidths[index] || Math.min(minimumWidth,Math.floor(availableWidth()/headers.length));
@@ -386,8 +407,8 @@
       };
     }
 
-    function attachDivider({scope,container,gutter,list,editable}) {
-      const state=layout(scope);
+    function attachDivider({scope,initialWidths,container,gutter,list,editable}) {
+      const state=layout(scope,initialWidths);
       let preview=null;
       let grip;
       const available=()=>container.clientWidth-gutter.offsetWidth;
@@ -424,7 +445,19 @@
       };
     }
 
-    return {attachColumns,attachDivider,attachOrder};
+    function flushWidths(retry=false) {
+      const pending=[],scopes=[];
+      for (const [scope,state] of layouts) {
+        const save=state.flush(retry);
+        if (save) {
+          scopes.push(scope);
+          pending.push(save);
+        }
+      }
+      return {scopes,pending:pending.length ? Promise.all(pending).then(results=>results.every(Boolean)) : null};
+    }
+
+    return {attachColumns,attachDivider,attachOrder,flushWidths};
   }
 
   window.WorkspaceAnalyticsColumns=Object.freeze({create});

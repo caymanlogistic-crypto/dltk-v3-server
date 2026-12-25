@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/../src/WorkspaceAnalytics.php';
 $ipReport=$ipReport??null;
 $ipSelected=$ipReport['report']??(is_string($_GET['report']??null) ? $_GET['report'] : array_key_first(WORKSPACE_IP_REPORTS));
 $ipWidthScope=($_GET['layoutScope']??null)==='system' && workspace_role_matrix_can('display.defaults')
@@ -46,7 +47,8 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
       </tr>
     <?php }; ?>
     <div class="ws-scroll" role="region" aria-label="<?= $escape($label) ?>" tabindex="0"
-         data-ip-column-layout="<?= $escape(http_build_query($layout)) ?>"<?= $minimumTableWidth===null ? '' : ' data-ip-table-width="'.$minimumTableWidth.'"' ?>>
+         data-ip-column-layout="<?= $escape(http_build_query($layout)) ?>"
+         data-ip-widths="<?= $escape(json_encode(workspace_analytics_width_preferences($layout,null),JSON_THROW_ON_ERROR)) ?>"<?= $minimumTableWidth===null ? '' : ' data-ip-table-width="'.$minimumTableWidth.'"' ?>>
       <table class="ws-table" aria-label="<?= $escape($label) ?>">
         <colgroup>
           <?php foreach ($weights as $index=>$weight): ?>
@@ -104,8 +106,8 @@ $renderIpTable=static function(string $label,array $headings,array $rows,array $
   <?php require_once __DIR__.'/../src/WorkspaceDiadocRateAccess.php'; ?>
   <?php foreach (['workspace-paths.js','vitrine-notifications.js?v=invoice-overlay-8',
       ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=15'] : []),'vitrine.js?v=topbar-opens-right&audit-v1=1',
-      'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=10',
-      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=10',
+      'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=12',
+      'workspace.js?v=analytics-route=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1&ip-rent=12',
       'workspace-activity.js?v=legacy-tables'] as $name): ?>
     <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
