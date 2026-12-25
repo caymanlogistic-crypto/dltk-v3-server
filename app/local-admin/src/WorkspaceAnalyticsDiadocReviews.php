@@ -175,7 +175,7 @@ function workspace_analytics_diadoc_service_table(?array $decision,array $differ
 }
 
 function workspace_analytics_diadoc_reviews(array $decisions,string $today,?array $table=null,?int $documentId=null,
-    bool $includeDetail=true): array {
+    bool $includeDetail=true,bool $weekly=true): array {
     $categories=['carriers'=>'Перевозчик','terminals'=>'Терминал'];
     $statuses=[
         'review'=>'На проверке','senior_review'=>'На согласовании',
@@ -222,11 +222,14 @@ function workspace_analytics_diadoc_reviews(array $decisions,string $today,?arra
         5=>$weekDifference===null ? null : workspace_analytics_diadoc_difference($weekDifference)];
     $detail=workspace_analytics_table(WORKSPACE_ANALYTICS_REPORTS['diadoc-discrepancies'],
         WORKSPACE_ANALYTICS_DIADOC_HEADERS,
-        $rows,'Неделя по дате передачи на проверку, МСК. Разница по счёту — ожидаемая сумма по рейсам за вычетом суммы по счёту по сверенным начислениям.',
+        $rows,($weekly ? 'Неделя' : 'Период').' по дате передачи на проверку, МСК. Разница по счёту — ожидаемая сумма по рейсам за вычетом суммы по счёту по сверенным начислениям.',
         [5],$footer);
     $detail['columnKeys']=WORKSPACE_ANALYTICS_DIADOC_COLUMNS;
     $detail['signedDifferenceColumns']=[5];
-    $detail['emptyMessage']='За эту неделю нет входящих счетов с расхождениями.';
-    if ($documentId!==null) $detail=$selected??workspace_analytics_diadoc_service_table(null,[],null,$table);
+    $detail['emptyMessage']=($weekly ? 'За эту неделю' : 'За этот период').' нет входящих счетов с расхождениями.';
+    if ($documentId!==null) {
+        $detail=$selected??workspace_analytics_diadoc_service_table(null,[],null,$table);
+        if (!$weekly && $selected===null) $detail['emptyMessage']='Счёт недоступен в отчёте за этот период.';
+    }
     return compact('detail','count','todayCount');
 }

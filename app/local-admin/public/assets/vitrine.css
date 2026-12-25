@@ -5686,7 +5686,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
 .vitrine .analytics-page .analytics-access-toggle svg { flex:none; inline-size:16px; block-size:16px; }
 .vitrine .analytics-page .analytics-access-toggle[aria-pressed="true"] { color:var(--p-error); font-weight:700; }
 .vitrine .analytics-page .analytics-access-toggle[aria-pressed="true"] .auth-password-slash { display:none; }
-.vitrine .analytics-page .analytics-period {
+.vitrine [data-analytics-toolbar].analytics-period {
   display:flex;
   flex:none;
   align-items:center;
@@ -5695,7 +5695,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   min-block-size:61px;
   background:var(--p-canvas);
 }
-.vitrine .analytics-page .analytics-period[hidden] { display:none; }
+.vitrine [data-analytics-toolbar].analytics-period[hidden] { display:none; }
 .analytics-page .analytics-receivables-heading { flex-wrap:wrap; }
 .analytics-page .analytics-receivables-updated { font-weight:400; }
 .analytics-page .analytics-receivables-total {
@@ -5732,21 +5732,49 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   inline-size:14px; block-size:14px; fill:none; stroke:currentColor;
   stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round;
 }
-.vitrine .analytics-page .analytics-week-arrow {
-  flex:none;
-  inline-size:40px;
-  block-size:40px;
-  color:var(--accent);
-  font:700 28px/1 var(--font);
-}
-.analytics-page .analytics-week-arrow:disabled { visibility:hidden; }
 .analytics-page .ws-main { padding:14px 16px 20px; }
 .analytics-page .ws-toolbar { margin:0; gap:8px; }
 .analytics-page .ws-field { min-width:0; }
-.analytics-page .analytics-week {
-  font:700 clamp(15px,4.7vw,26px)/1.2 var(--font);
-  font-variant-numeric:tabular-nums;
-  white-space:nowrap;
+/* Report toolbar: preserve the weekly strip, including in the standalone activity report. */
+.vitrine [data-analytics-toolbar].analytics-period button.analytics-week {
+  appearance:none; padding:0; border:0; color:inherit; background:transparent;
+  touch-action:manipulation; user-select:none; cursor:pointer;
+}
+.vitrine [data-analytics-toolbar] .analytics-week:is(:hover,:focus-visible,[aria-expanded="true"]) { color:var(--accent); }
+.vitrine [data-analytics-toolbar] .analytics-week-arrow:disabled {
+  opacity:.5; cursor:default; background:none; border-color:transparent;
+}
+.vitrine [data-analytics-toolbar] .analytics-period-menu {
+  position:fixed; inset:auto; left:var(--analytics-period-left,0); top:var(--analytics-period-top,0);
+  margin:0; padding:0; inline-size:min(216px,calc(100vw - 12px));
+  overflow:auto; max-block-size:calc(100dvh - 12px);
+}
+.vitrine [data-analytics-toolbar] .analytics-period-menu:popover-open { display:block; }
+.vitrine [data-analytics-toolbar] .analytics-period-menu .cs-option {
+  inline-size:100%; border:0; background:transparent; font-family:inherit; text-align:start; cursor:pointer;
+}
+.vitrine [data-analytics-toolbar] .analytics-period-menu .cs-option:is(:hover,:focus-visible):enabled {
+  background:var(--surface-muted); outline-offset:-2px;
+}
+.vitrine [data-analytics-toolbar] .analytics-period-menu .cs-option:disabled {
+  color:var(--text-muted); opacity:.65; background:transparent; cursor:default;
+}
+.vitrine [data-analytics-toolbar] .analytics-period-menu p {
+  margin:0; padding:6px 10px; border-block-start:1px solid var(--line-soft); color:var(--text-muted);
+}
+.vitrine [data-analytics-toolbar].analytics-period .analytics-week {
+  font:700 clamp(15px,4.7vw,26px)/1.2 var(--font); font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+.vitrine [data-analytics-toolbar].analytics-period .analytics-week-arrow {
+  flex:none; inline-size:40px; block-size:40px; color:var(--accent); font:700 28px/1 var(--font);
+}
+.vitrine [data-analytics-toolbar].analytics-period .analytics-week-arrow:disabled { color:var(--text-muted); }
+.vitrine .report-period-dialog .ws-toolbar { margin:0; }
+.vitrine .report-period-dialog .ws-field { flex:1; min-inline-size:0; }
+.vitrine .report-period-dialog [role="alert"] { color:var(--p-error); }
+/* The shared reset clears :focus with !important, including the return from Escape. */
+.vitrine :is(.report-period-dialog button,.report-period-dialog input,[data-analytics-toolbar] button):focus-visible {
+  outline:2px solid var(--accent) !important; outline-offset:2px;
 }
 .analytics-layout { display:grid; align-items:start; min-width:0; gap:12px; }
 .analytics-layout.has-panel {

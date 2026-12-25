@@ -447,6 +447,111 @@ if (workspace_analytics_adjacent_weeks($firstWeek)!==['previous'=>null,'next'=>'
     workspace_analytics_adjacent_weeks($lastWeek)['next']!==null) {
     throw new RuntimeException('Week navigation must stay within the report date range');
 }
+$periodToday=new DateTimeImmutable('2026-12-25',workspace_activity_moscow());
+$firstLoading='2026-12-09';
+$firstMonth=workspace_analytics_period(['analyticsPeriod'=>'month'],$periodToday,null,$firstLoading);
+if ($firstMonth['from']!==$firstLoading || $firstMonth['to']!=='2026-12-25' ||
+    $firstMonth['presets']!==['week'=>'2026-12-25','month'=>'2026-12-25','twoMonths'=>null,'quarter'=>null] ||
+    $firstMonth['weeks']!==['previous'=>null,'next'=>null] ||
+    workspace_analytics_period([],$periodToday,null,null)['presets']['month']!==null) {
+    throw new RuntimeException('Calendar periods need coverage of their first month and stop today in Moscow');
+}
+$january=$periodToday->modify('2027-01-03');
+$twoMonths=workspace_analytics_period(['analyticsPeriod'=>'twoMonths'],$january,null,$firstLoading);
+if ($twoMonths['from']!==$firstLoading || $twoMonths['to']!=='2027-01-03' ||
+    $twoMonths['presets']['twoMonths']!=='2027-01-03' || $twoMonths['presets']['quarter']!=='2027-01-03' ||
+    workspace_analytics_period(['analyticsPeriod'=>'quarter'],$january,null,$firstLoading)['from']!=='2027-01-01') {
+    throw new RuntimeException('January includes December for the two-month preset and starts a fresh calendar quarter');
+}
+$leapToday=new DateTimeImmutable('2028-03-31',workspace_activity_moscow());
+foreach ([
+    ['month','2028-03-31','2028-03-01','2028-03-31','2028-02-01','2028-02-29'],
+    ['quarter','2028-03-31','2028-01-01','2028-03-31','2027-10-01','2027-12-31'],
+    ['twoMonths','2028-01-31','2027-12-01','2028-01-31','2027-10-01','2027-11-30'],
+    ['custom','2028-03-01','2028-03-01','2028-03-02','2028-02-28','2028-02-29'],
+    ['custom','2028-01-01','2028-01-01','2028-01-01','2027-12-31','2027-12-31'],
+] as [$mode,$anchor,$startDate,$endDate,$previousDate,$previousEnd]) {
+    $request=['analyticsPeriod'=>$mode,'date'=>$anchor,'analyticsTo'=>$endDate];
+    $window=workspace_analytics_period($request,$leapToday,null,$firstLoading);
+    $previous=workspace_analytics_period(['analyticsPeriod'=>$mode,'date'=>$window['weeks']['previous'],
+        'analyticsTo'=>$window['weeks']['previousTo']??null],$leapToday,null,$firstLoading);
+    $returned=workspace_analytics_period(['analyticsPeriod'=>$mode,'date'=>$previous['weeks']['next'],
+        'analyticsTo'=>$previous['weeks']['nextTo']??null],$leapToday,null,$firstLoading);
+    if ([$window['from'],$window['to'],$previous['from'],$previous['to'],$returned['from'],$returned['to']]!==
+        [$startDate,$endDate,$previousDate,$previousEnd,$startDate,$endDate]) {
+        throw new RuntimeException('Calendar arrows must round-trip without date overflow: '.$mode.' '.$anchor);
+    }
+}
+foreach ([
+    ['analyticsPeriod'=>'twoMonths'],['analyticsPeriod'=>'quarter'],['analyticsPeriod'=>'halfYear'],
+    ['analyticsPeriod'=>'custom','date'=>'2026-12-10','analyticsTo'=>'2026-12-09'],
+    ['analyticsPeriod'=>'custom','date'=>'2026-12-10'],
+    ['analyticsPeriod'=>'custom','analyticsTo'=>'2026-12-25'],
+    ['analyticsPeriod'=>'custom','date'=>'2027-02-29','analyticsTo'=>'2027-03-01'],
+    ['analyticsPeriod'=>'custom','date'=>'2026-12-10','analyticsTo'=>['2026-12-11']],
+] as $invalidPeriod) {
+    try {
+        workspace_analytics_period($invalidPeriod,$periodToday,null,$firstLoading);
+        throw new RuntimeException('Invalid period must be rejected');
+    } catch (ApiError $error) {
+        if ($error->httpStatus!==422) throw $error;
+    }
+}
+$switchQuery=['analyticsPeriod'=>'quarter','date'=>'2026-12-25','analyticsFrom'=>'2026-10-01','analyticsTo'=>'2026-12-25'];
+$switched=workspace_analytics_period_for_report($switchQuery,$periodToday,null,$firstLoading,
+    workspace_analytics_period($switchQuery,$periodToday));
+if ($switched['analyticsPeriod']!=='custom' || $switched['from']!=='2026-10-01' || $switched['to']!=='2026-12-25') {
+    throw new RuntimeException('Switching to a newer report keeps the displayed calendar range');
+}
+$partial=workspace_analytics_period(['analyticsPeriod'=>'month','date'=>'2026-12-31'],
+    $periodToday->modify('2027-01-03'),null,$firstLoading);
+if ($partial['from']!==$firstLoading || $partial['to']!=='2026-12-31' || $partial['weeks']['next']!=='2027-01-01') {
+    throw new RuntimeException('The first month becomes complete at midnight on 1 January');
+}
+$unavailable=workspace_analytics_period(['analyticsPeriod'=>'custom','date'=>'2000-01-01','analyticsTo'=>'2099-12-31'],
+    $periodToday,null,null);
+if (array_filter($unavailable['weeks']) || $unavailable['presets']['month']!==null) {
+    throw new RuntimeException('Custom navigation cannot leave the supported date range even without source coverage');
+}
+// Keep the full week at either edge, but the adjacent week must intersect the available dates.
+foreach ([
+    ['2026-12-09','2026-12-07','2026-12-13',null,'2026-12-14'],
+    ['2026-12-14','2026-12-14','2026-12-20','2026-12-07','2026-12-21'],
+    ['2026-12-21','2026-12-21','2026-12-27','2026-12-14',null],
+    ['2026-12-28','2026-12-28','2027-01-03','2026-12-21',null],
+] as [$date,$first,$last,$prev,$next]) {
+    $result=workspace_analytics_period(['date'=>$date],$periodToday,null,$firstLoading);
+    if ($result['from']!==$first || $result['to']!==$last ||
+        $result['weeks']!==['previous'=>$prev,'next'=>$next]) {
+        throw new RuntimeException('Adjacent weeks must stay within the coverage, including partial weeks: '.$date);
+    }
+}
+// №149: neither endpoint of a shifted custom window may leave visible dates.
+foreach ([
+    ['2026-12-09','2026-12-25',null,null,null,null],
+    ['2026-12-10','2026-12-11',null,null,'2026-12-12','2026-12-13'],
+    ['2026-12-11','2026-12-12','2026-12-09','2026-12-10','2026-12-13','2026-12-14'],
+    ['2026-12-22','2026-12-23','2026-12-20','2026-12-21','2026-12-24','2026-12-25'],
+    ['2026-12-23','2026-12-24','2026-12-21','2026-12-22',null,null],
+    ['2026-12-26','2026-12-27',null,null,null,null],
+    ['2026-10-01','2026-12-25',null,null,null,null],
+] as [$first,$last,$prev,$prevEnd,$next,$nextEnd]) {
+    $result=workspace_analytics_period(['date'=>$first,'analyticsPeriod'=>'custom','analyticsTo'=>$last],
+        $periodToday,null,$firstLoading);
+    if ($result['from']!==$first || $result['to']!==$last ||
+        $result['weeks']!==['previous'=>$prev,'previousTo'=>$prevEnd,'next'=>$next,'nextTo'=>$nextEnd]) {
+        throw new RuntimeException('Adjacent custom ranges must fit inside the whole available history: '.$first.' / '.$last);
+    }
+}
+$otherPeriod=workspace_analytics_diadoc_reviews([],'2026-12-25',weekly:false)['detail'];
+if (str_contains($otherPeriod['note'],'Неделя') || str_contains($otherPeriod['emptyMessage'],'недел')) {
+    throw new RuntimeException('Diadoc report notes must match the selected date range');
+}
+$carrierPeriod=workspace_analytics_carriers($eligibleFreight,null,false);
+if ($carrierPeriod['footer'][0]!=='Итого за период' || array_slice($carrierPeriod['footer'],1)!==array_slice($carriers['footer'],1)
+    || $carrierPeriod['rows']!==$carriers['rows'] || str_contains($carrierPeriod['note'],'недел')) {
+    throw new RuntimeException('Carrier metrics and drilldowns must use the entire selected period');
+}
 $activity=workspace_analytics_activity_table('Время работы',['Сотрудник','Отдел'],
     [['Сотрудник 1','Логистика',30,20,10,2],['Сотрудник 2','Логистика',10,0,10,0]],'',2);
 if ($activity['footer']!==['Итого','',40,20,20,2] || $activity['durationColumns']!==[2,3,4]) {

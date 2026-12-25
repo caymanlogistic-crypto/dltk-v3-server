@@ -30,7 +30,7 @@ $sectionTitle=match ($workspaceSection) {
   <?php require __DIR__.'/favicon.php'; ?>
   <meta name="vitrine-navigation-account" content="<?= $layoutUserId ?>" data-viewport-cookie="<?= $escape(workspace_trip_viewport_cookie()) ?>">
   <meta name="workspace-activity-clock" content="<?= (int)(microtime(true)*1000) ?>" data-session="<?= workspace_activity_session_key() ?>">
-  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?v=ticket-workflow-3&activity-day-chart=1&activity-totals-fill=1&activity-groups=1&ticket-attachments=1&activity-departments=1&connection-focus=1&diadoc-invoice-actions=4&diadoc-invoice-notice=3&announcement-focus=1&announcement-tone=1&notice-actions=1')) ?>">
+  <link rel="stylesheet" href="<?= $escape(app_url_path('/assets/vitrine.css?v=ticket-workflow-3&activity-day-chart=1&activity-totals-fill=1&activity-groups=1&ticket-attachments=1&activity-departments=1&connection-focus=1&diadoc-invoice-actions=4&diadoc-invoice-notice=3&announcement-focus=1&announcement-tone=1&notice-actions=1&analytics-period=149')) ?>">
 <?php if ($canCreateTicket || $workspaceSection==='tickets'): ?>
   <meta name="workspace-ticket-colors" content="<?= $escape(wjson(['palette'=>workspace_palette(),'groups'=>WORKSPACE_TICKET_STATUS_GROUPS])) ?>"
         data-preset="<?= $escape($colorPreset??'base') ?>">
@@ -49,7 +49,8 @@ $sectionTitle=match ($workspaceSection) {
     ...(diadoc_invoice_inbox_available() ? ['vitrine-diadoc-invoice-notices.js?v=15'] : []), 'vitrine-select.js',
     'vitrine-slot.js?v=announcement-schedule', 'vitrine-time-picker.js?v=announcements=1',
     'vitrine-calendar.js?v=trip-day-jump', 'vitrine-announcements.js?v=9',
-    'workspace-catalogs.js', 'workspace.js?v=employee-activity-hours&feedback-tickets=1&activity-day-chart=1&activity-roles=1&activity-totals=1&activity-groups=2&activity-departments=1&analytics-route=1&connections=2', 'workspace-live.js?v=read-only-polling&connections=1', 'workspace-activity.js?v=legacy-tables',
+    ...($workspaceSection==='activity' ? ['workspace-report-period.js?v=149'] : []),
+    'workspace-catalogs.js', 'workspace.js?v=employee-activity-hours&feedback-tickets=1&activity-day-chart=1&activity-roles=1&activity-totals=1&activity-groups=2&activity-departments=1&analytics-route=1&connections=2&analytics-period=149', 'workspace-live.js?v=read-only-polling&connections=1', 'workspace-activity.js?v=legacy-tables',
     'vitrine-clipboard-menu.js?v=trip-row-actions'] as $name): ?>
 <script <?= $scriptSource ?>="<?= $asset($name) ?>"></script>
 <?php endforeach; ?>
