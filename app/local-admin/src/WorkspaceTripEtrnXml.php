@@ -85,7 +85,7 @@ function workspace_trip_etrn_diadoc_validate(string $name,string $value): void {
     };
     if (!$ok) {
         $label=(WORKSPACE_ETRN_DIADOC_FIELDS+WORKSPACE_TRIP_ETRN_FIELDS)[$name][0];
-        throw new ApiError('etrn_field','Проверьте поле «'.$label.'».',422,['field'=>$name]);
+        throw new ApiError('etrn_field',workspace_trip_etrn_field_message($name,$label),422,['field'=>$name]);
     }
 }
 

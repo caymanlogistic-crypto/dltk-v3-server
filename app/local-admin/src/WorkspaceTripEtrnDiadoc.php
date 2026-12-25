@@ -118,18 +118,97 @@ function workspace_trip_etrn_observer_operator(array $observer): string {
     return strtoupper((string)array_search($observer['operator'],workspace_edo_operator_names(),true));
 }
 
-function workspace_trip_etrn_diadoc_observer_id(array $organizations,string $inn,string $kpp,string $operator,string $participantId=''): string {
+function workspace_trip_etrn_diadoc_observer_id(array $organizations,string $inn,string $kpp,string $operator,string $participantId='',
+    ?string &$reason=null): string {
     $candidates=[];
+    $matched=$inactive=$active=false;
     foreach ($organizations as $org) {
-        $ids=workspace_trip_etrn_participant_ids([$org],$inn,$kpp,$operator);
-        if (!$ids || strlen($ids[0])>46 || ($participantId!=='' && strcasecmp($ids[0],$participantId)!==0)) continue;
-        $id=$ids[0];
+        if (($org['Inn']??null)!==$inn || ($kpp!=='' && ($org['Kpp']??null)!==$kpp)) continue;
+        $matched=true;
+        $id=$org['FnsParticipantId']??'';
+        if (!workspace_trip_etrn_participant_id_valid($id,$operator) || strlen($id)>46
+            || ($participantId!=='' && strcasecmp($id,$participantId)!==0)) continue;
+        if (($org['IsActive']??true)!==true || ($org['IsTest']??false)!==false) {
+            $inactive=true;
+            continue;
+        }
+        $active=true;
         foreach ($org['Boxes']??[] as $box) {
             $boxId=workspace_trip_etrn_diadoc_guid($box['BoxIdGuid']??$box['BoxId']??null);
             if ($boxId!==null) $candidates[$boxId.':'.strtoupper($id)]=$id;
         }
     }
-    return count($candidates)===1 ? reset($candidates) : '';
+    $reason=match (true) {
+        count($candidates)===1=>'',
+        count($candidates)>1=>'ambiguous',
+        !$matched=>'missing',
+        $active=>'box',
+        $inactive=>'inactive',
+        default=>'identity',
+    };
+    return $reason==='' ? reset($candidates) : '';
+}
+
+function workspace_trip_etrn_observer_kpp_hint(callable $request,string $inn,string $kpp,string $participantId,string $operator,
+    string $name): string {
+    if (!preg_match('/^[0-9]{9}$/D',$kpp) || strlen($participantId)>46
+        || !workspace_trip_etrn_participant_id_valid($participantId,$operator)) return '';
+    try {
+        $organization=$request('/GetOrganization',['fnsParticipantId'=>$participantId]);
+    } catch (IntegrationServiceError $error) {
+        if ($error->httpStatus===404) return '';
+        throw $error;
+    }
+    $actual=$organization['Kpp']??'';
+    if (($organization['Inn']??null)!==$inn || !is_string($organization['FnsParticipantId']??null)
+        || strcasecmp($organization['FnsParticipantId'],$participantId)!==0 || ($organization['IsActive']??null)!==true
+        || ($organization['IsTest']??false)!==false || !is_string($actual) || !preg_match('/^[0-9]{9}$/D',$actual)
+        || $actual===$kpp) return '';
+    return "Проверьте КПП $name. В справочнике «Контрагенты ЭДО» указан $kpp, в Диадоке — $actual. Сверьте подразделение и исправьте карточку.";
+}
+
+function workspace_trip_etrn_observer_recipient(callable $request,array $observer): string {
+    $label=trim($observer['label']??'');
+    $name='наблюдателя'.($label!=='' ? ' «'.$label.'»' : '');
+    if (!empty($observer['unavailable'])) {
+        throw new ApiError('etrn_observer',"Проверьте доступность карточки $name в справочнике «Контрагенты ЭДО».",422);
+    }
+    $inn=$observer['inn']??'';
+    if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) {
+        throw new ApiError('etrn_observer',"Укажите корректный ИНН $name в справочнике «Контрагенты ЭДО».",422);
+    }
+    $kpp=$observer['kpp']??'';
+    $operator=workspace_trip_etrn_observer_operator($observer);
+    $participantId=$observer['participantId']??'';
+    $tax="ИНН $inn".($kpp==='' ? '' : " и КПП $kpp");
+    try {
+        $response=$request('/GetOrganizationsByInnKpp',['inn'=>$inn]+($kpp==='' ? [] : ['kpp'=>$kpp]));
+        $organizations=$response['Organizations']??null;
+        if (!is_array($organizations) || !array_is_list($organizations)) {
+            throw new IntegrationServiceError('response','Диадок не вернул список организаций.');
+        }
+        $id=workspace_trip_etrn_diadoc_observer_id($organizations,$inn,$kpp,$operator,$participantId,$reason);
+        if ($id!=='') return $id;
+        if ($reason==='missing') {
+            $hint=workspace_trip_etrn_observer_kpp_hint($request,$inn,$kpp,$participantId,$operator,$name);
+            if ($hint!=='') throw new ApiError('etrn_observer',$hint,422);
+        }
+    } catch (IntegrationServiceError $error) {
+        $next=match ($error->httpStatus) {
+            401,403=>'Попросите администратора проверить доступ к Диадоку.',
+            429=>'Диадок ограничил частоту запросов. Повторите проверку позже.',
+            default=>'Повторите проверку позже.',
+        };
+        throw new ApiError('etrn_observer',"Не удалось проверить $name в Диадоке. $next",503);
+    }
+    $message=match ($reason) {
+        'missing'=>"Диадок не нашёл $name по $tax. Проверьте реквизиты в справочнике «Контрагенты ЭДО».",
+        'ambiguous'=>"В Диадоке несколько подходящих ящиков для $name. Сверьте КПП и ID ЭДО в справочнике «Контрагенты ЭДО».",
+        'inactive'=>"Диадок вернул для $name только неактивные или тестовые организации. Проверьте рабочий ID ЭДО.",
+        'box'=>"Диадок не подтвердил ящик $name. Уточните у контрагента ID ЭДО действующего ящика.",
+        default=>"По $tax Диадок не подтвердил оператора или ID ЭДО $name. Сверьте их в справочнике «Контрагенты ЭДО».",
+    };
+    throw new ApiError('etrn_observer',$message,422);
 }
 
 function workspace_trip_etrn_diadoc_observers(callable $request,string $xml,array $observers): string {
@@ -141,18 +220,7 @@ function workspace_trip_etrn_diadoc_observers(callable $request,string $xml,arra
     $title->insertBefore($list,$title->firstChild);
     $recipients=[];
     foreach ($observers as $observer) {
-        if (!empty($observer['unavailable'])) {
-            throw new ApiError('etrn_observer','Проверьте карточку выбранного наблюдателя в «Контрагентах ЭДО».',422);
-        }
-        $inn=$observer['inn']??'';
-        if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) {
-            throw new ApiError('etrn_observer','В карточке наблюдателя отсутствует ИНН.',422);
-        }
-        $kpp=$observer['kpp']??'';
-        $response=$request('/GetOrganizationsByInnKpp',['inn'=>$inn]+($kpp==='' ? [] : ['kpp'=>$kpp]));
-        $id=workspace_trip_etrn_diadoc_observer_id($response['Organizations']??[],$inn,$kpp,
-            workspace_trip_etrn_observer_operator($observer),$observer['participantId']??'');
-        if ($id==='') throw new ApiError('etrn_observer','В Диадоке не определён однозначный ящик наблюдателя.',422);
+        $id=workspace_trip_etrn_observer_recipient($request,$observer);
         $recipients[strtoupper($id)]=$id;
     }
     foreach ($recipients as $id) workspace_trip_etrn_xml_node($list,'OtherRecipientId',[],$id);
@@ -189,6 +257,7 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
     $partial=!empty($input['diadocPartial']);
     $attempted=!empty($input['diadocContent']);
     $firstPost=false;
+    $generating=false;
     $request??=workspace_trip_etrn_diadoc_transport();
     try {
         if ($discard) {
@@ -233,7 +302,9 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
             workspace_trip_etrn_identity()['inn'],runtime_config()['TRIP_ETRN_DIADOC_BOX_ID']??'');
         if (!$attempted) {
             $xml=workspace_trip_etrn_diadoc_observers($request,$input['diadocXml'],$input['observerParties']??[]);
+            $generating=true;
             $generated=workspace_trip_etrn_diadoc_generate($request,$box,$xml,$partial);
+            $generating=false;
             $fresh=workspace_trip_etrn_record($table,(int)$record['id'],true);
             $current=workspace_trip_etrn_view($table,$fresh);
             if ($current['owner']!=='dltk' || !$current['canRetry'] || $current['sourceRevision']!==$input['sourceRevision']) {
@@ -254,9 +325,14 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
     } catch (IntegrationServiceError $error) {
         if (!$discard && (!$attempted || $firstPost && $error->httpStatus===400)) {
             workspace_trip_etrn_diadoc_return_to_local($doc,$input);
-            $message=$error->httpStatus===400 ? 'Диадок отклонил реквизиты Т1. Черновик сохранён в ЛК.'
-                : 'Диадок недоступен. Черновик сохранён в ЛК.';
-            throw new ApiError('etrn_diadoc_fields',$message,$error->httpStatus===400 ? 422 : 503,['reopened'=>true]);
+            $rejected=$error->httpStatus===400 && ($firstPost || $generating);
+            $message=match (true) {
+                $rejected=>'Диадок отклонил запрос на создание Т1. Сверьте реквизиты накладной.',
+                in_array($error->httpStatus,[401,403],true)=>'Попросите администратора проверить доступ к Диадоку.',
+                $error->httpStatus===429=>'Диадок ограничил частоту запросов. Повторите попытку позже.',
+                default=>'Не удалось подготовить Т1 в Диадоке. Повторите попытку позже.',
+            };
+            throw new ApiError('etrn_diadoc_fields',$message,$rejected ? 422 : 503,['reopened'=>true]);
         }
         throw new ApiError('etrn_diadoc_pending','Диадок не подтвердил операцию. Проверьте состояние черновика повторно.',503,
             ['reopened'=>!$discard]);
@@ -270,6 +346,15 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
 }
 
 function workspace_trip_etrn_diadoc_return_to_local(array $doc,array $input): void {
+    if (isset($doc['beforeSigning'])) {
+        // Restore only the original preparation. Never change a linked or uncertain delivery.
+        $previous=$doc['beforeSigning'];
+        wquery("UPDATE trip_etrn_drafts SET phase=?,fields=?,document_input=?,actor_id=?,operation_id=?,revision=revision+1
+            WHERE record_id=? AND operation_id=? AND phase='pending' AND document_id IS NULL",
+            [$previous['phase']??'discarded',$previous['fields']??'{}',$previous['document_input']??null,
+             $previous['actor_id']??$doc['actor_id'],workspace_trip_etrn_operation_id(),$doc['record_id'],$doc['operation_id']]);
+        return;
+    }
     unset($input['diadocContent'],$input['diadocXml'],$input['konturAttempt']);
     wquery("UPDATE trip_etrn_drafts SET phase='local',diadoc_box_id=NULL,operation_id=?,document_input=?,revision=revision+1
         WHERE record_id=? AND operation_id=?", [workspace_trip_etrn_operation_id(),wjson($input),$doc['record_id'],$doc['operation_id']]);

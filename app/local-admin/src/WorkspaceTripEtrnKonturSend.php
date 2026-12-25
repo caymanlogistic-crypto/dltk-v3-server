@@ -26,7 +26,7 @@ function workspace_trip_etrn_kontur_sendable(array $table,array $record,mixed $r
     $form=workspace_trip_etrn_view($table,$record,loadContracts:false);
     if ($form['draftConflict']) throw new ApiError('etrn_duplicate',WORKSPACE_ETRN_DRAFT_CONFLICT,409);
     if ($form['signingRestricted']) {
-        throw new ApiError('forbidden','Для подписи Т1 нужен доступ ко всем заполненным полям документа.',403);
+        throw new ApiError('forbidden','Часть данных Т1 скрыта. Попросите администратора проверить доступ ко всем заполненным полям.',403);
     }
     $doc=workspace_trip_etrn_document((int)$record['id']);
     if (!$doc || $form['revision']!==$revision || (int)$doc['revision']!==$revision || !$form['canSendT1']) {
@@ -126,7 +126,7 @@ function workspace_trip_etrn_kontur_business_xml(string $xml,array $editedTimes=
             $directives->setAttribute('УкНормПрвз',WORKSPACE_ETRN_DEFAULT_DIRECTIVES);
         }
     }
-    return $doc->C14N() ?: throw new ApiError('etrn_send','Не удалось сверить содержание черновика Т1.',422);
+    return $doc->C14N() ?: throw new ApiError('etrn_send','ЛК не смог прочитать Т1 из Контура. Обновите карточку и повторите проверку.',422);
 }
 
 function workspace_trip_etrn_kontur_draft_stamp(array $draft): string {
@@ -177,7 +177,7 @@ function workspace_trip_etrn_kontur_check_edited_times(string $xml,array $edits,
         [$attribute,$zone]=WORKSPACE_ETRN_KONTUR_TIME_ATTRIBUTES[$name];
         $date=$point?->getAttribute($zone)==='1' ? workspace_trip_etrn_kontur_actual_date($point->getAttribute($attribute)) : null;
         if ($date?->setTimezone($localZone)->format('Y-m-d\\TH:i:s')!==workspace_trip_etrn_loading_timestamp($value)) {
-            throw new ApiError('etrn_send','Время в подготовленном Т1 отличается от введённого. Подготовьте документ заново.',409,['field'=>$name]);
+            throw new ApiError('etrn_send','Изменилось время в поле «'.(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS)[$name][0].'». Сверьте его перед подписью.',409,['field'=>$name]);
         }
     }
 }
@@ -193,7 +193,7 @@ function workspace_trip_etrn_kontur_require_signing_times(array $fields): void {
 function workspace_trip_etrn_kontur_signer_xml(string $xml,string $box,array $profile): string {
     $document=new DOMDocument();
     if (!$document->loadXML($xml,LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING) || $document->doctype!==null) {
-        throw new ApiError('etrn_send','Не удалось подготовить XML черновика Т1.',422);
+        throw new ApiError('etrn_send','ЛК не смог сформировать файл Т1. Передайте администратору номер рейса и время ошибки.',422);
     }
     $title=$document->documentElement;
     $signers=workspace_ezz_diadoc_signers($document,['shipperBox'=>$box],
@@ -217,7 +217,22 @@ function workspace_trip_etrn_kontur_send_error(IntegrationServiceError $error): 
     }
     return $fields
         ? 'Для отправки заполните поля в Т1 — '.implode(', ',$fields).'.'
-        : workspace_ezz_diadoc_error_message($error);
+        : workspace_trip_etrn_service_problem($error);
+}
+
+function workspace_trip_etrn_service_problem(IntegrationServiceError $error): string {
+    $issues=$error->validationBody===null ? [] : workspace_ezz_diadoc_validation_messages($error->validationBody);
+    if ($issues) return str_replace('в ЭЗЗ','в Т1',implode(' ',$issues));
+    return match ($error->httpStatus) {
+        400,422=>'Сервис не указал поле с ошибкой. Передайте администратору номер рейса и время ошибки.',
+        401=>'Сервис не подтвердил вход. Попросите администратора проверить подключение.',
+        402=>'Проверьте подписку организации на API Диадока.',
+        403=>'Попросите администратора проверить права на отправку Т1 в рабочем ящике.',
+        404=>'Обновите карточку и проверьте, доступен ли документ в Контуре.',
+        409=>'Данные документа изменились. Обновите карточку и сверьте реквизиты.',
+        429=>'Сервис ограничил число запросов. Повторите проверку позже.',
+        default=>'Сервис не ответил или вернул неполные данные. Повторите проверку позже.',
+    };
 }
 
 function workspace_trip_etrn_kontur_send_request(string $action,array $payload): array|string {
@@ -241,6 +256,52 @@ function workspace_trip_etrn_kontur_send_request(string $action,array $payload):
     };
 }
 
+// Preflight identifies the certificate only. Full authority, document and session checks remain in prepare/submit.
+function workspace_trip_etrn_certificate(array $table,array $record,?callable $request=null): array {
+    workspace_role_matrix_require('trip.etrn.prepare');
+    $form=workspace_trip_etrn_view($table,$record,loadContracts:false);
+    if (!$form['canPrepareAndSignT1'] && !$form['canSendT1']) {
+        throw new ApiError('etrn_certificate','Подписание Т1 для этого рейса недоступно. Обновите карточку.',409);
+    }
+    $identity=workspace_trip_etrn_identity();
+    try {
+        $profile=($request??'workspace_trip_etrn_kontur_send_request')('profile',['doc'=>['box_id'=>$identity['box']]]);
+    } catch (IntegrationServiceError $error) {
+        throw new ApiError('etrn_certificate',workspace_trip_etrn_profile_problem($error),422);
+    }
+    if (!preg_match('/^[0-9a-f]{40}$/iD',$profile['thumbprint']??'')) {
+        throw new ApiError('etrn_certificate','ЛК не определил сертификат подписанта. Обратитесь к администратору.',422);
+    }
+    return ['thumbprint'=>$profile['thumbprint']];
+}
+
+function workspace_trip_etrn_profile_problem(IntegrationServiceError $error): string {
+    if ($error->kind==='disabled') return 'В ЛК отключён Диадок. Попросите администратора проверить подключение.';
+    if ($error->kind==='configuration') {
+        return str_contains($error->getMessage(),'МЧД')
+            ? 'Диадок не подтвердил МЧД или сертификат представителя. Попросите администратора проверить доверенность и сертификат.'
+            : 'ЛК не смог выбрать действующий сертификат организации. Попросите администратора проверить сертификаты в Диадоке.';
+    }
+    return match ($error->httpStatus) {
+        401=>'Диадок не подтвердил вход. Попросите администратора проверить подключение.',
+        402=>'Диадок не подтвердил подписку на API. Обратитесь к администратору.',
+        403=>'Диадок запретил проверку сертификата. Попросите администратора проверить права в ящике.',
+        429=>'Диадок ограничил число запросов. Повторите проверку позже.',
+        default=>'Не удалось получить сертификат подписанта из Диадока. Повторите проверку позже.',
+    };
+}
+
+function workspace_trip_etrn_signing_problem(IntegrationServiceError $error,string $step): string {
+    if ($step==='profile' || $step==='signer') return workspace_trip_etrn_profile_problem($error);
+    if ($step==='draft' && $error->httpStatus===404) return 'Контур не нашёл Т1. Обновите карточку и проверьте историю документа.';
+    $stage=match ($step) {
+        'draft'=>'проверить документ в Контуре',
+        'generate'=>'подготовить Т1 в Диадоке',
+        default=>'сверить реквизиты Т1',
+    };
+    return 'Не удалось '.$stage.'. '.workspace_trip_etrn_kontur_send_error($error);
+}
+
 function workspace_trip_etrn_kontur_prepare_send(array $table,array $record,array $body,?callable $request=null): array {
     session_start();
     unset($_SESSION['etrn_prepared_send']);
@@ -253,6 +314,7 @@ function workspace_trip_etrn_kontur_prepare_send(array $table,array $record,arra
     $identity=workspace_trip_etrn_identity();
     $request??='workspace_trip_etrn_kontur_send_request';
     try {
+        $step='draft';
         $draft=$request('draft',['doc'=>$doc]);
         $fields=workspace_trip_etrn_kontur_loading_facts($fields,$draft['draftXml']);
         $editedTimes=array_filter($enteredTimes,static fn(string $name): bool=>
@@ -260,16 +322,19 @@ function workspace_trip_etrn_kontur_prepare_send(array $table,array $record,arra
             ARRAY_FILTER_USE_KEY);
         $fields=array_replace($fields,$editedTimes);
         workspace_trip_etrn_kontur_require_signing_times($fields);
+        $step='profile';
         $profile=$request('profile',['doc'=>$doc]);
         if ($profile['fullId']!==null) {
+            $step='signer';
             $signer=$request('signer',['doc'=>$doc]);
-            if (!$signer) throw new ApiError('etrn_send','МЧД и сертификат представителя для Т1 не подтверждены.',422);
+            if (!$signer) throw new ApiError('etrn_send','ЛК не подтвердил полномочия подписанта. Попросите администратора сверить МЧД и сертификат.',422);
             if (($fields['signer']??'')!==$signer['signer'] || ($fields['signerPosition']??'')!==$signer['signerPosition']) {
                 throw new ApiError('etrn_send','Подписант черновика отличается от представителя по МЧД. Сверьте подписанта в черновике.',422);
             }
         }
         $userXml=workspace_trip_etrn_diadoc_xml($fields+['container'=>$input['container']],$input['ownershipGrounds']??[]);
         $userXml=workspace_trip_etrn_kontur_signer_xml($userXml,$doc['box_id'],$profile);
+        $step='generate';
         $generated=$request('generate',['doc'=>$doc,'xml'=>$userXml,'observers'=>$input['observerParties']??[]]);
         $title=workspace_trip_etrn_kontur_submission($generated,$fields['consignorEdo'],$identity['inn'],$doc['operation_id']);
         workspace_trip_etrn_kontur_check_signer_xml($title['xml'],$profile);
@@ -279,8 +344,7 @@ function workspace_trip_etrn_kontur_prepare_send(array $table,array $record,arra
             throw new ApiError('etrn_send','Реквизиты в Контуре отличаются от сохранённой формы ЛК. Сверьте черновик перед подписью.',409);
         }
     } catch (IntegrationServiceError $error) {
-        throw new ApiError('etrn_send','Не удалось подготовить Т1 к подписи. '.workspace_trip_etrn_kontur_send_error($error)
-            .' Если данные нужно ввести в ЛК, удалите черновик в Контуре, сбросьте привязку и сохраните исправленный Т1.',422);
+        throw new ApiError('etrn_send',workspace_trip_etrn_signing_problem($error,$step),422);
     }
     $token=bin2hex(random_bytes(24));
     session_start();
@@ -307,7 +371,7 @@ function workspace_trip_etrn_kontur_check_signer_xml(string $xml,array $profile)
         || ($fullId!==null && (!$authority
             || stripos($authority->getAttribute('ИдентДовер'),$fullId['RegistrationNumber'])===false
             || $authority->getAttribute('ДатаДовер')===''))) {
-        throw new ApiError('etrn_send','Диадок не включил в Т1 подтверждённые реквизиты подписанта и его полномочий.',422);
+        throw new ApiError('etrn_send','В Т1 из Диадока нет подтверждённых полномочий подписанта. Передайте номер рейса администратору.',422);
     }
 }
 
@@ -321,7 +385,7 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
         || ($prepared['expires']??0)<time() || ($prepared['record']??null)!==(int)$record['id']
         || ($prepared['revision']??null)!==($body['revision']??null)) {
         session_write_close();
-        throw new ApiError('etrn_send','Подготовьте и подпишите актуальный черновик Т1 заново.',422);
+        throw new ApiError('etrn_send','Время подтверждения истекло или версия Т1 изменилась. Откройте Т1 заново и повторите подписание.',422);
     }
     unset($_SESSION['etrn_prepared_send']);
     session_write_close();
@@ -331,7 +395,7 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
         [$doc,$input,$visible]=workspace_trip_etrn_kontur_sendable($table,$record,$prepared['revision']);
         $editedTimes=workspace_trip_etrn_kontur_edited_times($prepared['loadingTimes']??[],$visible);
         if ($doc['operation_id']!==$prepared['operation']) {
-            throw new ApiError('etrn_send','Черновик изменился. Откройте его заново.',409);
+            throw new ApiError('etrn_send','Данные Т1 изменились. Откройте актуальную версию и сверьте изменения.',409);
         }
         try {
             $draft=$request('draft',['doc'=>$doc]);
@@ -342,10 +406,10 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
             workspace_trip_etrn_kontur_require_signing_times(array_replace($fields,$editedTimes));
             $profile=$request('profile',['doc'=>$doc]);
             if ($profile!==$prepared['profile']) {
-                throw new ApiError('etrn_send','Сертификат или МЧД изменились. Подготовьте подпись заново.',409);
+                throw new ApiError('etrn_send','Сертификат или МЧД изменились. Т1 не отправлен. Проверьте подписанта и повторите подписание.',409);
             }
         } catch (IntegrationServiceError $error) {
-            throw new ApiError('etrn_send','Не удалось сверить черновик и сертификат. Повторите проверку.',503);
+            throw new ApiError('etrn_send_stopped','ЛК не смог повторно сверить документ и сертификат. Т1 не отправлен. Проверьте связь и повторите подписание.',503);
         }
         // The mirror can advance while the certificate and the draft are being checked.
         $candidates=workspace_trip_etrn_mirror_candidates([$record]);
@@ -363,9 +427,9 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
             if (in_array($error->httpStatus,[400,401,403,429],true)) {
                 unset($input['konturSendAttempt']);
                 wquery('UPDATE trip_etrn_drafts SET document_input=? WHERE record_id=?',[wjson($input),$record['id']]);
-                throw new ApiError('etrn_send','Контур отклонил отправку Т1. '.workspace_trip_etrn_kontur_send_error($error),422);
+                throw new ApiError('etrn_send','Контур отклонил Т1. '.workspace_trip_etrn_kontur_send_error($error),422);
             }
-            throw new ApiError('etrn_send_pending','Контур ещё не подтвердил отправку. ЛК сверит статус Т1.',409);
+            throw new ApiError('etrn_send_pending','Контур пока не подтвердил отправку. Нажмите «Проверить отправку» через минуту. Пока не отправляйте Т1 повторно.',409);
         }
         $at=gmdate(DATE_ATOM);
         $titleId=strtolower($result['titleId']);
@@ -421,16 +485,16 @@ function workspace_trip_etrn_kontur_recheck_send(array $table,array $record,?cal
                 $xml=$request('sentTitle',['doc'=>$doc,'titleId'=>$titleId]);
                 $hash=hash('sha256',workspace_trip_etrn_kontur_business_xml($xml));
             } catch (IntegrationServiceError | ApiError $error) {
-                throw new ApiError('etrn_send_pending','Т1 больше не черновик. ЛК ещё не сверил отправленный титул.',409);
+                throw new ApiError('etrn_send_pending','Статус Т1 изменился. ЛК сверяет отправленный документ. Пока не отправляйте его повторно.',409);
             }
             if (!hash_equals($attempt['businessHash'],$hash)) {
-                throw new ApiError('etrn_send_pending','Отправленный титул в Контуре отличается от подготовленного в ЛК.',409);
+                throw new ApiError('etrn_send_pending','В Контуре и ЛК разные версии отправленного Т1. Не отправляйте его снова. Передайте администратору номер рейса.',409);
             }
             workspace_trip_etrn_kontur_commit_send($input,$table,$record,$doc,$snapshot);
             return ['form'=>workspace_trip_etrn_view($table,$record),'retry'=>false];
         }
         if (time()-(strtotime($attempt['at']??'')?:time())<60) {
-            throw new ApiError('etrn_send_pending','Результат ещё уточняется. Повторите проверку через минуту.',409);
+            throw new ApiError('etrn_send_pending','Результат отправки пока неизвестен. Через минуту нажмите «Проверить отправку». Пока не отправляйте Т1 повторно.',409);
         }
         try {
             $draft=$request('draft',['doc'=>$doc]);
@@ -438,7 +502,7 @@ function workspace_trip_etrn_kontur_recheck_send(array $table,array $record,?cal
             throw new ApiError('etrn_send_pending','Контур пока не подтвердил, что Т1 остаётся черновиком. Обновите статус позднее.',409);
         }
         if (workspace_trip_etrn_kontur_draft_stamp($draft)!==($attempt['draftStamp']??null)) {
-            throw new ApiError('etrn_send_pending','Контур изменил Т1. Дождитесь обновления статуса в ЛК.',409);
+            throw new ApiError('etrn_send_pending','Контур изменил Т1. Дождитесь обновления статуса. Пока не отправляйте Т1 повторно.',409);
         }
         unset($input['konturSendAttempt']);
         wquery('UPDATE trip_etrn_drafts SET document_input=?,revision=revision+1 WHERE record_id=?',[wjson($input),$record['id']]);

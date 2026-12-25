@@ -1320,7 +1320,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             throw new ApiError('not_found','Рейс больше не доступен.',404);
         }
         if (workspace_trip_etrn_incoming_only($table,$fresh)) {
-            throw new ApiError('etrn_client_incoming_only','Для этого клиента работаем с входящей ЭТрН.',409);
+            throw new ApiError('etrn_client_incoming_only','ЭТрН оформляет клиент. Дождитесь входящей накладной.',409);
         }
         $form=workspace_trip_etrn_view($table,$fresh,$draftSources,loadContracts:in_array($intent,['save','saveDraft','saveKonturDraft'],true));
         if ($form['draftConflict']) throw new ApiError('etrn_duplicate',WORKSPACE_ETRN_DRAFT_CONFLICT,409);
@@ -1364,7 +1364,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             throw new ApiError('etrn_revision','Черновик уже изменён. Откройте актуальную версию.',409);
         }
         if (($body['sourceRevision']??null)!==$form['sourceRevision']) {
-            throw new ApiError('etrn_sources','Данные рейса изменились. Сверьте обновлённые поля.',409,['reviewSources'=>true]);
+            throw new ApiError('etrn_sources','Данные рейса изменились. Сверьте выделенные поля перед подписью.',409,['reviewSources'=>true]);
         }
         $visible=(array)$form['fields'];
         $manual=[];
@@ -1394,12 +1394,14 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         $gross=workspace_trip_etrn_weight_number($effective['gross']??'');
         $net=workspace_trip_etrn_weight_number($effective['net']??'');
         if ($gross!==null && $net!==null && $net>$gross) {
-            throw new ApiError('etrn_field','Масса нетто превышает массу брутто.',422,['field'=>'net']);
+            throw new ApiError('etrn_field','Масса нетто превышает массу брутто. Сверьте оба поля в блоке «Груз».',422,['field'=>'net']);
         }
         $readiness=workspace_trip_etrn_draft_readiness($visible,$effective,$pairConfirmation,$identity['inn'],
             $invalidFields,$missingFields,$restricted,$draftSources['confirmedAddresses'],$ownershipGrounds);
         if ($readiness!==100) {
-            throw new ApiError('etrn_not_ready','Черновик можно сохранить при 100% готовности. Сейчас '.$readiness.'%.',422,
+            throw new ApiError('etrn_not_ready',$restricted ? 'Часть обязательных полей скрыта. Попросите администратора проверить доступ к ЭТрН.' :
+                'Проверьте обязательные поля: '.implode(', ',array_map(
+                    static fn(string $name): string=>$definitions[$name][0]??$name,array_unique([...$invalidFields,...$missingFields]))).'.',422,
                 ['readiness'=>$readiness,'field'=>$invalidFields[0]??$missingFields[0]??null,'preparationRestricted'=>$restricted]);
         }
         $effective=workspace_trip_etrn_diadoc_with_directives($effective);
@@ -1439,7 +1441,11 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         }
         if ($intent==='saveKonturDraft' && !$konturReady) {
             $field=reset($unconfirmedParty) ?: 'consignorInn';
-            throw new ApiError('etrn_field',$draftIssue??'Сверьте реквизиты отправителя для сохранения черновика в Контуре.',
+            $label=$definitions[$field][0]??'реквизиты грузоотправителя';
+            $message=$draftIssue??(isset($pairConfirmation[$field])
+                ? 'Сверьте поле «'.$label.'» с карточкой контрагента и подтвердите реквизиты в блоке «Стороны».'
+                : 'Сверьте поле «'.$label.'» с реквизитами отправителя в Диадоке.');
+            throw new ApiError('etrn_field',$message,
                 422,['field'=>$field]);
         }
         $next=$konturReady || ($intent==='save' && $identity['demo'] && !$missing) ? 'pending' : 'local';
@@ -1498,6 +1504,10 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         }
         $doc=workspace_trip_etrn_document($id);
         if ($next==='pending' && $diadoc) {
+            // A direct signing attempt must not turn a rejected T1 into a new local draft.
+            if ($kontur && $intent==='saveKonturDraft' && ($body['signAfterSave']??false)===true) {
+                $doc['beforeSigning']=$current??[];
+            }
             return [$doc+[($kontur ? 'completeKontur' : 'completeDiadoc')=>true,'sourceNow'=>$form['sourceRevision']],$fresh];
         }
         if ($next==='pending') workspace_trip_etrn_trial_resolve($doc,$form['sourceRevision']);
@@ -1855,6 +1865,7 @@ function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $
         'contractChoices'=>workspace_trip_etrn_contract_lookup($table,$record,$body),
         'setIssuer'=>workspace_trip_etrn_set_issuer($table,$record,$body),
         'trialSign'=>workspace_trip_etrn_trial_sign($table,$record,$body),
+        'signingCertificateT1'=>workspace_trip_etrn_certificate($table,$record,$sendRequest),
         'prepareSendT1'=>workspace_trip_etrn_kontur_prepare_send($table,$record,$body,$sendRequest),
         'sendT1'=>workspace_trip_etrn_kontur_submit_send($table,$record,$body,$sendRequest),
         'checkSendT1'=>workspace_trip_etrn_kontur_recheck_send($table,$record,$sendRequest),

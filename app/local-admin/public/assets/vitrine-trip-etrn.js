@@ -15,6 +15,10 @@
   const error = dialog.querySelector('[data-etrn-error]');
   const save = dialog.querySelector('[data-etrn-save]');
   const send = dialog.querySelector('[data-etrn-send]');
+  const keyPanel = dialog.querySelector('[data-etrn-key-panel]');
+  const keyStatus = dialog.querySelector('[data-etrn-key-status]');
+  const timeHint = dialog.querySelector('[data-etrn-time-hint]');
+  const keyCheck = dialog.querySelector('[data-etrn-key-check]');
   const sendDialog = document.getElementById('trip-etrn-send-dialog');
   const sendDescription = sendDialog.querySelector('#trip-etrn-send-description');
   const sendError = sendDialog.querySelector('[data-etrn-send-error]');
@@ -155,11 +159,21 @@
     if (body) Object.assign(options, {
       method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf}, body:JSON.stringify(body),
     });
-    const response = await request(url, options);
-    const result = await response.json();
+    const response = await request(url, options).catch(problem=>{
+      if (problem.name==='AbortError') throw problem;
+      throw Object.assign(new Error('Прервалась связь с ЛК. Проверьте подключение и обновите карточку.'),{connectionLost:true});
+    });
+    const result = await response.json().catch(()=>null);
+    if (!result) throw Object.assign(new Error('ЛК не получил ответ сервера. Обновите карточку и проверьте статус Т1.'),{connectionLost:true});
     if (!response.ok || result.error) {
+      if (response.status===401) {
+        throw Object.assign(new Error('Сеанс ЛК завершился. Войдите в ЛК и обновите карточку.'),{status:401});
+      }
+      if (response.status>=500 && !result.error?.code?.startsWith('etrn_')) {
+        throw Object.assign(new Error('ЛК временно недоступен. Передайте администратору номер рейса и время ошибки.'),{status:response.status});
+      }
       throw Object.assign(new Error(result.error?.message ?? 'Не удалось прочитать данные ЭТрН.'),
-        {status:response.status,field:result.error?.details?.field,readiness:result.error?.details?.readiness,reopened:result.error?.details?.reopened,
+        {code:result.error?.code,status:response.status,field:result.error?.details?.field,readiness:result.error?.details?.readiness,reopened:result.error?.details?.reopened,
           reviewSources:result.error?.details?.reviewSources,preparationRestricted:result.error?.details?.preparationRestricted});
     }
     return result;
@@ -169,6 +183,7 @@
     error.textContent = message;
     error.hidden = false;
     focusControl(target);
+    error.scrollIntoView({block:'nearest'});
   }
 
   function showWorking(state,message) {
@@ -352,7 +367,9 @@
           : state.preparationRestricted ? 'Часть обязательных полей недоступна с вашей ролью.'
           : 'Готовность '+(state.preparationReadiness ?? 0)+'%. '+(badAddress
             ? 'Укажите адрес '+(badAddress==='origin' ? 'погрузки' : 'выгрузки')+' одной строкой, без контактов.'
-            : 'Сохранение черновика доступно при 100%.');
+            : (state.fieldErrors.size ? 'Проверьте: '+[...state.fieldErrors].slice(0,3)
+                .map(k=>state.result.fields[k]?.label || fieldLabels[k]).filter(Boolean).join(', ')+'.'
+              : 'Заполните выделенные поля в блоках с готовностью ниже 100%.'));
     }
     if (!issuerAction) {
       save.disabled = state.busy || (editable && (Boolean(state.preparationValidation) || state.preparationReadiness!==100));
@@ -374,9 +391,38 @@
     return errors;
   }
 
+  function signingHint(state,errors) {
+    if (state.preparationValidation) return 'ЛК проверяет обязательные поля.';
+    if (state.preparationFailed) return 'Проверка полей прервалась. Измените поле, чтобы повторить проверку.';
+    if (state.preparationRestricted) return 'Часть полей скрыта. Попросите администратора проверить доступ к ЭТрН.';
+    if (state.preparationReadiness!==100) {
+      const bad = Array.from(state.inputs)
+        .filter(([,control])=>control.input?.getAttribute('aria-invalid')==='true')
+        .map(([,control])=>control.label).filter(Boolean);
+      return bad.length ? 'Проверьте поля: '+bad.slice(0,3).join(', ')+(bad.length>3?' и ещё '+(bad.length-3)+'.':'.')
+        : 'Откройте блоки с готовностью ниже 100% и проверьте выделенные поля.';
+    }
+    if (!errors.size) return '';
+    const [,arrival,departure] = loadingTimeFields;
+    if (errors.size===1 && errors.has(departure) && state.inputs.get(departure)?.value()
+        && state.inputs.get(departure).value()<state.inputs.get(arrival)?.value()) {
+      return 'Убытие с погрузки раньше прибытия. Сверьте даты и время.';
+    }
+    return 'Укажите дату и время: '+[...errors].map(k=>state.result.fields[k]?.label || fieldLabels[k]).join(', ')+'.';
+  }
+
   function renderSigningAvailability(state,errors = signingTimeErrors(state)) {
-    if (!send.hidden && !state.result.sendT1Pending) {
-      send.disabled = state.busy || state.preparationReadiness!==100 || errors.size!==0;
+    const hint = !send.hidden && !state.result.sendT1Pending ? signingHint(state,errors) : '';
+    timeHint.textContent = hint;
+    timeHint.hidden = !hint;
+    const canSign = !send.hidden && !state.result.sendT1Pending;
+    if (canSign) {
+      send.disabled = state.busy || state.checkingKey || state.testRequired || !state.signingCertificate
+        || state.preparationReadiness!==100 || errors.size!==0;
+    }
+    const timeStatus = state.progress?.find(section=>section.signingTimes)?.element;
+    if (timeStatus && !errors.size) {
+      timeStatus.textContent = canSign && !send.disabled ? 'Можно подписать' : 'Время заполнено';
     }
   }
 
@@ -389,6 +435,7 @@
     send.textContent = state.result.sendT1Pending ? 'Проверить отправку' : 'Подписать и отправить';
     send.classList.toggle('btn-primary-success',!state.result.sendT1Pending);
     send.disabled = state.busy;
+    renderKeyCheck(state);
     trialSign.hidden = trialConfirm.hidden = true;
     const konturDraftAction = state.result.editable && state.result.draftService==='Контур.Логистика';
     const primary = Boolean(state.issuerPicker || state.result.canRetry || konturDraftAction);
@@ -427,6 +474,7 @@
 
   function openDiscard(state) {
     state.confirmDiscard = true;
+    renderKeyCheck(state);
     const deletedInKontur = state.result.konturDraftDeleted;
     discardTitle.textContent = deletedInKontur ? 'Сбросить привязку?' : 'Откатить черновик?';
     discardQuestion.textContent = deletedInKontur
@@ -638,7 +686,7 @@
         if (state.result.viewOnlyPreparation) {
           element.textContent = complete ? 'Заполнено' : 'Не заполнено';
         } else {
-          element.textContent = complete ? 'Можно подписать' : state.result.konturDraft
+          element.textContent = complete ? 'Время заполнено' : state.result.konturDraft
             ? 'Заполнить для подписания' : 'Заполнить для подписания (доступен только черновик)';
         }
         element.classList.toggle('is-complete',complete);
@@ -1076,6 +1124,9 @@
     error.hidden = true;
     save.hidden = send.hidden = history.hidden = discard.hidden = repeat.hidden = true;
     draftReadiness.hidden = true;
+    keyCheck.hidden = keyPanel.hidden = true;
+    timeHint.hidden = true;
+    keyStatus.textContent = '';
     trialSign.hidden = trialConfirm.hidden = trialQuestion.hidden = true;
     close.removeAttribute('aria-describedby');
     fields.hidden = false;
@@ -1379,8 +1430,8 @@
         const controls = Array.from(state.inputs);
         const target = (controls.find(([name,input])=>result.fields[name].confirmPartyIdentity && missing.has(input.label))
           ?? controls.find(([,input])=>missing.has(input.label)))?.[1].input;
-        const prompt = 'Черновик сохранён в ЛК. Заполните: ';
-        showError(result.draftIssue ? 'Черновик сохранён в ЛК. '+result.draftIssue : prompt+result.missing.join(', ')+'.',target);
+
+        showError(result.draftIssue || 'Заполните обязательные поля: '+result.missing.join(', ')+'.',target);
       } else if (result.phase==='pending') {
         save.disabled = false;
         save.focus();
@@ -1416,12 +1467,8 @@
         state.fieldErrors.add(problem.field);
         updateProgress(state);
       }
-      if (problem.field || problem.reopened || problem.reviewSources) showError(problem.message,target);
-      else {
-        window.PlanexNotifications?.show({tone:'danger',message:problem.message});
-        close.disabled = false;
-        (status.hidden ? close : status).focus();
-      }
+      showError(problem.message,target);
+      close.disabled = false;
     } finally {
       state.busy = close.disabled = discard.disabled = false;
       if (active===state) renderDraftAvailability(state);
@@ -1464,7 +1511,31 @@
       restoreStatus();
     }
   });
-  async function signT1(prepared) {
+  function keyProblem(message) {
+    return Object.assign(new Error(message),{signingProblem:true});
+  }
+
+  function cryptoMessage(problem, fallback) {
+    if (problem?.signingProblem) return problem.message;
+    const hex = Number.isInteger(problem?.number) ? (problem.number>>>0).toString(16)
+      : /0x([a-f\d]{8})\b/i.exec(String(problem?.message ?? problem))?.[1];
+    const code = hex?.toUpperCase();
+    // Never display raw plugin data: it can contain a container path or personal details.
+    const message = {
+      '800704C7':'Вы отменили подписание.',
+      '8010006E':'Вы отменили подписание.',
+      '80090016':'КриптоПро не нашёл ключ. Подключите токен подписанта и повторите проверку.',
+      '800B0101':'Сертификат просрочен или ещё не действует. Проверьте срок действия и дату на компьютере.',
+      '800B0109':'КриптоПро не подтвердил доверие к сертификату. Обратитесь к администратору.',
+      '8010006B':'Неверный ПИН-код. Проверьте раскладку клавиатуры перед повторным вводом.',
+      '8010006C':'Токен заблокирован. Обратитесь к администратору.',
+      '80100069':'Токен извлечён. Подключите токен подписанта и повторите проверку.',
+      '8010000C':'КриптоПро не видит токен. Подключите его и повторите проверку.',
+    }[code] ?? fallback;
+    return code ? message+' Код КриптоПро 0x'+code+'.' : message;
+  }
+
+  async function loadSigningPlugin() {
     if (!window.cadesplugin) {
       signingPlugin ??= new Promise((resolve,reject)=>{
         const script = document.createElement('script');
@@ -1472,7 +1543,7 @@
         script.onload = resolve;
         script.onerror = ()=>{
           script.remove();
-          reject(new Error('Не удалось загрузить КриптоПро.'));
+          reject(keyProblem('Не удалось загрузить КриптоПро. Обновите страницу и повторите проверку.'));
         };
         document.head.append(script);
       });
@@ -1481,27 +1552,166 @@
         throw problem;
       }
     }
-    await window.cadesplugin;
-    const plugin = window.cadesplugin;
-    if (!plugin?.CreateObjectAsync) throw new Error('Включите расширение КриптоПро и подключите токен КЭП.');
+    const unavailable = 'КриптоПро не отвечает. Проверьте плагин и расширение в этом браузере.';
+    try { await window.cadesplugin; } catch { throw keyProblem(unavailable); }
+    if (!window.cadesplugin?.CreateObjectAsync) throw keyProblem('Браузер не видит КриптоПро. Установите плагин и включите расширение в этом браузере.');
+    return window.cadesplugin;
+  }
+
+  async function withCertificate(thumbprint,operation) {
+    const plugin = await loadSigningPlugin();
     const store = await plugin.CreateObjectAsync('CAdESCOM.Store');
-    await store.Open(plugin.CAPICOM_CURRENT_USER_STORE,plugin.CAPICOM_MY_STORE,plugin.CAPICOM_STORE_OPEN_MAXIMUM_ALLOWED);
+    await store.Open(plugin.CAPICOM_CURRENT_USER_STORE,plugin.CAPICOM_MY_STORE,plugin.CAPICOM_STORE_OPEN_READ_ONLY);
     try {
       const certificates = await store.Certificates;
-      const selected = await certificates.Find(plugin.CAPICOM_CERTIFICATE_FIND_SHA1_HASH,prepared.thumbprint);
+      const selected = await certificates.Find(plugin.CAPICOM_CERTIFICATE_FIND_SHA1_HASH,thumbprint);
       const count = await selected.Count;
-      if (count!==1) throw new Error(count===0 ? 'Подключите токен с сертификатом подписанта.'
-        : 'КриптоПро нашёл несколько копий сертификата подписанта.');
-      const signer = await plugin.CreateObjectAsync('CAdESCOM.CPSigner');
-      await signer.propset_Certificate(await selected.Item(1));
-      const data = await plugin.CreateObjectAsync('CAdESCOM.CadesSignedData');
-      await data.propset_ContentEncoding(plugin.CADESCOM_BASE64_TO_BINARY);
-      await data.propset_Content(prepared.content);
-      return (await data.SignCades(signer,plugin.CADESCOM_CADES_BES,true)).replace(/\s/g,'');
+      if (count!==1) throw keyProblem(count===0
+        ? 'Сертификат подписанта не найден. Подключите токен или откройте ЛК в браузере с нужным сертификатом.'
+        : 'Найдено несколько копий сертификата подписанта. Обратитесь к администратору.');
+      const certificate = await selected.Item(1);
+      const start = new Date(await certificate.ValidFromDate);
+      const end = new Date(await certificate.ValidToDate);
+      if (!Number.isFinite(+start) || !Number.isFinite(+end)) throw keyProblem('КриптоПро не прочитал срок действия сертификата. Проверьте сертификат.');
+      const now = new Date();
+      if (start>now) throw keyProblem('Сертификат действует с '+start.toLocaleDateString('ru-RU')+'. Проверьте дату на компьютере.');
+      if (end<=now) throw keyProblem('Срок сертификата истёк '+end.toLocaleDateString('ru-RU')+'. Обратитесь к администратору.');
+      if (!await certificate.HasPrivateKey()) throw keyProblem('Сертификат найден. Подключите токен подписанта и проверьте доступ к ключу.');
+      return await operation(plugin,certificate,end);
     } finally {
-      await store.Close();
+      try { await store.Close(); } catch { /* Preserve the result of the operation. */ }
     }
   }
+
+  async function signedData(plugin,content) {
+    const data = await plugin.CreateObjectAsync('CAdESCOM.CadesSignedData');
+    await data.propset_ContentEncoding(plugin.CADESCOM_BASE64_TO_BINARY);
+    await data.propset_Content(content);
+    return data;
+  }
+
+  async function signContent(plugin,certificate,content) {
+    const signer = await plugin.CreateObjectAsync('CAdESCOM.CPSigner');
+    await signer.propset_Certificate(certificate);
+    const data = await signedData(plugin,content);
+    const signature = (await data.SignCades(signer,plugin.CADESCOM_CADES_BES,true)).replace(/\s/g,'');
+    if (!signature) throw keyProblem('КриптоПро не вернул подпись. Проверьте токен и повторите проверку.');
+    return signature;
+  }
+
+  async function checkSample(plugin,certificate) {
+    // The sample and its detached signature never enter a document request.
+    const sample = 'ЛК ДЛТК. Проверка электронной подписи. Без отправки документа. '+new Date().toISOString();
+    const content = btoa(String.fromCharCode(...new TextEncoder().encode(sample)));
+    const signature = await signContent(plugin,certificate,content);
+    const verifier = await signedData(plugin,content);
+    try {
+      await verifier.VerifyCades(signature,plugin.CADESCOM_CADES_BES,true);
+    } catch (problem) {
+      throw keyProblem(cryptoMessage(problem,'КриптоПро не подтвердил тестовую подпись. Проверьте сертификат у администратора.'));
+    }
+  }
+
+  function signT1(prepared) {
+    return withCertificate(prepared.thumbprint,(plugin,certificate)=>signContent(plugin,certificate,prepared.content));
+  }
+
+  function signingStatus(state,message,problem=false) {
+    if (active!==state) return;
+    state.keyMessage = message;
+    state.keyError = problem;
+    keyStatus.textContent = message;
+    keyStatus.classList.toggle('vitrine-editor-error',problem);
+    keyStatus.classList.toggle('is-complete',!problem && Boolean(state.signingCertificate) && !state.checkingKey);
+  }
+
+  function renderKeyCheck(state) {
+    const allowed = !send.hidden && !state.confirmDiscard && !state.result.sendT1Pending;
+    keyCheck.hidden = keyPanel.hidden = !allowed;
+    if (!allowed) {
+      state.signingCertificate = null;
+      state.keyMessage = '';
+      return;
+    }
+    keyCheck.disabled = state.busy || state.checkingKey;
+    keyCheck.textContent = state.keyError && !state.signingCertificate ? 'Проверить снова' : 'Проверить подпись';
+    keyCheck.title = state.signingCertificate || state.testRequired
+      ? 'Подписать и проверить тестовый текст на этом компьютере. ЭТрН не отправляется. Возможно, потребуется ПИН-код.'
+      : 'Проверить доступ к сертификату подписанта в этом браузере.'
+    keyStatus.textContent = state.keyMessage || '';
+    keyStatus.classList.toggle('vitrine-editor-error',Boolean(state.keyError));
+    keyStatus.classList.toggle('is-complete',Boolean(state.signingCertificate) && !state.checkingKey);
+    if (!state.keyMessage && !state.checkingKey) void checkSigningKey(state);
+  }
+
+  async function checkSigningKey(state,test=false) {
+    const controller = new AbortController();
+    const timeout = setTimeout(()=>controller.abort(),15000);
+    state.controller.signal.addEventListener('abort',cancelProbe,{once:true});
+    function cancelProbe() { controller.abort(); }
+    if (test) state.testRequired = true;
+    const restoreFocus = document.activeElement===keyCheck;
+    state.checkingKey = true;
+    keyCheck.disabled = true;
+    signingStatus(state,'Проверяем КриптоПро и сертификат…');
+    renderSigningAvailability(state);
+    try {
+      const probe = async ()=>{
+        await loadSigningPlugin();
+        if (controller.signal.aborted || active!==state) return;
+        const {thumbprint} = await getResult(state,{intent:'signingCertificateT1'},controller.signal);
+        if (active!==state || controller.signal.aborted) return;
+        return withCertificate(thumbprint,async(plugin,certificate,end)=>{
+          const name = (await certificate.SubjectName)?.match(/(?:^|,\s*)CN=("[^"]*"|[^,]+)/i)?.[1]?.replace(/^"|"$/g,'');
+          return {thumbprint,expires:end.getTime(),label:name || 'Сертификат подписанта'};
+        });
+      };
+      const found = await Promise.race([probe(),new Promise((_,reject)=>{
+        controller.signal.addEventListener('abort',()=>reject(keyProblem('КриптоПро или Диадок не ответил за 15 секунд. Повторите проверку.')),{once:true});
+      })]);
+      clearTimeout(timeout);
+      if (active!==state || keyPanel.hidden || !found) return false;
+      state.signingCertificate = found;
+      const title = found.label+' · до '+new Date(found.expires).toLocaleDateString('ru-RU');
+      if (test) {
+        signingStatus(state,'Подтвердите тест в КриптоПро. Если потребуется, введите ПИН-код. ЭТрН не отправляется.');
+        await withCertificate(found.thumbprint,async(plugin,certificate)=>{
+          if (active!==state || !dialog.open || keyPanel.hidden) return;
+          await checkSample(plugin,certificate);
+        });
+        state.testRequired = false;
+        signingStatus(state,'Тестовая подпись проверена в '+new Date().toLocaleTimeString('ru-RU')+'. '+title);
+      } else {
+        signingStatus(state,'Сертификат доступен. '+title);
+      }
+      return true;
+    } catch (problem) {
+      state.signingCertificate = null;
+      const message = problem.status && (problem.status<500 || problem.code==='etrn_certificate') ? problem.message
+        : cryptoMessage(problem,problem.status ? 'ЛК не получил данные сертификата. Повторите проверку.'
+          : 'Браузер не смог открыть ключ. Проверьте токен и разрешите этому сайту доступ к КриптоПро.');
+      signingStatus(state,message,true);
+      return false;
+    } finally {
+      clearTimeout(timeout);
+      state.controller.signal.removeEventListener('abort',cancelProbe);
+      state.checkingKey = false;
+      if (active===state) {
+        renderKeyCheck(state);
+        renderSigningAvailability(state);
+        if (restoreFocus && dialog.open && !sendDialog.open && !keyPanel.hidden && document.activeElement===document.body) {
+          keyCheck.focus({preventScroll:true});
+        }
+      }
+    }
+  }
+
+  keyCheck.addEventListener('click',async ()=>{
+    const state = active;
+    if (!state || state.busy || state.checkingKey || keyCheck.hidden || sendDialog.open) return;
+    await checkSigningKey(state,Boolean(state.signingCertificate || state.testRequired));
+  },events);
+
   function showSigningTimes(times) {
     sendTimes.replaceChildren();
     for (const [label,value] of [['План подачи на выгрузку',times.plan],['Прибытие на погрузку',times.arrival],['Убытие с погрузки',times.departure]]) {
@@ -1528,6 +1738,7 @@
         updateProgress(state);
         updateRow(state,result);
         if (retry) window.PlanexNotifications?.show({tone:'success',message:'Т1 в Контуре остаётся черновиком. Можно повторить отправку.'});
+        else if (result.sendT1Pending) showError('Контур пока не подтвердил отправку. Через минуту нажмите «Проверить отправку». Пока не отправляйте Т1 повторно.');
         status.focus();
       } catch (problem) {
         if (active===state) showError(problem.message);
@@ -1549,7 +1760,7 @@
     sendPreparation = pending;
     if (direct) {
       pending.draft = {record:state.result.record,revision:state.result.revision,sourceRevision:state.result.sourceRevision,
-        intent:'saveKonturDraft',fields:preparationEdits(state),contractSelection:state.contractSelection};
+        intent:'saveKonturDraft',signAfterSave:true,fields:preparationEdits(state),contractSelection:state.contractSelection};
       pending.times = {plan,arrival,departure};
       showSigningTimes(pending.times);
       sendConfirm.disabled = false;
@@ -1570,7 +1781,8 @@
       sendConfirm.disabled = false;
     } catch (problem) {
       if (active!==state || sendPreparation!==pending) return;
-      sendError.textContent = problem.message;
+      sendError.textContent = (problem.status ? problem.message : 'Не удалось получить Т1. Проверьте связь с ЛК.')
+        +' ЛК не запрашивал подпись. Т1 не отправлен.';
       sendError.hidden = false;
       sendError.focus();
     } finally {
@@ -1594,7 +1806,7 @@
     const state = active;
     const pending = sendPreparation;
     if (!sendDialog.open || !(state?.result?.canSendT1 || state?.result?.canPrepareAndSignT1)
-        || state.busy || !(pending?.data || pending?.draft)
+        || state.busy || state.checkingKey || state.testRequired || !state.signingCertificate || !(pending?.data || pending?.draft)
         || pending.revision!==state.result.revision) return;
     sendError.hidden = true;
     state.busy = sendConfirm.disabled = sendCancel.disabled = true;
@@ -1603,10 +1815,24 @@
     sendLabel.textContent = 'Подписываем Т1…';
     let sending = false;
     const directEdits = pending.draft?.fields;
-    let creatingDraft = Boolean(pending.draft);
+    let localCheck = false;
+    let reachedPlugin = false;
+    let creatingDraft = false;
+    const signer = state.signingCertificate;
     try {
+      sendLabel.textContent = 'Проверяем сертификат…';
+      const {thumbprint} = await getResult(state,{intent:'signingCertificateT1'},pending.controller.signal);
+      if (active!==state || pending!==sendPreparation) return;
+      if (thumbprint.toUpperCase()!==signer.thumbprint.toUpperCase()) {
+        throw keyProblem('Сертификат подписанта изменился. Закройте подтверждение и проверьте подпись снова.');
+      }
+      localCheck = true;
+      await withCertificate(signer.thumbprint,async()=>{});
+      localCheck = false;
+      if (active!==state || !sendDialog.open || pending!==sendPreparation) return;
       if (pending.draft) {
-        sendLabel.textContent = 'Сохраняем черновик…';
+        creatingDraft = true;
+        sendLabel.textContent = 'Проверяем данные Т1…';
         const draft = await getResult(state,pending.draft);
         pending.draft = null;
         if (active!==state) return;
@@ -1626,8 +1852,14 @@
       }
       const {data:prepared,revision} = pending;
       sendLabel.textContent = 'Подписываем Т1…';
+      if (signer.thumbprint.toUpperCase()!==prepared.thumbprint.toUpperCase()) {
+        throw keyProblem('Сертификат подписанта изменился. Закройте подтверждение и проверьте подпись снова.');
+      }
+      reachedPlugin = true;
+      sendLabel.textContent = 'Ждём КриптоПро…';
       const signature = await signT1(prepared);
       if (active!==state || !sendDialog.open) return;
+      reachedPlugin = false;
       sendLabel.textContent = 'Отправляем Т1…';
       sending = true;
       const {form:result} = await getResult(state,{intent:'sendT1',revision,token:prepared.token,signature});
@@ -1639,6 +1871,29 @@
       window.PlanexNotifications?.show({tone:'success',message:'Контур принял Т1. Документ на проверке.'});
     } catch (problem) {
       if (active!==state) return;
+      let message = problem.message;
+      if (sending) {
+        if (problem.code==='etrn_send_pending' || !problem.status || (problem.status>=500 && problem.code!=='etrn_send_stopped')) {
+          message = problem.code==='etrn_send_pending' ? problem.message
+            : 'ЛК не получил подтверждение отправки. Проверьте статус Т1 в Контуре. Пока не отправляйте его повторно.';
+        }
+      } else {
+        if (problem.signingProblem || problem.code==='etrn_certificate' || localCheck || reachedPlugin) {
+          message = problem.code==='etrn_certificate' ? problem.message : cryptoMessage(problem,
+            localCheck ? 'КриптоПро не прочитал ключ. Проверьте токен и повторите проверку.'
+              : 'КриптоПро не создал подпись. Проверьте токен и повторите проверку.');
+          state.signingCertificate = null;
+          if (reachedPlugin) state.testRequired = true;
+          signingStatus(state,message,true);
+        } else if (problem.connectionLost) {
+          message = 'Связь с ЛК прервалась. Обновите карточку и проверьте статус Т1.';
+        }
+        const isPending = problem.code==='etrn_kontur_pending' || (creatingDraft && problem.connectionLost);
+        if (isPending) {
+          message = 'Контур пока не подтвердил создание Т1. Нажмите «Проверить создание» перед повторной попыткой.';
+        }
+        message += reachedPlugin ? ' Подпись не создана. Т1 не отправлен.' : ' ЛК не запрашивал подпись. Т1 не отправлен.';
+      }
       if (sending || creatingDraft || problem.status===409) {
         try {
           const current = await getResult(state);
@@ -1648,28 +1903,33 @@
             sendDialog.close();
             const {changed,target} = reviewSources(state,current,directEdits);
             updateRow(state,current);
-            showError(problem.message+(changed.length ? ' Изменились: '+changed.join(', ')+'.' : ''),target);
+            showError(message+(changed.length ? ' Изменились: '+changed.join(', ')+'.' : ''),target);
             return;
+          }
+          if (sending && current.sendT1Pending) {
+            message = 'Контур пока не подтвердил отправку. Через минуту нажмите «Проверить отправку». Пока не отправляйте Т1 повторно.';
+          } else if (sending && current.canSendT1 && current.revision===pending.revision && !problem.status) {
+            message = 'ЛК пока не видит подтверждения отправки. Обновите карточку и сверьте статус Т1 перед повтором.';
           }
           if (!current.canSendT1 || current.revision!==pending.revision) {
             sendDialog.close();
             if (creatingDraft && current.editable && current.revision===pending.revision) {
-              showError(problem.message,state.inputs.get(problem.field)?.input);
+              showError(message,state.inputs.get(problem.field)?.input);
             } else {
               render(state,current);
               updateRow(state,current);
-              showError(problem.message || 'Обновите статус Т1.');
+              showError(message || 'Обновите статус Т1.');
             }
             return;
           }
         } catch { /* Keep the last confirmed state. */ }
       }
-      sendError.textContent = problem.message || 'КриптоПро не подтвердил подпись Т1.';
+      sendError.textContent = message || 'ЛК не получил результат. Обновите карточку и проверьте статус Т1.';
       sendError.hidden = false;
       sendError.focus();
     } finally {
       state.busy = sendCancel.disabled = false;
-      sendConfirm.disabled = sending || !pending.data;
+      sendConfirm.disabled = sending || !pending.data || !state.signingCertificate;
       sendSpinner.hidden = true;
       sendConfirm.setAttribute('aria-busy','false');
       sendLabel.textContent = 'Подписать и отправить';

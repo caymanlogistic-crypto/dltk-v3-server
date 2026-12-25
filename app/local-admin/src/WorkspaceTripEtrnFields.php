@@ -239,6 +239,32 @@ function workspace_trip_etrn_pair_active(string $field,array $values): bool {
     };
 }
 
+function workspace_trip_etrn_field_message(string $name,string $label): string {
+    $hint=match (true) {
+        str_ends_with($name,'Kpp')=>'КПП должен содержать 9 цифр.',
+        $name==='driverInn'=>'Укажите 12 цифр ИНН водителя.',
+        str_ends_with($name,'Inn')=>'Укажите 10 цифр для организации или 12 цифр для ИП.',
+        str_ends_with($name,'Edo')=>'Скопируйте полный идентификатор участника ЭДО из карточки контрагента.',
+        in_array($name,WORKSPACE_ETRN_SIGNING_TIME_FIELDS,true)=>'Укажите дату и время.',
+        str_ends_with($name,'Date')=>'Укажите дату в формате ДД.ММ.ГГГГ.',
+        in_array($name,['gross','net'],true)=>'Укажите массу в килограммах. После запятой допустимо до трёх цифр.',
+        in_array($name,['cargoPlaces','loadingPlaces'],true)=>'Укажите целое число от 1 до 9999.',
+        in_array($name,WORKSPACE_ETRN_PHONE_FIELDS,true)=>'Укажите телефон с кодом страны. Допустимы цифры, пробелы, скобки и дефисы.',
+        in_array($name,['driver','signer'],true)=>'Укажите фамилию, имя и отчество, если оно есть.',
+        in_array($name,['driverLicenseSeries','driverLicenseNumber'],true)=>'Укажите до 20 символов. Допустимы буквы, цифры, пробелы и дефис.',
+        str_ends_with($name,'Zip')=>'Укажите 6 цифр почтового индекса.',
+        str_ends_with($name,'Region')=>'Укажите две цифры кода региона.',
+        str_ends_with($name,'AddressCode')=>'Выберите адрес из списка и нажмите «Подобрать и проверить».',
+        in_array($name,['origin','destination'],true)=>'Укажите адрес одной строкой, без телефонов и контактов.',
+        $name==='containerCode'=>'Укажите две заглавные латинские буквы или цифры.',
+        $name==='loadingTimezone'=>'Укажите смещение от +02:00 до +12:00 с целым числом часов.',
+        in_array($name,['vehicleCapacity','trailerCapacity','vehicleMaxWeight','trailerMaxWeight'],true)
+            =>'Допустимо до трёх цифр перед запятой и до двух после неё.',
+        default=>'Выберите значение из списка.',
+    };
+    return 'Проверьте поле «'.$label.'». '.$hint;
+}
+
 function workspace_trip_etrn_validate_field(string $name,string $value): string {
     if ($value==='') return $value;
     $valid=match ($name) {
@@ -251,7 +277,10 @@ function workspace_trip_etrn_validate_field(string $name,string $value): string 
         'forwarder'=>in_array($value,['Да','Нет'],true),
         default=>true,
     };
-    if (!$valid) throw new ApiError('etrn_field','Проверьте поле «'.(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS)[$name][0].'».',422,['field'=>$name]);
+    if (!$valid) {
+        $label=(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS)[$name][0];
+        throw new ApiError('etrn_field',workspace_trip_etrn_field_message($name,$label),422,['field'=>$name]);
+    }
     return $value;
 }
 
@@ -317,13 +346,14 @@ function workspace_trip_etrn_signing_time_errors(array $fields): array {
     foreach (WORKSPACE_ETRN_SIGNING_TIME_FIELDS as $name) {
         $time=workspace_trip_etrn_loading_timestamp($fields[$name]??'');
         if ($time===null) {
-            $errors[$name]='Заполните дату и время в блоке «Время погрузки».';
+            $label=(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS)[$name][0];
+            $errors[$name]='В блоке «Время погрузки» укажите дату и время в поле «'.$label.'».';
             continue;
         }
         $times[$name]=$time;
     }
     if (isset($times['loadingArrival'],$times['loadingDeparture']) && $times['loadingDeparture']<$times['loadingArrival']) {
-        $errors['loadingDeparture']='Убытие с погрузки раньше прибытия.';
+        $errors['loadingDeparture']='Убытие с погрузки раньше прибытия. Проверьте обе даты и время.';
     }
     return $errors;
 }
