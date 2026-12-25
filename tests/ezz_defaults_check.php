@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../app/local-admin/src/WorkspaceEzz.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceCatalogs.php';
 require_once __DIR__.'/../app/local-admin/src/WorkspaceGridPreferences.php';
+require_once __DIR__.'/../app/local-admin/src/WorkspaceVitrineCatalogLinks.php';
 
 function ezz_defaults_assert(bool $passed,string $message): void {
     if (!$passed) throw new RuntimeException($message);
@@ -170,6 +171,21 @@ $carrierOrganization=['OrganizationType'=>'Juridical','Inn'=>$carrierReady['carr
 $titleXml=new DOMDocument();
 $titleXml->loadXML(workspace_ezz_diadoc_xml($carrierReady,$carrierOrganization));
 $titleXPath=new DOMXPath($titleXml);
+$cache=[];
+foreach (['1256','1 256',"1\u{00A0}256","1\u{202F}256"] as $places) {
+    $initial=workspace_ezz_initial_fields(['slug'=>'fixture'],[],['values'=>['AJ'=>$places]],[],[],$cache);
+    ezz_defaults_assert($initial['cargoPlaces']==='1256','Prefill a single grouped count from AJ.');
+    $fields=workspace_ezz_clean_fields(array_replace($carrierReady,['cargoPlaces'=>$initial['cargoPlaces']]),2);
+    $xml=new DOMDocument();
+    $xml->loadXML(workspace_ezz_diadoc_xml($fields,$carrierOrganization));
+    ezz_defaults_assert(workspace_ezz_readiness($fields)===100
+        && (new DOMXPath($xml))->evaluate('string(//Cargo/@PlaceCount)')==='1256',
+        'The locally generated T1 must contain the entire count from AJ.');
+}
+foreach (['','0','0 000','1 25','12 56','1  256','1+256','1,256','10 000','10000',"1\n256",'1256 палет'] as $places) {
+    $initial=workspace_ezz_initial_fields(['slug'=>'fixture'],[],['values'=>['AJ'=>$places]],[],[],$cache);
+    ezz_defaults_assert($initial['cargoPlaces']==='','Do not combine ambiguous, zero or oversized quantities in AJ.');
+}
 ezz_defaults_assert($titleXPath->evaluate('string(//Carrier/OrganizationDetails/Phones/Phone)')==='Не указан',
     'The carrier phone is represented by the agreed value in the locally generated title.');
 ezz_defaults_assert($titleXPath->evaluate('string(//TransportContract/@DocumentName)')==='Договор перевозки',

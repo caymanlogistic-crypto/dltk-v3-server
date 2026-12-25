@@ -445,6 +445,9 @@ function workspace_ezz_initial_fields(array $table,array $trip,array $row,array 
     $values=$row['values']??[];
     $weights=(string)($values['AI']??'');
     $places=trim((string)($values['AJ']??''));
+    if (preg_match('/^([1-9])[ \x{00A0}\x{202F}]([0-9]{3})$/uD',$places,$grouped)) {
+        $places=$grouped[1].$grouped[2];
+    }
     $type=trim((string)($values['I']??''));
     $container=vitrine_container_input((string)($values['H']??''));
     $slotStart=workspace_ezz_slot_start((string)($values['C']??''));
