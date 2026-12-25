@@ -7,13 +7,14 @@ const WORKSPACE_RECEIVABLES_LIMIT_PREFIX='analytics-receivable-limit:';
 const WORKSPACE_RECEIVABLES_BLOCK_PREFIX='analytics-receivable-block:';
 
 function workspace_receivables_snapshot(?string $party=null): array {
+    $prefix=onec_data_schema_prefix();
     $partyFilter=$party===null ? '' : ' AND counterparty_key=?';
     try {
         $rows=wquery("SELECT report.updated_at,debt.counterparty_key,debt.amount
-            FROM onec_receivable_reports report
+            FROM {$prefix}onec_receivable_reports report
             LEFT JOIN (
                 SELECT counterparty_key,SUM(debit_minor) AS amount
-                FROM onec_receivable_rows WHERE report_key='latest'$partyFilter GROUP BY counterparty_key
+                FROM {$prefix}onec_receivable_rows WHERE report_key='latest'$partyFilter GROUP BY counterparty_key
             ) debt ON TRUE
             WHERE report.report_key='latest'",$party===null ? [] : [$party])->fetchAll();
     } catch (PDOException $error) {
@@ -50,10 +51,11 @@ function workspace_receivables_limit_state(?int $debt,?int $limit,bool $manual):
 }
 
 function workspace_receivables_parties(array $keys,string $search): array {
+    $prefix=onec_data_schema_prefix();
     $select="SELECT ref_key,
         JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Description')) AS name,
         JSON_UNQUOTE(JSON_EXTRACT(payload,'$.\"ИНН\"')) AS inn
-        FROM onec_data_records WHERE resource='counterparties'";
+        FROM {$prefix}onec_data_records WHERE resource='counterparties'";
     $parties=[];
     if ($search!=='') {
         $match="LOCATE(?,LOWER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Description')),'')))>0
@@ -129,7 +131,7 @@ function workspace_receivables_table(array $query): array {
     };
     $table=workspace_analytics_table('Дебиторка и лимиты',['Клиент','Долг','Лимит','Остаток'],$rows,'',[1,2,3],[
         'Итого · клиентов: '.count($rows),
-        $ready ? workspace_analytics_money($debtTotal) : null,
+        $ready ? workspace_trip_amount_label($debtTotal).' ₽' : null,
         $configured ? workspace_analytics_money($limitTotal) : null,
         $ready && $configured ? workspace_analytics_money($remainingTotal) : null,
     ],clientCountColumn:1);
@@ -140,7 +142,7 @@ function workspace_receivables_table(array $query): array {
     return $table+[
         'receivablesSearch'=>$search,'emptyMessage'=>$emptyMessage,
         'receivablesUpdatedAt'=>$ready ? workspace_analytics_event_time($snapshot['updated_at'])->format('d.m.Y H:i') : null,
-        'receivablesTotal'=>$ready ? workspace_analytics_money(array_sum($debts)) : null,
+        'receivablesTotal'=>$ready ? workspace_trip_amount_label(array_sum($debts)).' ₽' : null,
     ];
 }
 
@@ -186,10 +188,9 @@ function workspace_receivables_save_limit(array $body): array {
         $beforeBlock=wquery('SELECT value FROM workspace_meta WHERE `key`=?',[$blockKey])->fetchColumn()==='true';
         $limit=$changeAmount ? $requestedLimit : $before;
         $afterBlock=$block??$beforeBlock;
-        $name=wquery("SELECT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Description')) FROM onec_data_records
-            WHERE resource='counterparties' AND ref_key=?",[$party])->fetchColumn();
+        $counterparty=workspace_receivables_parties([$party],'')[$party]??null;
         [$snapshot,$debts]=workspace_receivables_snapshot($party);
-        if ($name===false && $before===null && !$beforeBlock && !array_key_exists($party,$debts)) {
+        if ($counterparty===null && $before===null && !$beforeBlock && !array_key_exists($party,$debts)) {
             throw new ApiError('analytics_receivable_client','Контрагент 1С не найден.',404);
         }
         $debt=($snapshot['updated_at']??null)!==null ? ($debts[$party]??0) : null;
@@ -216,7 +217,7 @@ function workspace_receivables_save_limit(array $body): array {
             }
         }
         if ($before!==$limit || $beforeBlock!==$afterBlock) {
-            $context=['counterparty'=>$party,'client'=>$name ?: $party];
+            $context=['counterparty'=>$party,'client'=>($counterparty['name']??null) ?: $party];
             workspace_audit(['category'=>'management','label'=>'Лимит дебиторской задолженности','action'=>'edit',
                 'before'=>$context+['amountMinor'=>$before,'blocked'=>$beforeBlock],
                 'after'=>$context+['amountMinor'=>$limit,'blocked'=>$afterBlock]]);
