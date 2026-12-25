@@ -20,6 +20,12 @@
       </section>
     </div>
     <footer class="modal-foot">
+      <div data-etrn-key-panel hidden>
+        <small class="cell-muted" id="trip-etrn-key-status" data-etrn-key-status role="status" aria-live="polite"></small>
+        <small class="cell-muted" data-etrn-time-hint hidden></small>
+        <button type="button" class="btn btn-secondary" data-etrn-key-check aria-describedby="trip-etrn-key-status"
+                title="КриптоПро подпишет тестовый текст на этом компьютере. ЭТрН не отправляется. Возможно, потребуется ПИН-код.">Проверить подпись</button>
+      </div>
       <small id="trip-etrn-draft-readiness" class="cell-muted" data-etrn-draft-readiness role="status" hidden></small>
       <div class="vitrine-transport-actions">
         <button type="button" class="btn btn-secondary" data-cell-history-close autofocus>Закрыть</button>

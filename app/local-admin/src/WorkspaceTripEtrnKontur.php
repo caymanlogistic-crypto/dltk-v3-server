@@ -119,11 +119,33 @@ function workspace_trip_etrn_kontur_bind(array $doc,array $input,array $saved): 
     });
 }
 
+function workspace_trip_etrn_kontur_draft_error(string $stage,IntegrationServiceError $error): ApiError {
+    $service=in_array($stage,['sender','generate'],true) ? 'Диадок' : 'Контур.Логистика';
+    $action=match ($stage) {
+        'sender'=>'проверить отправителя в Диадоке',
+        'generate'=>'сформировать Т1 в Диадоке',
+        'save'=>'сохранить черновик Т1 в Контур.Логистике',
+        default=>'проверить организацию в Контур.Логистике',
+    };
+    $status=$error->httpStatus;
+    $message=match (true) {
+        in_array($error->kind,['configuration','disabled'],true)=>"Попросите администратора проверить подключение к сервису «$service».",
+        in_array($status,[401,403],true) || $status===null && $error->kind==='credentials'=>
+            "Не удалось $action. Попросите администратора проверить доступ к сервису «$service».",
+        $status===429=>"Сервис «$service» ограничил частоту запросов. Повторите попытку позже.",
+        $status===400 && $stage==='generate'=>'Диадок отклонил запрос на формирование Т1. Сверьте реквизиты накладной.',
+        $status===400 && $stage==='save'=>'Контур.Логистика отклонила запрос на сохранение Т1. Сверьте реквизиты накладной.',
+        default=>"Не удалось $action. Повторите попытку позже.",
+    };
+    return new ApiError('etrn_kontur',$message,$status===400 && in_array($stage,['save','generate'],true) ? 422 : 503,['reopened'=>true]);
+}
+
 function workspace_trip_etrn_kontur_complete(array $doc,array $table,array $record,
     ?callable $diadocRequest=null,?callable $konturRequest=null): void {
     $input=json_decode($doc['document_input'],true,64,JSON_THROW_ON_ERROR);
     $attempted=isset($input['konturAttempt']);
     $firstAttempt=false;
+    $stage='organization';
     if (!$attempted && !workspace_trip_etrn_kontur_enabled()) {
         throw new ApiError('etrn_kontur_disabled','Создание черновиков в Контур.Логистике отключено.',409);
     }
@@ -167,11 +189,16 @@ function workspace_trip_etrn_kontur_complete(array $doc,array $table,array $reco
         }
         $diadocRequest??=workspace_trip_etrn_diadoc_transport();
         $senderId=$input['fields']['consignorEdo']??'';
+        $stage='sender';
         $sender=$diadocRequest('/GetOrganization',['boxId'=>$box]);
-        if (($sender['Inn']??null)!==$identity['inn'] || $senderId==='' || strcasecmp((string)($sender['FnsParticipantId']??''),$senderId)!==0) {
+        if (empty($sender['Inn']) || !is_string($sender['FnsParticipantId']??null) || $sender['FnsParticipantId']==='') {
+            throw new IntegrationServiceError('response','Диадок не подтвердил отправителя.');
+        }
+        if ($sender['Inn']!==$identity['inn'] || $senderId==='' || strcasecmp($sender['FnsParticipantId'],$senderId)!==0) {
             throw new ApiError('etrn_kontur_title','ID ЭДО отправителя должен соответствовать рабочему ящику ДЛТК.',422,['field'=>'consignorEdo']);
         }
         $xml=workspace_trip_etrn_diadoc_observers($diadocRequest,$input['diadocXml'],$input['observerParties']??[]);
+        $stage='generate';
         $generated=workspace_trip_etrn_diadoc_generate($diadocRequest,$box,$xml,!empty($input['diadocPartial']));
         $submission=workspace_trip_etrn_kontur_submission($generated,$senderId,$identity['inn'],$doc['operation_id']);
         $fresh=workspace_trip_etrn_record($table,(int)$record['id'],true);
@@ -183,17 +210,13 @@ function workspace_trip_etrn_kontur_complete(array $doc,array $table,array $reco
         wquery('UPDATE trip_etrn_drafts SET document_input=? WHERE record_id=? AND operation_id=? AND phase=\'pending\'',
             [wjson($input),$doc['record_id'],$doc['operation_id']]);
         $attempted=$firstAttempt=true;
+        $stage='save';
         $saved=workspace_trip_etrn_kontur_parse_saved($konturRequest('save',$submission));
         workspace_trip_etrn_kontur_bind($doc,$input,$saved);
     } catch (IntegrationServiceError $error) {
         if (!$attempted || ($firstAttempt && in_array($error->httpStatus,[400,401,403,429],true))) {
             workspace_trip_etrn_diadoc_return_to_local($doc,$input);
-            $message=match($error->httpStatus) {
-                400=>'Контур отклонил реквизиты Т1. Черновик сохранён в ЛК.',
-                401,403=>'Контур отклонил доступ к созданию Т1. Черновик сохранён в ЛК.',
-                default=>'Сервис Контур недоступен. Черновик сохранён в ЛК.',
-            };
-            throw new ApiError('etrn_kontur',$message,$error->httpStatus===400 ? 422 : 503,['reopened'=>true]);
+            throw workspace_trip_etrn_kontur_draft_error($stage,$error);
         }
         throw new ApiError('etrn_kontur_pending',
             'Контур.Логистика ещё не подтвердила сохранение. Проверьте накладную в разделе «На подпись».',503,['reopened'=>true]);

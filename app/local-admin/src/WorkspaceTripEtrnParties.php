@@ -18,14 +18,18 @@ function workspace_trip_etrn_dadata_kpp(array $companies,string $inn): string {
     return count($values)===1 ? (string)array_key_first($values) : '';
 }
 
+function workspace_trip_etrn_participant_id_valid(mixed $id,string $operator): bool {
+    return is_string($id) && preg_match('/^2[A-Z0-9]{2}-?[A-Z0-9][A-Z0-9@.\-]{0,155}$/iD',$id)
+        && ($operator==='' || strtoupper(substr($id,0,3))===$operator);
+}
+
 function workspace_trip_etrn_participant_ids(array $participants,string $inn,string $kpp,string $operator): array {
     $ids=[];
     foreach ($participants as $party) {
         if (($party['Inn']??null)!==$inn || ($kpp!=='' && ($party['Kpp']??null)!==$kpp)
             || ($party['IsActive']??true)!==true || ($party['IsTest']??false)!==false) continue;
         $id=$party['FnsParticipantId']??'';
-        if (!is_string($id) || !preg_match('/^2[A-Z0-9]{2}-?[A-Z0-9][A-Z0-9@.\-]{0,155}$/iD',$id)) continue;
-        if ($operator!=='' && strtoupper(substr($id,0,3))!==$operator) continue;
+        if (!workspace_trip_etrn_participant_id_valid($id,$operator)) continue;
         $ids[strtoupper($id)]=$id;
     }
     return array_values($ids);

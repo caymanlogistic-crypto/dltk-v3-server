@@ -12,6 +12,29 @@ function expect_etrn(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+foreach (['driverInn'=>'12 цифр','carrierKpp'=>'9 цифр','destinationZip'=>'6 цифр','loadingArrival'=>'дату и время'] as $name=>$expectation) {
+    try {
+        workspace_trip_etrn_validate_draft_field($name,'?');
+        throw new RuntimeException('Invalid field accepted: '.$name);
+    } catch (ApiError $problem) {
+        expect_etrn(($problem->details['field']??null)===$name && str_contains($problem->publicMessage,$expectation),
+            'An invalid field must include its label, hint and focus target: '.$name);
+    }
+}
+foreach (WORKSPACE_ETRN_SIGNING_TIME_FIELDS as $name) {
+    $labels=WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS;
+    expect_etrn(str_contains(workspace_trip_etrn_signing_time_errors([])[$name],$labels[$name][0]),'Name each missing loading time.');
+}
+foreach ([401=>'вход',403=>'права',429=>'запрос',503=>'позже'] as $status=>$expected) {
+    $problem=new IntegrationServiceError('network','hidden fixture data',$status);
+    $notice=workspace_trip_etrn_profile_problem($problem);
+    expect_etrn(str_contains($notice,$expected) && !str_contains($notice,'fixture'),'Certificate lookup hint '.$status);
+}
+foreach ([400,401,402,403,404,409,422,429,503] as $status) {
+    $notice=workspace_trip_etrn_kontur_send_error(new IntegrationServiceError('network','hidden fixture data',$status));
+    expect_etrn(!str_contains($notice,'ЭЗЗ') && !str_contains($notice,'fixture'),'Send T1 without leaking EZZ or transport debug output.');
+}
+
 $signedFields=['loadingPlan'=>'2026-12-22T09:15','driverLicenseNumber'=>'123456','redirectPhone'=>''];
 expect_etrn(workspace_trip_etrn_kontur_signing_restricted($signedFields,['loadingPlan'=>[]],false),
     'Signing cannot return a draft containing a hidden driver license number.');

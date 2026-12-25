@@ -283,6 +283,53 @@ try {
 } catch (ApiError $error) {
     expect_draft($error->publicCode==='etrn_observer','Refuse to silently omit the observer from an unavailable entry');
 }
+$namedObserver=['label'=>'Учебный филиал']+$observer;
+$observerError=static function(callable $lookup,array $details,int $status=422) use ($xml): string {
+    try {
+        workspace_trip_etrn_diadoc_observers($lookup,$xml,[$details]);
+        throw new RuntimeException('An observer with unresolved details was accepted');
+    } catch (ApiError $error) {
+        expect_draft($error->publicCode==='etrn_observer' && $error->httpStatus===$status
+            && str_contains($error->publicMessage,$details['label']),'Identify the observer and preserve the error type');
+        return $error->publicMessage;
+    }
+};
+foreach ([
+    [[],['inn'=>''],'ИНН'],
+    [[],['participantId'=>''],'не нашёл'],
+    [[$otherObserverOrg],[],'ID ЭДО'],
+    [[$observerOrg],['operatorCode'=>'2BM'],'оператора'],
+    [[['IsActive'=>false]+$observerOrg,$otherObserverOrg],[],'неактивные'],
+    [[['Boxes'=>[]]+$observerOrg],[],'не подтвердил ящик'],
+    [[$observerOrg,$otherObserverOrg],['participantId'=>''],'несколько'],
+] as [$candidates,$overrides,$expected]) {
+    $diagnostic=$observerError($observerLookup($candidates,$tax),$overrides+$namedObserver);
+    expect_draft(str_contains($diagnostic,$expected),'Distinguish observer lookup failures: '.$expected);
+}
+$differentBranch=['Kpp'=>'770009001']+$observerOrg;
+$byParticipant=static fn(array $organization): callable=>
+    static function(string $path,array $query) use ($tax,$organization,$observer): array {
+        if ($path==='/GetOrganizationsByInnKpp' && $query===$tax) return ['Organizations'=>[]];
+        expect_draft($path==='/GetOrganization' && $query===['fnsParticipantId'=>$observer['participantId']],
+            'Only look up the saved ID after no tax match');
+        return $organization;
+    };
+$diagnostic=$observerError($byParticipant($differentBranch),$namedObserver);
+expect_draft(str_contains($diagnostic,'Проверьте КПП') && str_contains($diagnostic,$observer['kpp'])
+    && str_contains($diagnostic,$differentBranch['Kpp']),'Show both branch codes without rerouting the title');
+foreach ([['Inn'=>'7700000099'],['FnsParticipantId'=>'2AB-OTHER'],['IsActive'=>false],['IsActive'=>null],
+    ['IsTest'=>true],['Kpp'=>'unexpected'],['Kpp'=>$observer['kpp']]] as $override) {
+    $diagnostic=$observerError($byParticipant($override+$differentBranch),$namedObserver);
+    expect_draft(str_contains($diagnostic,'не нашёл') && !str_contains($diagnostic,$differentBranch['Kpp']),
+        'Withhold a branch correction for unconfirmed identities');
+}
+$diagnostic=$observerError(static fn()=>throw new IntegrationServiceError('upstream','private',500),$namedObserver,503);
+expect_draft(str_contains($diagnostic,'Диадоке') && !str_contains($diagnostic,'private'),'Safe observer service failure');
+foreach (['organization'=>'Контур.Логистике','sender'=>'отправителя в Диадоке','generate'=>'Диадок','save'=>'Контур.Логистика'] as $stage=>$text) {
+    $error=workspace_trip_etrn_kontur_draft_error($stage,new IntegrationServiceError('credentials','private',400,'raw'));
+    expect_draft(str_contains($error->publicMessage,$text) && !preg_match('/private|raw|Черновик сохранён|доступ/',$error->publicMessage),
+        'Describe only the failed stage even when HTTP 400 has kind credentials');
+}
 $legacyObserver=['inn'=>$observer['inn'],'operator'=>''];
 expect_draft(str_contains(workspace_trip_etrn_diadoc_observers(
     $observerLookup([$observerOrg],['inn'=>$observer['inn']]),$xml,[$legacyObserver]),$observerOrg['FnsParticipantId']),
