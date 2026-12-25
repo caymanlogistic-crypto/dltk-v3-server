@@ -1282,6 +1282,38 @@ expect_etrn(workspace_trip_etrn_repeat_mirror_stage($linked,$providerRecord,$t1)
     'A matching locked provider record confirms refusal');
 $providerDetail['docflow']['titles'][0]['id']=$t3;
 $providerRecord['detail']=wjson($providerDetail);
+$receiptEvent=['id'=>$t1,'title'=>'Т1','actor'=>'Грузоотправитель','status'=>'verifying','at'=>'2026-12-24T06:59:59Z'];
+$receipt=['state'=>'r-consignor-signed','sourceAt'=>'2026-12-24T06:59:50Z','transportationId'=>$transportation,
+    'initialTitleId'=>$t1,'currentTitles'=>[$receiptEvent],'titles'=>[$receiptEvent]];
+$flow=$providerDetail;
+$flow['docflow']['titles'][0]['createdAt']='2026-12-24T06:59:58Z';
+$binding=$linked+['konturDraftBound'=>true];
+$signed=workspace_trip_etrn_from_kontur($flow,$binding,$providerRecord);
+$accepted=workspace_trip_etrn_confirmed_snapshot($signed,$receipt,$linked);
+expect_etrn($accepted['initialTitleId']===$t3 && workspace_trip_etrn_status($accepted)['code']==='reception-rejected'
+    && array_column($accepted['titles'],'status')===['verifying','sent'],
+    'A unique signed T1 can supersede a local receipt before the send response arrives');
+expect_etrn(workspace_trip_etrn_confirmed_snapshot($signed,$receipt)===$receipt
+    && workspace_trip_etrn_confirmed_snapshot($signed,$accepted,$linked)===$accepted,
+    'Require a validated submission binding and keep event history stable on refresh');
+foreach ([
+    ['transportationId'=>$t1], ['updatedAt'=>'2026-12-24T06:59:49Z'], ['updatedAt'=>$receipt['sourceAt']],
+    ['unconfirmed'=>true], ['currentTitles'=>[]], ['currentTitles'=>[$receiptEvent,$signed['titles'][0]]],
+] as $conflict) {
+    expect_etrn(workspace_trip_etrn_confirmed_snapshot(array_replace($signed,$conflict),$receipt,$linked)===$receipt,
+        'Reject stale, foreign, ambiguous or unconfirmed evidence without changing the saved receipt');
+}
+expect_etrn(workspace_trip_etrn_confirmed_snapshot($signed,$receipt,array_replace($linked,['title_id'=>$t3]))===$receipt,
+    'A receipt belonging to another send cannot be promoted');
+$invalid=$flow;
+$invalid['docflow']['titles'][0]['status']='invalidSignature';
+$failed=workspace_trip_etrn_from_kontur($invalid,$binding,$providerRecord);
+expect_etrn(workspace_trip_etrn_status(workspace_trip_etrn_confirmed_snapshot($failed,$receipt,$linked))['code']==='signature-error',
+    'A rejected signature must also leave pending verification');
+$flow['docflow']['titles'][]=array_replace($flow['docflow']['titles'][0],['id'=>$transportation]);
+expect_etrn(workspace_trip_etrn_from_kontur($flow,$binding,$providerRecord)===null
+    && workspace_trip_etrn_from_kontur($providerDetail,$linked,$providerRecord)===null,
+    'Only one eligible provider T1 can reconcile a receipt');
 expect_etrn(workspace_trip_etrn_repeat_mirror_stage($linked,$providerRecord,$t1)===null,
     'An older refusal cannot confirm repeat after the provider initial title changes');
 expect_etrn(workspace_trip_etrn_repeat_mirror_stage($linked,$providerRecord,$t3)['code']==='reception-rejected',

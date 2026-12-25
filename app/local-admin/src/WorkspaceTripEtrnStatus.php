@@ -74,7 +74,40 @@ function workspace_trip_etrn_event_key(array $event): string {
         : implode('|',[$event['title'],$event['actor'],$event['at']??'',$event['status']]);
 }
 
-function workspace_trip_etrn_confirmed_snapshot(array $snapshot,?array $previous): array {
+// The send receipt can identify the submission, while the subsequent docflow identifies the actual T1.
+// Only the local, pending signature check can make this transition. The confirmed mirror stays bound to its T1.
+function workspace_trip_etrn_submission_history(array $doc,array $saved,array $incoming): ?array {
+    $id=$saved['initialTitleId']??null;
+    $current=$saved['currentTitles']??[];
+    if (($saved['state']??'')!=='r-consignor-signed' || !array_key_exists('sourceAt',$saved)
+        || ($saved['transportationId']??null)!==$doc['transportation_id'] || $id!==$doc['title_id']
+        || ($incoming['transportationId']??null)!==$doc['transportation_id'] || !workspace_trip_etrn_uuid($incoming['initialTitleId'])
+        || !empty($incoming['unconfirmed']) || count($current)!==1 || ($current[0]['title']??null)!=='Т1'
+        || ($current[0]['status']??null)!=='verifying' || ($current[0]['id']??null)!==$id) return null;
+
+    $initial=array_values(array_filter($incoming['currentTitles']??$incoming['titles'],static fn(array $t): bool=>$t['title']==='Т1'));
+    if (count($initial)!==1 || $initial[0]['id']!==$incoming['initialTitleId']
+        || !in_array($initial[0]['status'],['sent','signature-error'],true)) return null;
+
+    // Merge the local stages with the same provider stages only for display.
+    // A signature can already be confirmed by the time the send response arrives.
+    $draftId=$incoming['initialTitleId'];
+    foreach ($incoming['titles'] as $event) {
+        if ($event['title']==='Т1' && $event['status']==='draft') $draftId=$event['id']??$draftId;
+    }
+    $history=$saved['titles']??[];
+    foreach ($history as &$event) {
+        if ($event['title']!=='Т1' || !in_array($event['status'],['draft','verifying'],true)) continue;
+        $event['id']=$event['status']==='draft' ? $draftId : $incoming['initialTitleId'];
+        if ($event['status']==='verifying' && isset($initial[0]['at'],$event['at'])
+            && new DateTimeImmutable($initial[0]['at'])<new DateTimeImmutable($event['at'])) {
+            $event['at']=$initial[0]['at'];
+        }
+    }
+    return $history;
+}
+
+function workspace_trip_etrn_confirmed_snapshot(array $snapshot,?array $previous,?array $submission=null): array {
     if (!$previous) return $snapshot;
     if (isset($snapshot['transportationId'],$previous['transportationId'])
         && $snapshot['transportationId']!==$previous['transportationId']) return $previous;
@@ -91,12 +124,16 @@ function workspace_trip_etrn_confirmed_snapshot(array $snapshot,?array $previous
         && isset($snapshot['transportationId'],$previous['transportationId'])
         && $code!==$previousCode && $previousCode!=='observed') return $previous;
 
+    $history=$previous['titles']??[];
     if ($previousCode!=='draft' && isset($snapshot['initialTitleId'],$previous['initialTitleId'])
-        && $snapshot['initialTitleId']!==$previous['initialTitleId']) return $previous;
+        && $snapshot['initialTitleId']!==$previous['initialTitleId']) {
+        $history=$submission ? workspace_trip_etrn_submission_history($submission,$previous,$snapshot) : null;
+        if ($history===null) return $previous;
+    }
 
     $snapshot['currentTitles']=$snapshot['currentTitles']??$snapshot['titles']??[];
     $events=[];
-    foreach (array_merge($previous['titles']??[],$snapshot['titles']??[]) as $event) {
+    foreach (array_merge($history,$snapshot['titles']??[]) as $event) {
         $key=workspace_trip_etrn_event_key($event);
         // Keep when this stage was first seen, even when the provider later repeats the event.
         $events[$key]=isset($events[$key]) ? array_replace($event,['at'=>$events[$key]['at']??$event['at']??null]) : $event;
