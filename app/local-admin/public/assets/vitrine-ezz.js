@@ -231,7 +231,7 @@
 
   function showState(dialog, model, opening = false) {
     const control = controls.get(dialog);
-    const showHistoryStatus = !model.editable && !model.pendingRemote && !model.pendingSend
+    const showHistoryStatus = !model.reconciliation && !model.editable && !model.pendingRemote && !model.pendingSend
       && ['accepted','sent','discrepancy'].includes(model.statusCode) && model.history.length > 0;
     const label = model.statusCode!=='discrepancy' && (model.state || model.pendingRemote) ? model.label : '';
     const link = dialog.querySelector('[data-ezz-provider]');
@@ -260,7 +260,9 @@
       setStatus(dialog, message, inline ? detail : '');
     }
     showGridState(model);
-    dialog.querySelector('[data-ezz-repeat]').hidden = !model.repeatToken;
+    const repeat = dialog.querySelector('[data-ezz-repeat]');
+    repeat.hidden = !model.repeatToken;
+    repeat.textContent = model.reconciliation ? 'Оформить замену' : 'Повторная отправка';
     const rollback = dialog.querySelector('[data-ezz-rollback]');
     rollback.hidden = !model.canRollback || Boolean(control.confirmSend);
     rollback.textContent = control.confirmRollback ? 'Подтвердить удаление' : (model.pendingSend ? 'Отменить черновик' : 'Откатить черновик');
@@ -473,6 +475,42 @@
     });
   }
 
+  function renderComparison(dialog, model) {
+    const review = model.reconciliation;
+    const section = dialog.querySelector('[data-ezz-compare-template]').content.firstElementChild.cloneNode(true);
+    dialog.querySelector('[data-ezz-fields]').append(section);
+    const table = section.querySelector('table');
+    const header = table.tHead.insertRow();
+    const heading = (row, label, scope) => {
+      const th = document.createElement('th');
+      th.scope = scope;
+      th.textContent = label;
+      row.append(th);
+      return th;
+    };
+    heading(header,'Данные','col');
+    heading(header,'Рейс №' + model.rowNumber,'col');
+    for (const doc of review.documents) heading(header,doc.active ? 'Актуальная · ' + doc.number : doc.number,'col');
+    const addRow = (label, current, getValue, field) => {
+      const row = table.tBodies[0].insertRow();
+      heading(row,label,'row');
+      row.insertCell().textContent = current || '—';
+      for (const doc of review.documents) {
+        const cell = row.insertCell();
+        const value = getValue(doc);
+        cell.textContent = value || 'Нет данных';
+        if (doc.different.includes(field)) cell.dataset.ezzHistoryDiscrepancy = '';
+      }
+    };
+    addRow('Статус','',doc => doc.status);
+    addRow('Отправлена, МСК','',doc => doc.issuedAt ? eventTime.format(new Date(doc.issuedAt)) : '');
+    addRow('Источник назначения','Текущий рейс',doc => doc.fromTrip ? 'Рейс при отправке'
+      : doc.values.driver || doc.values.tractor ? 'Ответ перевозчика' : 'Нет сведений о назначении');
+    for (const [field,label] of Object.entries(review.labels)) {
+      addRow(label,review.current[field],doc => doc.values[field],field);
+    }
+  }
+
   function renderFields(dialog, model) {
     const host = dialog.querySelector('[data-ezz-fields]');
     const control = controls.get(dialog);
@@ -486,6 +524,10 @@
     sections.clear();
     fieldHelp.get(dialog).helper.close();
     host.replaceChildren();
+    if (model.reconciliation) {
+      renderComparison(dialog,model);
+      return;
+    }
     for (const definition of model.fields) {
       const {key, group, label, type, max, required, options} = definition;
       const value = fieldValue(model.data, key);
@@ -747,7 +789,7 @@
       try {
         const checkDuplicate = control.checkDuplicate;
         const result = await request(dialog.dataset.endpoint, {recordId:control.id, action:'validatePreview',
-          data:readFields(control), checkDuplicate});
+          data:readFields(control), checkDuplicate, repeat:control.model.repeatPreparation ? control.model.replacementToken : undefined});
         if (!isCurrent()) return;
         control.validationGroups.clear();
         control.validationFailed=false;
@@ -858,7 +900,8 @@
     }
     if (latest.replacementNumber && !control.numberEdited) data.number=latest.replacementNumber;
     if (data.number!==enteredNumber || data.number!==latest.data.number || data.shipperBox!==latest.data.shipperBox) {
-      const checked=await request(dialog.dataset.endpoint,{recordId:control.id,action:'validatePreview',data,checkDuplicate:true});
+      const checked=await request(dialog.dataset.endpoint,{recordId:control.id,action:'validatePreview',data,checkDuplicate:true,
+        repeat:control.model.repeatPreparation ? control.model.replacementToken : undefined});
       if (control.validationRevision!==validationRevision) throw new Error('Поля изменились. Обновите данные рейса ещё раз.');
       latest.duplicate=checked.duplicate;
     }
@@ -1173,6 +1216,7 @@
         || Boolean(model.pendingSend)!==Boolean(control.model.pendingSend)
         || Boolean(model.remoteReview)!==Boolean(control.model.remoteReview)
         || model.repeatToken!==control.model.repeatToken
+        || model.reconciliation?.token!==control.model.reconciliation?.token
         || (control.awaitingSave && model.revision > control.model.revision)) {
         control.awaitingSave = false;
         render(dialog, model);
@@ -1416,7 +1460,7 @@
     if (form.matches('[data-ezz-form]')) {
       event.preventDefault();
       const dialog = form.closest('dialog');
-      if (dialog?.open) save(dialog);
+      if (dialog?.open && !controls.get(dialog)?.model?.reconciliation) save(dialog);
     }
     if (form.matches('[data-ezz-fixture-form]')) {
       event.preventDefault();
