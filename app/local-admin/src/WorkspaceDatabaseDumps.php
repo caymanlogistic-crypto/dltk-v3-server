@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceCrone.php';
+require_once __DIR__.'/WorkspacePairedDumps.php';
 
 const DATABASE_DUMP_STORAGE = 'database-dumps';
 const DATABASE_DUMP_GROUPS = ['hourly'=>'Почасовые копии', 'daily'=>'Дневные копии'];
@@ -10,9 +11,36 @@ function database_dump_now(): DateTimeImmutable {
     return new DateTimeImmutable('now', new DateTimeZone('Europe/Moscow'));
 }
 
+function database_dump_resolve_storage(string $configured): string {
+    $path=str_replace('\\','/',$configured);
+    $absolute=PHP_OS_FAMILY==='Windows' ? preg_match('~^[A-Za-z]:/~',$path) : str_starts_with($path,'/');
+    $resolved=$absolute && !is_link($path) && is_dir($path) ? realpath($path) : false;
+    $public=realpath(__DIR__.'/../public');
+    if ($resolved===false || $public===false) {
+        throw new ApiError('dump_storage','Хранилище резервных копий недоступно.',503);
+    }
+    $canonical=static fn(string $directory): string=>rtrim(str_replace('\\','/',$directory),'/').'/';
+    $target=$canonical($resolved);
+    $webRoot=$canonical($public);
+    if (PHP_OS_FAMILY==='Windows') {
+        $target=strtolower($target);
+        $webRoot=strtolower($webRoot);
+    }
+    if (str_starts_with($target,$webRoot)) {
+        throw new ApiError('dump_storage','Хранилище резервных копий недоступно.',503);
+    }
+    return $resolved;
+}
+
 function database_dump_directory(?string $group=null): string {
     $root=private_dir().'/'.DATABASE_DUMP_STORAGE;
     return $group===null ? $root : $root.'/'.$group;
+}
+
+// The standalone backup job must only see and prune its own files.
+function database_dump_pair_root(string $group): ?string {
+    $path=trim(runtime_config()['PAIRED_BACKUP_DIR']??'');
+    return $group==='hourly' && $path!=='' ? database_dump_resolve_storage($path) : null;
 }
 
 function database_dump_date(string $group,string $name): ?DateTimeImmutable {
@@ -78,12 +106,15 @@ function database_dump_grid_model(): array {
 function database_dump_grid_data(?array $requestedRows,bool $complete,bool $ignoreToolbar): array {
     $model=database_dump_grid_model();
     $group=database_dump_group();
-    $cutoff=database_dump_cutoff($group,database_dump_now());
+    $now=database_dump_now();
+    $paired=database_dump_pair_root($group);
+    $files=$paired===null ? database_dump_files($group) : paired_dump_files($paired,$now);
+    $cutoff=$paired===null ? database_dump_cutoff($group,$now) : null;
     $search=!$ignoreToolbar && is_string($_GET['q']??null) ? mb_substr(trim($_GET['q']),0,160) : '';
     $requested=$requestedRows===null ? null : array_fill_keys($requestedRows,true);
     $rows=$rowIds=[];
-    foreach (database_dump_files($group) as $name=>$file) {
-        if ($file['date']<$cutoff) continue;
+    foreach ($files as $name=>$file) {
+        if ($cutoff!==null && $file['date']<$cutoff) continue;
         $date=$file['date']->format($group==='daily' ? 'd.m.Y' : 'd.m.Y H:i:s');
         $size=$file['size']>=1048576
             ? number_format($file['size']/1048576,1,',',' ').' МБ'
@@ -107,11 +138,10 @@ function database_dump_unavailable(string $group): never {
     exit;
 }
 
-function database_dump_download(): never {
-    $group=$_GET['group']??null;
-    $name=$_GET['file']??null;
-    if (!is_string($group) || !isset(DATABASE_DUMP_GROUPS[$group]) || !is_string($name)
-        || ($date=database_dump_date($group,$name))===null) {
+/** @return resource */
+function database_dump_legacy_open(string $group,string $name) {
+    $date=database_dump_date($group,$name);
+    if ($date===null) {
         throw new ApiError('dump_not_found','Архив не найден.',404);
     }
     if ($date<database_dump_cutoff($group,database_dump_now())) database_dump_unavailable($group);
@@ -121,6 +151,17 @@ function database_dump_download(): never {
     }
     $stream=@fopen($path,'rb');
     if ($stream===false) database_dump_unavailable($group);
+    return $stream;
+}
+
+function database_dump_download(): never {
+    $group=$_GET['group']??null;
+    $name=$_GET['file']??null;
+    if (!is_string($group) || !isset(DATABASE_DUMP_GROUPS[$group]) || !is_string($name)) {
+        throw new ApiError('dump_not_found','Архив не найден.',404);
+    }
+    $paired=database_dump_pair_root($group);
+    $stream=$paired===null ? database_dump_legacy_open($group,$name) : paired_dump_open($paired,$name);
     try {
         $actor=workspace_current_user();
         integration_connection_journal_add((int)$actor['id'],$actor['name'],'Дамп БД · Скачивание','ok',0,

@@ -310,7 +310,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/workspace-activity.js?v=legacy-tables')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-view-lifecycle.js?v=tab-ownership')) ?>"></script>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-field-help.js?v=3')) ?>"></script>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-ezz.js?v=91')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-ezz.js?v=93')) ?>"></script>
   <?php if ($quickCatalogs || $isAvtovyvoz): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-quick-catalog.js?v=analytics-margin-popup&history=1')) ?>"></script>
   <?php endif; ?>
@@ -376,7 +376,7 @@ if ($tripViewFragment) ob_start();
   <?php if ($isAvtovyvoz && isset($currentTable['id'])):
       require_once __DIR__.'/../src/WorkspaceTripEtrn.php';
       if (workspace_trip_etrn_can_view($currentTable)): ?>
-      <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-etrn.js?v=101')) ?>"></script>
+      <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-etrn.js?v=102')) ?>"></script>
       <?php endif; ?>
   <?php endif; ?>
   <?php endif; ?>

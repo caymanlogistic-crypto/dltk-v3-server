@@ -16,6 +16,17 @@
       </p>
       <p class="vitrine-editor-error" data-ezz-error role="alert" hidden></p>
       <a class="vitrine-tariff-back" data-ezz-provider tabindex="0" target="_blank" rel="noopener" hidden>Открыть учебный черновик</a>
+      <template data-ezz-compare-template>
+        <section class="vitrine-invoice-party" data-ezz-compare aria-labelledby="ezz-compare-title">
+          <h3 id="ezz-compare-title">Сверка с рейсом</h3>
+          <div class="ws-scroll">
+            <table class="ws-table" aria-labelledby="ezz-compare-title">
+              <thead></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </section>
+      </template>
       <div data-ezz-fields></div>
       <section class="vitrine-invoice-party" data-ezz-history aria-labelledby="ezz-history-title" hidden>
         <h3 id="ezz-history-title">История ЭЗЗ</h3>

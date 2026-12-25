@@ -454,4 +454,29 @@ ezz_defaults_assert(workspace_ezz_verified_box_error($verifiedSources['data'],$v
     && workspace_ezz_verified_box_error(array_replace($verifiedSources['data'],['carrierInn'=>'1234567891']),$verifiedSources)!==null,
     'Reject a verified box reused with a different participant or taxpayer.');
 
+$reviewTrip=['carrierId'=>11,'inn'=>'1234567890','dispatch'=>['driver'=>'test','tractor'=>'A001AA77','trailer'=>'']];
+$reviewTitle=['box'=>str_repeat('a',32),'message'=>str_repeat('b',32),'entity'=>str_repeat('c',32),
+    'verifiedAssignment'=>true,'shipmentDate'=>'2026-12-26','container'=>'TEST','status'=>'sent','number'=>'TEST_00001','assignment'=>['inn'=>$reviewTrip['inn']]];
+$sent=['issuedAt'=>'2026-12-24T12:09:00Z']+$reviewTitle;
+$older=['number'=>'TEST_00008','status'=>'accepted','issuedAt'=>'2026-12-24T14:00:00+03:00',
+    'observedAt'=>'2026-12-25T10:00:00Z']+$reviewTitle;
+ezz_defaults_assert(workspace_ezz_latest_active([$sent,$older],'2026-12-26','TEST')===$sent
+    && workspace_ezz_latest_active([$older,$sent],'2026-12-26','TEST')===$sent,'Latest T1 wins regardless of suffix, T2 and scan order.');
+foreach (['draft','rejected','annulled','removed'] as $inactive) {
+    $ignored=['issuedAt'=>'2026-12-25T16:30:00Z','status'=>$inactive]+$reviewTitle;
+    ezz_defaults_assert(workspace_ezz_latest_active([$ignored,$sent],'2026-12-26','TEST')===$sent,'Ignore inactive documents.');
+}
+foreach ([['assignment'=>null],['verifiedAssignment'=>false],['issuedAt'=>null],['issuedAt'=>'bad'],['message'=>''],
+    ['issuedAt'=>'2026-02-31T12:00:00Z'],['issuedAt'=>'2026-12-24T11:00:00'],['issuedAt'=>'yesterday'],
+    ['container'=>'OTHER'],['shipmentDate'=>'2026-12-25']] as $invalid) {
+    ezz_defaults_assert(workspace_ezz_latest_active([$older,$invalid+$sent],'2026-12-26','TEST')===null,'Never guess if linkage or time is ambiguous.');
+}
+$equal=['issuedAt'=>'2026-12-24T15:09:00+03:00']+$older;
+ezz_defaults_assert(workspace_ezz_latest_active([$equal,$sent],'2026-12-26','TEST')===null,'Do not infer chronology from a suffix.');
+$comparison=static fn(array $candidate)=>workspace_ezz_review_scope(
+    $reviewTrip,'2026-12-26','TEST',['selected'=>$candidate]);
+ezz_defaults_assert($comparison($sent)===$comparison($sent+['observedAt'=>'2026-12-27'])
+    && $comparison($sent)!==$comparison(['status'=>'accepted']+$sent),
+    'A T2 invalidates an open replacement. Polling alone does not.');
+
 echo "EZZ defaults, party routing and XML safeguards passed.\n";

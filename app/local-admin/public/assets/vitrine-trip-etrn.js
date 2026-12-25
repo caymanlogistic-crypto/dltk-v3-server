@@ -287,6 +287,9 @@
     if (result.diadocPartial && !result.konturDraft && !state.issuerOnly) {
       status.append(node('small',' · Дополните реквизиты в Диадоке перед подписанием.','cell-muted'));
     }
+    if (result.draftConflict) {
+      status.append(node('p','В Контуре уже подписан Т1 по этому рейсу. Повторная отправка черновика заблокирована.'));
+    }
     status.hidden = !status.textContent;
     renderActions(state);
     const existing = fields.querySelectorAll('details[data-etrn-group]');
@@ -1272,23 +1275,36 @@
   scope?.repeat(async () => {
     const state = active;
     if (!state) return refreshStatusRows();
-    if (!state.result || state.busy || state.issuerOnly || state.issuerPicker || state.confirmDiscard || state.confirmSign || state.result.editable || state.result.canRetry) return;
+    if (!state.result || state.busy || state.issuerOnly || state.issuerPicker || state.confirmDiscard || state.result.canRetry) return;
     const previous = state.result;
     try {
       const current = await getResult(state);
-      if (active!==state || state.result!==previous || state.busy || state.confirmDiscard || state.confirmSign
-          || JSON.stringify(current.stage)===JSON.stringify(previous.stage)
+      if (active!==state || state.result!==previous || state.busy || state.confirmDiscard) return;
+      // Keep local edits while the same draft is active. A signed replacement invalidates the pending action.
+      const superseded = current.draftConflict || current.phase==='external' || (current.phase==='linked' && !current.stage.draft);
+      if (previous.editable && !superseded) return;
+      if (state.confirmSign && !superseded && current.canSendT1 && current.revision===previous.revision) return;
+      if (current.draftConflict===previous.draftConflict && current.phase===previous.phase
+          && JSON.stringify(current.stage)===JSON.stringify(previous.stage)
           && current.statusCell.label===previous.statusCell.label && current.statusCell.fill===previous.statusCell.fill
           && current.canDiscard===previous.canDiscard && current.canSendT1===previous.canSendT1
           && current.repeatToken===previous.repeatToken
           && current.sendT1Pending===previous.sendT1Pending && current.revision===previous.revision) return;
       const historyHref = history.contains(document.activeElement) ? document.activeElement.href : null;
+      const wasConfirming = state.confirmSign || sendDialog.open;
+      if (state.confirmSign) confirmTrialSign(state,false);
+      const stopSigning = sendDialog.open && (!current.canSendT1 || current.revision!==previous.revision);
+      if (stopSigning) {
+        sendDialog.close();
+        state.confirmSign = false;
+      }
       render(state,current);
       updateRow(state,current);
-      if (sendDialog.open && (!current.canSendT1 || current.revision!==previous.revision)) {
-        sendDialog.close();
-        showError('Черновик изменился. Откройте актуальную карточку Т1.');
+      if (wasConfirming && current.draftConflict) {
+        status.focus({preventScroll:true});
+        return;
       }
+      if (stopSigning) showError('Черновик изменился. Откройте актуальную карточку Т1.');
       if (historyHref) {
         const next = Array.from(history.querySelectorAll('a[href]')).find(link=>link.href===historyHref);
         (next ?? status).focus();

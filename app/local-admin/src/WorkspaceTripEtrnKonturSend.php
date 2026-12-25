@@ -24,6 +24,7 @@ function workspace_trip_etrn_kontur_sendable(array $table,array $record,mixed $r
         throw new ApiError('etrn_send','Отправка ЭТрН из ЛК отключена.',403);
     }
     $form=workspace_trip_etrn_view($table,$record,loadContracts:false);
+    if ($form['draftConflict']) throw new ApiError('etrn_duplicate',WORKSPACE_ETRN_DRAFT_CONFLICT,409);
     if ($form['signingRestricted']) {
         throw new ApiError('forbidden','Для подписи Т1 нужен доступ ко всем заполненным полям документа.',403);
     }
@@ -346,6 +347,10 @@ function workspace_trip_etrn_kontur_submit_send(array $table,array $record,array
         } catch (IntegrationServiceError $error) {
             throw new ApiError('etrn_send','Не удалось сверить черновик и сертификат. Повторите проверку.',503);
         }
+        // The mirror can advance while the certificate and the draft are being checked.
+        $candidates=workspace_trip_etrn_mirror_candidates([$record]);
+        $current=workspace_trip_etrn_resolve_document($table,$record,$doc,$candidates);
+        if (!empty($current['supersedesDraft'])) throw new ApiError('etrn_duplicate',WORKSPACE_ETRN_DRAFT_CONFLICT,409);
         $title=$prepared['title'];
         $input['konturSendAttempt']=['at'=>gmdate(DATE_ATOM),'actor'=>(int)workspace_current_user()['id'],
             'draftStamp'=>$prepared['draftStamp'],'loadingTimes'=>$editedTimes,
