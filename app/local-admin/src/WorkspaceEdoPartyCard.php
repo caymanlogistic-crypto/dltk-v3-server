@@ -35,13 +35,13 @@ function workspace_edo_party_card_endpoint(): never {
         }
         try {
             if ($body['action']==='dadata') {
-                json_response(['choices'=>workspace_edo_party_dadata_choices($inn,$kpp)]);
+                json_response(['choices'=>workspace_edo_party_dadata_choices($inn,$kpp,($body['suggestOtherKpp']??false)===true)]);
             }
             $operator=is_string($body['operator']??null) ? $body['operator'] : '';
             if (!isset($operators[$operator])) throw new ApiError('invalid_edo_operator','Выберите оператора ЭДО.');
             if (strlen($inn)===10 && $kpp==='') throw new ApiError('invalid_edo_party','Укажите КПП для поиска ID ЭДО.');
             $id=workspace_trip_etrn_diadoc_participant($inn,$kpp,strtoupper($operator));
-            if ($id==='') throw new ApiError('edo_lookup','Диадок не вернул единственный ID ЭДО для этих реквизитов.');
+            if ($id==='') throw new ApiError('edo_lookup','Диадок не вернул единственный ID ЭДО для этих реквизитов.',422);
             json_response(['id'=>$id]);
         } catch (IntegrationServiceError $error) {
             $service=$body['action']==='dadata' ? 'DaData' : 'Контур.Диадок';
@@ -63,7 +63,8 @@ function workspace_edo_party_card_endpoint(): never {
     $sameId=strcasecmp($profile['F'],$previous['F']??'')===0;
     if ($entry && $profile['F']!=='' && $sameId
         && ($profile['B']!==($previous['B']??'') || $profile['C']!==($previous['C']??''))) {
-        throw new ApiError('invalid_edo_id','После изменения ИНН или КПП обновите или очистите ID ЭДО.');
+        workspace_edo_party_confirm_id($profile,$previous,$operator,$previousOperator,$operators,
+            ($body['verifyId']??false)===true,'workspace_trip_etrn_diadoc_participant');
     }
     if ($operator!=='' && $profile['F']!=='' && strtolower(substr($profile['F'],0,3))!==$operator
         && (!$sameId || $operator!==($previous['operatorCode']??''))) {
@@ -74,20 +75,43 @@ function workspace_edo_party_card_endpoint(): never {
     json_response(workspace_catalog_save($payload));
 }
 
-function workspace_edo_party_dadata_choices(string $inn,string $kpp): array {
+function workspace_edo_party_confirm_id(array $profile,array $previous,string $operator,string $previousOperator,
+    array $operators,bool $verifyId,callable $lookup): void {
+    if (!$verifyId || $profile['B']!==($previous['B']??'') || $profile['C']===''
+        || $operator!==$previousOperator || !isset($operators[$operator]) || strtolower(substr($profile['F'],0,3))!==$operator) {
+        throw new ApiError('invalid_edo_id','После изменения ИНН или КПП обновите или очистите ID ЭДО.');
+    }
+    try {
+        $confirmed=$lookup($profile['B'],$profile['C'],strtoupper($operator));
+    } catch (IntegrationServiceError $error) {
+        throw new ApiError('edo_lookup_unavailable','Диадок не ответил. Повторите сохранение.',503);
+    }
+    if (strcasecmp($confirmed,$profile['F'])!==0) {
+        throw new ApiError('invalid_edo_id','Диадок не подтвердил ID ЭДО для нового КПП. Нажмите «Заполнить» ещё раз.',422);
+    }
+}
+
+function workspace_edo_party_dadata_choices(string $inn,string $kpp,bool $suggestOtherKpp=false): array {
     $key=integrations_enabled_keys('dadata')['apiKey'];
     $query=['query'=>$inn,'count'=>25]+($kpp==='' ? [] : ['kpp'=>$kpp]);
     $rows=integration_dadata_suggestions($key,'findById/party',$query,null);
+    if (!$rows && $suggestOtherKpp && strlen($inn)===10 && $kpp!=='') {
+        $rows=integration_dadata_suggestions($key,'findById/party',['query'=>$inn,'count'=>25],null);
+        return workspace_edo_party_dadata_options($rows,$inn,'',true);
+    }
     return workspace_edo_party_dadata_options($rows,$inn,$kpp);
 }
 
-function workspace_edo_party_dadata_options(array $rows,string $inn,string $kpp): array {
-    if (count($rows)>=25) throw new ApiError('edo_lookup','Укажите КПП подразделения для уточнения поиска.');
+function workspace_edo_party_dadata_options(array $rows,string $inn,string $kpp,bool $alternative=false): array {
+    if (count($rows)>=25) throw new ApiError('edo_lookup','Укажите КПП подразделения для уточнения поиска.',422);
     $choices=[];
     foreach ($rows as $item) {
         $data=$item['data']??[];
         if (($data['inn']??null)!==$inn || ($kpp!=='' && ($data['kpp']??null)!==$kpp)
             || !empty($data['invalid']) || ($data['state']['status']??null)==='LIQUIDATED') continue;
+        if ($alternative && (($data['state']['status']??null)!=='ACTIVE'
+            || !preg_match('/^[0-9]{9}$/D',(string)($data['kpp']??''))
+            || !preg_match('/^[0-9]{13}$/D',(string)($data['ogrn']??'')))) continue;
         $short=trim((string)($data['name']['short']??$data['name']['full']??''));
         $form=($data['type']??null)==='INDIVIDUAL' ? 'ИП' : (string)($data['opf']['short']??'');
         if (preg_match('/^(ООО|АО|ОАО|ПАО|ЗАО|НАО)\s/u',(string)($data['name']['short_with_opf']??''),$match)) {
@@ -100,6 +124,6 @@ function workspace_edo_party_dadata_options(array $rows,string $inn,string $kpp)
         $values=['A'=>$name,'C'=>(string)($data['kpp']??''),'D'=>(string)($data['ogrn']??'')];
         $choices[implode('|',$values)]=['values'=>$values,'main'=>($data['branch_type']??null)==='MAIN'];
     }
-    if (!$choices) throw new ApiError('edo_lookup','DaData не нашла действующего контрагента по указанным реквизитам.');
+    if (!$choices) throw new ApiError('edo_lookup','DaData не нашла действующего контрагента по указанным реквизитам.',422);
     return array_values($choices);
 }

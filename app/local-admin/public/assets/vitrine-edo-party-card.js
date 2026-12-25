@@ -39,7 +39,12 @@
       options.body = JSON.stringify(data);
     }
     const response = await fetch(url, options);
-    const result = await response.json();
+    const result = await response.json().catch(() => null);
+    if (!result || typeof result !== 'object') {
+      if (data?.action === 'dadata') throw new Error('Не удалось получить реквизиты из DaData. Проверьте ИНН и КПП.');
+      if (data?.action === 'diadoc') throw new Error('Не удалось получить ID ЭДО. Проверьте КПП и оператора.');
+      throw new Error('Карточка недоступна. Повторите попытку.');
+    }
     if (!response.ok) throw new Error(result.message || result.error?.message || 'Карточка недоступна. Повторите попытку.');
     return result;
   }
@@ -216,7 +221,7 @@
       return 'Данные изменились во время поиска. ID ЭДО в карточке сохранён.';
     }
     applyExternal('F',result.id);
-    boundId = values();
+    boundId = {...values(),verified:true};
     return 'ID ЭДО подставлен.';
   }
 
@@ -251,7 +256,7 @@
     try {
       let result;
       try {
-        result = await request(row,{action:'dadata',inn:input.B,kpp:input.C});
+        result = await request(row,{action:'dadata',inn:input.B,kpp:input.C,suggestOtherKpp:true});
       } catch (error) {
         const current = values();
         if (current.B !== input.B || current.C !== input.C) {
@@ -272,7 +277,8 @@
       const [first] = candidates;
       const sameName = normalize(first.values.A) === normalize(current.A);
       const unchanged = current.A === input.A && current.D === input.D;
-      if (candidates.length === 1 && unchanged && (!current.A || sameName) && (!current.D || current.D === first.values.D)) {
+      const differentKpp = input.C && candidates.every(candidate => candidate.values.C !== input.C);
+      if (!differentKpp && candidates.length === 1 && unchanged && (!current.A || sameName) && (!current.D || current.D === first.values.D)) {
         if (sameName) first.values.A = current.A;
         await finishLookup(input,first);
         return;
@@ -285,7 +291,8 @@
       choices.field.setAttribute('aria-labelledby','edo-dadata-choice-label');
       candidateBox.querySelector('[data-edo-choices]').replaceChildren(choices.element);
       candidateBox.hidden = false;
-      message(candidates.length > 1 ? 'Выберите подходящую организацию по КПП.' : !unchanged ?
+      message(differentKpp ? 'По введённому КПП совпадений нет. Сверьте КПП и ОГРН перед подстановкой.' :
+        candidates.length > 1 ? 'Выберите подходящую организацию по КПП.' : !unchanged ?
         'Ввод изменился во время поиска. Сверьте результат перед подстановкой.' :
         'Название или ОГРН в карточке отличается от данных DaData. Сверьте результат перед подстановкой.');
       choices.field.focus();
@@ -342,7 +349,9 @@
     updateButtons();
     message('');
     try {
-      const result = await request(row,{action:'save',revision,values:values()});
+      const current = values();
+      const verifyId = boundId?.verified === true && current.F === boundId.F && !idNeedsUpdate(current);
+      const result = await request(row,{action:'save',revision,values:current,verifyId});
       card.close();
       await window.VitrineRows?.refreshManifest({keepViewport:true,rowIds:[result.id]});
       window.PlanexNotifications?.show({message:'Карточка сохранена.',tone:'success'});
@@ -360,10 +369,17 @@
       updateButtons();
     }
   });
+  card.addEventListener('keydown', event => {
+    if (event.key === 'Tab') card.setAttribute('data-tab-focus','');
+  }, true);
+  card.addEventListener('pointerdown', () => card.removeAttribute('data-tab-focus'), true);
   close.addEventListener('click', askToClose);
   closeIcon.addEventListener('click', askToClose);
   stay.addEventListener('click', cancelLeave);
   discard.addEventListener('click', () => card.close());
   card.addEventListener('cancel', event => {event.preventDefault();askToClose();});
-  card.addEventListener('close', () => returnFocus?.focus());
+  card.addEventListener('close', () => {
+    card.removeAttribute('data-tab-focus');
+    returnFocus?.focus();
+  });
 })();
