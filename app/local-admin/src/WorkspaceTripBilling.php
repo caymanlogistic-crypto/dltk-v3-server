@@ -1082,6 +1082,33 @@ function trip_billing_require_server_act(array $table,array $client,array $detai
     }
 }
 
+function trip_billing_check_before_create(array $table,array $client,array $record,string $token,bool $lookup): void {
+    $details=trip_billing_details($record);
+    try {
+        trip_billing_require_server_act($table,$client,$details);
+    } catch (ApiError $error) {
+        // This worker has not sent POST. A previous worker's outcome may still be unknown.
+        if ($lookup || $error->publicCode!=='billing_act_required') throw $error;
+        $id=(int)$record['id'];
+        $draft=workspace_transaction(static function() use ($client,$id,$record,$token,$details): array {
+            wquery('SELECT id FROM catalog_entries WHERE id=? FOR UPDATE',[$client['id']]);
+            $current=trip_billing_lease_record($client,$id,$token);
+            if ($current['onec_status']!=='pending' || $current['onec_id']!==null) {
+                throw new ApiError('billing_pending','Проверьте результат выставления счёта.',409);
+            }
+            // Partial drafts already held their service claims before submission.
+            if (empty($details['partialBilling']) || $record['onec_status']==='rejected') {
+                wquery('DELETE FROM trip_client_billing_claims WHERE draft_id=?',[$id]);
+            }
+            wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[$record['details'],$id]);
+            wquery('UPDATE trip_client_billing SET onec_status=?,lease_token=NULL,lease_until=NULL WHERE draft_id=?',
+                [$record['onec_status'],$id]);
+            return trip_billing_draft($id,$client['id']);
+        },true);
+        throw new ApiError('billing_act_required',$error->publicMessage,409,['draft'=>trip_billing_present($draft)]);
+    }
+}
+
 function trip_billing_demo_dispatch(array $table,array $client,int $id,string $provider,string $token,?string $pdf,?string $invoiceDate): array {
     [$record,$payload,$lookup,$reconfirm,$box]=workspace_transaction(static function() use ($table,$client,$id,$provider,$token,$pdf,$invoiceDate): array {
         if ($provider==='onec') wquery('SELECT id FROM catalog_entries WHERE id=? FOR UPDATE',[$client['id']]);
@@ -1125,7 +1152,7 @@ function trip_billing_demo_dispatch(array $table,array $client,int $id,string $p
     if ($reconfirm) return [$record,true];
 
     $beforeCreate=trip_billing_server_onec_enabled()
-        ? static fn()=>trip_billing_require_server_act($table,$client,trip_billing_details($record)) : null;
+        ? static fn()=>trip_billing_check_before_create($table,$client,$record,$token,$lookup) : null;
     $result=$provider==='onec'
         ? trip_billing_demo_onec($payload,$lookup,$beforeCreate)
         : trip_billing_demo_diadoc($record['onec_id'],$record['onec_number'],$pdf,$lookup,$box);
