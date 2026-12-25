@@ -23,10 +23,10 @@ class CiLookup(unittest.TestCase):
         self.check=dict(head_sha=HEAD,app={'slug':'github-actions'},name='verify',id=34,check_suite={'id':66},
                         url=live.API+'/check-runs/34',status='completed',conclusion='success',
                         details_url='https://github.com/'+live.REPO+'/actions/runs/54321/job/20')
-        self.job=dict(id=20,run_id=54321,run_attempt=1,head_sha=HEAD,status='completed',conclusion='success',
+        self.job=dict(head_branch='main',id=20,run_id=54321,run_attempt=1,head_sha=HEAD,status='completed',conclusion='success',
                       name='verify',check_run_url=self.check['url'])
         self.art=dict(name='lk-debian-'+HEAD+'-'+'e'*64,id=123,expired=False,size_in_bytes=16,
-                      workflow_run={'id':54321,'head_sha':HEAD})
+                      workflow_run={'id':54321,'head_sha':HEAD,'head_branch':'main'})
         self.index='/actions/workflows/lk-debian.yml/runs?branch=main&event=push&head_sha='+HEAD+'&per_page=5'
         self.suite='/commits/'+HEAD+'/check-runs?filter=all&per_page=100'
         self.direct='/actions/runs/54321'
@@ -140,6 +140,24 @@ class CiLookup(unittest.TestCase):
             self.fixed[getattr(self,field)]['total_count']=2
             with self.assertRaises(live.ReleaseError):self.op.proof(HEAD)
 
+    def test_inconsistent_branch_and_missing_suite(self):
+        for indexed in (False, True):
+            for part in ('job', 'artifact'):
+                with self.subTest(indexed=indexed, part=part):
+                    self.setUp()
+                    if indexed:
+                        self.listing[0] = dict(total_count=1, workflow_runs=[self.run])
+                    source = self.job if part == 'job' else self.art['workflow_run']
+                    source['head_branch'] = 'other'
+                    with self.assertRaises(live.ReleaseError):
+                        self.op.proof(HEAD)
+        for suite in (None, False, 0, '66', -2):
+            self.setUp()
+            self.run['check_suite_id'] = suite
+            self.checks[0]['check_runs'][0]['check_suite'] = {'id': suite}
+            with self.assertRaises(live.ReleaseError):
+                self.op.proof(HEAD)
+
     def test_api_unavailable_does_not_authorise(self):
         for status in (403,429,500):
             def unavailable(_):
@@ -155,7 +173,7 @@ class ReleaseContract(unittest.TestCase):
                  repository={'full_name':live.REPO},path=live.FLOW,workflow_id=5,status='completed',
                  conclusion='success',id=8,run_attempt=1)
         artifact=dict(name='lk-debian-'+HEAD+'-'+'e'*64,id=123,expired=False,size_in_bytes=16,
-                      workflow_run={'id':8,'head_sha':HEAD})
+                      workflow_run={'id':8,'head_sha':HEAD,'head_branch':'main'})
         self.assertEqual(live.approved(run,HEAD,5,[artifact])['sha256'],'e'*64)
         for override in ({'head_sha':BASE},{'event':'workflow_dispatch'},{'head_branch':'review'},
                          {'conclusion':'failure'},{'workflow_id':1},{'path':'check.yml'}):

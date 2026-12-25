@@ -131,7 +131,8 @@ def approved(run, sha, flow_id, artifacts):
     prefix = 'lk-debian-' + sha + '-'
     check(not artifact['expired'] and artifact['name'].startswith(prefix)
           and DIGEST.fullmatch(artifact['name'][len(prefix):]) and artifact['size_in_bytes'] > 0
-          and artifact['workflow_run']['id'] == run['id'] and artifact['workflow_run']['head_sha'] == sha,
+          and artifact['workflow_run']['id'] == run['id'] and artifact['workflow_run']['head_sha'] == sha
+          and artifact['workflow_run']['head_branch'] == 'main',
           'Inconsistent archive proof')
     return {'run':run['id'], 'attempt':run['run_attempt'], 'artifact':artifact['id'],
             'sha256':artifact['name'][len(prefix):], 'sha':sha}
@@ -199,7 +200,10 @@ class Release:
         match = re.fullmatch(r'https://github\.com/'+re.escape(REPO)+r'/actions/runs/([1-9][0-9]{0,18})/job/([1-9][0-9]{0,18})',
                              item['details_url'])
         check(match and item['url'] == API+'/check-runs/'+str(item['id']), 'Unexpected check origin')
-        return int(match[1]), int(match[2]), item['check_suite']['id'], item['url']
+        suite = item['check_suite']['id']
+        check(type(suite) is int and suite > 0 and type(item['id']) is int and item['id'] > 0,
+              'Invalid check identity')
+        return int(match[1]), int(match[2]), suite, item['url']
 
     def proof(self, target):
         check(SHA.fullmatch(target), 'Invalid release target')
@@ -213,7 +217,7 @@ class Release:
                 return None
             run = self.api('/actions/runs/'+str(verification[0]))
             check(run['id'] == verification[0] and run['run_attempt'] == 1
-                  and run['check_suite_id'] == verification[2], 'Different run, suite or attempt')
+                  and type(run['check_suite_id']) is int and run['check_suite_id'] == verification[2], 'Different run, suite or attempt')
         if run['status'] != 'completed':
             return None
         check(run['conclusion'] == 'success', 'CI failed on main')
@@ -223,7 +227,7 @@ class Release:
         check(jobs['total_count'] == 1 and [j['name'] for j in jobs['jobs']] == ['verify'], 'Unexpected CI job')
         job = jobs['jobs'][0]
         check(job['conclusion'] == 'success' and job['head_sha'] == target and job['status'] == 'completed'
-              and job['run_id'] == run['id'] and job['run_attempt'] == run['run_attempt'], 'Unexpected CI job')
+              and job['head_branch'] == 'main' and job['run_id'] == run['id'] and job['run_attempt'] == run['run_attempt'], 'Unexpected CI job')
         if verification is not None:
             check(job['id'] == verification[1] and job['check_run_url'] == verification[3], 'Different check job')
         items = self.api('/actions/runs/'+str(run['id'])+'/artifacts')
