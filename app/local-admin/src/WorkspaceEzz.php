@@ -385,7 +385,38 @@ function workspace_ezz_endpoint(string $method): never {
     if (!$trip) throw new ApiError('ezz_trip','Рейс недоступен.',404);
     $canPrepare=workspace_role_matrix_can('trip.ezz');
     $mayManage=$canPrepare && $trip['mayManage'];
-    if ($method==='POST' && ($input['action']??null)==='validatePreview') {
+    $preview=$method==='POST' && ($input['action']??null)==='validatePreview';
+    if (!$preview || isset($input['repeat'])) {
+        $parallel=[];
+        $archive=workspace_ezz_archived_trips([$id],$parallel)[$id]??null;
+        $selection=workspace_ezz_trip_documents([$trip])[$id]??[];
+        $savingReview=$method==='POST' && !isset($input['action']) && !isset($input['repeat']) && is_string($input['replacementToken']??null)
+            && isset($selection['scope']) && hash_equals($selection['token'],$input['replacementToken']);
+        $repeatToken=$input['repeat']??null;
+        if ($repeatToken!==null && isset($selection['scope'])) {
+            if ($method==='POST' && !in_array($input['action']??null,['validatePreview','resolveCarrierName','resolveCarrierBox'],true)) {
+                throw new ApiError('ezz_changed','Откройте актуальную карточку ЭЗЗ и повторите действие.',409);
+            }
+            $selection=workspace_ezz_review_replacement($table,$trip,$selection);
+        }
+        $canRepeat=$mayManage && workspace_ezz_transport_enabled() && workspace_ezz_restriction_code($trip)===''
+            && (isset($selection['repeat']) || isset($selection['reviewScope']));
+        $repeating=$repeatToken!==null;
+        if ($repeating && (!$canRepeat || !is_string($repeatToken) || !hash_equals($selection['token'],$repeatToken))) {
+            throw new ApiError('ezz_changed','Откройте актуальную карточку ЭЗЗ и повторите действие.',409);
+        }
+        $replacement=isset($selection['replacement']);
+        if ($selection) $archive=$selection['archive']??null;
+        if ($archive!==null && empty($selection['review'])) {
+            if ($method==='POST') throw new ApiError('ezz_archived','На этот рейс уже оформлена ЭЗЗ.',409);
+            json_response(workspace_ezz_archived_detail($trip,$archive));
+        }
+        if (!$savingReview && !empty($selection['review']) && empty($selection['draft'])) {
+            if ($method==='POST') throw new ApiError('ezz_duplicate','ЭЗЗ уже оформлена. Откройте карточку рейса и проверьте актуальную заявку.',409);
+            json_response(workspace_ezz_review_detail($table,$trip,$selection));
+        }
+    }
+    if ($preview) {
         if ((!workspace_ezz_preview_allowed($canPrepare,workspace_ezz_transport_enabled())
             && !($mayManage && workspace_ezz_transport_enabled())) || workspace_ezz_restriction_code($trip)!=='') {
             throw new ApiError('forbidden','Для этого действия нет доступа.',403);
@@ -405,32 +436,20 @@ function workspace_ezz_endpoint(string $method): never {
         $result=['errors'=>(object)workspace_ezz_validate($data)];
         $result['defaults']=(object)$defaults;
         if (($input['checkDuplicate']??false)===true) {
-            $selection=workspace_ezz_trip_documents([$trip])[$id]??[];
+            $selection??=workspace_ezz_trip_documents([$trip])[$id]??[];
             $result['duplicate']=workspace_ezz_match_numbers($selection['previous']??[],$data['number'],null)
                 ?? workspace_ezz_duplicate($trip,$data['number'],$data['shipperBox']==='' ? workspace_ezz_sender()
                     : ['boxId'=>$data['shipperBox']],$selection['refused']??[]);
+            if (isset($selection['reviewScope'])) {
+                if ($result['duplicate']==='container') $result['duplicate']=null;
+                $document=workspace_ezz_document($id);
+                if ($document && $document['state']===null && workspace_ezz_duplicate_match(
+                    (string)(workspace_ezz_document_version($document)['data']['number']??''),$data['number'],null)==='number') {
+                    $result['duplicate']='number';
+                }
+            }
         }
         json_response($result);
-    }
-    $parallel=[];
-    $archive=workspace_ezz_archived_trips([$id],$parallel)[$id]??null;
-    $selection=workspace_ezz_trip_documents([$trip])[$id]??[];
-    $repeatToken=$input['repeat']??null;
-    $canRepeat=$mayManage && workspace_ezz_transport_enabled() && workspace_ezz_restriction_code($trip)===''
-        && isset($selection['repeat']);
-    $repeating=$repeatToken!==null;
-    if ($repeating && (!$canRepeat || !is_string($repeatToken) || !hash_equals($selection['token'],$repeatToken))) {
-        throw new ApiError('ezz_changed','Откройте актуальную карточку ЭЗЗ и повторите действие.',409);
-    }
-    $replacement=isset($selection['replacement']);
-    if ($selection) $archive=$selection['archive']??null;
-    if ($archive!==null) {
-        if ($method==='POST') throw new ApiError('ezz_archived','На этот рейс уже оформлена ЭЗЗ.',409);
-        json_response(workspace_ezz_archived_detail($trip,$archive));
-    }
-    if (!empty($selection['review']) && empty($selection['draft'])) {
-        if ($method==='POST') throw new ApiError('ezz_duplicate','Для этого рейса найдены несколько ЭЗЗ. Сверьте их перед оформлением.',409);
-        json_response(workspace_ezz_ambiguous_detail($trip));
     }
     $lookupCarrierName=$method==='POST' && ($input['action']??null)==='resolveCarrierName';
     $lookupCarrierBox=$method==='POST' && ($input['action']??null)==='resolveCarrierBox';
@@ -473,21 +492,24 @@ function workspace_ezz_endpoint(string $method): never {
     if ($method==='POST') {
         $trip=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$id],true)[$id]??null);
         $selection=workspace_ezz_trip_documents([$trip])[$id]??[];
+        if ($repeating && isset($selection['scope'])) $selection=workspace_ezz_review_replacement($table,$trip,$selection);
         $replacement=isset($selection['replacement']);
         $canRepeat=$mayManage && workspace_ezz_transport_enabled() && workspace_ezz_restriction_code($trip)===''
-            && isset($selection['repeat']);
+            && (isset($selection['repeat']) || isset($selection['reviewScope']));
         if ($repeating && (!$canRepeat || !hash_equals($selection['token'],$repeatToken))) {
             throw new ApiError('ezz_changed','Откройте актуальную карточку ЭЗЗ и повторите действие.',409);
         }
         $parallel=[];
         $archive=$selection ? ($selection['archive']??null) : (workspace_ezz_archived_trips([$id],$parallel)[$id]??null);
-        if ($archive!==null) json_response(workspace_ezz_archived_detail($trip,$archive));
-        if (!empty($selection['review']) && empty($selection['draft'])) json_response(workspace_ezz_ambiguous_detail($trip));
+        if ($archive!==null && empty($selection['review'])) json_response(workspace_ezz_archived_detail($trip,$archive));
+        if (!empty($selection['review']) && empty($selection['draft'])) json_response(workspace_ezz_review_detail($table,$trip,$selection));
     }
     $document=workspace_ezz_document($id);
     $replacementForm=$repeating || ($replacement && $mayManage && workspace_ezz_transport_enabled() && workspace_ezz_restriction_code($trip)==='');
     $replacementRevision=(int)($document['revision']??0);
-    if ($replacementForm && ($document['state']??null)!==null) $document=null;
+    $removedNumber=isset($selection['reviewScope']) && $document && $document['state']===null
+        ? workspace_ezz_document_version($document)['data']['number']??null : null;
+    if ($replacementForm && (($document['state']??null)!==null || isset($selection['reviewScope']))) $document=null;
     $queue=workspace_ezz_diadoc_enabled() && (!$replacementForm || $document!==null)
         ? wquery('SELECT post_attempted,review_draft_json,review_kind FROM trip_ezz_carrier_replies WHERE record_id=?',[$id])->fetch() : false;
     $pendingRemote=!empty($document['pending_json']) && !empty($queue['post_attempted']);
@@ -516,7 +538,7 @@ function workspace_ezz_endpoint(string $method): never {
     $duplicate=$replacementNumber=null;
     if ($replacementForm) {
         [$fields['number'],$duplicate,$replacementNumber]=workspace_ezz_replacement_form_number($trip,$fields,$saved,
-            $selection['previous'],$selection['refused']??[]);
+            $selection['previous'],$selection['refused']??[],$removedNumber);
         if (isset($saved['source']['carrier']) && (int)$saved['source']['carrier']!==(int)$trip['carrier_id']) {
             $fields=array_replace($fields,array_intersect_key($sources['data'],array_fill_keys(WORKSPACE_EZZ_CARRIER_FIELDS,true)));
         }
@@ -550,7 +572,7 @@ function workspace_ezz_endpoint(string $method): never {
     $discrepancy=$selection['discrepancy']??[];
     if ($discrepancy) $status='discrepancy';
     $comparison=workspace_ezz_discrepancy_comparison($trip,$selection['comparison']??[],$discrepancy,(int)$table['id']);
-    $history=$replacementForm && !$repeating ? [] : workspace_ezz_history_discrepancy(workspace_ezz_history($id,$revision),
+    $history=$replacementForm && (!$repeating || isset($selection['reviewScope'])) ? [] : workspace_ezz_history_discrepancy(workspace_ezz_history($id,$revision),
         $comparison,$selection['comparison']['observedAt']??null,$selection['comparison']??[]);
     $label=workspace_ezz_status_caption($status??($canPreview ? 'preview' : 'preparing'),$discrepancy);
     $draftSource=$canEdit && $saved ? $saved['source'] : null;
@@ -563,6 +585,7 @@ function workspace_ezz_endpoint(string $method): never {
             : 'Контур не принял правки черновика. Ввод сохранён для исправления.',
         default=>$reply ?: '',
     };
+    if (isset($selection['reviewScope'])) $sourceMessage='Замена ЭЗЗ. Проверьте перевозчика и транспорт в новой заявке.';
     if ($state==='draft' && isset($parallel[$id])) {
         $external=$parallel[$id];
         $sourceMessage=trim($sourceMessage.' Найдена внешняя ЭЗЗ №'.$external['number'].' — '
@@ -589,7 +612,7 @@ function workspace_ezz_endpoint(string $method): never {
         'carrierNameLookup'=>$method==='GET' && $mayManage && $showSources && $document===null && $sources['carrierNameLookup'],
         'carrierBoxLookup'=>$method==='GET' && $canEdit && $document===null && workspace_ezz_diadoc_enabled()
             && $sources['carrierBoxLookup'],
-        'duplicate'=>$duplicate,
+        'duplicate'=>isset($selection['reviewScope']) && $duplicate==='container' ? null : $duplicate,
         'sourceRevision'=>$canEdit ? $stamp['revision'] : null,'sourceStamp'=>$canEdit ? $stamp : null,
         'draftSourceStamp'=>$draftSource,'sourceReview'=>$review,
         'sourceData'=>$showSources ? $sources['data'] : null,
@@ -696,8 +719,10 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         workspace_role_matrix_state(true);
         workspace_ezz_require($table);
         $current=workspace_ezz_require_manageable(workspace_ezz_trips($table,[$recordId],true,true)[$recordId]??null);
+        if (isset($input['replacementToken'])) workspace_ezz_review_lock($recordId);
         $selection=workspace_ezz_trip_documents([$current])[$recordId]??[];
         $replacing=isset($input['replacementToken']);
+        if ($replacing && isset($selection['scope'])) $selection=workspace_ezz_review_replacement($table,$current,$selection);
         if ($replacing && (!is_string($input['replacementToken']) || !isset($selection['token'])
             || !hash_equals($selection['token'],$input['replacementToken']))) {
             throw new ApiError('ezz_changed','Назначение или ЭЗЗ рейса изменились. Откройте актуальную карточку.',409);
@@ -723,9 +748,11 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         }
         $state=$replacing ? null : ($document['state']??null);
         $prior=$document ? workspace_ezz_document_version($document) : null;
-        $saved=$replacing && ($document['state']??null)!==null ? null : $prior;
+        $saved=$replacing && (($document['state']??null)!==null || isset($selection['reviewScope'])) ? null : $prior;
         $formVersion=workspace_ezz_version($queue['review_draft_json']??null)??$saved;
         $savedData=$formVersion['data']??$initial;
+        $removedNumber=isset($selection['reviewScope']) && $document && $document['state']===null
+            ? $prior['data']['number']??null : null;
         $changes=$formVersion ? workspace_ezz_saved_source_changes($formVersion,$stamp) : [];
         $sourceCount=count($initial['points']);
         $submittedPoints=$input['data']['points']??null;
@@ -739,6 +766,7 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         $wanted=['data'=>$payload,'source'=>$stamp];
         if ($replacing) $wanted['source']['replacement']=['previous'=>$selection['previous']];
         elseif (isset($prior['source']['replacement'])) $wanted['source']['replacement']=$prior['source']['replacement'];
+        if (isset($selection['reviewScope'])) $wanted['source']['replacement']['reviewScope']=$selection['reviewScope'];
         if ($repeating) $wanted['source']['replacement']['refused']=$selection['refused'];
         if (isset($wanted['source']['replacement'])) {
             $automaticNumber=$replacing ? ($input['replacementNumber']??null) : ($prior['source']['replacementNumber']??null);
@@ -775,6 +803,9 @@ function workspace_ezz_save(array $table,array $trip,array $input): void {
         if ($changes) $errors=workspace_ezz_review_errors($payload,$formVersion,$sources,$changes,$input['verifiedFields']??null)+$errors;
         if ($state!==null && $payload['shipperBox']!==$savedData['shipperBox']) {
             $errors['shipperBox']='Ящик указан при создании черновика.';
+        }
+        if ($removedNumber && workspace_ezz_duplicate_match($removedNumber,$payload['number'],null)==='number') {
+            $errors['number']='Укажите новый номер ЭЗЗ. Этот номер уже использовали для черновика.';
         }
         foreach ($wanted['source']['replacement']['previous']??[] as $previous) {
             if (workspace_ezz_duplicate_match((string)$previous['number'],$payload['number'],null)==='number') {
