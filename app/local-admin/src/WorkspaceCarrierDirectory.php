@@ -8,6 +8,14 @@ const WORKSPACE_CARRIER_REQUISITE_LABELS=[
     'G'=>'Официальное наименование','H'=>'Рабочее название','I'=>'Исходные реквизиты','J'=>'КПП',
 ];
 
+function workspace_carrier_requisite_name(string $value): string {
+    $value=trim($value);
+    if (mb_strlen($value)>1000 || preg_match('/[\x00-\x1F]/u',$value)) {
+        throw new ApiError('invalid_carrier','Введите название перевозчика в одну строку, до 1000 символов.');
+    }
+    return $value;
+}
+
 function workspace_carrier_details(mixed $values): array {
     if (!is_array($values)) throw new ApiError('invalid_carrier','Проверьте реквизиты перевозчика.');
     $details=[];
@@ -127,7 +135,7 @@ function workspace_carrier_directory_values(int $catalogId,bool $showFleet=false
     $logists=workspace_carrier_logist_values($catalogId);
     $source=workspace_client_catalog_metadata('catalog_details_'.$catalogId);
     $values=[];
-    $showKpp=workspace_role_matrix_can('trip.etrn');
+    $showKpp=$showFleet || workspace_role_matrix_can('trip.etrn');
     foreach (wquery("SELECT e.id,e.name,m.value,f.value AS fleet FROM catalog_entries e
         LEFT JOIN workspace_meta m ON m.`key`=CONCAT('carrier_details_',e.id)
         LEFT JOIN workspace_meta f ON f.`key`=CONCAT('carrier_fleet_',e.id)

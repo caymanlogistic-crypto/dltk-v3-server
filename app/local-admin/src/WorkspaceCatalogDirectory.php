@@ -122,7 +122,6 @@ function workspace_catalog_directory_model(): array {
         'managers'=>['A'=>'Фамилия','B'=>'Имя','C'=>'Отчество','D'=>'Роль','E'=>'Телефон','F'=>'Email'],
         default=>['A'=>'Название'],
     };
-    if ($catalog['kind']==='carriers' && !workspace_role_matrix_can('trip.etrn')) unset($labels['J']);
     $driverFields=$catalog['kind']==='fleet-drivers' ? workspace_driver_directory_fields() : [];
     $columns = [];
     foreach ($labels as $letter=>$label) {
@@ -158,9 +157,9 @@ function workspace_catalog_directory_model(): array {
             $column['multiline']=true;
             if ($letter!=='E') $column['readOnly']=WORKSPACE_TERMINAL_REQUISITE_READ_ONLY;
         }
-        if ($kind==='carriers' && isset(WORKSPACE_CARRIER_REQUISITE_LABELS[$letter])) {
+        if ($kind==='carriers' && $letter==='I') {
             $column['readOnly']='Реквизит доступен для просмотра.';
-            if ($letter==='I') $column['multiline']=true;
+            $column['multiline']=true;
         }
         if ($kind==='carriers' && $letter==='F') {
             $column+=['kind'=>'carrier-fleet','readOnly'=>'Откройте транспорт из ячейки.','export'=>false];
@@ -465,7 +464,7 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     if ($column===(WORKSPACE_DIRECTORY_EDO_COLUMNS[$kind]??null)) {
         throw new ApiError('forbidden',WORKSPACE_DIRECTORY_EDO_READ_ONLY,403);
     }
-    if ($kind==='carriers' && ($column==='F' || isset(WORKSPACE_CARRIER_REQUISITE_LABELS[$column]))) {
+    if ($kind==='carriers' && ($column==='F' || $column==='I')) {
         throw new ApiError('forbidden',$column==='F' ? 'Откройте транспорт из ячейки.' : 'Реквизит доступен для просмотра.',403);
     }
     if ($kind==='terminals-main' && $column==='C') throw new ApiError('forbidden','Откройте тарифы из ячейки.',403);
@@ -601,6 +600,8 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     $catalogStyle=[];
     $value = $body['value'];
     $fill = null;
+    $carrierNameEdit=null;
+    $carrierKpp=null;
     if ($kind==='edo-counterparties') {
         $profile=workspace_client_catalog_metadata('edo_party_'.$entry['id']);
         if ($column==='A') $payload['name']=$value=workspace_catalog_validate_name($value);
@@ -662,15 +663,26 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         $catalogStyle=['catalogFill'=>$payload['color']];
     }
     elseif (workspace_catalog_has_palette($kind)) $payload['color'] = $fill = workspace_directory_color($value);
-    elseif ($kind==='carriers' && in_array($column,['B','C',WORKSPACE_CARRIER_PHONE_COLUMN],true)) {
+    elseif ($kind==='carriers' && in_array($column,['G','H'],true)) {
+        $value=workspace_carrier_requisite_name($value);
+        $carrierNameEdit=[$column==='G' ? 'legalName' : 'workingName'=>$value];
+    } elseif ($kind==='carriers' && in_array($column,['B','C','J',WORKSPACE_CARRIER_PHONE_COLUMN],true)) {
         $details=workspace_carrier_entry_details((int)$entry['id']);
         $field=match ($column) {
             'C'=>'edoId',
+            'J'=>'kpp',
             WORKSPACE_CARRIER_PHONE_COLUMN=>'phone',
             default=>'B',
         };
-        $details[$field]=$value;
+        $oldInn=$details['B'];
+        $details[$field]=$field==='kpp' ? trim($value) : $value;
         $payload['carrierDetails']=workspace_carrier_details($details);
+        if ($field==='kpp') $carrierKpp=$payload['carrierDetails']['kpp'];
+        if ($field==='B' && $oldInn!==$payload['carrierDetails']['B']) {
+            $updatedValues['J']='';
+            $updatedValues['G']=workspace_carrier_official_name($payload['carrierDetails'],
+                workspace_client_catalog_metadata('carrier_fleet_'.$entry['id']));
+        }
         $value=$payload['carrierDetails'][$field];
         if ($field==='phone') $value=workspace_phone_display($value);
         if ($column==='C') $updatedValues=['D'=>workspace_carrier_edo_operator($value)];
@@ -684,6 +696,10 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     if ($pasteCheck) return ['accepted'=>true];
     $baseHash = workspace_catalog_directory_hash($id,$body['row']);
     if (($body['baseHash'] ?? null) !== $baseHash || !is_int($body['revision'] ?? null)) workspace_directory_conflict();
-    return workspace_catalog_save($payload+['revision'=>$body['revision']])+[
+    $payload['revision']=$body['revision'];
+    $result=$carrierNameEdit!==null || $carrierKpp!==null
+        ? workspace_transaction(static fn()=>workspace_catalog_write($payload,confirmedCarrierKpp:$carrierKpp,carrierNameEdit:$carrierNameEdit))
+        : workspace_catalog_save($payload);
+    return $result+[
         'value'=>$value,'original'=>$value,'baseHash'=>$baseHash,'edited'=>false,'orderFill'=>$fill,'values'=>$updatedValues]+$catalogStyle;
 }
