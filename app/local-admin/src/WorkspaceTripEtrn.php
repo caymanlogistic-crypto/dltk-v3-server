@@ -17,6 +17,7 @@ require_once __DIR__.'/WorkspaceTripEtrnSigning.php';
 require_once __DIR__.'/WorkspaceTripEtrnRepeat.php';
 
 const WORKSPACE_ETRN_ISSUERS=['dltk'=>'ДЛТК','client'=>'Клиент'];
+const WORKSPACE_ETRN_DRAFT_CONFLICT='В Контуре уже подписан Т1 по этому рейсу. Повторная отправка черновика заблокирована.';
 const WORKSPACE_ETRN_INCOMING_ONLY='Ожидаем входящую ЭТрН';
 const WORKSPACE_ETRN_INCOMING_CLIENTS=['хар'=>true,'хаир'=>true,'горенье бт'=>true];
 const WORKSPACE_ETRN_MATCH_DAYS=7;
@@ -235,7 +236,7 @@ function workspace_trip_etrn_known_party_conflict(array $sources,array $document
 }
 
 // Without an unloading date, a container found only in free text or in the order is insufficient.
-function workspace_trip_etrn_numbered_loading_allowed(string $container,array $candidate,array $info): bool {
+function workspace_trip_etrn_numbered_loading_allowed(string $container,array $candidate,array $info,bool $checkingDraft=false): bool {
     if (!preg_match('/^[A-Z]{4}[0-9]{7}$/D',$container)) return false;
     $number=workspace_trip_etrn_container_key($candidate['number']??'');
     $order=workspace_trip_etrn_container_key($candidate['order_number']??'');
@@ -246,14 +247,19 @@ function workspace_trip_etrn_numbered_loading_allowed(string $container,array $c
         || !empty($info['isTrashed']) || !empty($info['isTest'])
         || !empty($info['hasUnsignedReceptionRevision']) || !empty($info['hasUnsignedDeliveryRevision'])) return false;
     $points=$info['routePoints']??[];
-    return in_array(lcfirst($info['status']??''),['onTheWay','waybillDeliveryWaitConsigneeConfirmation',
+    $allowed=['onTheWay','waybillDeliveryWaitConsigneeConfirmation',
         'waybillDeliveryWaitConsigneeSignature','waybillDeliveryWaitDriverConfirmation',
-        'waybillDeliveryWaitCarrierSignature','completed'],true)
+        'waybillDeliveryWaitCarrierSignature','completed'];
+    if ($checkingDraft) {
+        $allowed[]='waybillReceptionWaitCarrierSignature';
+        $allowed[]='waybillReceptionWaitDriverConfirmation';
+    }
+    return in_array(lcfirst($info['status']??''),$allowed,true)
         && is_array($points) && count($points)===2 && array_column($points,'type')===['loading','unloading'];
 }
 
 function workspace_trip_etrn_existing(array $table,array $record,array $candidates,?array $sources=null,?array &$directoryCache=null,
-    ?array $clientNames=null): ?array {
+    ?array $clientNames=null,bool $checkingDraft=false): ?array {
     if (!$candidates) return null;
     $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
     $number=workspace_trip_etrn_container_key(workspace_string($values['H']??''));
@@ -295,9 +301,17 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
         if (count($deliveryDates)>1) continue;
         $usesLoadingDay=$deliveryDates===[];
         $documentDay=$deliveryDates[0]??null;
+        $loadingDay=null;
+        if ($checkingDraft) {
+            // A planned unloading date cannot override a different truck or loading slot.
+            $loadingDay=workspace_trip_etrn_loading_day($info,$slot,$sources['vehicle']??'');
+            if ($allowMissingConsignor || workspace_fleet_plate_format($sources['vehicle']??'')===null
+                || $loadingDay===null || !workspace_trip_etrn_match_day($date,$loadingDay)) continue;
+        }
         if ($usesLoadingDay && !$allowMissingConsignor) {
             if ($legacy) {
-                if (count($candidates[$number])!==1 || !workspace_trip_etrn_numbered_loading_allowed($number,$candidate,$info)
+                if ((!$checkingDraft && count($candidates[$number])!==1)
+                    || !workspace_trip_etrn_numbered_loading_allowed($number,$candidate,$info,$checkingDraft)
                     || workspace_fleet_plate_format($sources['vehicle']??'')===null) continue;
                 foreach ($parties as $inn) {
                     if (!preg_match(WORKSPACE_ETRN_MATCH_INN_PATTERN,$inn)) continue 2;
@@ -306,13 +320,18 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
                     lcfirst($t['type']??'')==='consignorReceptionTitle');
                 if (count($initial)!==1) continue;
             }
-            $documentDay=workspace_trip_etrn_loading_day($info,$slot,$sources['vehicle']??'');
+            $documentDay=$loadingDay??workspace_trip_etrn_loading_day($info,$slot,$sources['vehicle']??'');
         }
         if ($documentDay===null || !workspace_trip_etrn_match_day($date,$documentDay)) continue;
         foreach ($detail['docflow']['titles']??[] as $title) {
             if (lcfirst($title['type']??'')!=='consignorReceptionTitle' || !workspace_trip_etrn_uuid($title['id']??null)) continue;
             $signed=($title['status']??'')==='signed';
-            if (($allowMissingConsignor || $legacy || $usesLoadingDay) && !$signed) continue;
+            if (($checkingDraft || $allowMissingConsignor || $legacy || $usesLoadingDay) && !$signed) continue;
+            if ($checkingDraft && (!workspace_trip_etrn_uuid($candidate['etrn_uid']??null)
+                || $candidate['etrn_uid']==='00000000-0000-0000-0000-000000000000'
+                || !in_array(workspace_trip_etrn_identity()['inn'],$mirrored['consignor']??[],true)
+                || !empty($info['isTrashed']) || !empty($info['isTest'])
+                || !empty($info['hasUnsignedReceptionRevision']) || !empty($info['hasUnsignedDeliveryRevision']))) continue;
             $uid=$candidate['etrn_uid']??null;
             $doc=['box_id'=>workspace_trip_etrn_identity()['box'],'phase'=>'external','operation_id'=>null,
                 'document_id'=>$candidate['transportation_id'],'title_id'=>$title['id'],'transportation_id'=>$candidate['transportation_id'],
@@ -321,10 +340,12 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
                 'cargo'=>$signed ? workspace_trip_etrn_kontur_cargo($info) : []];
             if ($snapshot=workspace_trip_etrn_from_kontur($detail,$doc,$candidate)) {
                 $projection=json_decode($candidate['etrn_status_snapshot']??'null',true,64,JSON_THROW_ON_ERROR);
-                if ($usesLoadingDay && $legacy && $projection!==null
+                if (($checkingDraft || ($usesLoadingDay && $legacy)) && $projection!==null
                     && (!empty($projection['unconfirmed']) || ($projection['transportationId']??null)!==$doc['transportation_id']
                         || ($projection['initialTitleId']??null)!==$title['id'] || ($projection['state']??null)!==$snapshot['state'])) continue 2;
                 if (($projection['initialTitleId']??null)===$title['id']) $snapshot=$projection;
+                if ($checkingDraft && (!empty($snapshot['unconfirmed']) || !in_array(workspace_trip_etrn_status($snapshot)['code'],
+                    ['waiting-driver','waiting-carrier','waiting-consignee','completed','checking'],true))) continue 2;
                 $matches[]=['doc'=>$doc+['mirror'=>$snapshot],'documentDay'=>$documentDay,'parties'=>$mirrored];
             }
             break;
@@ -345,6 +366,31 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
         if (!workspace_trip_etrn_known_party_conflict($otherSources,$documentParties)) return null;
     }
     return $match;
+}
+
+// A saved draft can coexist with another T1 signed outside the workstation.
+// Project the confirmed document without deleting the draft or rewriting the association.
+function workspace_trip_etrn_watch_draft(?array $doc): bool {
+    if (!workspace_trip_etrn_kontur_saved($doc) || $doc['box_id']!==workspace_trip_etrn_identity()['box']) return false;
+    $stage=workspace_trip_etrn_stage($doc);
+    return ($stage['code']??'')==='draft';
+}
+
+function workspace_trip_etrn_resolve_document(array $table,array $record,?array $doc,array $candidates,
+    ?array &$directoryCache=null,?array $clientNames=null): ?array {
+    if (in_array($doc['phase']??null,[null,'local','discarded'],true)) {
+        return workspace_trip_etrn_existing($table,$record,$candidates,directoryCache:$directoryCache,clientNames:$clientNames)??$doc;
+    }
+    if (!$candidates || !workspace_trip_etrn_watch_draft($doc)) return $doc;
+    $values=json_decode($record['values_json'],true,512,JSON_THROW_ON_ERROR);
+    $key=workspace_trip_etrn_container_key(workspace_string($values['H']??''));
+    $others=array_values(array_filter($candidates[$key]??[],static fn(array $item): bool=>
+        $item['transportation_id']!==$doc['transportation_id']));
+    if (!$others) return $doc;
+    $match=workspace_trip_etrn_existing($table,$record,[$key=>$others],directoryCache:$directoryCache,clientNames:$clientNames,
+        checkingDraft:true);
+    if (!$match || (!empty($doc['etrn_uid']) && strcasecmp($doc['etrn_uid'],$match['etrn_uid'])===0)) return $doc;
+    return $match+['supersedesDraft'=>true];
 }
 
 function workspace_trip_etrn_stage(?array $doc,?string &$initialTitleId=null): array {
@@ -449,7 +495,8 @@ function workspace_trip_etrn_rows(array $data): array {
     }
     $docs=workspace_trip_etrn_batch_mirror($docs);
     $candidates=workspace_trip_etrn_mirror_candidates(array_filter($records,static fn(array $record): bool=>
-        in_array($docs[$record['id']]['phase']??null,[null,'local','discarded'],true)));
+        in_array($docs[$record['id']]['phase']??null,[null,'local','discarded'],true)
+        || workspace_trip_etrn_watch_draft($docs[$record['id']])));
     $statuses=workspace_trip_etrn_status_entries();
     $canChooseIssuer=workspace_trip_etrn_can_choose_issuer($table);
     $directoryCache=[];
@@ -458,10 +505,7 @@ function workspace_trip_etrn_rows(array $data): array {
         $id=$row['rowIndex'];
         $record=$records[$id]??null;
         if ($record===null) { unset($data['rows'][$key]); continue; }
-        $doc=$docs[$record['id']]??null;
-        if (in_array($doc['phase']??null,[null,'local','discarded'],true)) {
-            $doc=workspace_trip_etrn_existing($table,$record,$candidates,directoryCache:$directoryCache,clientNames:$clientNames)??$doc;
-        }
+        $doc=workspace_trip_etrn_resolve_document($table,$record,$docs[$record['id']]??null,$candidates,$directoryCache,$clientNames);
         $foreign=$doc && $doc['box_id']!==workspace_trip_etrn_identity()['box'];
         if ($foreign) $doc=null;
         $incomingOnly=workspace_trip_etrn_incoming_only($table,$record,$clientNames);
@@ -789,8 +833,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     ?array &$directoryCache=null,bool $loadContracts=true,?array &$resolvedDocument=null): array {
     $doc=$projection===null ? workspace_trip_etrn_document((int)$record['id']) : $projection['doc'];
     $clientNames=$projection===null ? workspace_trip_etrn_client_names($table,[(int)$record['id']]) : null;
-    if ($projection===null && in_array($doc['phase']??null,[null,'local','discarded'],true)) {
-        $doc=workspace_trip_etrn_existing($table,$record,workspace_trip_etrn_mirror_candidates([$record]),clientNames:$clientNames)??$doc;
+    if ($projection===null && (in_array($doc['phase']??null,[null,'local','discarded'],true) || workspace_trip_etrn_watch_draft($doc))) {
+        $doc=workspace_trip_etrn_resolve_document($table,$record,$doc,workspace_trip_etrn_mirror_candidates([$record]),$directoryCache,$clientNames);
     }
     if ($doc && $doc['box_id']!==workspace_trip_etrn_identity()['box']) {
         throw new ApiError('not_found','Связанный документ недоступен.',404);
@@ -1155,6 +1199,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         }
     }
     return ['row'=>(int)$record['row_num'],'record'=>(int)$record['id'],'sourceRevision'=>hash('sha256',wjson($sourceInputs)),
+        'draftConflict'=>!empty($doc['supersedesDraft']),
         'owner'=>$owner,'phase'=>$doc['phase']??null,'revision'=>(int)($doc['revision']??0),
         'issuer'=>$issuer,'issuerEditable'=>$issuerEditable,
         'stage'=>$stage,'statusLabel'=>isset($stage['code']) || $incomingOnly && $doc===null && !$cancelled ? $cell['label']
@@ -1278,6 +1323,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             throw new ApiError('etrn_client_incoming_only','Для этого клиента работаем с входящей ЭТрН.',409);
         }
         $form=workspace_trip_etrn_view($table,$fresh,$draftSources,loadContracts:in_array($intent,['save','saveDraft','saveKonturDraft'],true));
+        if ($form['draftConflict']) throw new ApiError('etrn_duplicate',WORKSPACE_ETRN_DRAFT_CONFLICT,409);
         [$sources,$manualSources,$observerDetails]=$draftSources;
         if (($body['record']??null)!==$id) throw new ApiError('etrn_revision','Рейс изменился. Откройте актуальную строку.',409);
         $current=workspace_trip_etrn_document($id);
