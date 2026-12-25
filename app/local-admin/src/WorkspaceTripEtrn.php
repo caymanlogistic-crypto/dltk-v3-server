@@ -396,10 +396,13 @@ function workspace_trip_etrn_snapshot(array $doc): ?array {
     if ($record['detail']===null) return $saved;
     $snapshot=workspace_trip_etrn_from_kontur(json_decode($record['detail'],true,64,JSON_THROW_ON_ERROR),
         $doc+['konturDraftBound'=>$kontur],$record);
+    // A cached projection alone cannot establish the identity of a replacement T1.
+    $submission=$kontur && $snapshot && (!$projection || ($projection['initialTitleId']??null)===$snapshot['initialTitleId'])
+        ? $doc : null;
     if ($projection && ($projection['initialTitleId']??null)===($snapshot['initialTitleId']??$doc['title_id'])) {
         $snapshot=$projection;
     }
-    return $snapshot===null ? $saved : workspace_trip_etrn_confirmed_snapshot($snapshot,$saved);
+    return $snapshot===null ? $saved : workspace_trip_etrn_confirmed_snapshot($snapshot,$saved,$submission);
 }
 
 function workspace_trip_etrn_form_label(string $owner,array $stage,bool $canPrepare,bool $cancelled): string {
