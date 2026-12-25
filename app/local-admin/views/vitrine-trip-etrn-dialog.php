@@ -20,24 +20,41 @@
       </section>
     </div>
     <footer class="modal-foot">
-      <div data-etrn-key-panel hidden>
-        <small class="cell-muted" id="trip-etrn-key-status" data-etrn-key-status role="status" aria-live="polite"></small>
-        <small class="cell-muted" data-etrn-time-hint hidden></small>
-        <button type="button" class="btn btn-secondary" data-etrn-key-check aria-describedby="trip-etrn-key-status"
-                title="КриптоПро подпишет тестовый текст на этом компьютере. ЭТрН не отправляется. Возможно, потребуется ПИН-код.">Проверить подпись</button>
-      </div>
       <small id="trip-etrn-draft-readiness" class="cell-muted" data-etrn-draft-readiness role="status" hidden></small>
       <div class="vitrine-transport-actions">
         <button type="button" class="btn btn-secondary" data-cell-history-close autofocus>Закрыть</button>
         <button type="button" class="btn btn-danger" data-etrn-discard hidden>Откатить черновик</button>
         <button type="button" class="btn btn-primary btn-primary-success" data-etrn-repeat hidden>Создать повторную ЭТрН</button>
         <button type="submit" class="btn btn-secondary" data-etrn-save hidden>Черновик</button>
+        <button type="button" class="btn btn-primary" data-etrn-review aria-haspopup="dialog" hidden>Проверить заполнение</button>
         <button type="button" class="btn btn-primary btn-primary-success" data-etrn-send hidden>Подписать и отправить</button>
         <button type="button" class="btn btn-primary" data-etrn-trial-sign hidden>Учебная подпись</button>
         <button type="button" class="btn btn-primary" data-etrn-trial-confirm aria-describedby="trip-etrn-trial-question" hidden>Подтвердить учебную подпись</button>
       </div>
     </footer>
   </form>
+</dialog>
+<dialog class="vitrine-catalog-dialog" id="trip-etrn-review-dialog" aria-labelledby="trip-etrn-review-title">
+  <header class="modal-head">
+    <h2 class="modal-title" id="trip-etrn-review-title" tabindex="-1" autofocus>Проверка заполнения</h2>
+    <span class="cell-muted" data-etrn-review-trip></span>
+  </header>
+  <div class="modal-body">
+    <section aria-labelledby="trip-etrn-review-fields">
+      <h3 id="trip-etrn-review-fields">Заполнение Т1 <span data-etrn-review-percent></span></h3>
+      <div data-etrn-review-details role="status"></div>
+    </section>
+    <section aria-labelledby="trip-etrn-key-title">
+      <h3 id="trip-etrn-key-title">Электронная подпись</h3>
+      <div id="trip-etrn-key-status" data-etrn-key-status role="status" aria-live="polite"></div>
+      <small class="cell-muted" data-etrn-certificate hidden></small>
+      <small class="cell-muted" id="trip-etrn-key-help">КриптоПро подпишет только тестовый текст. ЭТрН не отправится.</small>
+    </section>
+  </div>
+  <footer class="modal-foot">
+    <button type="button" class="btn btn-secondary" data-etrn-review-close>Закрыть</button>
+    <button type="button" class="btn btn-primary" data-etrn-key-check aria-describedby="trip-etrn-key-status trip-etrn-key-help">Проверить подпись</button>
+  </footer>
 </dialog>
 <dialog class="vitrine-catalog-dialog" id="trip-etrn-send-dialog"
         aria-labelledby="trip-etrn-send-title" aria-describedby="trip-etrn-send-description">
