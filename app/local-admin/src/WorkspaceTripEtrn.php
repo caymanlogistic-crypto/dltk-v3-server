@@ -301,9 +301,17 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
         if (count($deliveryDates)>1) continue;
         $usesLoadingDay=$deliveryDates===[];
         $documentDay=$deliveryDates[0]??null;
+        $loadingDay=null;
+        if ($checkingDraft) {
+            // A planned unloading date cannot override a different truck or loading slot.
+            $loadingDay=workspace_trip_etrn_loading_day($info,$slot,$sources['vehicle']??'');
+            if ($allowMissingConsignor || workspace_fleet_plate_format($sources['vehicle']??'')===null
+                || $loadingDay===null || !workspace_trip_etrn_match_day($date,$loadingDay)) continue;
+        }
         if ($usesLoadingDay && !$allowMissingConsignor) {
             if ($legacy) {
-                if (count($candidates[$number])!==1 || !workspace_trip_etrn_numbered_loading_allowed($number,$candidate,$info,$checkingDraft)
+                if ((!$checkingDraft && count($candidates[$number])!==1)
+                    || !workspace_trip_etrn_numbered_loading_allowed($number,$candidate,$info,$checkingDraft)
                     || workspace_fleet_plate_format($sources['vehicle']??'')===null) continue;
                 foreach ($parties as $inn) {
                     if (!preg_match(WORKSPACE_ETRN_MATCH_INN_PATTERN,$inn)) continue 2;
@@ -312,10 +320,9 @@ function workspace_trip_etrn_existing(array $table,array $record,array $candidat
                     lcfirst($t['type']??'')==='consignorReceptionTitle');
                 if (count($initial)!==1) continue;
             }
-            $documentDay=workspace_trip_etrn_loading_day($info,$slot,$sources['vehicle']??'');
+            $documentDay=$loadingDay??workspace_trip_etrn_loading_day($info,$slot,$sources['vehicle']??'');
         }
         if ($documentDay===null || !workspace_trip_etrn_match_day($date,$documentDay)) continue;
-        if ($checkingDraft && $allowMissingConsignor) continue;
         foreach ($detail['docflow']['titles']??[] as $title) {
             if (lcfirst($title['type']??'')!=='consignorReceptionTitle' || !workspace_trip_etrn_uuid($title['id']??null)) continue;
             $signed=($title['status']??'')==='signed';
@@ -379,7 +386,7 @@ function workspace_trip_etrn_resolve_document(array $table,array $record,?array 
     $key=workspace_trip_etrn_container_key(workspace_string($values['H']??''));
     $others=array_values(array_filter($candidates[$key]??[],static fn(array $item): bool=>
         $item['transportation_id']!==$doc['transportation_id']));
-    if (count($others)!==1) return $doc;
+    if (!$others) return $doc;
     $match=workspace_trip_etrn_existing($table,$record,[$key=>$others],directoryCache:$directoryCache,clientNames:$clientNames,
         checkingDraft:true);
     if (!$match || (!empty($doc['etrn_uid']) && strcasecmp($doc['etrn_uid'],$match['etrn_uid'])===0)) return $doc;

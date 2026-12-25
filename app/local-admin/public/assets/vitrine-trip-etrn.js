@@ -1291,6 +1291,7 @@
           && current.repeatToken===previous.repeatToken
           && current.sendT1Pending===previous.sendT1Pending && current.revision===previous.revision) return;
       const historyHref = history.contains(document.activeElement) ? document.activeElement.href : null;
+      if (state.confirmSign) confirmTrialSign(state,false);
       const stopSigning = sendDialog.open && (!current.canSendT1 || current.revision!==previous.revision);
       if (stopSigning) {
         sendDialog.close();
