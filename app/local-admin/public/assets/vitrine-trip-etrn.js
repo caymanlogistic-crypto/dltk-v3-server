@@ -1291,6 +1291,7 @@
           && current.repeatToken===previous.repeatToken
           && current.sendT1Pending===previous.sendT1Pending && current.revision===previous.revision) return;
       const historyHref = history.contains(document.activeElement) ? document.activeElement.href : null;
+      const wasConfirming = state.confirmSign || sendDialog.open;
       if (state.confirmSign) confirmTrialSign(state,false);
       const stopSigning = sendDialog.open && (!current.canSendT1 || current.revision!==previous.revision);
       if (stopSigning) {
@@ -1299,7 +1300,11 @@
       }
       render(state,current);
       updateRow(state,current);
-      if (stopSigning && !current.draftConflict) showError('Черновик изменился. Откройте актуальную карточку Т1.');
+      if (wasConfirming && current.draftConflict) {
+        status.focus({preventScroll:true});
+        return;
+      }
+      if (stopSigning) showError('Черновик изменился. Откройте актуальную карточку Т1.');
       if (historyHref) {
         const next = Array.from(history.querySelectorAll('a[href]')).find(link=>link.href===historyHref);
         (next ?? status).focus();
