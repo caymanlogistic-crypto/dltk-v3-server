@@ -379,6 +379,17 @@ expect_etrn(workspace_trip_etrn_kontur_cargo($cargo)===['cargoPlaces'=>'227','gr
 $numbered=['number'=>'TEST1234567_00001','order_number'=>'TEST1234567_00001','etrn_uid'=>'11111111-1111-4111-8111-111111111111'];
 $route=['waybillDocument'=>['number'=>$numbered['number']],'status'=>'onTheWay','routePoints'=>[['type'=>'loading'],['type'=>'unloading']]];
 expect_etrn(workspace_trip_etrn_numbered_loading_allowed('TEST1234567',$numbered,$route),'Allow a first numbered waybill');
+$waitingForCarrier=['status'=>'waybillReceptionWaitCarrierSignature']+$route;
+expect_etrn(!workspace_trip_etrn_numbered_loading_allowed('TEST1234567',$numbered,$waitingForCarrier)
+    && workspace_trip_etrn_numbered_loading_allowed('TEST1234567',$numbered,$waitingForCarrier,true),
+    'Only a saved draft may check a competing numbered T1 while waiting for the carrier');
+foreach (['waybillReceptionWaitConsignorConfirmation','archived','draftDeleted','revoked','unknown'] as $inactive) {
+    expect_etrn(!workspace_trip_etrn_numbered_loading_allowed('TEST1234567',$numbered,['status'=>$inactive]+$route,true),
+        'An unsigned or inactive competitor does not replace a draft');
+}
+expect_etrn(!workspace_trip_etrn_numbered_loading_allowed('TEST1234567',$numbered,
+    ['hasUnsignedReceptionRevision'=>true]+$waitingForCarrier,true),'Pending correction keeps the draft protected');
+
 foreach (['number'=>'TEST1234567_00002','order_number'=>'TEST9876543_00001','etrn_uid'=>null] as $field=>$value) {
     expect_etrn(!workspace_trip_etrn_numbered_loading_allowed('TEST1234567',[$field=>$value]+$numbered,$route),
         'Ambiguous numbered waybill: '.$field);
