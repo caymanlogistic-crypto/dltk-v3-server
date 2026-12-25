@@ -15,12 +15,22 @@ function trip_billing_onec_route(): array {
     }
     $provider=trip_billing_live_enabled() ? INTEGRATION_ONEC_LIVE_PROVIDER : 'onec-demo';
     $keys=integrations_enabled_keys($provider);
-    $mode=integration_onec_parameters($provider,$keys);
-    if ($provider===INTEGRATION_ONEC_LIVE_PROVIDER
-        && integration_onec_live_url_normalize($mode['url'])===integration_onec_live_url_normalize(INTEGRATION_ONEC_URL)) {
-        throw new ApiError('billing_configuration','Проверьте адрес рабочей базы 1С.',503);
-    }
+    $mode=trip_billing_onec_parameters($provider,$keys);
     return $route=['keys'=>$keys,'mode'=>$mode,'source'=>trip_billing_onec_source($provider,$mode['url'])];
+}
+
+function trip_billing_onec_parameters(string $provider,array $keys): array {
+    // The integration checker can use a default URL. Issuance needs the saved publication.
+    if ($provider===INTEGRATION_ONEC_LIVE_PROVIDER) {
+        $url=$keys['apiUrl']??null;
+        if (!is_string($url) || trim($url)==='') {
+            throw new ApiError('billing_configuration','В «Интеграциях» заполните «Адрес OData» для 1С ДЛТК (Боевая).',503);
+        }
+        if (integration_onec_live_url_normalize($url)===integration_onec_live_url_normalize(INTEGRATION_ONEC_URL)) {
+            throw new ApiError('billing_configuration','В «Интеграциях» для боевой 1С указан адрес демобазы.',503);
+        }
+    }
+    return integration_onec_parameters($provider,$keys);
 }
 
 function trip_billing_onec_source(string $provider,string $url): string {

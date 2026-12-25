@@ -37,7 +37,15 @@ foreach (['ONEC_LIVE_SCHEMA','TRIP_BILLING_DIADOC_BOX_ID','APP_URL'] as $name) {
 $_SERVER['HTTPS']='off';
 billing_check(!trip_billing_transport_enabled(),'HTTP must not allow issuance.');
 $_SERVER['HTTPS']='on';
-$mode=integration_onec_parameters('onec-live',['apiUrl'=>$url]);
+foreach ([[],['apiUrl'=>''],['apiUrl'=>'  '],['apiUrl'=>INTEGRATION_ONEC_URL]] as $bad) {
+    try {
+        trip_billing_onec_parameters(INTEGRATION_ONEC_LIVE_PROVIDER,$bad);
+        throw new RuntimeException('Issuance must not silently use the default or demo address.');
+    } catch (ApiError $exception) {
+        billing_check($exception->getCode()===503,'Missing or demo publication must block issuance.');
+    }
+}
+$mode=trip_billing_onec_parameters(INTEGRATION_ONEC_LIVE_PROVIDER,['apiUrl'=>$url]);
 billing_check($mode['url']===$url && $mode['transport']==='direct','Approved publication not selected.');
 $source=trip_billing_onec_source('onec-live',$mode['url']);
 $legacy=['demoPayload'=>[]];
