@@ -465,13 +465,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
     }
     $unloadLink=!$projecting || array_intersect_key(['K'=>true,'L'=>true],$filterColumns,$visibleFields)
         ? ($links['K']??null) : null;
-    $readUnloadContacts=!$projecting || isset($filterColumns['L'],$visibleFields['L']);
+    $readUnloadContacts=isset($visibleFields['L']) && (!$projecting || isset($filterColumns['L']));
     $canChooseUnload=!$projecting && $unloadLink && workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']);
-    $unloadPoints=$unloadLink && (!$ezzOnly || workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']))
-        ? workspace_unload_points($unloadLink['id']) : [];
-    $unloadPhones=isset($visibleFields['L']) && (!$projecting || isset($filterColumns['L']))
-        ? workspace_unload_additional_phones($unloadPoints) : [];
-    $unloadOptions=$canChooseUnload ? workspace_unload_options_by_client($unloadPoints,$unloadLink['id']) : [];
+    $unloadClientKeys=[];
     if ($canChooseUnload) $boundCatalogs['K']=$unloadLink['id'];
     $orderedParties=[];
     if ($isAvtovyvoz) {
@@ -576,6 +572,13 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         $driverNameSlots=implode(',',array_fill(0,count($driverIds),'?'));
         $driverNameParts=array_column(wquery("SELECT entry_id,surname,given_name,patronymic FROM fleet_driver_profiles
             WHERE entry_id IN ($driverNameSlots)",array_values($driverIds))->fetchAll(),null,'entry_id');
+    }
+    $unloadPoints=$unloadOptions=$unloadPhones=[];
+    if ($unloadLink && (!$ezzOnly || workspace_can('catalog',(string)$unloadLink['id'],'view',$t['id']))) {
+        $clientIds=$canChooseUnload ? ($includeViewOptions ? null : workspace_trip_unload_client_ids($records,$refs)) : [];
+        $pointIds=workspace_trip_unload_point_ids($records,$refs);
+        [$unloadPoints,$unloadOptions]=workspace_trip_unload_batch($unloadLink['id'],$pointIds,$clientIds,$readUnloadContacts);
+        if ($readUnloadContacts) $unloadPhones=workspace_unload_additional_phones($unloadPoints);
     }
     $tripDraft=null;
     if ($filterColumns===null && !$documentView && ($isAvtovyvoz || !empty($manifest['tripGeneralDrafts'])) && !$archive && $canManageRows &&
@@ -771,7 +774,9 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
             if ($canChooseUnload) {
                 $clientName=$values['B']??'';
                 $clientId=$refs[(int)$r['id']]['B']['id']??($entriesByName['B'][vitrine_catalog_key($clientName)]??null);
-                $choices['K']=workspace_unload_row_options($unloadOptions,$clientId,$clientName);
+                $clientKey=workspace_unload_client_key($clientId,$clientName);
+                $unloadClientKeys[$clientKey]=true;
+                $choices['K']=$unloadOptions[$clientKey]??[];
             }
         }
         $statusId=$edits[(int)$r['id']]['A']['status_id']??null;
@@ -974,6 +979,10 @@ function vitrine_project_data(?array $requestedRows,bool $archive,?array $filter
         if ($manualGrey) $rows[array_key_last($rows)]['tripManualGrey']=true;
         if ($dropoffDetails!==null) $rows[array_key_last($rows)]['dropoffDetails']=$dropoffDetails;
         $rows[array_key_last($rows)]['sharedChoices']=$sharedChoices;
+    }
+    if ($canChooseUnload && !$includeViewOptions) {
+        // A missing B reference requires the name fallback. Restrict results after edits and bindings.
+        $unloadOptions=array_intersect_key($unloadOptions,$unloadClientKeys);
     }
     return ['rowIds'=>$rowIds,'columnFilters'=>$manifest['columnFilters']??(object)[],'tripDateGroups'=>$manifest['tripDateGroups']??[],'tripDateToday'=>$manifest['tripDateToday']??null,'columns'=>$columns,'rows'=>$rows,'tripDraft'=>$tripDraft,'lastSuccess'=>null,'sheetTitle'=>$t['title'],'sourceKey'=>'workspace','sheetKey'=>$t['slug'],'table'=>$t,'statuses'=>$catalog['statuses'],'palette'=>$catalog['palette'],'sharedOptions'=>$sharedOptions,'sharedOptionCatalogs'=>$sharedCatalogs,'dropoffOptions'=>$dropoffOptions,'dropoffEnabled'=>(bool)$dropoffCatalog,
         'unloadOptions'=>$unloadOptions,'unloadClients'=>$entriesByName['B']??[],'containerTypeRules'=>$containerTypeRules,

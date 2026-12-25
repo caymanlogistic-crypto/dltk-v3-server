@@ -29,6 +29,103 @@ function workspace_unload_points(int $catalogId,?int $clientId=null): array {
     return array_column($rows,null,'id');
 }
 
+// Search reads stored trips, including previously chosen inactive points. Eligibility
+// for new selections, directory ordering and colors are irrelevant to the K/L text.
+function workspace_trip_search_unload_points(int $catalogId,bool $includeContacts): array {
+    $fields=$join='';
+    if ($includeContacts) {
+        $fields=",contact.name AS contact_name,contact.phone,contact.phone_extension,contact.email,contact.original,
+            (SELECT COUNT(*) FROM unload_point_contacts c WHERE c.entry_id=e.id) AS contact_count";
+        $join="LEFT JOIN unload_point_contacts contact ON contact.entry_id=e.id AND contact.is_primary=TRUE";
+    }
+    $rows=wquery("SELECT e.id,p.address$fields
+        FROM catalog_entries e JOIN unload_points p ON p.entry_id=e.id
+        $join
+        WHERE e.catalog_id=? AND NOT EXISTS (SELECT 1 FROM workspace_meta WHERE `key`=CONCAT('catalog_deleted_client_',e.id))",[$catalogId])->fetchAll();
+    return array_column($rows,null,'id');
+}
+
+function workspace_trip_unload_point_id(mixed $raw): ?int {
+    if (!is_int($raw) && !is_string($raw)) return null;
+    $id=(int)$raw;
+    return $id>0 && (string)$id===(string)$raw ? $id : null;
+}
+
+// A row can refer to an older point even after its client or available choices change.
+function workspace_trip_unload_point_ids(array $records,array $refs): array {
+    $ids=[];
+    foreach ($records as $record) {
+        $id=$refs[(int)$record['id']]['K']['id']??null;
+        if ($id) $ids[$id]=true;
+        $values=json_decode($record['values_json'],true);
+        $selections=$values['tripUnloadPoints']??[];
+        if (!is_array($selections)) continue;
+        foreach ($selections as $selection) {
+            $id=workspace_trip_unload_point_id($selection['pointId']??null);
+            if ($id!==null) $ids[$id]=true;
+        }
+    }
+    return array_keys($ids);
+}
+
+// Without a B binding an edit or a legacy label can still identify a client in the row loop.
+function workspace_trip_unload_client_ids(array $records,array $refs): ?array {
+    $clients=[];
+    foreach ($records as $record) {
+        $id=$refs[(int)$record['id']]['B']['id']??null;
+        if (!$id) return null;
+        $clients[$id]=true;
+    }
+    return array_keys($clients);
+}
+
+// Rows may retain an older address after a client change. Read those points and
+// the list for K together, so a concurrent rename cannot split the two views.
+// null means all clients, [] means that only selected points are needed.
+function workspace_trip_unload_batch(int $catalogId,array $pointIds,?array $clientIds,bool $contacts): array {
+    $filters=[];$args=[$catalogId];
+    if ($pointIds) {
+        $selected='p.entry_id IN ('.implode(',',array_fill(0,count($pointIds),'?')).')';
+        $filters[]=$selected;
+        array_push($args,...$pointIds);
+    }
+    if ($clientIds===null) $filters[]='e.active=TRUE';
+    elseif ($clientIds) {
+        $slots=implode(',',array_fill(0,count($clientIds),'?'));
+        $filters[]="(e.active=TRUE AND p.client_id IN ($slots))";
+        array_push($args,...$clientIds);
+    }
+    if (!$filters) return [[],[]];
+    $fields=$join='';
+    if ($contacts && $pointIds) {
+        $fields=",contact.name AS contact_name,contact.phone,contact.phone_extension,contact.email,contact.original,
+            IF($selected,(SELECT COUNT(*) FROM unload_point_contacts c WHERE c.entry_id=e.id),0) AS contact_count";
+        $join="LEFT JOIN unload_point_contacts contact ON contact.entry_id=e.id AND contact.is_primary=TRUE AND $selected";
+        $args=[...$pointIds,...$pointIds,...$args];
+    }
+    $filter=implode(' OR ',$filters);
+    $rows=wquery("SELECT e.id,e.active,e.color,p.client_id,COALESCE(client.name,p.client_label) AS client,p.address $fields
+        FROM unload_points p JOIN catalog_entries e ON e.id=p.entry_id
+        LEFT JOIN catalog_entries client ON client.id=p.client_id
+        $join
+        WHERE e.catalog_id=? AND ($filter) AND NOT EXISTS
+        (SELECT 1 FROM workspace_meta WHERE `key`=CONCAT('catalog_deleted_client_',e.id))
+        ORDER BY COALESCE(client.name,p.client_label),p.address,e.id",$args)->fetchAll();
+    $selectedIds=array_fill_keys($pointIds,true);
+    $points=[];
+    foreach ($rows as $row) if (isset($selectedIds[$row['id']])) $points[$row['id']]=$row;
+    if ($clientIds===[] || !$rows) return [$points,[]];
+    if ($clientIds!==null) {
+        $allowedClients=array_fill_keys($clientIds,true);
+        $rows=array_filter($rows,static fn(array $row): bool=>isset($row['client_id'],$allowedClients[$row['client_id']]));
+        if (!$rows) return [$points,[]];
+    }
+    $review=workspace_unload_review_ids($catalogId);
+    foreach ($rows as &$row) $row['review_required']=isset($review[$row['id']]);
+    unset($row);
+    return [$points,workspace_unload_options_by_client($rows,$catalogId)];
+}
+
 function workspace_unload_options_by_client(array $points,int $catalogId): array {
     $options=[];
     foreach (workspace_directory_order_entries($points,$catalogId) as $point) {
@@ -158,7 +255,7 @@ function workspace_trip_unload_view(array $selections,array $points,array $addit
     $details=[];$contactLines=[];$addressLines=[];
     $redirected=false;$hasContact=false;
     foreach ($selections as $selection) {
-        $point=$points[$selection['pointId']]??null;
+        $point=$points[workspace_trip_unload_point_id($selection['pointId']??null)??0]??null;
         if (!$point) continue;
         $mark=$selection['redirected'];
         $address=$point['address'];
@@ -183,7 +280,7 @@ function workspace_trip_unload_view(array $selections,array $points,array $addit
         $address=$numbered($addressLines);
         $contact=$hasContact ? $numbered(array_map('workspace_unload_contact_line',$contactLines)) : '';
     }
-    $firstPoint=$points[$selections[0]['pointId']??0]??null;
+    $firstPoint=$points[workspace_trip_unload_point_id($selections[0]['pointId']??null)??0]??null;
     return ['details'=>$details,'label'=>$label,'value'=>$address,'contact'=>$contact,'redirected'=>$redirected,
         'pointId'=>$firstPoint ? (int)$firstPoint['id'] : null,'color'=>$redirected ? null : ($firstPoint['color']??null)];
 }

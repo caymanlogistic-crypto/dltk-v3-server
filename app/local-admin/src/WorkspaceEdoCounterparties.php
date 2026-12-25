@@ -93,9 +93,10 @@ function workspace_edo_party_label(string $name,array $profile): string {
     return $name.' · ИНН '.$profile['B'].(empty($profile['C'])?'':' / КПП '.$profile['C']);
 }
 
-function workspace_edo_party_profiles(int $catalogId,bool $fresh=false): array {
+function workspace_edo_party_profiles(int $catalogId,bool $fresh=false,?array $prefetched=null): array {
     static $cache=[];
     if (!$fresh && isset($cache[$catalogId])) return $cache[$catalogId];
+    if (!$fresh && $prefetched!==null) return $cache[$catalogId]=$prefetched;
     $profiles=[];
     foreach (wquery("SELECT e.id,m.value FROM catalog_entries e
         JOIN workspace_meta m ON m.`key`=CONCAT('edo_party_',e.id) WHERE e.catalog_id=?",[$catalogId])->fetchAll() as $row) {
@@ -131,15 +132,22 @@ function workspace_trip_ordered_party_ids(string $field,array $values,int $prima
     return $ids ?: ($primary ? [$primary] : []);
 }
 
-function workspace_trip_ordered_party_directory(int $catalogId,bool $fresh=false): array {
+function workspace_trip_ordered_party_directory(int $catalogId,bool $fresh=false,bool $prefetchProfiles=false): array {
     static $cache=[];
     if (!$fresh && isset($cache[$catalogId])) return $cache[$catalogId];
-    $parties=[];
-    foreach (wquery("SELECT e.id,e.name,e.active,p.value AS profile FROM catalog_entries e
+    // Ordered choices omit deleted entries. A direct reference can still use their
+    // stored profiles. Only search needs both views in the same read.
+    $deleted="EXISTS (SELECT 1 FROM workspace_meta m WHERE m.`key`=CONCAT('catalog_deleted_client_',e.id))";
+    $marker=$prefetchProfiles ? ",$deleted AS deleted" : '';
+    $filter=$prefetchProfiles ? '' : " AND NOT $deleted";
+    $parties=$profiles=[];
+    foreach (wquery("SELECT e.id,e.name,e.active,p.value AS profile$marker FROM catalog_entries e
         LEFT JOIN workspace_meta p ON p.`key`=CONCAT('edo_party_',e.id)
-        WHERE e.catalog_id=? AND NOT EXISTS (SELECT 1 FROM workspace_meta m WHERE m.`key`=CONCAT('catalog_deleted_client_',e.id))
+        WHERE e.catalog_id=?$filter
         ORDER BY e.name,e.id",[$catalogId])->fetchAll() as $row) {
         $profile=json_decode($row['profile']??'{}',true,flags:JSON_THROW_ON_ERROR);
+        if ($prefetchProfiles && $row['profile']!==null) $profiles[(int)$row['id']]=$profile;
+        if (!empty($row['deleted'])) continue;
         $parties[(int)$row['id']]=[
             'label'=>workspace_edo_party_label($row['name'],$profile),
             'operator'=>workspace_edo_party_operator($profile),
@@ -147,6 +155,7 @@ function workspace_trip_ordered_party_directory(int $catalogId,bool $fresh=false
             'roles'=>array_intersect_key($profile,workspace_edo_party_roles()),
         ];
     }
+    if ($prefetchProfiles) workspace_edo_party_profiles($catalogId,prefetched:$profiles);
     return $cache[$catalogId]=$parties;
 }
 
