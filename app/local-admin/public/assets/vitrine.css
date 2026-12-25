@@ -4274,6 +4274,7 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   padding-inline:13px;
   text-decoration:none;
 }
+#edo-party-card[data-tab-focus] .btn:focus-visible,
 #trip-client-billing-dialog .modal-foot .btn:focus-visible {
   outline:2px solid var(--accent) !important;
   outline-offset:2px;
@@ -5083,7 +5084,9 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   max-height:calc(var(--etrn-address-results-height) - var(--etrn-address-message-height) - 2px);
 }
 #trip-etrn-address-picker :is([data-etrn-address-original],[data-etrn-address-message]) { overflow-wrap:anywhere; }
+#edo-party-card [data-edo-choices] .cs-option,
 #trip-etrn-address-picker .cs-option { min-height:30px; height:auto; padding-block:5px; }
+#edo-party-card [data-edo-choices] .cs-value,
 #trip-etrn-address-picker .cs-value { min-inline-size:0; white-space:normal; overflow-wrap:anywhere; }
 #trip-etrn-address-picker .modal-body p[data-etrn-address-error] { color:var(--p-error); }
 #trip-etrn-address-picker input[data-etrn-address-error] {
