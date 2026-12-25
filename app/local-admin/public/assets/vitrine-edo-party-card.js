@@ -5,10 +5,10 @@
   const formBody = card.querySelector('.modal-body');
   const fields = Object.fromEntries([...form.querySelectorAll('input[name]')].map(field => [field.name, field]));
   const status = card.querySelector('[data-edo-status]');
+  const kppNote = card.querySelector('#edo-party-kpp-note');
   const lookup = card.querySelector('[data-edo-fill]');
   const picker = card.querySelector('[data-edo-operator]');
   const idNote = document.getElementById('edo-party-id-note');
-  const candidateBox = card.querySelector('[data-edo-dadata-choice]');
   const save = form.querySelector('button[type="submit"]');
   const close = card.querySelector('[data-edo-close]');
   const closeIcon = card.querySelector('[data-edo-close-icon]');
@@ -17,12 +17,13 @@
   const discard = card.querySelector('[data-edo-discard]');
   const stay = card.querySelector('[data-edo-stay]');
   const labels = document.getElementById('edo-party-title');
-  let row, revision, original, returnFocus, lastFieldFocus, operator, candidates, candidateInput, choices, boundId;
+  let row, revision, original, returnFocus, lastFieldFocus, operator, boundId;
   let canEdit = false;
   let busy = false;
   let phoneBound = false;
 
   function message(text, tone = 'info') {
+    kppNote.hidden = true;
     status.textContent = text;
     status.hidden = !text;
     if (text) window.PlanexNotifications?.show({message:text,tone});
@@ -141,7 +142,6 @@
       original = JSON.stringify(current);
       lastFieldFocus = null;
       labels.textContent = row ? 'Контрагент ЭДО' : 'Добавить контрагента ЭДО';
-      candidateBox.hidden = true;
       leave.hidden = true;
       actions.hidden = false;
       lookup.hidden = save.hidden = !canEdit;
@@ -209,7 +209,6 @@
 
   function applyCandidate(candidate) {
     for (const [name,value] of Object.entries(candidate.values)) applyExternal(name,value);
-    candidateBox.hidden = true;
     updateButtons();
   }
 
@@ -251,7 +250,6 @@
     const input = values();
     busy = true;
     updateButtons();
-    candidateBox.hidden = true;
     message('');
     try {
       let result;
@@ -271,68 +269,30 @@
         message('Реквизиты изменились во время поиска. Запустите поиск повторно.');
         return;
       }
-      candidates = result.choices;
-      candidateInput = input;
-      const normalize = value => value.toLocaleLowerCase('ru').replace(/[^\p{L}\p{N}]/gu,'');
-      const [first] = candidates;
-      const sameName = normalize(first.values.A) === normalize(current.A);
-      const unchanged = current.A === input.A && current.D === input.D;
-      const differentKpp = input.C && candidates.every(candidate => candidate.values.C !== input.C);
-      if (!differentKpp && candidates.length === 1 && unchanged && (!current.A || sameName) && (!current.D || current.D === first.values.D)) {
-        if (sameName) first.values.A = current.A;
-        await finishLookup(input,first);
+      if (current.A !== input.A || current.D !== input.D) {
+        message('Реквизиты изменились во время поиска. Запустите поиск повторно.');
         return;
       }
-      choices = window.VitrineSelect.create(candidates.map((candidate,index) => ({
-        value:String(index),
-        label:[candidate.values.A,candidate.values.C && 'КПП '+candidate.values.C,candidate.values.D && 'ОГРН '+candidate.values.D,
-          candidate.main ? 'головная организация' : ''].filter(Boolean).join(' · ')
-      })),candidates.length === 1 ? '0' : '',{showLabels:true});
-      choices.field.setAttribute('aria-labelledby','edo-dadata-choice-label');
-      candidateBox.querySelector('[data-edo-choices]').replaceChildren(choices.element);
-      candidateBox.hidden = false;
-      message(differentKpp ? 'По введённому КПП совпадений нет. Сверьте КПП и ОГРН перед подстановкой.' :
-        candidates.length > 1 ? 'Выберите подходящую организацию по КПП.' : !unchanged ?
-        'Ввод изменился во время поиска. Сверьте результат перед подстановкой.' :
-        'Название или ОГРН в карточке отличается от данных DaData. Сверьте результат перед подстановкой.');
-      choices.field.focus();
+      if (result.choices.length !== 1) {
+        kppNote.hidden = false;
+        fields.C.focus();
+        return;
+      }
+      const [candidate] = result.choices;
+      const normalize = value => value.toLocaleLowerCase('ru').replace(/[^\p{L}\p{N}]/gu,'');
+      if (normalize(candidate.values.A) === normalize(current.A)) candidate.values.A = current.A;
+      await finishLookup(input,candidate);
     } finally {
       busy = false;
       updateButtons();
       if (document.activeElement === document.body) lookup.focus();
     }
   });
-  const useChoice = candidateBox.querySelector('[data-edo-use-choice]');
-  useChoice.addEventListener('click', async () => {
-    if (busy) return;
-    const current = values();
-    if (current.B !== candidateInput.B || current.C !== candidateInput.C) {
-      candidateBox.hidden = true;
-      message('Реквизиты изменились. Запустите поиск повторно.');
-      fields.B.focus();
-      return;
-    }
-    const selected = choices.resolveValue();
-    if (selected === '' || !candidates[selected]) {
-      message('Выберите реквизиты DaData.','danger');
-      choices.field.focus();
-      return;
-    }
-    busy = true;
-    updateButtons();
-    try {
-      await finishLookup(candidateInput,candidates[selected]);
-    } finally {
-      busy = false;
-      updateButtons();
-      if (document.activeElement === document.body) fields.A.focus();
-    }
-  });
   for (const field of [fields.A,fields.C,fields.D,fields.F]) {
     field.addEventListener('input', () => clearHighlight(field));
   }
   for (const field of [fields.B,fields.C]) field.addEventListener('input', () => {
-    candidateBox.hidden = true;
+    kppNote.hidden = true;
     clearHighlight(fields.F);
     updateButtons();
   });

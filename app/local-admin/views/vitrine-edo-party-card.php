@@ -16,13 +16,6 @@
           </div>
           <button class="btn btn-secondary" type="button" data-edo-fill>Заполнить</button>
         </div>
-        <div class="form-alert edo-party-result" data-edo-dadata-choice hidden>
-          <div class="field">
-            <span class="field-label" id="edo-dadata-choice-label">Реквизиты из DaData</span>
-            <div data-edo-choices></div>
-          </div>
-          <button class="btn btn-secondary" type="button" data-edo-use-choice>Подставить</button>
-        </div>
       </section>
       <section class="edo-party-section" aria-labelledby="edo-party-requisites">
         <h3 class="section-title" id="edo-party-requisites">Реквизиты</h3>
@@ -31,7 +24,11 @@
           <label class="field"><span class="field-label">Телефон</span><input class="field-input" name="K" type="tel" maxlength="100"></label>
         </div>
         <div class="edo-party-tax">
-          <label class="field"><span class="field-label">КПП</span><input class="field-input" name="C" inputmode="numeric" maxlength="9" pattern="[0-9]{9}"></label>
+          <div class="field">
+            <label class="field-label" for="edo-party-kpp">КПП</label>
+            <input id="edo-party-kpp" class="field-input" name="C" inputmode="numeric" maxlength="9" pattern="[0-9]{9}" aria-describedby="edo-party-kpp-note">
+            <span id="edo-party-kpp-note" class="field-msg" role="status" hidden>Найдено несколько организаций. Уточните КПП и нажмите «Заполнить».</span>
+          </div>
           <label class="field"><span class="field-label">ОГРН</span><input class="field-input" name="D" inputmode="numeric" maxlength="15" pattern="[0-9]{13}|[0-9]{15}"></label>
           <div class="field">
             <label class="field-label" for="edo-party-id">ID ЭДО</label>
