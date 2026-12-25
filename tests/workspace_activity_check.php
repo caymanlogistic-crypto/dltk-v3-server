@@ -64,4 +64,51 @@ activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник 
 activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>['directory_analytics'=>'Аналитика']]),false);
 activity_expect(workspace_activity_account_visible(['name'=>'Сотрудник Тест','roles'=>['manager'=>'Менеджер']]),true);
 
+
+// 29 February in Moscow. The API has inclusive dates, unlike the exclusive SQL upper bound.
+$leapNow=new DateTimeImmutable('2028-02-28T21:15:00Z');
+$coverage='2027-10-12';
+foreach ([
+    ['month','2028-02-01','2028-02-29','2028-01-01'],
+    ['twoMonths','2028-01-01','2028-02-29','2027-12-01'],
+    ['quarter','2028-01-01','2028-02-29','2027-10-12'],
+    ['week','2028-02-28','2028-03-05','2028-02-21'],
+    ['day','2028-02-29','2028-02-29','2028-02-28'],
+] as [$mode,$startKey,$endKey,$previous]) {
+    [$selected,$from,$until,$report]=workspace_activity_period(null,$mode,$leapNow,$coverage);
+    activity_expect([$report['analyticsPeriod'],$report['from'],$report['to'],$report['weeks']['previous'],
+        $report['weeks']['next']],[$mode,$startKey,$endKey,$previous,null]);
+    activity_expect($selected->format('Y-m-d'),'2028-02-29');
+    activity_expect($from->format('Y-m-d H:i P'),$startKey.' 00:00 +03:00');
+    activity_expect($until->modify('-1 second')->format('Y-m-d H:i:s P'),$endKey.' 23:59:59 +03:00');
+}
+[, , ,$past]=workspace_activity_period('2027-12-31','quarter',$leapNow,$coverage);
+activity_expect([$past['from'],$past['to'],$past['weeks']['previous'],$past['weeks']['next']],
+    [$coverage,'2027-12-31',null,'2028-01-01']);
+[, , ,$range]=workspace_activity_period('2027-12-30','custom',$leapNow,$coverage,'2028-01-01');
+activity_expect([$range['weeks']['previous'],$range['weeks']['previousTo'],$range['weeks']['next'],$range['weeks']['nextTo']],
+    ['2027-12-27','2027-12-29','2028-01-02','2028-01-04']);
+[, , ,$short]=workspace_activity_period(null,'day',$leapNow,'2028-02-12');
+activity_expect([$short['presets']['month'],$short['presets']['twoMonths'],$short['presets']['quarter']],
+    ['2028-02-29',null,null]);
+[, , ,$empty]=workspace_activity_period(null,'day',$leapNow,null);
+activity_expect([$empty['presets']['month'],$empty['presets']['twoMonths'],$empty['presets']['quarter']],[null,null,null]);
+[, , ,$firstDay]=workspace_activity_period('2028-02-12','day',$leapNow,'2028-02-12');
+activity_expect($firstDay['weeks'],['previous'=>null,'next'=>'2028-02-13']);
+[, , ,$partialWeek]=workspace_activity_period('2028-02-14','week',$leapNow,'2028-02-12');
+activity_expect($partialWeek['weeks'],['previous'=>'2028-02-07','next'=>'2028-02-21']);
+[, , ,$firstWeek]=workspace_activity_period('2028-02-12','week',$leapNow,'2028-02-12');
+activity_expect($firstWeek['weeks'],['previous'=>null,'next'=>'2028-02-14']);
+[, , ,$limits]=workspace_activity_period('2028-02-12','custom',$leapNow,'2028-02-12','2028-02-29');
+activity_expect(array_filter($limits['weeks']),[]);
+foreach ([['2028-02-28','custom','2028-03-01','invalid_date'],['2028-02-26','custom','2028-02-25','analytics_range'],
+    ['2027-10-05','twoMonths',null,'analytics_date'],['2028-02-29','bad',null,'analytics_period'],
+    ['2028-03-01','month',null,'invalid_date']] as [$date,$mode,$last,$expectedCode]) {
+    try {
+        workspace_activity_period($date,$mode,$leapNow,$coverage,$last);
+        throw new RuntimeException('Invalid activity period accepted');
+    } catch (ApiError $error) {
+        activity_expect($error->publicCode,$expectedCode);
+    }
+}
 echo "Workspace activity checks passed.\n";

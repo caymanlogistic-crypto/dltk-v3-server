@@ -1,4 +1,4 @@
-/* Weekly Avtovyvoz report and its drill-downs. */
+/* Period-based Avtovyvoz report and its drill-downs. */
 (() => {
   'use strict';
 
@@ -12,8 +12,6 @@
   const summaries = ['completed','income','cost','margin','operations','invoices','incomplete'];
   const headerReports = ['receivables','exceptions','diadoc-discrepancies','expense-attempts','activity'];
   const manualReceivableStatus = 'РАБОТА ЗАБЛОКИРОВАНА';
-  const dateFormat = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric'});
-  const dateLabel = value => dateFormat.format(new Date(value+'T12:00:00+03:00'));
   const tripKeys = ['trip','view','side','cardView','transfer'];
   const drillKeys = ['primary','secondary','loadingDay',...tripKeys,'activityDate','activityHourDay','detailPage'];
   const freightLoadingSummaryGroup = 'ХАР + Горенье';
@@ -79,7 +77,9 @@
       const pendingGrants = new Set();
       const marginCatalogUrl = document.querySelector('[data-analytics-margin-catalog]')?.dataset.analyticsMarginCatalog;
       const marginMenu = document.querySelector('[data-analytics-margin-menu]');
+      const period = window.WorkspaceReportPeriod;
       let params = new URLSearchParams(location.search);
+      period.restore(params,'analytics');
       const openMarginRules = params.get('editMarginRules')==='1';
       params.delete('editMarginRules');
       let sequence = 0;
@@ -101,7 +101,7 @@
 
       function mainQuery(state, report) {
         const query = new URLSearchParams({report});
-        if (state.has('date')) query.set('date',state.get('date'));
+        period.copy(state,query);
         for (const key of ['direction','page','filter']) {
           if (state.has(key)) query.set(key,state.get(key));
         }
@@ -163,7 +163,11 @@
           if (request!==sequence) return;
           params = new URLSearchParams(next);
           for (const key of ['period','section','activityPeriod']) params.delete(key);
-          params.set('date',data.date);
+          if (tab==='receivables') params.set('date',data.date);
+          else {
+            period.normalize(params,data);
+            period.remember(tabPeriod(data),'analytics');
+          }
           const url = location.pathname+'?'+params;
           if (push && url!==location.pathname+location.search) history.pushState(null,'',url);
           else if (!push && url!==location.pathname+location.search) history.replaceState(null,'',url);
@@ -181,9 +185,18 @@
         return load(next,{push:true,focus});
       }
 
-      function reportParams(report) {
-        const next = new URLSearchParams({date:params.get('date')});
-        if (params.get('direction')==='terminal') next.set('direction','terminal');
+      function tabPeriod(data) {
+        const next = period.copy(params);
+        if (['month','twoMonths','quarter'].includes(data.analyticsPeriod)) {
+          next.set('analyticsFrom',data.from);
+          next.set('analyticsTo',data.to);
+        }
+        return next;
+      }
+
+      function reportParams(report,data) {
+        const next = tabPeriod(data);
+        if (!headerReports.includes(report) && params.get('direction')==='terminal') next.set('direction','terminal');
         if (report!=='summary') next.set('report',report);
         return next;
       }
@@ -226,26 +239,14 @@
         },invoice===null ? 'restore' : {invoice});
       }
 
-      function renderPeriod(data,tab) {
+      function renderPeriod(data,tab,focus) {
         toolbar.hidden = tab==='receivables';
         if (toolbar.hidden) return;
-        function arrow(direction,glyph,label) {
-          const value = data.weeks[direction];
-          const control = button(glyph,() => go(next => {
-            for (const key of [...drillKeys,'page']) next.delete(key);
-            if (next.get('report')==='trip') next.delete('report');
-            next.set('date',value);
-          },direction));
-          control.classList.add('btn-icon','analytics-week-arrow');
-          control.dataset.weekDirection = direction;
-          control.setAttribute('aria-label',label);
-          control.disabled = value===null;
-          return control;
-        }
-        const range = el('strong','analytics-week','с '+dateLabel(data.from)+' по '+dateLabel(data.to));
-        range.tabIndex = -1;
-        range.setAttribute('role','status');
-        toolbar.replaceChildren(arrow('previous','‹','Предыдущая неделя'),range,arrow('next','›','Следующая неделя'));
+        period.render(toolbar,data,{focus,onChange:(selection,focus) => go(next => {
+          for (const key of [...drillKeys,'page','analyticsTo','analyticsFrom']) next.delete(key);
+          if (next.get('report')==='trip') next.delete('report');
+          for (const [key,value] of Object.entries(selection)) if (value) next.set(key,value);
+        },focus)});
       }
 
       function rowSelection(query, location) {
@@ -436,7 +437,8 @@
             const row = el('tr');
             const activityDay = params.get('report')==='activity' && location==='panel' &&
               (params.has('activityDate') || params.has('activityHourDay'));
-            let message = 'За выбранную неделю записей нет.';
+            let message = params.get('analyticsPeriod') && params.get('analyticsPeriod')!=='week'
+              ? 'За выбранный период записей нет.' : 'За выбранную неделю записей нет.';
             if (activityDay) message = 'За выбранный день время работы не зафиксировано.';
             else if (location==='panel' && params.has('loadingDay')) message = 'За выбранный день рейсов нет.';
             const cell = el('td','ws-empty',detail.emptyMessage??message);
@@ -734,16 +736,15 @@
       function renderTabs(data,tab) {
         const terminal = params.get('direction')==='terminal';
         const directionActive = !headerReports.includes(tab);
-        const date = params.get('date');
         const reportLinks = headerReports.filter(key => ['activity','receivables','diadoc-discrepancies'].includes(key)
           ? Object.hasOwn(data.labels,key) : Object.hasOwn(data.cards,key)).map(key => ({
           text:tabs[key],total:data.cards[key] && key!=='activity' ? data.cards[key][0] : undefined,today:data.todayCounts?.[key]??0,
-          next:new URLSearchParams({date,report:key}),active:tab===key
+          next:reportParams(key,data),active:tab===key
         }));
         const directions = Object.entries({freight:'Автовывоз',terminal:'Терминальная обработка'}).flatMap(([direction,text]) => {
           const first = data.accessibleReports ? data.accessibleReports[direction]?.[0] : 'summary';
           if (!first) return [];
-          const next = new URLSearchParams({date});
+          const next = tabPeriod(data);
           if (direction==='terminal') next.set('direction',direction);
           if (first!=='summary') next.set('report',first);
           return [{text,next,active:directionActive && (direction==='terminal')===terminal}];
@@ -751,7 +752,7 @@
         renderNavigation(directionNav,[...directions,...reportLinks]);
         const sectionLinks = directionActive
           ? Object.entries(tabs).filter(([key]) => !headerReports.includes(key) && Object.hasOwn(data.labels,key))
-            .map(([key,label]) => ({text:label,next:reportParams(key),active:tab===key}))
+            .map(([key,label]) => ({text:label,next:reportParams(key,data),active:tab===key}))
           : [];
         renderNavigation(nav,sectionLinks);
       }
@@ -792,7 +793,7 @@
       }
 
       function render(data,tab,report,panel,focus) {
-        renderPeriod(data,tab);
+        renderPeriod(data,tab,focus);
         renderTabs(data,tab);
         detachLayout.forEach(detach=>detach());
         detachLayout = [];
@@ -818,9 +819,6 @@
         if (focus==='panel') root.querySelector('#analytics-panel-title')?.focus();
         if (restoreMarginFocus) root.querySelector('[data-analytics-margin-rules]')?.focus();
         if (focus==='main') (root.querySelector('#analytics-main-title')??nav.querySelector('[aria-current]'))?.focus();
-        if (focus==='previous' || focus==='next') {
-          (toolbar.querySelector('[data-week-direction="'+focus+'"]:enabled')??toolbar.querySelector('.analytics-week'))?.focus();
-        }
         if (focus==='card-view') {
           root.querySelector('.analytics-trip-views [aria-pressed="true"]')?.focus();
         }

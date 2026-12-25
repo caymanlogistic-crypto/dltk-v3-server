@@ -43,11 +43,12 @@ function workspace_analytics_expense_attempt_detail(array $table,array $trip,int
     return $detail;
 }
 
-function workspace_analytics_expense_attempts(array $table,array $trips,?string $selection,string $today): array {
+function workspace_analytics_expense_attempts(array $table,array $trips,?string $selection,string $today,
+    bool $weekly=true): array {
     $byId=array_column($trips,null,'id');
     if ($selection!==null) {
         if (!preg_match('/^([1-9][0-9]*):([1-9][0-9]*)$/D',$selection,$parts) || !isset($byId[$parts[1]])) {
-            throw new ApiError('analytics_expense_attempt','Рейс не найден в выбранной неделе.',404);
+            throw new ApiError('analytics_expense_attempt','Рейс не найден в выбранном периоде.',404);
         }
         return workspace_analytics_expense_attempt_detail($table,$byId[$parts[1]],(int)$parts[2],$today);
     }
@@ -81,7 +82,8 @@ function workspace_analytics_expense_attempts(array $table,array $trips,?string 
     }
     return workspace_analytics_table('Подбор ставки',
         WORKSPACE_ANALYTICS_EXPENSE_ATTEMPT_HEADERS,$rows,
-        'Отклонённые ставки по рейсам выбранной недели. Суммы ввода и сохранённый расход показаны с НДС. Сверху последние попытки сохранить расход.',
+        ($weekly ? 'Отклонённые ставки по рейсам выбранной недели.' : 'Отклонённые ставки по рейсам выбранного периода.')
+            .' Суммы ввода и сохранённый расход показаны с НДС. Сверху последние попытки сохранить расход.',
         [5,7,8],['Итого · рейсов: '.count($affected),'','','','',$count],sortByClient:false)
         +['columnKeys'=>WORKSPACE_ANALYTICS_EXPENSE_ATTEMPT_COLUMNS,'expenseAttemptCounts'=>[$count,$todayCount]];
 }

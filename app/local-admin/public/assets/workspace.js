@@ -382,40 +382,42 @@
    return wrap;
  }
  async function activity() {
-   const toolbar=el('div','ws-toolbar');
-   const period=select('Период',[{value:'day',label:'День'},{value:'week',label:'Неделя'}],
-     params.get('period')==='week' ? 'week' : 'day');
-   const dateField=el('div','ws-field');
-   const date=el('button','btn','Выбрать дату');
-   date.type='button';
-   date.setAttribute('aria-haspopup','dialog');
-   date.setAttribute('aria-expanded','false');
-   dateField.append(el('span','','Дата, МСК'),date);
+   const toolbar=el('div','ws-toolbar analytics-period');
+   toolbar.dataset.analyticsToolbar='';
+   toolbar.setAttribute('role','group');
+   toolbar.setAttribute('aria-label','Период активности, МСК');
    const holder=el('div');
-   let generation=0,selected=params.get('date')||'';
-   const calendar={
-     label:'Дата отчёта, МСК',min:'2000-01-01',max:window.VitrineCalendar.todayKey(),
-     value:()=>selected,
-     onSelect(value) {
-       selected=value;
-       load().catch(error);
-     },
-   };
-   window.VitrineCalendar.attachTrigger(date,calendar);
-   toolbar.append(period.wrap,dateField);
+   let generation=0;
+   const period=window.WorkspaceReportPeriod;
    root.replaceChildren(toolbar,holder);
-   async function load() {
+   function readSelection() {
+     const current=new URLSearchParams(location.search);
+     if (current.has('period') && !current.has('analyticsPeriod')) current.set('analyticsPeriod',current.get('period'));
+     period.restore(current,'activity');
+     return Object.fromEntries(current);
+   }
+   async function load({date,analyticsPeriod='day',analyticsTo},focus) {
      const request=++generation;
-     const query=new URLSearchParams({period:period.field.value});
-     if (selected) query.set('date',selected);
+     const query=new URLSearchParams({analyticsPeriod});
+     if (date) query.set('date',date);
+     if (analyticsPeriod==='custom' && analyticsTo) query.set('analyticsTo',analyticsTo);
      const report=await api('employee-activity?'+query);
      if (request!==generation) return;
-     calendar.max=report.today;
-     selected=report.date;
-     date.textContent=activityLocalDate(selected);
-     date.setAttribute('aria-label','Дата, МСК · '+date.textContent);
+     query.set('date',report.date);
+     const next=new URLSearchParams(location.search);
+     next.delete('period');
+     next.delete('analyticsFrom');
+     next.delete('analyticsTo');
+     query.forEach((value,key)=>next.set(key,value));
+     period.remember(next,'activity');
+     const url=location.pathname+'?'+next+location.hash;
+     if (url!==location.pathname+location.search+location.hash) {
+       if (focus) window.history.pushState(null,'',url);
+       else window.history.replaceState(window.history.state,'',url);
+     }
+     period.render(toolbar,report,{allowDay:true,onChange:load,focus});
      const dates=report.from===report.to ? activityLocalDate(report.from) : activityLocalDate(report.from)+' – '+activityLocalDate(report.to);
-     holder.replaceChildren(el('h2','',dates));
+     holder.replaceChildren();
      if (!report.hasCoverage) {
        holder.append(el('p','ws-empty',report.startedAt
          ? 'За этот период данных нет. Сбор начат '+time(report.startedAt)+'.'
@@ -425,13 +427,12 @@
      if (report.startedAt.slice(0,10)>=report.from && report.startedAt.slice(0,10)<=report.to) {
        holder.append(el('p','ws-empty','Сбор данных в этом периоде начат '+time(report.startedAt)+'.'));
      }
-     query.set('date',report.date);
      const groups=new Map([...activityGroupLabels.keys()].map(group=>[group,[]]));
      for (const employee of report.employees) groups.get(employee.group)?.push(employee);
      holder.append(activityGroupChart(groups,report.date),activityReportTable(groups,query,dates));
    }
-   period.wrap.addEventListener('change',()=>load().catch(error));
-   await load();
+   window.addEventListener('popstate',()=>load(readSelection()).catch(error));
+   await load(readSelection());
  }
  if (section==='connections') {
    root.addEventListener('click',event=>{

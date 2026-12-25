@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceAnalyticsPeriod.php';
+
 const WORKSPACE_ACTIVITY_BATCH_MINUTES = 6;
 const WORKSPACE_ACTIVITY_EXCLUDED_ACCOUNT_NAMES = ['Разработка','Администратор'];
 
@@ -140,20 +142,21 @@ function workspace_activity_ingest(): never {
     exit;
 }
 
-function workspace_activity_period(mixed $date,mixed $period,?DateTimeImmutable $now=null): array {
+function workspace_activity_period(mixed $date,mixed $period,?DateTimeImmutable $now=null,
+    ?string $firstDay=WORKSPACE_ANALYTICS_FIRST_DATE,mixed $until=null): array {
     $zone = workspace_activity_moscow();
     $today = ($now ?? new DateTimeImmutable('now',$zone))->setTimezone($zone)->setTime(0,0);
-    if (!in_array($period,['day','week'],true)) throw new ApiError('invalid_period','Укажите день или неделю.');
-    $selected = $date === null ? $today : false;
-    if (is_string($date) && preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date)) {
-        $selected = DateTimeImmutable::createFromFormat('!Y-m-d',$date,$zone);
-    }
-    if ($selected === false || ($date !== null && $selected->format('Y-m-d') !== $date) ||
-        $selected > $today || $selected->format('Y') < '2000') {
+    $todayKey=$today->format('Y-m-d');
+    if (($date!==null && (!workspace_analytics_valid_date($date) || $date>$todayKey)) ||
+        ($period==='custom' && is_string($until) && $until>$todayKey)) {
         throw new ApiError('invalid_date','Выберите прошедшую или сегодняшнюю дату.');
     }
-    $from = $period === 'day' ? $selected : $selected->modify('monday this week');
-    return [$selected,$from,$from->modify($period === 'day' ? '+1 day' : '+1 week')];
+    $range=workspace_analytics_period(['date'=>$date,'analyticsPeriod'=>$period,'analyticsTo'=>$until],
+        $today,null,$firstDay);
+    $range['presets']['day']=$todayKey;
+    // Both endpoints are visible in the report. Activity queries use a half-open interval.
+    return [new DateTimeImmutable($range['date'],$zone),new DateTimeImmutable($range['from'],$zone),
+        (new DateTimeImmutable($range['to'],$zone))->modify('+1 day'),$range];
 }
 
 function workspace_activity_accounts(bool $perAccount=false): array {
@@ -225,29 +228,38 @@ function workspace_activity_user_minutes(array $userIds, DateTimeImmutable $from
 }
 
 function workspace_activity_hour_details(array $userIds, DateTimeImmutable $from, DateTimeImmutable $to, int $since): array {
-    if ($since === 0 || $since >= $to->getTimestamp()) return [];
+    if (!$userIds || $since === 0 || $since >= $to->getTimestamp()) return [];
+    // On a quarter, keep one result per hour instead of buffering up to 132,480 minute rows.
+    // The low bit denotes second 00. BIN omits leading zeros, including on 60-bit masks.
+    $slots = implode(',',array_fill(0,count($userIds),'?'));
+    $rows = wquery("SELECT
+        MIN(minute_start + LOCATE('1', REVERSE(BIN(recorded_mask))) - 1) AS first_second,
+        MAX(minute_start + LENGTH(BIN(recorded_mask)) - 1) AS last_second,
+        SUM(BIT_COUNT(active_mask)) AS active_seconds,
+        SUM(BIT_COUNT(reading_mask & ~active_mask)) AS reading_seconds
+        FROM (
+            SELECT minute_start,BIT_OR(reading_mask) AS reading_mask,BIT_OR(active_mask) AS active_mask,
+                BIT_OR(reading_mask) | BIT_OR(active_mask) AS recorded_mask
+            FROM workspace_activity_minutes WHERE minute_start>=? AND minute_start<? AND user_id IN ($slots) GROUP BY minute_start
+        ) minutes WHERE recorded_mask<>0 GROUP BY minute_start DIV 3600 ORDER BY first_second",
+        [$from->getTimestamp(),$to->getTimestamp(),...$userIds]);
     $hours = [];
     $zone = workspace_activity_moscow();
-    foreach (workspace_activity_user_minutes($userIds,$from,$to) as $minute) {
-        $mask = (int)$minute['recorded_mask'];
-        if (!$mask) continue;
-        $start = (int)$minute['minute_start'];
-        $hour = (new DateTimeImmutable('@'.$start))->setTimezone($zone)->format('Y-m-d H:00');
-        $firstSecond = $start + strlen(decbin($mask & -$mask)) - 1;
-        $lastSecond = $start + strlen(decbin($mask)) - 1;
-        $hours[$hour] ??= ['hour'=>$hour,'firstSecond'=>$firstSecond,'lastSecond'=>$lastSecond,
-            'readingSeconds'=>0,'activeSeconds'=>0];
-        $hours[$hour]['lastSecond'] = $lastSecond;
-        $hours[$hour]['readingSeconds'] += (int)$minute['reading_seconds'];
-        $hours[$hour]['activeSeconds'] += (int)$minute['active_seconds'];
+    foreach ($rows as $row) {
+        $first=(int)$row['first_second'];
+        $hour=(new DateTimeImmutable('@'.$first))->setTimezone($zone)->format('Y-m-d H:00');
+        $hours[]=['hour'=>$hour,'firstSecond'=>$first,'lastSecond'=>(int)$row['last_second'],
+            'readingSeconds'=>(int)$row['reading_seconds'],'activeSeconds'=>(int)$row['active_seconds']];
     }
-    return array_values($hours);
+    return $hours;
 }
 
 function workspace_activity_report(): never {
     workspace_activity_require_report();
-    [$selected,$from,$to] = workspace_activity_period($_GET['date'] ?? null,$_GET['period'] ?? 'day');
     $since = workspace_activity_since();
+    $firstDay=$since>0 ? (new DateTimeImmutable('@'.$since))->setTimezone(workspace_activity_moscow())->format('Y-m-d') : null;
+    [$selected,$from,$to,$range] = workspace_activity_period($_GET['date']??null,
+        $_GET['analyticsPeriod']??$_GET['period']??'day',null,$firstDay,$_GET['analyticsTo']??null);
     if (isset($_GET['user'])) {
         $accounts = workspace_activity_accounts();
         $merged = workspace_activity_merged_accounts($accounts);
@@ -258,7 +270,7 @@ function workspace_activity_report(): never {
         }
         json_response(['hours'=>workspace_activity_hour_details(in_array($userId,$merged,true) ? $merged : [$userId],$from,$to,$since)]);
     }
-    json_response(workspace_activity_summary($selected,$from,$to,$since));
+    json_response($range+workspace_activity_summary($selected,$from,$to,$since));
 }
 
 function workspace_activity_summary(DateTimeImmutable $selected, DateTimeImmutable $from, DateTimeImmutable $to, int $since,

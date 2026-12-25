@@ -27,7 +27,8 @@ $canCreateTicket = workspace_tickets_can_create();
       ...($marginCatalogId!==null ? ['vitrine-quick-catalog.js?v=analytics-margin-popup&history=1'] : []),
       ...(function_exists('diagnostics_enabled') && diagnostics_enabled() ? ['vitrine-diagnostics.js?v=coverage-1'] : []),
       'vitrine-column-resize.js?v=2','workspace-analytics-columns.js?v=8','vitrine-slot.js?v=receivables-decimal-limit',
-      'workspace-analytics.js?v=analytics-directions&header-reports=4&summary-client-split=5&day-label=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&diagnostics=1&unload-points=1&analytics-access=2&exception-carrier=1&all-analytics-column-order=1&receivables=23&diadoc-difference-tone=7&diadoc-invoice-panel=4&diadoc-menu-count=1','workspace.js?v=analytics-route=1&diagnostics=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
+      'vitrine-calendar.js?v=trip-day-jump','workspace-report-period.js?v=149',
+      'workspace-analytics.js?v=period149&analytics-directions&header-reports=4&summary-client-split=5&day-label=2&card-scope=7&attempt-time=2&today-events=2&today-counter-label=1&terminal-managers=1&column-width=2&panel-divider=1&diagnostics=1&unload-points=1&analytics-access=2&exception-carrier=1&all-analytics-column-order=1&receivables=23&diadoc-difference-tone=7&diadoc-invoice-panel=4&diadoc-menu-count=1','workspace.js?v=analytics-route=1&diagnostics=1&analytics-width-save=2&analytics-order=1&receivables-conflict=1','workspace-activity.js?v=legacy-tables'] as $name): ?>
   <script defer src="<?= $escape($viewUrl('/assets/'.$name)) ?>"></script>
   <?php endforeach; ?>
   <?php if ($canCreateTicket): ?>
@@ -53,7 +54,7 @@ $canCreateTicket = workspace_tickets_can_create();
       <template data-analytics-eye-icon><?php require __DIR__.'/vitrine-eye-icon.php'; ?></template>
     <?php endif; ?>
     <template data-analytics-column-grip><?php require __DIR__.'/vitrine-drag-grip.php'; ?></template>
-    <div class="analytics-period" role="group" aria-label="Неделя отчёта, МСК" data-analytics-toolbar></div>
+    <div class="analytics-period" role="group" aria-label="Период отчёта, МСК" data-analytics-toolbar></div>
     <div class="table-scroll">
       <div class="ws-main" id="ws-content" data-vitrine-analytics aria-live="polite"></div>
     </div>
