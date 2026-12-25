@@ -15,10 +15,16 @@
   const error = dialog.querySelector('[data-etrn-error]');
   const save = dialog.querySelector('[data-etrn-save]');
   const send = dialog.querySelector('[data-etrn-send]');
-  const keyPanel = dialog.querySelector('[data-etrn-key-panel]');
-  const keyStatus = dialog.querySelector('[data-etrn-key-status]');
-  const timeHint = dialog.querySelector('[data-etrn-time-hint]');
-  const keyCheck = dialog.querySelector('[data-etrn-key-check]');
+  const review = dialog.querySelector('[data-etrn-review]');
+  const reviewDialog = document.getElementById('trip-etrn-review-dialog');
+  const reviewTrip = reviewDialog.querySelector('[data-etrn-review-trip]');
+  const reviewPercent = reviewDialog.querySelector('[data-etrn-review-percent]');
+  const reviewDetails = reviewDialog.querySelector('[data-etrn-review-details]');
+  const reviewClose = reviewDialog.querySelector('[data-etrn-review-close]');
+  const keyStatus = reviewDialog.querySelector('[data-etrn-key-status]');
+  const keyCertificate = reviewDialog.querySelector('[data-etrn-certificate]');
+  const keyCheck = reviewDialog.querySelector('[data-etrn-key-check]');
+  const keyHelp = reviewDialog.querySelector('#trip-etrn-key-help');
   const sendDialog = document.getElementById('trip-etrn-send-dialog');
   const sendDescription = sendDialog.querySelector('#trip-etrn-send-description');
   const sendError = sendDialog.querySelector('[data-etrn-send-error]');
@@ -356,7 +362,8 @@
       save.hidden = Boolean(state.confirmSign) || !(state.result.canRetry || state.result.editable);
     }
     const editable = !save.hidden && state.result.editable && !issuerAction;
-    draftReadiness.hidden = !editable || state.busy || state.preparationReadiness===100;
+    if (!review.hidden && editable && !state.result.canRetry) save.hidden = true;
+    draftReadiness.hidden = !review.hidden || !editable || state.busy || state.preparationReadiness===100;
     if (draftReadiness.hidden) save.removeAttribute('aria-describedby');
     else {
       save.setAttribute('aria-describedby',draftReadiness.id);
@@ -402,6 +409,10 @@
       return bad.length ? 'Проверьте поля: '+bad.slice(0,3).join(', ')+(bad.length>3?' и ещё '+(bad.length-3)+'.':'.')
         : 'Откройте блоки с готовностью ниже 100% и проверьте выделенные поля.';
     }
+    return timeProblem(state,errors);
+  }
+
+  function timeProblem(state,errors) {
     if (!errors.size) return '';
     const [,arrival,departure] = loadingTimeFields;
     if (errors.size===1 && errors.has(departure) && state.inputs.get(departure)?.value()
@@ -412,9 +423,9 @@
   }
 
   function renderSigningAvailability(state,errors = signingTimeErrors(state)) {
-    const hint = !send.hidden && !state.result.sendT1Pending ? signingHint(state,errors) : '';
-    timeHint.textContent = hint;
-    timeHint.hidden = !hint;
+    review.disabled = state.busy;
+    keyCheck.disabled = state.busy || state.checkingKey;
+    renderReview(state,errors);
     const canSign = !send.hidden && !state.result.sendT1Pending;
     if (canSign) {
       send.disabled = state.busy || state.checkingKey || state.testRequired || !state.signingCertificate
@@ -1124,8 +1135,8 @@
     error.hidden = true;
     save.hidden = send.hidden = history.hidden = discard.hidden = repeat.hidden = true;
     draftReadiness.hidden = true;
-    keyCheck.hidden = keyPanel.hidden = true;
-    timeHint.hidden = true;
+    review.hidden = true;
+    if (reviewDialog.open) reviewDialog.close();
     keyStatus.textContent = '';
     trialSign.hidden = trialConfirm.hidden = trialQuestion.hidden = true;
     close.removeAttribute('aria-describedby');
@@ -1288,9 +1299,9 @@
     }
   },{...events,capture:true});
 
-  dialog.addEventListener('keydown',event=>{
+  function keepDialogFocus(event) {
     if (event.key!=='Tab' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
-    const stops = Array.from(dialog.querySelectorAll('button,input,select,textarea,a[href],summary,[tabindex]'))
+    const stops = Array.from(event.currentTarget.querySelectorAll('button,input,select,textarea,a[href],summary,[tabindex]'))
       .filter(control=>{
         const collapsed = control.closest('details:not([open])');
         return control.tabIndex>=0 && !control.matches(':disabled') && control.getClientRects().length
@@ -1300,7 +1311,9 @@
     if (!stops.length || current>=0 && (event.shiftKey ? current>0 : current<stops.length-1)) return;
     event.preventDefault();
     (event.shiftKey ? stops.at(-1) : stops[0]).focus();
-  });
+  }
+  dialog.addEventListener('keydown',keepDialogFocus,events);
+  reviewDialog.addEventListener('keydown',keepDialogFocus,events);
 
   let statusRevision;
   let checkingStatusRevision = false;
@@ -1590,20 +1603,21 @@
     return data;
   }
 
-  async function signContent(plugin,certificate,content) {
+  async function signContent(plugin,certificate,content,checkActive) {
     const signer = await plugin.CreateObjectAsync('CAdESCOM.CPSigner');
     await signer.propset_Certificate(certificate);
     const data = await signedData(plugin,content);
+    checkActive?.();
     const signature = (await data.SignCades(signer,plugin.CADESCOM_CADES_BES,true)).replace(/\s/g,'');
     if (!signature) throw keyProblem('КриптоПро не вернул подпись. Проверьте токен и повторите проверку.');
     return signature;
   }
 
-  async function checkSample(plugin,certificate) {
+  async function checkSample(plugin,certificate,checkActive) {
     // The sample and its detached signature never enter a document request.
     const sample = 'ЛК ДЛТК. Проверка электронной подписи. Без отправки документа. '+new Date().toISOString();
     const content = btoa(String.fromCharCode(...new TextEncoder().encode(sample)));
-    const signature = await signContent(plugin,certificate,content);
+    const signature = await signContent(plugin,certificate,content,checkActive);
     const verifier = await signedData(plugin,content);
     try {
       await verifier.VerifyCades(signature,plugin.CADESCOM_CADES_BES,true);
@@ -1616,31 +1630,97 @@
     return withCertificate(prepared.thumbprint,(plugin,certificate)=>signContent(plugin,certificate,prepared.content));
   }
 
+  function reviewLine(state,section,title,first,description) {
+    const jump = node('button',title,'btn btn-link');
+    jump.type = 'button';
+    jump.addEventListener('click',()=>{
+      reviewDialog.close();
+      section.open = true;
+      // Let the browser finish restoring focus to the parent dialog and laying out the expanded section.
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if (active!==state || !dialog.open || reviewDialog.open || !section.isConnected) return;
+        const field = state.inputs.get(first)?.input;
+        const target = field && !field.disabled ? field : section.querySelector('summary');
+        target.scrollIntoView({block:'center'});
+        target.focus({preventScroll:true});
+      }));
+    });
+    const line = node('div',null,'etrn-review-line');
+    line.append(jump);
+    if (description) line.append(node('span',description));
+    return line;
+  }
+
+  function renderReview(state,errors) {
+    if (!reviewDialog.open) return;
+    const ready = state.preparationReadiness===100 && !state.preparationValidation && !state.preparationFailed;
+    reviewPercent.textContent = state.preparationReadiness==null ? '' : state.preparationReadiness+'%';
+    reviewPercent.classList.toggle('is-complete',ready);
+    reviewDetails.replaceChildren();
+    if (ready) reviewDetails.append(node('div',errors.size ? 'Реквизиты заполнены.' : 'Обязательные поля и время заполнены.'));
+    else if (state.preparationValidation || state.preparationFailed || state.preparationRestricted) {
+      reviewDetails.append(node('div',signingHint(state,errors)));
+    } else {
+      const blocks = [];
+      for (const {names,element,signingTimes} of state.progress) {
+        if (signingTimes || element.classList.contains('is-complete')) continue;
+        const invalid = names.filter(name=>state.inputs.get(name)?.input.getAttribute('aria-invalid')==='true'
+          || state.fieldErrors.has(name));
+        const section = element.closest('details');
+        const title = section.querySelector('summary').firstChild.textContent.trim();
+        const labels = invalid.map(name=>addressLabels[name] || fieldLabels[name] || state.result.fields[name]?.label).filter(Boolean);
+        blocks.push({section,title,labels,first:invalid[0]});
+      }
+      if (!blocks.length) reviewDetails.append(node('div',signingHint(state,errors)));
+      else {
+        reviewDetails.append(node('div','Проверьте выделенные поля'));
+        for (const {section,title,labels,first} of blocks) {
+          reviewDetails.append(reviewLine(state,section,title,first,labels.join(', ')));
+        }
+      }
+    }
+    if (errors.size) {
+      const section = state.progress.find(item=>item.signingTimes)?.element.closest('details');
+      if (section) reviewDetails.append(reviewLine(state,section,'Время погрузки',errors.values().next().value,timeProblem(state,errors)));
+    }
+  }
+
+  review.addEventListener('click',()=>{
+    const state = active;
+    if (!state || state.busy || review.hidden || reviewDialog.open || sendDialog.open) return;
+    reviewTrip.textContent = summary.textContent;
+    reviewDialog.showModal();
+    renderReview(state,signingTimeErrors(state));
+  },events);
+  reviewClose.addEventListener('click',()=>reviewDialog.close(),events);
+
   function signingStatus(state,message,problem=false) {
     if (active!==state) return;
     state.keyMessage = message;
     state.keyError = problem;
     keyStatus.textContent = message;
+    keyCertificate.hidden = !state.signingCertificate || problem || state.checkingKey;
+    if (!keyCertificate.hidden) {
+      const cert = state.signingCertificate;
+      keyCertificate.textContent = cert.label+' · действует до '+new Date(cert.expires).toLocaleDateString('ru-RU');
+    }
     keyStatus.classList.toggle('vitrine-editor-error',problem);
     keyStatus.classList.toggle('is-complete',!problem && Boolean(state.signingCertificate) && !state.checkingKey);
   }
 
   function renderKeyCheck(state) {
     const allowed = !send.hidden && !state.confirmDiscard && !state.result.sendT1Pending;
-    keyCheck.hidden = keyPanel.hidden = !allowed;
+    review.hidden = !allowed;
     if (!allowed) {
       state.signingCertificate = null;
       state.keyMessage = '';
+      if (reviewDialog.open) reviewDialog.close();
       return;
     }
-    keyCheck.disabled = state.busy || state.checkingKey;
-    keyCheck.textContent = state.keyError && !state.signingCertificate ? 'Проверить снова' : 'Проверить подпись';
-    keyCheck.title = state.signingCertificate || state.testRequired
-      ? 'Подписать и проверить тестовый текст на этом компьютере. ЭТрН не отправляется. Возможно, потребуется ПИН-код.'
-      : 'Проверить доступ к сертификату подписанта в этом браузере.'
-    keyStatus.textContent = state.keyMessage || '';
-    keyStatus.classList.toggle('vitrine-editor-error',Boolean(state.keyError));
-    keyStatus.classList.toggle('is-complete',Boolean(state.signingCertificate) && !state.checkingKey);
+    const retry = state.keyError && !state.signingCertificate;
+    keyCheck.textContent = retry ? 'Проверить снова' : 'Проверить подпись';
+    keyHelp.hidden = retry && !state.testRequired;
+    if (state.keyMessage) signingStatus(state,state.keyMessage,state.keyError);
     if (!state.keyMessage && !state.checkingKey) void checkSigningKey(state);
   }
 
@@ -1649,7 +1729,15 @@
     const timeout = setTimeout(()=>controller.abort(),15000);
     state.controller.signal.addEventListener('abort',cancelProbe,{once:true});
     function cancelProbe() { controller.abort(); }
-    if (test) state.testRequired = true;
+    const cancelled = keyProblem('Проверка прервана. Нажмите «Проверить снова», чтобы проверить подпись.');
+    function cancelTest() { controller.abort(cancelled); }
+    function checkActive() {
+      if (controller.signal.aborted || active!==state || !dialog.open || review.hidden || !reviewDialog.open) throw cancelled;
+    }
+    if (test) {
+      state.testRequired = true;
+      reviewDialog.addEventListener('close',cancelTest,{once:true});
+    }
     const restoreFocus = document.activeElement===keyCheck;
     state.checkingKey = true;
     keyCheck.disabled = true;
@@ -1667,22 +1755,23 @@
         });
       };
       const found = await Promise.race([probe(),new Promise((_,reject)=>{
-        controller.signal.addEventListener('abort',()=>reject(keyProblem('КриптоПро или Диадок не ответил за 15 секунд. Повторите проверку.')),{once:true});
+        controller.signal.addEventListener('abort',()=>reject(controller.signal.reason===cancelled ? cancelled : keyProblem('КриптоПро или Диадок не ответил за 15 секунд. Повторите проверку.')),{once:true});
       })]);
       clearTimeout(timeout);
-      if (active!==state || keyPanel.hidden || !found) return false;
+      if (active!==state || review.hidden || !found) return false;
       state.signingCertificate = found;
-      const title = found.label+' · до '+new Date(found.expires).toLocaleDateString('ru-RU');
       if (test) {
         signingStatus(state,'Подтвердите тест в КриптоПро. Если потребуется, введите ПИН-код. ЭТрН не отправляется.');
+        checkActive();
         await withCertificate(found.thumbprint,async(plugin,certificate)=>{
-          if (active!==state || !dialog.open || keyPanel.hidden) return;
-          await checkSample(plugin,certificate);
+          checkActive();
+          await checkSample(plugin,certificate,checkActive);
         });
+        checkActive();
         state.testRequired = false;
-        signingStatus(state,'Тестовая подпись проверена в '+new Date().toLocaleTimeString('ru-RU')+'. '+title);
+        signingStatus(state,'Тестовая подпись проверена в '+new Date().toLocaleTimeString('ru-RU')+'.');
       } else {
-        signingStatus(state,'Сертификат доступен. '+title);
+        signingStatus(state,'Сертификат доступен.');
       }
       return true;
     } catch (problem) {
@@ -1695,11 +1784,12 @@
     } finally {
       clearTimeout(timeout);
       state.controller.signal.removeEventListener('abort',cancelProbe);
+      reviewDialog.removeEventListener('close',cancelTest);
       state.checkingKey = false;
       if (active===state) {
         renderKeyCheck(state);
         renderSigningAvailability(state);
-        if (restoreFocus && dialog.open && !sendDialog.open && !keyPanel.hidden && document.activeElement===document.body) {
+        if (restoreFocus && reviewDialog.open && !review.hidden && document.activeElement===document.body) {
           keyCheck.focus({preventScroll:true});
         }
       }
@@ -1708,7 +1798,7 @@
 
   keyCheck.addEventListener('click',async ()=>{
     const state = active;
-    if (!state || state.busy || state.checkingKey || keyCheck.hidden || sendDialog.open) return;
+    if (!state || state.busy || state.checkingKey || !reviewDialog.open || review.hidden || sendDialog.open) return;
     await checkSigningKey(state,Boolean(state.signingCertificate || state.testRequired));
   },events);
 
@@ -2026,6 +2116,7 @@
   dialog.addEventListener('close',()=>{
     if (dialog.open) return;
     if (discardDialog.open) discardDialog.close();
+    if (reviewDialog.open) reviewDialog.close();
     const state = active;
     active = null;
     if (!state) return;
