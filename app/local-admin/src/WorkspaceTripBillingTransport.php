@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 function trip_billing_transport_enabled(): bool {
-    return trip_billing_fixture_enabled() || trip_billing_demo_enabled();
+    return trip_billing_fixture_enabled() || trip_billing_onec_enabled();
 }
 
 function trip_billing_fixture_enabled(): bool {
@@ -19,6 +19,31 @@ function trip_billing_server_demo_enabled(): bool {
         && ($runtime['TRIP_BILLING_SERVER_DEMO']??'')==='1';
 }
 
+function trip_billing_live_configured(): bool {
+    return (runtime_config()['TRIP_BILLING_TRANSPORT']??'')===INTEGRATION_ONEC_LIVE_PROVIDER;
+}
+
+function trip_billing_live_enabled(): bool {
+    if (!trip_billing_live_configured()) return false;
+    $runtime=runtime_config();
+    return ($runtime['TRIP_BILLING_SERVER_LIVE']??'')==='1'
+        && parse_url($runtime['APP_URL'],PHP_URL_SCHEME)==='https' && ($_SERVER['HTTPS']??null)==='on'
+        && onec_data_schema_prefix()!==''
+        && trip_billing_box_configured($runtime);
+}
+
+function trip_billing_box_configured(array $runtime): bool {
+    return preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/Di',$runtime['TRIP_BILLING_DIADOC_BOX_ID']??'')===1;
+}
+
+function trip_billing_onec_enabled(): bool {
+    return trip_billing_live_enabled() || trip_billing_demo_enabled();
+}
+
+function trip_billing_server_onec_enabled(): bool {
+    return trip_billing_server_demo_enabled() || trip_billing_live_enabled();
+}
+
 function trip_billing_demo_enabled(): bool {
     $runtime=runtime_config();
     $app=parse_url($runtime['APP_URL']);
@@ -26,7 +51,7 @@ function trip_billing_demo_enabled(): bool {
     $server=trip_billing_server_demo_enabled();
     return ($runtime['TRIP_BILLING_TRANSPORT']??'')==='onec-demo'
         && ($local || $server)
-        && preg_match('/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/Di',$runtime['TRIP_BILLING_DIADOC_BOX_ID']??'')===1;
+        && trip_billing_box_configured($runtime);
 }
 
 function trip_billing_demo_record_scope(): ?array {
