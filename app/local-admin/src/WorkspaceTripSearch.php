@@ -45,13 +45,20 @@ function workspace_trip_search_group_matches(array $table,array $rows,string $se
     }
 }
 
+// Case folding and whitespace normalization do not affect a sequence of ASCII digits.
+function workspace_trip_search_predicate(string $query,array $spaces): Closure {
+    return preg_match('/\A[0-9]+\z/',$query)===1
+        ? static fn(string $value): bool=>str_contains($value,$query)
+        : static fn(string $value): bool=>$value!=='' && mb_stripos(str_replace($spaces,' ',$value),$query)!==false;
+}
+
 function workspace_trip_search_ids(array $table,PDOStatement $records,string $query,?int $limit=WORKSPACE_MANIFEST_LIMIT): array {
     $spaces=["\u{00A0}","\u{202F}"];
     $query=trim(str_replace($spaces,' ',$query));
     if ($query==='') return [];
     $rowNumber=ctype_digit($query) ? (int)$query : 0;
     $numeric=preg_match('/[0-9]/',$query)===1;
-    $contains=static fn(string $value): bool=>$value!=='' && mb_stripos(str_replace($spaces,' ',$value),$query)!==false;
+    $contains=workspace_trip_search_predicate($query,$spaces);
     $columns=array_filter($table['columns'],static fn(array $column): bool=>
         workspace_vitrine_field_visible($column,$table['id']) &&
         ($column['letter']!=='R' || workspace_fleet_trip_documents_can_view($table['id'])));
@@ -72,10 +79,14 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
         ? workspace_trip_calculation_columns($storageCatalog,array_keys($visible),$servicesEnabled,
             in_array(true,array_column($columns,'tripServiceSubtotal'),true)) : [];
     $fullStorageAccess=!empty($calculated['BF']['field']);
-    $unloadPoints=isset($links['K']) && (isset($visible['K']) || isset($visible['L'])) ? workspace_unload_points($links['K']['id']) : [];
-    $unloadPhones=isset($visible['L']) ? workspace_unload_additional_phones($unloadPoints) : [];
+    $readUnloadContacts=isset($visible['L']);
+    $unloadPoints=isset($links['K']) && (isset($visible['K']) || $readUnloadContacts)
+        ? workspace_trip_search_unload_points($links['K']['id'],$readUnloadContacts) : [];
+    $unloadPhones=$readUnloadContacts ? workspace_unload_additional_phones($unloadPoints) : [];
     $dependentLinks=array_filter($links,static fn(array $link): bool=>isset($link['target'],$visible[$link['target']]) &&
         $link['kind']!=='unload-points');
+    $operatorCatalogs=array_column(array_filter($dependentLinks,
+        static fn(array $link): bool=>$link['kind']==='edo-counterparties'),'id','id');
     $orderedParties=[];
     foreach (array_keys(WORKSPACE_TRIP_ORDERED_EDO_PARTIES) as $field) {
         $link=$links[$field]??null;
@@ -83,9 +94,15 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
         if (($link['kind']??null)!=='edo-counterparties' || (!isset($visible[$field]) && ($field==='AG' || !isset($visible[$target]))) ||
             !workspace_can('catalog',(string)$link['id'],'view',$table['id'])) continue;
         $orderedParties[$field]=['catalogId'=>$link['id'],'target'=>$target,
-            'directory'=>workspace_trip_ordered_party_directory($link['id'])];
+            'directory'=>workspace_trip_ordered_party_directory($link['id'],prefetchProfiles:isset($operatorCatalogs[$link['id']]))];
     }
-    $dependentValues=array_map('vitrine_catalog_values',$dependentLinks);
+    // EDO bindings share a catalog's profile operators, regardless of the trip role.
+    $dependentValues=$operatorsByCatalog=[];
+    foreach ($dependentLinks as $field=>$link) {
+        $dependentValues[$field]=$link['kind']==='edo-counterparties'
+            ? ($operatorsByCatalog[$link['id']]??=vitrine_catalog_values($link))
+            : vitrine_catalog_values($link);
+    }
     $logistPeople=isset($visible['AM']) ? workspace_carrier_logist_people() : [];
     $names=array_map(static fn(array $link): array=>vitrine_trip_people_catalog_names($link['id']),
         array_intersect_key($dependentLinks,['B'=>true,'S'=>true]));
@@ -151,12 +168,12 @@ function workspace_trip_search_ids(array $table,PDOStatement $records,string $qu
             $pointId=$references['K']['id']??0;
             $point=$unloadPoints[$pointId]??null;
             if (!empty($values['tripUnloadPoints'])) {
-                $view=workspace_trip_unload_view($values['tripUnloadPoints'],$unloadPoints,$unloadPhones);
+                $view=workspace_trip_unload_view($values['tripUnloadPoints'],$unloadPoints,$unloadPhones,$readUnloadContacts);
                 $values['K']=$view['value'];
-                $values['L']=$view['contact'];
+                if ($readUnloadContacts) $values['L']=$view['contact'];
             } elseif ($point!==null) {
                 $values['K']=$point['address'];
-                $values['L']=$pointContacts[$pointId]??=workspace_unload_trip_contact($point,$unloadPhones[$pointId]??[]);
+                if ($readUnloadContacts) $values['L']=$pointContacts[$pointId]??=workspace_unload_trip_contact($point,$unloadPhones[$pointId]??[]);
             }
             if ($record['driver_name']!==null) $values['P']=$record['driver_name'];
             if ($record['document_driver_id']!==null) $values['R']=workspace_fleet_trip_documents_text($record);
