@@ -126,7 +126,7 @@ if ($terminalDiscountDirectory['canEdit']??false) {
 <?php if (!empty($catalogGrid['clientUnloadCatalog']) || !empty($catalogGrid['unloadPoints']) || $terminalAddressCard) {
     require __DIR__.'/vitrine-directory-address-card.php';
 } ?>
-<?php if (!empty($catalogGrid['clientManagers'])) require __DIR__.'/vitrine-client-managers-dialog.php'; ?>
+<?php if (!empty($catalogGrid['clientManagers']) || !empty($catalogGrid['carrierFleet'])) require __DIR__.'/vitrine-client-managers-dialog.php'; ?>
 <?php if (!empty($catalogGrid['unloadPoints'])): ?>
 <dialog class="vitrine-catalog-dialog vitrine-unload-contacts-dialog" id="unload-contacts-dialog" data-catalog-id="<?= (int)$catalogGrid['id'] ?>" aria-labelledby="unload-contacts-title">
   <form>

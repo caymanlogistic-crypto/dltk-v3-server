@@ -157,10 +157,6 @@ function workspace_catalog_directory_model(): array {
             $column['multiline']=true;
             if ($letter!=='E') $column['readOnly']=WORKSPACE_TERMINAL_REQUISITE_READ_ONLY;
         }
-        if ($kind==='carriers' && $letter==='I') {
-            $column['readOnly']='Реквизит доступен для просмотра.';
-            $column['multiline']=true;
-        }
         if ($kind==='carriers' && $letter==='F') {
             $column+=['kind'=>'carrier-fleet','readOnly'=>'Откройте транспорт из ячейки.','export'=>false];
         }
@@ -205,7 +201,6 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
     $clientRequisites=$kind==='clients' ? workspace_client_requisites($id) : [];
     $emptyClientRequisites=array_fill_keys(array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS),'');
     $carrierValues=$kind==='carriers' ? workspace_carrier_directory_values($id,true) : [];
-    $logistChoices=$kind==='carriers' && $canEdit && !$archive ? workspace_carrier_logist_choices() : [];
     $unload = $kind==='unload-points';
     $managers=$kind==='managers';
     $fleet=in_array($kind,WORKSPACE_FLEET_KINDS,true);
@@ -299,7 +294,6 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             'singleLine'=>array_fill_keys(array_keys($values),true),'baseHash'=>workspace_catalog_directory_hash($id,$entryId),
             'edits'=>array_fill_keys(array_keys($values),['revision'=>(int)$entry['revision']])];
         if (isset($terminalPrices)) unset($row['singleLine']['D'],$row['edits']['D']);
-        if ($kind==='carriers') unset($row['singleLine']['I'],$row['edits']['I']);
         if ($terminalDetails!==null) {
             unset($row['singleLine']['E'],$row['singleLine']['F'],$row['singleLine']['G'],$row['singleLine']['H'],
                 $row['edits']['F'],$row['edits']['G'],$row['edits']['H']);
@@ -309,7 +303,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             }
         }
         if ($clientManagerCard) $row['kinds']['B']='client-managers';
-        if ($logistChoices) $row['choices']['E']=$logistChoices;
+        if ($kind==='carriers') $row['kinds']['E']='carrier-logists';
         if ($marginClientChoices) $row['choices']['D']=$marginClientChoices;
         if ($partyRoles) {
             if ($partyOperators) {
@@ -690,8 +684,7 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         $payload['clientRequisites']=workspace_client_validate_requisites([$column=>$value]);
         $value=$payload['clientRequisites'][$column];
     } elseif ($kind==='carriers' && $column==='E') {
-        [$value]=workspace_carrier_logist_input($id,(int)$entry['id'],workspace_client_validate_manager($value));
-        $payload['logist']=$value;
+        throw new ApiError('forbidden','Откройте список логистов из ячейки.',403);
     } else $payload[$kind === 'clients' ? 'manager' : 'logist'] = $value = workspace_client_validate_manager($value);
     if ($pasteCheck) return ['accepted'=>true];
     $baseHash = workspace_catalog_directory_hash($id,$body['row']);
