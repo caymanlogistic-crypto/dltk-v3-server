@@ -6,7 +6,7 @@ require_once __DIR__.'/WorkspaceDiadocPackageRegisterFacts.php';
 require_once __DIR__.'/WorkspaceDiadocReferencedPdfRegister.php';
 require_once __DIR__.'/WorkspaceDiadocChasovskikhRegister.php';
 
-const DIADOC_SEPARATE_REGISTER_CHECK_VERSION=6;
+const DIADOC_SEPARATE_REGISTER_CHECK_VERSION=7;
 const DIADOC_NUMBERED_PDF_REGISTER_FILENAME='^(?:[A-Z]{2,5}-){3}[0-9]{2}-[0-9]{3}_ot_[0-9]{2}[.][0-9]{2}[.][0-9]{4}[.]pdf$';
 
 function diadoc_separate_register_original(array $row,int $byteLimit): ?array {
@@ -40,24 +40,29 @@ function diadoc_register_pdf_text(string $bytes,string $mode,int $pages,int $dea
     } finally { @unlink($tmp); }
 }
 
-function diadoc_package_register_candidates(array $invoice): array {
+function diadoc_package_register_candidates(array $invoice,bool $forReview=false): array {
     $partner=carrier_inbox_partner_expr();
     $result=['bills'=>0,'pending'=>false,'registers'=>[]];
+    $reviewColumns=$forReview ? ',d.payload' : '';
     $rows=wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.fingerprint,d.document_type,$partner AS partner,
         COALESCE(NULLIF(d.payload->>'$.Title',''),d.payload->>'$.FileName','') AS title,
-        COALESCE(d.payload->>'$.FileName','') AS filename,r.is_invoice,r.retry_at
+        COALESCE(d.payload->>'$.FileName','') AS filename,r.is_invoice,r.retry_at$reviewColumns
         FROM diadoc_documents d LEFT JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=?
         WHERE d.box_id=? AND d.message_id=? AND d.document_direction='Inbound'
           AND COALESCE(d.payload->>'$.ParentEntityId','null') IN ('','null')
-          AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
-          AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')",
+          AND COALESCE(d.payload->>'$.RevocationStatus','') IN ('','RevocationStatusNone')
+            AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
+          AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')
+          AND COALESCE(d.payload->>'$.RevocationStatus','') IN ('','RevocationStatusNone')",
         [$invoice['archive_version'],$invoice['box_id'],$invoice['message_id']])->fetchAll();
     usort($rows,static fn(array $left,array $right): int=>(int)$left['id']<=>(int)$right['id']);
     foreach ($rows as $row) {
+        if ($forReview && (int)$row['id']===(int)$invoice['id']) $result['invoicePayload']=$row['payload'];
         if ((int)$row['id']===(int)$invoice['id'] || $row['is_invoice'] || in_array($row['document_type'],['ProformaInvoice','XmlProformaInvoice'],true)) {
             $result['bills']++;
         } elseif ($row['document_type']==='Nonformalized' && (diadoc_invoice_register_attachment_name($row['title'])
             || diadoc_invoice_register_attachment_name($row['filename'])
+            || ($forReview && diadoc_invoice_support_register_copy_name($row['filename']))
             || diadoc_referenced_pdf_register_filename($row['filename'])!==null
             || preg_match('~'.DIADOC_NUMBERED_PDF_REGISTER_FILENAME.'~iD',$row['filename'])===1)) {
             $result['registers'][]=$row+['archive_version'=>$invoice['archive_version']];
@@ -173,6 +178,7 @@ function diadoc_separate_register_candidates(array $invoice): array {
         WHERE d.box_id=? AND d.document_number=? AND BINARY d.document_number=BINARY ? AND $partner=? AND d.id<>?
             AND d.document_direction='Inbound' AND d.document_type IN ('Nonformalized','ProformaInvoice','XmlProformaInvoice')
             AND COALESCE(d.payload->>'$.ParentEntityId','null') IN ('','null')
+            AND COALESCE(d.payload->>'$.RevocationStatus','') IN ('','RevocationStatusNone')
             AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
             AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1') ORDER BY d.id",
         [$invoice['box_id'],$invoice['document_number'],$invoice['document_number'],$invoice['partner'],$invoice['id']])->fetchAll();
@@ -239,7 +245,8 @@ function diadoc_separate_numbered_workbooks(array $invoice): array {
           AND d.document_direction='Inbound' AND d.document_type='Nonformalized'
           AND REGEXP_LIKE(d.payload->>'$.FileName','^реестр[[:space:]].*[(][0-9]+[)][.]xlsx$','i')
           AND COALESCE(d.payload->>'$.ParentEntityId','null') IN ('','null')
-          AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
+          AND COALESCE(d.payload->>'$.RevocationStatus','') IN ('','RevocationStatusNone')
+            AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
           AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')
           AND COALESCE(d.payload->>'$.RevocationStatus','')<>'RevocationAccepted'
         ORDER BY d.id",[$invoice['box_id'],$invoice['partner'],$invoice['message_id']])->fetchAll();
@@ -294,6 +301,7 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
                 OR LOWER(part.payload->>'$.FileName') LIKE 'reestr%'
                 OR REGEXP_LIKE(COALESCE(part.payload->>'$.FileName',''),?, 'i'))
             AND COALESCE(part.payload->>'$.ParentEntityId','null') IN ('','null')
+            AND COALESCE(part.payload->>'$.RevocationStatus','') IN ('','RevocationStatusNone')
             AND COALESCE(part.payload->>'$.IsDeleted','false') NOT IN ('true','1')
             AND COALESCE(part.payload->>'$.IsTest','false') NOT IN ('true','1'))";
     $rows=wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.fingerprint,d.document_number,d.document_date,d.document_type,
@@ -307,6 +315,7 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
         WHERE r.is_invoice=1 AND r.seller_conflict=0 AND r.seller_inn IS NOT NULL AND m.pending=0
             AND COALESCE(s.evidence->>'$.scope','')<>'verified_pdf'
             AND (r.register_flags & $resolved)=0
+            AND COALESCE(d.payload->>'$.RevocationStatus','') IN ('','RevocationStatusNone')
             AND ($separate OR $hasPackage)"
             ." AND ".diadoc_original_invoice_candidate_condition()."
         ORDER BY d.id",[DIADOC_NUMBERED_PDF_REGISTER_FILENAME,DIADOC_NUMBERED_PDF_REGISTER_FILENAME])->fetchAll();
@@ -429,8 +438,12 @@ function diadoc_separate_register_matches(array $requests): array {
                     AND COALESCE(source.payload->>'$.IsDeleted','false') NOT IN ('true','1')
                     AND COALESCE(d.payload->>'$.ParentEntityId','null') IN ('','null')))
         JOIN diadoc_messages m ON m.box_id=d.box_id AND m.message_id=d.message_id AND m.archive_version=s.register_archive_version
-        WHERE d.document_direction='Inbound' AND d.document_type='Nonformalized'
-            AND (COALESCE(s.evidence->>'$.scope','') NOT IN ('numbered_workbook','verified_pdf') OR m.pending=0)
+        WHERE source_message.pending=0 AND m.pending=0 AND source.document_direction='Inbound'
+            AND COALESCE(source.payload->>'$.RevocationStatus','') IN ('','RevocationStatusNone')
+            AND COALESCE(source.payload->>'$.IsDeleted','false') NOT IN ('true','1')
+            AND COALESCE(source.payload->>'$.IsTest','false') NOT IN ('true','1')
+            AND d.document_direction='Inbound' AND d.document_type='Nonformalized'
+            AND COALESCE(d.payload->>'$.RevocationStatus','') IN ('','RevocationStatusNone')
             AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
             AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')",
         [json_encode(array_values($requests),JSON_THROW_ON_ERROR)])->fetchAll(),null,'invoice_id');

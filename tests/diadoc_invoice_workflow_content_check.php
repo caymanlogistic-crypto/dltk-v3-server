@@ -138,6 +138,26 @@ try {
         || diadoc_incoming_invoice_prepare_transport_covers([$act,$upd],[$act,$upd,$unsigned])) {
         throw new RuntimeException('An unrelated register must not fill a required registry slot or add the source invoice to signature dispatch');
     }
+    $register=['entity_id'=>$registerId,'equivalent_register_entities'=>[$signatureId]]+$unsigned;
+    $registers=[$registerA=>'register',$registerB=>'register'];
+    $reviewed=['entity_id'=>$registerId,'unselected_register_entities'=>[$signatureId]]+$unsigned;
+    $allOriginals=$expected+$registers;
+    $manual=diadoc_incoming_invoice_equivalent_registers($allOriginals,['employee_choice'=>true]+$reviewed);
+    $active=diadoc_incoming_invoice_equivalent_registers($allOriginals,['cancelled_register_entities'=>[$signatureId]]+$reviewed);
+    if ($manual!==$expected+[$registerA=>'register'] || $active!==$manual
+        || diadoc_incoming_invoice_equivalent_registers($allOriginals,$reviewed)!==$allOriginals
+        || diadoc_incoming_invoice_equivalent_registers([$registerB=>'upd'],['employee_choice'=>true]+$reviewed)!==[$registerB=>'upd']
+        || diadoc_incoming_invoice_signature_package_reason($manual,$closings,[$act,$upd],'current',true,null)===null
+        || diadoc_incoming_invoice_signature_package_reason($manual,$closings,[$act,$upd],'current',true,$registerA)!==null) {
+        throw new RuntimeException('Only a confirmed choice or a revoked alternative removes the second register requirement');
+    }
+    $equivalent=diadoc_incoming_invoice_equivalent_registers($expected+$registers,$register);
+    if ($equivalent!==$expected+[$registerA=>'register']
+        || diadoc_incoming_invoice_signature_package_reason($equivalent,$closings,[$act,$upd],'current',true,$registerA)!==null
+        || diadoc_incoming_invoice_signature_package_reason($equivalent,$closings,[$act,$upd],'current',true,null)===null
+        || diadoc_incoming_invoice_equivalent_registers([$registerB=>'unknown'],$register)!==[$registerB=>'unknown']) {
+        throw new RuntimeException('A proved equivalent copy only satisfies its own register slot when the selected original is available');
+    }
     $manifestRow=['approved_at'=>'2026-12-19 10:00:00.000000','approved_revision'=>str_repeat('a',64)];
     $manifestDocs=[['kind'=>'invoice','identity'=>'bill-a'],['kind'=>'upd','identity'=>'upd-a']];
     $oldManifest=diadoc_incoming_invoice_manifest_from_documents($manifestRow,false,$manifestDocs);

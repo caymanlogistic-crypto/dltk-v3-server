@@ -30,7 +30,7 @@ function diadoc_incoming_invoice_closings(array $row,?array &$expected=null,arra
         $files=diadoc_invoice_support_candidates($row,$zip,$links,holder:$holder,previous:$previous);
     } finally { $zip->close(); }
     $closings=array_column($files,'closing');
-    $late=diadoc_invoice_late_support_candidates($row,$invoiceInfo,$holder,$links,$deadline,$previous);
+    $late=diadoc_invoice_late_support_candidates($row,$invoiceInfo,$holder,$links,$deadline,$previous,findByRegister:!$closings);
     array_push($closings,...array_column($late,'closing'));
     if ($expected!==null) {
         $expected=array_replace($expected,$links);

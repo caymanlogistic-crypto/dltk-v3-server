@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflowTransport.php';
+require_once __DIR__.'/WorkspaceDiadocRegisterDecision.php';
 require_once __DIR__.'/WorkspaceIncomingInvoiceDecision.php';
 
 function diadoc_invoice_workflow_storage_ready(): bool {
@@ -220,6 +221,13 @@ function diadoc_invoice_workflow_package_status(array $documents,bool $verifyOri
         if (!is_string($expected) || !isset($document['box_id'],$document['message_id'],$document['entity_id'],$document['archive_version'])) {
             return 'changed';
         }
+        $entities=$document['content_entities']??[$document['entity_id']];
+        if (!$entities) return 'changed';
+        $placeholders=implode(',',array_fill(0,count($entities),'?'));
+        $inactive=wquery("SELECT 1 FROM diadoc_documents d WHERE d.box_id=? AND d.message_id=?
+            AND d.entity_id IN ($placeholders) AND NOT (".diadoc_register_active_sql('d').") LIMIT 1",
+            [$document['box_id'],$document['message_id'],...$entities])->fetchColumn();
+        if ($inactive) return 'changed';
         $version=wquery('SELECT archive_version FROM diadoc_messages WHERE box_id=? AND message_id=?'
             .($verifyOriginals ? ' AND pending=0' : ''),
             [$document['box_id'],$document['message_id']])->fetchColumn();

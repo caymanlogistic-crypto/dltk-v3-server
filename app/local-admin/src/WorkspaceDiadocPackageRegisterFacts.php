@@ -27,6 +27,50 @@ function diadoc_package_invoice_register_reference(string $text): ?array {
     return $from!==null && $to!==null && $from<=$to ? ['from'=>$from,'to'=>$to] : null;
 }
 
+function diadoc_package_pdf_closing_register_matches(string $text,array $closing): bool {
+    $number='[\p{L}\d][\p{L}\d./-]{0,79}';
+    $money='\d{1,12}[.,]\d{2}';
+    if (substr_count($text,"\f")>10 || diadoc_rate_currency_text($text)===false) return false;
+    $text=preg_replace('/\R/u',"\n",$text)??'';
+    if (preg_match_all('~^\h*Реестр\h*№\h*'.$number.'\h+от\h+(?<date>\d{2}\.\d{2}\.\d{4})'
+            .'\h+к\h+УПД\h*\(акту\)\h*№\h*(?<number>'.$number.')'
+            .'\h+(?<seller>[^\r\n]+)$~miu',
+            $text,$headers,PREG_SET_ORDER)!==1
+        || preg_match_all('~^\h*Заказчик\h*:\h*([^\r\n]+)$~miu',
+            $text,$buyers)!==1
+        || preg_match_all('~^\h*Товары\h+\(работы,\h*услуги\)\h+Кол-во\h+Цена\h+Сумма\h+Скидка\h+НДС\h+\d{1,2}%\h+Итого\h+с\h+НДС\h*\r?$'
+            .'(?:\nДата\nприема\nИтого с НДС,\nRUB\nномер\nуслуги\nраскреп\nление\n\d{1,2} из \d{1,2}(?=\n))?'
+            .'(?<items>.*?)^\h*(?<subtotal>'.$money.')\h+(?<discount>'.$money.')\h+(?<vat>'.$money.')\h+(?<total>'.$money.')\h*$'
+            .'\R\h*Представитель\h+исполнителя(?=[_\h]|$)~muis',$text,$totals,PREG_SET_ORDER)!==1) return false;
+    $header=$headers[0];
+    $inn='~\bИНН\h*[:№]?\h*(\d{10}|\d{12})(?!\d)~iu';
+    if (preg_match_all($inn,$header['seller'],$sellers)!==1 || $sellers[1][0]!==$closing['seller']
+        || preg_match_all($inn,$buyers[1][0],$customer)!==1 || $customer[1][0]!==$closing['buyer']
+        || mb_strtoupper($header['number'])!==mb_strtoupper($closing['number'])) return false;
+    $date=diadoc_transport_numeric_date($header['date']);
+    if ($date===null || $date>$closing['date']) return false;
+    $summary=$totals[0];
+    if (diadoc_invoice_register_minor($summary['subtotal'])!==$closing['total']
+        || diadoc_invoice_register_minor($summary['total'])!==$closing['total']
+        || diadoc_invoice_register_minor($summary['discount'])!==0) return false;
+    $sum=0;
+    $vat=0;
+    $count=0;
+    foreach (preg_split('/\R/u',$summary['items'])?:[] as $line) {
+        if (trim($line)==='') continue;
+        if (!preg_match('~^\h*(\d{1,3})\h+(?:[^\r\n]*?\h+)?('.$money.')\h+('.$money.')\h+('.$money.')\h+('.$money.')\h*$~u',
+            $line,$item)
+            || (int)$item[1]!==++$count) return false;
+        $minor=diadoc_invoice_register_minor($item[5]);
+        $itemVat=diadoc_invoice_register_minor($item[4]);
+        if ($minor===null || $itemVat===null || $itemVat>$minor || diadoc_invoice_register_minor($item[2])!==$minor
+            || diadoc_invoice_register_minor($item[3])!==0) return false;
+        $sum+=$minor;
+        $vat+=$itemVat;
+    }
+    return $count>0 && $sum===$closing['total'] && $vat===diadoc_invoice_register_minor($summary['vat']);
+}
+
 function diadoc_package_numbered_pdf_register(string $text): ?array {
     $number='[\p{L}\d][\p{L}\d./-]{0,79}';
     if (preg_match_all('~^\h*реестр\h+перевозок\h+№\h*('.$number.')\h+от\h+(\d{2}\.\d{2}\.\d{4})\h*\r?$~imu',
