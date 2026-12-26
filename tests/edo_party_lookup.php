@@ -54,4 +54,22 @@ foreach ([
         check_edo_options($e->publicCode==='invalid_edo_id','Отказ при неподтверждённом ID');
     }
 }
+$company=['type'=>'LEGAL','inn'=>$inn,'kpp'=>$new,'opf'=>['short'=>'ООО'],
+    'name'=>['short'=>'"Ромашка"','short_with_opf'=>'ООО "Ромашка"',
+        'full_with_opf'=>'Общество с ограниченной ответственностью «Ромашка»']];
+$business=['type'=>'INDIVIDUAL','inn'=>'770000000001','name'=>['full_with_opf'=>'ИНДИВИДУАЛЬНЫЙ ПРЕДПРИНИМАТЕЛЬ Иванов Иван Иванович'],
+    'fio'=>['surname'=>'Иванов','name'=>'Иван','patronymic'=>'Иванович']];
+foreach ([[$company,'Ромашка'],[$business,'Иванов И.И. ИП']] as [$row,$expected]) {
+    $result=workspace_edo_party_dadata_options([['data'=>$row]],$row['inn'],'',carrier:true);
+    $fields=$result[0]['values'];
+    check_edo_options($fields['A']===$expected && $fields['G']===$row['name']['full_with_opf']
+        && !isset($fields['H']) && !isset($fields['D']),'Оба имени перевозчика при заполнении по ИНН');
+}
+check_edo_options(workspace_carrier_dadata_label(['name'=>['short_with_opf'=>'ООО «Ромашка»']])==='Ромашка','Кавычки и форма в кратком названии');
+unset($business['fio']);
+check_edo_options(workspace_carrier_dadata_label($business)==='Иванов И.И. ИП','Полное ФИО без отдельного блока fio');
+$business['name']['full_with_opf']='ИП Семёнова-Лукина Яна';
+check_edo_options(workspace_carrier_dadata_label($business)==='Семёнова-Лукина Я. ИП','ИП без отчества');
+$edo=workspace_edo_party_dadata_options([['data'=>$company]],$inn,'');
+check_edo_options($edo[0]['values']['A']==='Ромашка, ООО','Формат справочника ЭДО');
 echo "OK\n";

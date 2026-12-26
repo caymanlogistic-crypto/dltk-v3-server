@@ -43,9 +43,9 @@ try {
         require_once __DIR__.'/src/WorkspaceTripEtrn.php';
         workspace_trip_etrn_endpoint();
     }
-    if ($path==='/api/vitrine/edo-party') {
+    if (in_array($path,['/api/vitrine/edo-party','/api/vitrine/carrier'],true)) {
         require_once __DIR__.'/src/WorkspaceEdoPartyCard.php';
-        workspace_edo_party_card_endpoint();
+        workspace_edo_party_card_endpoint($path==='/api/vitrine/carrier');
     }
     if ($path==='/api/vitrine/directory-address') {
         require_once __DIR__.'/src/WorkspaceDirectoryAddressCard.php';

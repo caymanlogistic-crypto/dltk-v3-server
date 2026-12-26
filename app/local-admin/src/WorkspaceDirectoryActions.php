@@ -65,6 +65,7 @@ function workspace_catalog_row_action(string $directory, array $body): array {
     $action = $body['action'];
     if ($action === 'add') {
         $values = $body['values'];
+        if ($kind==='carriers') throw new ApiError('readonly','Добавьте перевозчика через карточку.',403);
         if ($kind==='unload-points') return workspace_unload_save_point($catalogId,$values);
         if ($kind==='managers') return workspace_manager_save($catalogId,$values);
         if (in_array($kind,WORKSPACE_FLEET_KINDS,true)) return workspace_fleet_save($kind,$catalogId,$values);
@@ -92,14 +93,6 @@ function workspace_catalog_row_action(string $directory, array $body): array {
                 static fn(string $value): bool=>trim($value)!==''
             );
         }
-        if ($kind==='carriers') {
-            $details=['B'=>$values['B']??'','edoId'=>$values['C']??''];
-            if (array_key_exists(WORKSPACE_CARRIER_PHONE_COLUMN,$values)) {
-                $details['phone']=$values[WORKSPACE_CARRIER_PHONE_COLUMN];
-            }
-            $payload['carrierDetails']=$details;
-            $payload['logist']=$values['E']??'';
-        }
         $normalized=match ($kind) {
             'edo-counterparties'=>workspace_edo_party_key($name,$payload['edoParty']),
             'margin-rules'=>workspace_margin_rule_key($name,workspace_margin_rule_client_input($values['D']??'')),
@@ -108,16 +101,6 @@ function workspace_catalog_row_action(string $directory, array $body): array {
         $previous = wquery('SELECT id,revision FROM catalog_entries WHERE catalog_id=? AND normalized=? AND active=FALSE',
             [$catalogId,$normalized])->fetch();
         if ($previous) $payload += ['id'=>(int)$previous['id'],'revision'=>(int)$previous['revision']];
-        if ($kind==='carriers' && array_intersect_key($values,WORKSPACE_CARRIER_REQUISITE_LABELS)) {
-            $names=[];
-            foreach (['G'=>'legalName','H'=>'workingName'] as $column=>$field) {
-                if (trim($values[$column]??'')!=='') $names[$field]=workspace_carrier_requisite_name($values[$column]);
-            }
-            $kpp=trim($values['J']??'');
-            $payload['carrierDetails']['kpp']=$kpp;
-            return workspace_transaction(static fn()=>workspace_catalog_write($payload,
-                confirmedCarrierKpp:$kpp!=='' ? $kpp : null,carrierNameEdit:$names));
-        }
         return workspace_catalog_save($payload);
     }
     $entry = wquery('SELECT * FROM catalog_entries WHERE catalog_id=? AND id=?',[$catalogId,$body['row']])->fetch();
@@ -224,8 +207,8 @@ function workspace_assert_employee_unused(array $employee): void {
     foreach (wquery("SELECT id,kind FROM catalogs WHERE kind IN ('clients','carriers')")->fetchAll() as $catalog) {
         $catalogId=(int)$catalog['id'];
         if ($catalog['kind']==='carriers') {
-            foreach (workspace_carrier_logist_accounts($catalogId) as $carrierId=>$accountId) {
-                if ((int)$accountId===$employee['id'] && !workspace_row_deleted('catalog_deleted_client_',(int)$carrierId)) $count++;
+            foreach (workspace_carrier_logist_groups($catalogId) as $carrierId=>$accountIds) {
+                if (in_array($employee['id'],$accountIds,true) && !workspace_row_deleted('catalog_deleted_client_',(int)$carrierId)) $count++;
             }
         } elseif (!$accounts) {
             foreach (workspace_client_manager_values($catalogId) as $name) {

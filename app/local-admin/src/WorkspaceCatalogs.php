@@ -130,8 +130,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
         if (!is_array($b['clientRequisites'])) throw new ApiError('invalid_client_requisites','Проверьте реквизиты клиента.');
         $clientRequisites=workspace_client_validate_requisites($b['clientRequisites']);
     }
-    $hasLogist=$catalog['kind']==='carriers'&&array_key_exists('logist',$b);
-    $logist=$hasLogist?workspace_client_validate_manager($b['logist']):'';
+    $hasLogist=$catalog['kind']==='carriers'&&(array_key_exists('logist',$b)||array_key_exists('logistIds',$b));
     $carrierDetails=$catalog['kind']==='carriers' && isset($b['carrierDetails'])
         ? workspace_carrier_details($b['carrierDetails']) : null;
     $partyCatalog=$catalog['kind']==='edo-counterparties';
@@ -222,12 +221,19 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
             (!$archive || !in_array($catalog['kind'],['clients','managers'],true)))) {
             workspace_assert_catalog_entry_unused($catalog['kind'],$cid,$old);
         }
-        $logistAccounts=$hasLogist?workspace_carrier_logist_accounts($cid):[];
-        $beforeLogist=$old&&$hasLogist?(workspace_carrier_logist_values($cid)[$old['id']]??''):'';
-        $beforeAccount=$old?(int)($logistAccounts[$old['id']]??0):0;
-        $logistAccount=0;
-        if ($hasLogist) [$logist,$logistAccount]=workspace_carrier_logist_input($cid,(int)($old['id']??0),$logist);
-        $logistChanged=$hasLogist&&($beforeLogist!==$logist||$beforeAccount!==$logistAccount);
+        $logistChanged=false;
+        if ($hasLogist) {
+            $primaryLogists=workspace_carrier_logist_accounts($cid,true);
+            $additionalLogists=workspace_client_catalog_metadata('catalog_additional_logists_'.$cid,true);
+            $carrierId=(int)($old['id']??0);
+            $primary=(int)($primaryLogists[$carrierId]??0);
+            $beforeLogists=$primary ? [$primary,...($additionalLogists[$carrierId]??[])] : [];
+            $logistPeople=workspace_carrier_logist_people();
+            $logists=array_key_exists('logistIds',$b) ? $b['logistIds'] : workspace_carrier_logist_match(
+                workspace_client_validate_manager($b['logist'],true),$beforeLogists,$logistPeople);
+            $logists=workspace_carrier_validate_logist_ids($logists,$beforeLogists,$logistPeople);
+            $logistChanged=$logists!==$beforeLogists;
+        }
         $beforeManager=$old&&$hasManager?(workspace_client_manager_values($cid)[$old['id']]??''):'';
         $managerChanged=$hasManager&&$beforeManager!==$manager;
         $beforeRequisites=array_fill_keys(array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS),'');
@@ -270,11 +276,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
         if($old){wquery('UPDATE catalog_entries SET name=?,normalized=?,color=?,active=?,revision=? WHERE id=?',[$name,$norm,$color,(int)$active,$revision,$old['id']]);$id=(int)$old['id'];}
         else{wquery('INSERT INTO catalog_entries(catalog_id,name,normalized,color,active) VALUES(?,?,?,?,?)',[$cid,$name,$norm,$color,(int)$active]);$id=(int)workspace_db()->lastInsertId();}
         if($managerChanged)workspace_client_set_manager($cid,$id,$manager);
-        if($logistChanged){
-            if ($logistAccount) $logistAccounts[$id]=$logistAccount;
-            else unset($logistAccounts[$id]);
-            wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',['catalog_logist_accounts_'.$cid,wjson((object)$logistAccounts)]);
-        }
+        if ($logistChanged) workspace_carrier_logist_store($cid,$id,$logists,$primaryLogists,$additionalLogists);
         if($old&&!$edoOperator&&!$partyCatalog&&!in_array($catalog['kind'],['status','margin-rules'],true)&&$old['normalized']!==$norm)workspace_client_remember_alias($cid,$id,$old['normalized']);
         $before=$old?['id'=>$id,'name'=>$old['name'],'color'=>$old['color'],'active'=>(bool)$old['active']]:null;
         $after=['id'=>$id,'name'=>$name,'color'=>$color,'active'=>$active];
@@ -336,9 +338,11 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
             if($before!==null)$before['manager']=$beforeManager;
             $after['manager']=$manager;
         }
-        if($hasLogist){
-            if($before!==null) $before+=['logist'=>$beforeLogist,'logistAccountId'=>$beforeAccount ?: null];
-            $after+=['logist'=>$logist,'logistAccountId'=>$logistAccount ?: null];
+        if ($hasLogist) {
+            if ($before!==null) $before+=['logist'=>workspace_carrier_logist_summary($beforeLogists,$logistPeople),
+                'logistAccountId'=>$beforeLogists[0]??null,'logistAccountIds'=>$beforeLogists];
+            $after+=['logist'=>workspace_carrier_logist_summary($logists,$logistPeople),
+                'logistAccountId'=>$logists[0]??null,'logistAccountIds'=>$logists];
         }
         $action=!$old?'create':(!$active?'archive':(!$old['active']?'restore':'edit'));
         $audit=['category'=>'catalog','label'=>$catalog['title']];
@@ -366,6 +370,12 @@ function workspace_catalogs_endpoint(string $method): never {
     if($method==='POST'){
         $b=wbody();
         if (($b['action']??'')==='save_carrier_fleet') json_response(workspace_carrier_fleet_save($b));
+        if (($b['action']??'')==='save_carrier_logists') {
+            if (!is_int($b['catalogId']??null) || !is_int($b['carrierId']??null)) {
+                throw new ApiError('invalid_edit','Выберите перевозчика.');
+            }
+            json_response(workspace_carrier_logist_card($b['catalogId'],$b['carrierId'],$b));
+        }
         if (($b['action']??'')==='save_client_managers') {
             if (!is_int($b['clientId']??null)) throw new ApiError('invalid_edit','Выберите клиента.');
             json_response(workspace_client_manager_card($b['clientId'],$b));
@@ -409,6 +419,7 @@ function workspace_catalogs_endpoint(string $method): never {
         json_response(workspace_client_unload_points($clientId));
     }
     $id=(int)($_GET['id']??0);$catalog=null;foreach(workspace_catalogs() as $c)if($c['id']===$id)$catalog=$c;if(!$catalog)throw new ApiError('not_found','Справочник не найден.',404);
+    if (isset($_GET['carrierLogists'])) json_response(workspace_carrier_logist_card($id,(int)$_GET['carrierLogists']));
     if (isset($_GET['carrierFleet'])) json_response(workspace_carrier_fleet_card($id,(int)$_GET['carrierFleet']));
     if (isset($_GET['unloadContacts'])) {
         json_response(workspace_unload_contacts($id,(int)$_GET['unloadContacts']));

@@ -1,5 +1,6 @@
 <?php declare(strict_types=1); ?>
-<dialog class="vitrine-editor vitrine-client-relations-dialog" id="carrier-fleet-dialog" data-catalog-id="<?= (int)$catalogGrid['id'] ?>" aria-labelledby="carrier-fleet-title">
+<?php // Reuse the standard keyboard focus of the party editor for all transport actions. ?>
+<dialog class="vitrine-editor vitrine-client-relations-dialog vitrine-consignee-editor" id="carrier-fleet-dialog" data-catalog-id="<?= (int)$catalogGrid['id'] ?>" aria-labelledby="carrier-fleet-title">
   <h2 class="vitrine-editor-title" id="carrier-fleet-title">Транспорт перевозчика</h2>
   <section data-carrier-fleet-list>
     <input class="field-input vitrine-editor-field" type="search" maxlength="160" autocomplete="off"
