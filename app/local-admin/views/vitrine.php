@@ -52,7 +52,7 @@ if ($tripRowMenu!==null) {
 }
 $showRowDialog = $canDeleteRows || $canManageDiscountRows || !empty($tripRowMenu['archiveToggle']);
 $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGrid['archive']
-    && ($data['table']['catalogKind']??null)!=='edo-counterparties';
+    && !in_array($data['table']['catalogKind']??null,['edo-counterparties','carriers'],true);
 $viewUrl = static fn(string $path): string => function_exists('app_url_path') ? app_url_path($path) : $path;
 $currentTable = $data['table'] ?? ($directory ? ['id'=>0,'slug'=>'catalog-'.$directory,'title'=>workspace_order_status_directory($directory)['title']
     ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','database-dumps'=>'Дамп БД','onec-data'=>'Данные 1С','kontur-data'=>'Контур.Логистика','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
@@ -319,8 +319,8 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-unload.js?view-mount=1&contacts=1&point-color=1&observers=3&consignees=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($showDiagnostics): ?><script data-src="<?= $escape($viewUrl('/assets/vitrine-diagnostics.js?v=device-profile&coverage=1&opening-steps=1')) ?>"></script><?php endif; ?>
-  <?php if (($currentTable['catalogKind']??null)==='edo-counterparties'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-edo-party-card.js?v=11')) ?>"></script>
+  <?php if (in_array($currentTable['catalogKind']??null,['edo-counterparties','carriers'],true)): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-edo-party-card.js?v=13')) ?>"></script>
   <?php endif; ?>
   <?php if (in_array($currentTable['catalogKind']??null,['clients','terminals-main','unload-points'],true) || $directory==='clients'): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-address-card.js?v=13')) ?>"></script>

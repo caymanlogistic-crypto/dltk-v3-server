@@ -3,7 +3,7 @@ declare(strict_types=1);
 $carrierLogistDialog=!empty($catalogGrid['carrierFleet']);
 $assignmentTitle=$carrierLogistDialog ? 'Логисты перевозчика' : 'Менеджеры клиента';
 ?>
-<dialog class="vitrine-editor vitrine-client-relations-dialog" id="client-managers-dialog"<?= $carrierLogistDialog ? ' data-carrier-catalog="'.(int)$catalogGrid['id'].'"' : '' ?> aria-labelledby="client-managers-title">
+<dialog class="vitrine-editor vitrine-client-relations-dialog<?= $carrierLogistDialog ? ' vitrine-consignee-editor' : '' ?>" id="client-managers-dialog"<?= $carrierLogistDialog ? ' data-carrier-catalog="'.(int)$catalogGrid['id'].'"' : '' ?> aria-labelledby="client-managers-title">
   <h2 class="vitrine-editor-title" id="client-managers-title"><?= $assignmentTitle ?></h2>
   <section data-client-manager-list>
     <div class="vitrine-client-relations-scroll" data-client-manager-scroll>

@@ -3,7 +3,9 @@ declare(strict_types=1);
 $employeePage = $directory === 'employees';
 $archive = $catalogGrid['archive'];
 $edoPartyCard=($currentTable['catalogKind']??'')==='edo-counterparties';
-$canUploadExcel = !$edoPartyCard && !$embeddedCatalog && $catalogGrid['canEdit'] && !$archive && workspace_directory_excel_supported($directory,$currentTable['catalogKind']??null);
+$carrierCard=($currentTable['catalogKind']??'')==='carriers';
+$directoryCard=$edoPartyCard || $carrierCard;
+$canUploadExcel = !$directoryCard && !$embeddedCatalog && $catalogGrid['canEdit'] && !$archive && workspace_directory_excel_supported($directory,$currentTable['catalogKind']??null);
 $staffDirectory = ($currentTable['catalogKind'] ?? '') === 'managers';
 $systemDirectoryRoute=$isIntegrationDirectory || $isCroneDirectory || $isDatabaseDumpDirectory;
 $visibilityLabel = $staffDirectory ? 'Все сотрудники' : ($directory === 'clients' ? 'Все клиенты' : null);
@@ -64,8 +66,8 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape($catalogGrid['search']) ?>"
            aria-label="<?= $escape($searchLabel) ?>" placeholder="<?= $escape($searchPlaceholder) ?>">
     <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
-    <?php if (!$isCroneDirectory && !$isDatabaseDumpDirectory) require __DIR__.($embeddedCatalog || $edoPartyCard ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
-    <?php if ($edoPartyCard && $catalogGrid['canEdit'] && !$archive): ?>
+    <?php if (!$isCroneDirectory && !$isDatabaseDumpDirectory) require __DIR__.($embeddedCatalog || $directoryCard ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
+    <?php if ($directoryCard && $catalogGrid['canEdit'] && !$archive): ?>
     <button class="btn btn-primary" type="button" data-edo-party-add disabled>Добавить</button>
     <?php endif; ?>
     <?php if ($canUploadExcel): ?>
@@ -87,7 +89,7 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
   <button class="btn" type="button" data-directory-details data-unkeyed>Строки без названия (<?= (int)$catalogGrid['unkeyedCount'] ?>)</button>
   <?php endif; ?>
 </section>
-<?php if ($edoPartyCard): ?>
+<?php if ($directoryCard): ?>
 <?php require __DIR__.'/vitrine-edo-party-card.php'; ?>
 <?php endif; ?>
 <?php

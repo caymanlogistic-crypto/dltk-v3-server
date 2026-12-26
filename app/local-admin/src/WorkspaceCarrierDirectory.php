@@ -5,7 +5,7 @@ require_once __DIR__.'/WorkspaceFleetPhones.php';
 
 const WORKSPACE_CARRIER_PHONE_COLUMN='K';
 const WORKSPACE_CARRIER_REQUISITE_LABELS=[
-    'G'=>'Официальное наименование','H'=>'Рабочее название','J'=>'КПП',
+    'G'=>'Официальное наименование','J'=>'КПП',
 ];
 
 function workspace_carrier_requisite_name(string $value): string {
@@ -61,7 +61,7 @@ function workspace_carrier_official_name(array $details,array $fleet): string {
 function workspace_carrier_values(array $details,string $logist='',array $fleet=[]): array {
     return ['B'=>$details['B']??'', 'C'=>$details['edoId']??'',
         'D'=>workspace_carrier_edo_operator($details['edoId']??''), 'E'=>$logist,
-        'G'=>workspace_carrier_official_name($details,$fleet), 'H'=>trim($fleet['workingName']??''),
+        'G'=>workspace_carrier_official_name($details,$fleet),
         WORKSPACE_CARRIER_PHONE_COLUMN=>workspace_phone_display($details['phone']??'')];
 }
 
@@ -217,4 +217,55 @@ function workspace_carrier_directory_values(int $catalogId,bool $showFleet=false
         if ($showFleet) $values[$id]['F']=workspace_carrier_fleet_summary($fleet);
     }
     return $values;
+}
+
+function workspace_carrier_card_data(int $catalogId,?array $entry,bool $canEdit): array {
+    $id=(int)($entry['id']??0);
+    $details=$id ? workspace_carrier_entry_details($id) : workspace_carrier_details([]);
+    $fleet=$id ? workspace_client_catalog_metadata('carrier_fleet_'.$id) : [];
+    $ids=$id ? workspace_carrier_logist_groups($catalogId)[$id]??[] : [];
+    $values=workspace_carrier_values($details,fleet:$fleet);
+    // The shared party form uses C for КПП, E for operator and F for ID ЭДО.
+    return ['autoName'=>($fleet['legalNameDadata']['value']??null)===$values['G'] ? $values['G'] : '',
+        'canEdit'=>$canEdit,'revision'=>(int)($entry['revision']??0),'fleetRevision'=>(int)($fleet['revision']??0),
+        'logistCount'=>count($ids),'transport'=>workspace_carrier_fleet_summary(workspace_carrier_fleet_lists($fleet)),
+        'values'=>['A'=>$entry['name']??'','B'=>$values['B'],'C'=>$details['kpp'],'E'=>strtolower(substr($values['C'],0,3)),
+            'F'=>$values['C'],'G'=>$values['G'],'K'=>$values['K']]];
+}
+
+function workspace_carrier_card_save(int $catalogId,?array $entry,string $name,array $values,array $body): array {
+    foreach (['B','C','F','G','K'] as $field) {
+        if (!is_string($values[$field]??null)) throw new ApiError('invalid_edit','Проверьте реквизиты перевозчика.');
+    }
+    $id=(int)($entry['id']??0);
+    $previous=$entry ? workspace_carrier_entry_details($id) : [];
+    $phone=workspace_phone_storage($values['K'],$previous['phone']??null);
+    $details=workspace_carrier_details(['B'=>$values['B'],'kpp'=>trim($values['C']),'edoId'=>$values['F'],'phone'=>$phone]);
+    if ($entry && $details['B']!==$previous['B'] && $details['kpp']===$previous['kpp']) {
+        $details['kpp']='';
+    }
+    $operator=$values['E']??'';
+    $prefix=strtolower(substr($details['edoId'],0,3));
+    if (!is_string($operator) || ($operator!=='' && $operator!==$prefix)) {
+        throw new ApiError('invalid_edo_id','Укажите ID ЭДО выбранного оператора.');
+    }
+    if ($entry && $details['edoId']!=='' && strcasecmp($details['edoId'],$previous['edoId']??'')===0
+        && ($details['B']!==($previous['B']??'') || $details['kpp']!==($previous['kpp']??''))) {
+        workspace_edo_party_confirm_id(['B'=>$details['B'],'C'=>$details['kpp'],'F'=>$details['edoId']],$previous,
+            $prefix,$prefix,workspace_edo_operator_names(),($body['verifyId']??false)===true,'workspace_trip_etrn_diadoc_participant');
+    }
+    $names=['legalName'=>workspace_carrier_requisite_name($values['G'])];
+    $payload=['catalogId'=>$catalogId,'name'=>$name,'carrierDetails'=>$details];
+    if ($entry) $payload+=['id'=>$id,'revision'=>$body['revision'],'color'=>$entry['color']];
+    return workspace_transaction(static function () use ($catalogId,$entry,$body,$payload,$details,$names): array {
+        if ($entry) {
+            $id=(int)$entry['id'];
+            $locked=workspace_carrier_fleet_entry($catalogId,$id,true);
+            $fleet=workspace_client_catalog_metadata('carrier_fleet_'.$id,true);
+            if (!$locked['active'] || ($body['fleetRevision']??null)!==(int)($fleet['revision']??0)) {
+                workspace_directory_conflict();
+            }
+        }
+        return workspace_catalog_write($payload,confirmedCarrierKpp:$details['kpp'],carrierNameEdit:$names);
+    });
 }

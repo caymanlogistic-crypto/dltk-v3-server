@@ -2,6 +2,9 @@
   const card = document.getElementById('edo-party-card');
   if (!card) return;
   const form = card.querySelector('[data-edo-party-form]');
+  const carrier = form.hasAttribute('data-carrier-card');
+  const links = form.querySelector('[data-carrier-links]');
+  let fleetRevision, openedKpp, autoName, carrierOperators;
   const formBody = card.querySelector('.modal-body');
   const fields = Object.fromEntries([...form.querySelectorAll('input[name]')].map(field => [field.name, field]));
   const status = card.querySelector('[data-edo-status]');
@@ -18,6 +21,25 @@
   const stay = card.querySelector('[data-edo-stay]');
   const labels = document.getElementById('edo-party-title');
   let row, revision, original, returnFocus, lastFieldFocus, operator, boundId;
+  function openRelation(column, editor) {
+    if (busy || !leave.hidden) return;
+    if (canEdit && JSON.stringify(values()) !== original) {
+      message('Сохраните изменения перед переходом к логистам или транспорту.');
+      return;
+    }
+    const cell = returnFocus.closest('tr')?.querySelector('td[data-column="'+column+'"]');
+    if (!cell?.isConnected || Number(cell.dataset.row) !== row || !editor) {
+      message('Откройте запись заново из таблицы.');
+      return;
+    }
+    card.close();
+    editor.open(cell);
+  }
+
+  if (carrier) {
+    links.querySelector('[data-carrier-logists]').addEventListener('click', () => openRelation('E',window.VitrineClientManagers));
+    links.querySelector('[data-carrier-vehicles]').addEventListener('click', () => openRelation('F',window.VitrineCarrierFleet));
+  }
   let canEdit = false;
   let busy = false;
   let phoneBound = false;
@@ -57,15 +79,21 @@
   }
 
   function idNeedsUpdate(input) {
+    if (carrier && input.E && input.F.toLowerCase().slice(0,3) !== input.E) return true;
     return !!boundId && input.F.toUpperCase() === boundId.F.toUpperCase() &&
       (input.B !== boundId.B || input.C !== boundId.C || input.E !== boundId.E);
   }
 
   function updateButtons() {
     const validInn = /^(?:[0-9]{10}|[0-9]{12})$/.test(fields.B.value.trim());
-    const staleId = canEdit && idNeedsUpdate(values());
+    const current = values();
+    const staleId = canEdit && idNeedsUpdate(current);
+    if (links) links.inert = busy;
     if (staleId) clearHighlight(fields.F);
     lookup.disabled = !canEdit || busy || !validInn;
+    if (carrier) idNote.textContent = current.F
+      ? 'Реквизиты изменились. Обновите ID ЭДО или очистите поле и выбор оператора.'
+      : 'Чтобы сохранить оператора, заполните ID ЭДО или снимите выбор оператора.';
     idNote.hidden = !staleId;
     fields.F.setAttribute('aria-invalid', String(staleId));
     save.disabled = !canEdit || busy || staleId;
@@ -108,6 +136,14 @@
     try {
       const result = await request(row);
       revision = result.revision;
+      if (carrier) {
+        fleetRevision = result.fleetRevision;
+        openedKpp = result.values.C;
+        autoName = result.autoName;
+        links.hidden = !row;
+        links.querySelector('[data-carrier-logists]').textContent = 'Логисты · ' + result.logistCount;
+        links.querySelector('[data-carrier-vehicles]').textContent = 'Транспорт · ' + result.transport;
+      }
       canEdit = result.canEdit;
       for (const [name, field] of Object.entries(fields)) {
         clearHighlight(field);
@@ -126,7 +162,9 @@
         operators.push({value:currentOperator,label:currentOperator.toUpperCase()});
       }
       if (canEdit) {
-        operator = window.VitrineSelect.create([{value:'',label:'Выберите оператора'},...operators],
+        const choices = [{value:'',label:'Выберите оператора'},...operators];
+        if (carrier) carrierOperators = choices;
+        operator = window.VitrineSelect.create(choices,
           currentOperator,{showLabels:true,onSelect:() => {
             clearHighlight(fields.F);
             updateButtons();
@@ -141,7 +179,9 @@
       boundId = current.F ? current : null;
       original = JSON.stringify(current);
       lastFieldFocus = null;
-      labels.textContent = row ? 'Контрагент ЭДО' : 'Добавить контрагента ЭДО';
+      labels.textContent = carrier
+        ? (row ? 'Перевозчик' : 'Добавить перевозчика')
+        : (row ? 'Контрагент ЭДО' : 'Добавить контрагента ЭДО');
       leave.hidden = true;
       actions.hidden = false;
       lookup.hidden = save.hidden = !canEdit;
@@ -158,7 +198,7 @@
   }
 
   function targetCell(event) {
-    const cell = event.target.closest('td[data-column]');
+    const cell = event.target.closest('.vitrine-table td[data-column]');
     const id = Number(cell?.closest('tr[data-row-number]')?.dataset.rowNumber);
     return Number.isSafeInteger(id) && id > 0 ? {id,cell} : null;
   }
@@ -178,7 +218,7 @@
   }, true);
   document.addEventListener('keydown', event => {
     const target = targetCell(event);
-    if (event.key !== 'Enter' || !target || event.target !== target.cell || card.open) return;
+    if ((event.key !== 'Enter' && !(carrier && event.key === 'F2')) || !target || event.target !== target.cell || card.open) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     open(target.id,target.cell);
@@ -187,7 +227,7 @@
     if (card.open || !event.target.closest('td[data-column], [role="grid"]')) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    window.PlanexNotifications?.show({message:'Вставляйте данные в поля карточки контрагента.',tone:'info'});
+    window.PlanexNotifications?.show({message:carrier ? 'Вставляйте данные в поля карточки перевозчика.' : 'Вставляйте данные в поля карточки контрагента.',tone:'info'});
   }, true);
 
   function clearHighlight(field) {
@@ -208,7 +248,13 @@
   }
 
   function applyCandidate(candidate) {
-    for (const [name,value] of Object.entries(candidate.values)) applyExternal(name,value);
+    if (carrier) {
+      openedKpp = candidate.values.C;
+      autoName = candidate.values.G;
+    }
+    for (const [name,value] of Object.entries(candidate.values)) {
+      if (fields[name]) applyExternal(name,value);
+    }
     updateButtons();
   }
 
@@ -269,7 +315,7 @@
         message('Реквизиты изменились во время поиска. Запустите поиск повторно.');
         return;
       }
-      if (current.A !== input.A || current.D !== input.D) {
+      if (current.A !== input.A || current.D !== input.D || current.G !== input.G) {
         message('Реквизиты изменились во время поиска. Запустите поиск повторно.');
         return;
       }
@@ -280,7 +326,7 @@
       }
       const [candidate] = result.choices;
       const normalize = value => value.toLocaleLowerCase('ru').replace(/[^\p{L}\p{N}]/gu,'');
-      if (normalize(candidate.values.A) === normalize(current.A)) candidate.values.A = current.A;
+      if (!carrier && normalize(candidate.values.A) === normalize(current.A)) candidate.values.A = current.A;
       await finishLookup(input,candidate);
     } finally {
       busy = false;
@@ -288,7 +334,7 @@
       if (document.activeElement === document.body) lookup.focus();
     }
   });
-  for (const field of [fields.A,fields.C,fields.D,fields.F]) {
+  for (const field of [fields.A,fields.C,fields.D,fields.F,fields.G].filter(Boolean)) {
     field.addEventListener('input', () => clearHighlight(field));
   }
   for (const field of [fields.B,fields.C]) field.addEventListener('input', () => {
@@ -297,9 +343,18 @@
     updateButtons();
   });
   fields.B.addEventListener('input', () => {
-    for (const field of [fields.A,fields.C,fields.D]) clearHighlight(field);
+    for (const field of [fields.A,fields.C,fields.D,fields.G].filter(Boolean)) clearHighlight(field);
+    if (carrier && fields.C.value === openedKpp) fields.C.value = '';
+    if (carrier && autoName && fields.G.value === autoName) fields.G.value = '';
   });
-  fields.F.addEventListener('input', updateButtons);
+  fields.F.addEventListener('input', () => {
+    if (carrier && operator) {
+      const prefix = fields.F.value.trim().slice(0,3).toLowerCase();
+      const selected = carrierOperators.some(item => item.value === prefix) ? prefix : '';
+      operator.replaceOptions(carrierOperators,selected);
+    }
+    updateButtons();
+  });
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
@@ -311,7 +366,7 @@
     try {
       const current = values();
       const verifyId = boundId?.verified === true && current.F === boundId.F && !idNeedsUpdate(current);
-      const result = await request(row,{action:'save',revision,values:current,verifyId});
+      const result = await request(row,{action:'save',revision,values:current,verifyId,fleetRevision});
       card.close();
       await window.VitrineRows?.refreshManifest({keepViewport:true,rowIds:[result.id]});
       window.PlanexNotifications?.show({message:'Карточка сохранена.',tone:'success'});
@@ -319,7 +374,9 @@
       if (card.open) {
         formBody.inert = false;
         message(error.message,'danger');
-        (error.message.includes('телефон') ? fields.K : fields.A).focus();
+        const field = error.message.includes('телефон') ? fields.K :
+          error.message.includes('КПП') ? fields.C : error.message.includes('ЭДО') ? fields.F : fields.A;
+        field.focus();
       } else {
         window.PlanexNotifications?.show({message:'Карточка сохранена. Обновите таблицу.',tone:'info'});
       }
