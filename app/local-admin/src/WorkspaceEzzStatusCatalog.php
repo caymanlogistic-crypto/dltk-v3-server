@@ -46,6 +46,7 @@ function workspace_ezz_status_label(?string $code,?array $entries=null): ?string
 }
 
 function workspace_ezz_status_caption(?string $code,array $discrepancy=[]): ?string {
+    if ($code==='client_vehicle') return '—';
     $label=workspace_ezz_status_label($code);
     if ($code!=='discrepancy') return $label;
     $listed=array_intersect_key(WORKSPACE_EZZ_DISCREPANCY_FIELDS,array_fill_keys($discrepancy,true));
