@@ -1086,6 +1086,12 @@
       delete cell.dataset.statusColor;
       cell.style.removeProperty('--status-fill');
     }
+    if (result.notRequired) {
+      const issuer = cell.closest('tr')?.querySelector('[data-trip-etrn-issuer]');
+      issuer?.replaceWith(issuer.textContent);
+      button.replaceWith(statusText);
+      state.button = cell;
+    }
     window.VitrineDisplay?.paintCell(cell);
   }
 

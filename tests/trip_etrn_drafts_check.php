@@ -12,6 +12,30 @@ function expect_etrn(bool $condition,string $message): void {
     if (!$condition) throw new RuntimeException($message);
 }
 
+$clientVehicle=['carrier_id'=>9,'carrier_name'=>'  АВТО  Клиента ','values'=>['S'=>'Старое значение']];
+expect_etrn(workspace_ezz_restriction_code($clientVehicle)==='client_vehicle'
+    && workspace_ezz_status_caption('client_vehicle')==='—'
+    && workspace_ezz_status_color('client_vehicle')===null
+    && !workspace_ezz_unprepared_trips([['id'=>45]+$clientVehicle],[]),
+    'Для авто клиента нет готовности ЭЗЗ и цвета статуса');
+expect_etrn(workspace_ezz_restriction_code(['values'=>['S'=>'Авто Клиента']])==='client_vehicle'
+    && workspace_ezz_restriction_code(['values'=>[]])==='no_carrier'
+    && !workspace_trip_client_vehicle('Авто Клиента Плюс',['S'=>'Авто Клиента'])
+    && !workspace_trip_client_vehicle('Другой',['B'=>'Авто Клиента','S'=>'Авто Клиента']),
+    'Сверяем перевозчика по справочнику или сохранённому S без поиска по подстроке');
+$vehicleRecord=['id'=>45,'values_json'=>'{"S":"Авто Клиента"}'];
+$clientVehicleOnly=workspace_trip_etrn_client_vehicle([],$vehicleRecord,[]);
+expect_etrn($clientVehicleOnly && !workspace_trip_etrn_client_vehicle([],$vehicleRecord,[45=>'Другой'])
+    && workspace_trip_etrn_not_required(null,false,$clientVehicleOnly)
+    && workspace_trip_etrn_not_required(['phase'=>'discarded'],false,$clientVehicleOnly)
+    && !workspace_trip_etrn_not_required(null,false,false)
+    && !workspace_trip_etrn_not_required(null,true,$clientVehicleOnly),
+    'Для авто клиента сохраняем отмену и скрываем готовность без документа');
+foreach (['linked','external','local','pending','sent'] as $phase) {
+    expect_etrn(!workspace_trip_etrn_not_required(['phase'=>$phase],false,$clientVehicleOnly),
+        'Сохраняем статус документа при смене перевозчика: '.$phase);
+}
+
 foreach (['driverInn'=>'12 цифр','carrierKpp'=>'9 цифр','destinationZip'=>'6 цифр','loadingArrival'=>'дату и время'] as $name=>$expectation) {
     try {
         workspace_trip_etrn_validate_draft_field($name,'?');

@@ -9,6 +9,7 @@ require_once __DIR__.'/WorkspaceEzzCarrierReply.php';
 require_once __DIR__.'/WorkspaceEzzDiadoc.php';
 require_once __DIR__.'/WorkspaceEzzSend.php';
 require_once __DIR__.'/WorkspaceTripWeights.php';
+require_once __DIR__.'/WorkspaceTripTransport.php';
 
 const WORKSPACE_EZZ_DEFAULT_COLUMNS=['EZR','EZS','H','I','S','E','K','C','F','G','J','AI','AJ','AK',
     WORKSPACE_TRIP_CALCULATED_NET_COLUMN,'B','A'];
@@ -138,6 +139,7 @@ function workspace_ezz_restriction_code(array $trip): string {
     if (($trip['values']['tripManualGrey']??null)===true || workspace_trip_cancelled_name($trip['status_name']??'')) {
         return 'cancelled';
     }
+    if (workspace_trip_client_vehicle($trip['carrier_name']??null,$trip['values'])) return 'client_vehicle';
     if (empty($trip['carrier_id'])) return 'no_carrier';
     if (!workspace_trip_date_key($trip['values']['F']??null)) return 'no_date';
     if (trim((string)($trip['values']['H']??''))==='') return 'no_container';
@@ -145,7 +147,9 @@ function workspace_ezz_restriction_code(array $trip): string {
 }
 
 function workspace_ezz_restriction(array $trip): string {
-    return workspace_ezz_status_label(workspace_ezz_restriction_code($trip))??'';
+    $code=workspace_ezz_restriction_code($trip);
+    if ($code==='client_vehicle') return 'Для «Авто Клиента» ЭЗЗ не требуется.';
+    return workspace_ezz_status_label($code)??'';
 }
 
 function workspace_ezz_preview_allowed(bool $canPrepare,bool $transport): bool {

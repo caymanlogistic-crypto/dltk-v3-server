@@ -1,6 +1,10 @@
 <?php
 declare(strict_types=1);
 
+function workspace_trip_client_vehicle(?string $carrier,array $values): bool {
+    return vitrine_catalog_key($carrier??workspace_string($values['S']??''))==='авто клиента';
+}
+
 const WORKSPACE_TRIP_TRANSPORT_EXPENSE_REQUIRED = 'Чтобы указать водителя, тягач или прицеп, сначала сохраните сумму в столбце «Расход» по текущему перевозчику.';
 
 function workspace_trip_transport_expense_saved(array $values): bool {
