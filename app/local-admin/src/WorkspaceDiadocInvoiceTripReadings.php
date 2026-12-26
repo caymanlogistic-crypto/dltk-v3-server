@@ -551,7 +551,10 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
         [$party,$inn,,$state]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
         if (!in_array($party,['carriers','terminals'],true)) continue;
         $invoices[(int)$row['id']]=[$row,$inn,$party,!empty($state['confirmedSignedSender'])];
-        if (((int)$row['register_flags'] & DIADOC_REGISTER_PACKAGE_CHECKED)===0 && ($lookup=diadoc_invoice_register_lookup($row,$inn))!==null) {
+    }
+    diadoc_register_refresh_flags($invoices);
+    foreach ($invoices as [$row,$inn]) {
+        if (diadoc_register_needs_lookup($row) && ($lookup=diadoc_invoice_register_lookup($row,$inn))!==null) {
             $requests[]=$lookup;
         }
     }

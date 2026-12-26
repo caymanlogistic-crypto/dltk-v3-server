@@ -94,7 +94,7 @@ function diadoc_incoming_invoice_related_rows(array $row,array $invoiceInfo,arra
 }
 
 function diadoc_invoice_late_support_candidates(
-    array $row,array $invoiceInfo,?array $holder,array &$expected,int $deadline,array $previous=[]
+    array $row,array $invoiceInfo,?array $holder,array &$expected,int $deadline,array $previous=[],bool $findByRegister=false
 ): array {
     $unresolved=[];
     $rows=diadoc_incoming_invoice_related_rows($row,$invoiceInfo,$unresolved);
@@ -145,5 +145,48 @@ function diadoc_invoice_late_support_candidates(
         if ($kind===null && !$knownNonclosing) $kind='unknown';
         if ($kind!==null) $expected[$key]=$kind;
     }
+    if (!$files && $findByRegister && $holder!==null && $invoiceInfo && hrtime(true)<$deadline
+        && !array_intersect(['unknown','act','upd'],$expected)) {
+        return diadoc_invoice_late_register_upd($row,$holder,$deadline);
+    }
     return $files;
+}
+
+function diadoc_invoice_late_register_upd(array $row,array $holder,int $deadline): array {
+    $reference=diadoc_package_invoice_register_reference($holder['description']);
+    $partner=integration_diadoc_id($row['partner']??null);
+    if (!isset($reference['number'],$reference['date']) || $reference['date']>$holder['date']
+        || $partner===null || $holder['date']!==$row['document_date']) return [];
+    $party=carrier_inbox_partner_expr();
+    $candidates=wquery("SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_type,d.payload,$party AS partner,
+            m.archive_version,m.pending AS archive_pending,
+            COALESCE(d.payload->>'$.RevocationStatus','') AS revocation
+        FROM diadoc_documents d LEFT JOIN diadoc_messages m USING (box_id,message_id)
+        LEFT JOIN diadoc_invoice_recognition r ON r.document_id=d.id AND r.archive_version=m.archive_version
+        WHERE d.box_id=? AND d.document_date=? AND $party=? AND d.document_direction='Inbound'
+            AND d.document_type IN ('UniversalTransferDocument','ProformaInvoice','XmlProformaInvoice','Nonformalized')
+            AND (d.document_type<>'Nonformalized' OR COALESCE(r.is_invoice,1)=1 OR r.retry_at IS NOT NULL OR m.pending=1)
+            AND COALESCE(d.payload->>'$.ParentEntityId','null') IN ('','null')
+            AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
+            AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')
+        LIMIT 3",[$row['box_id'],$holder['date'],$partner])->fetchAll();
+    if (count($candidates)!==2 || !in_array((int)$row['id'],array_map('intval',array_column($candidates,'id')),true)) return [];
+    foreach ($candidates as $candidate) {
+        if ($candidate['document_type']==='UniversalTransferDocument') $child=$candidate;
+    }
+    if (!isset($child) || !in_array($child['revocation'],['','RevocationStatusNone'],true)
+        || $child['archive_pending'] || $child['message_id']===$row['message_id']
+        || hrtime(true)>=$deadline || !($zip=diadoc_invoice_connection_open_archive($child))) return [];
+    try {
+        $entity=diadoc_invoice_support_entities($child,$zip)[$child['entity_id']]??null;
+        $info=json_decode($child['payload'],true);
+        if ($entity===null || ($entity['AttachmentType']??null)!=='UniversalTransferDocument' || !is_array($info)) return [];
+        foreach (array_keys(DIADOC_INCOMING_INVOICE_RELATION_FIELDS) as $field) {
+            if (($info[$field]??[])!==[] || ($entity['DocumentInfo'][$field]??[])!==[]) return [];
+        }
+        $file=diadoc_invoice_support_verified_file($holder,$child,$entity,'upd','unlinked',$zip,$deadline);
+        if ($file===null || diadoc_package_invoice_register_reference($file['closing']['description'])!==$reference) return [];
+        $file['closing']['registerReferenceProof']=true;
+        return ['late:'.(int)$child['id']=>$file+['relatedDocument'=>(int)$child['id']]];
+    } finally { $zip->close(); }
 }

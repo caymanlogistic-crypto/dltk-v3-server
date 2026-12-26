@@ -104,15 +104,16 @@
           const files=find('files');
           files.replaceChildren(...item.files.map(file=>link(file.original ? 'Скачать счёт · '+file.name : file.name,
             endpoint({id:item.id,file:file.index,version:item.archiveVersion}))));
-          window.VitrineDiadocAppendRelatedPreviews?.(files,item.previews);
+          window.VitrineDiadocAppendRelatedPreviews?.(files,item.previews,item,endpoint({id}),loadSource);
           if (item.rawArchive && item.archive && item.archiveVersion) files.append(packageLink(item));
           if (item.bundleUrl) files.append(link(item.bundleLabel || 'Скачать счёт и реестр',item.bundleUrl));
           const matched=params.get('services')==='matched' ? item.matchedServices : null;
           window.VitrineDiadocRenderServices?.(root.querySelector(':scope > [data-diadoc-preview-services]'),
             item.serviceReading,matched,item.rateComparison,item.workflow);
           files.hidden=!files.childElementCount;
-          status.hidden=Boolean(files.childElementCount);
-          if (!status.hidden) status.textContent=item.source==='manual' ? 'Загруженные файлы недоступны.' : 'Ожидает загрузки оригинала из Диадока.';
+          status.hidden=!item.registerReviewMessage && Boolean(files.childElementCount);
+          if (!status.hidden) status.textContent=item.registerReviewMessage || (item.source==='manual'
+            ? 'Загруженные файлы недоступны.' : 'Ожидает загрузки оригинала из Диадока.');
           if (document.activeElement===document.body) title.focus();
         } catch (error) {
           status.hidden=true;
@@ -139,28 +140,19 @@
       if (connectionView) {
         const number=item.number && !item.title.includes(item.number) ? '№ '+item.number : '';
         const title=[number,item.title].filter(Boolean).join(' · ') || 'Счёт без номера';
-        const documentLabel=item.hasRegister ? title+' + Реестр' : title;
-        const previewUrl=item.workflow ? null : item.previewUrl;
-        const source=link(documentLabel,previewUrl??endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
+        const source=link(title,endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
         source.id='terminal-received-document-'+item.id;
         source.dataset.diadocInvoiceDocument=item.id;
-        if (previewUrl) {
-          source.target='_blank';
-          source.rel='noopener';
-          source.setAttribute('aria-label',source.textContent+' — открыть в новой вкладке');
-        } else {
-          source.setAttribute('aria-haspopup','dialog');
-        }
-        const documentType=(item.hasRegister ? 'Счёт + реестр' : item.type)
-          +(item.source==='manual' ? ' · Загружен файлом' : '');
-        const status=node('span',item.needsRegister ? 'Нужен реестр' : (item.archive ? 'Доступен' : 'Ожидает загрузки'));
+        source.setAttribute('aria-haspopup','dialog');
+        const statuses=item.documentStatuses??{};
+        const status=node('span','—');
         if (item.serviceCount || item.serviceState==='review') {
           const services=link(item.serviceCount ? `Услуги (${item.serviceCount})` : 'Проверить услуги',
             endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
           services.dataset.diadocInvoiceDocument=item.id;
           services.dataset.diadocInvoiceTrips=title;
           services.setAttribute('aria-haspopup','dialog');
-          status.append(' · ',services);
+          status.replaceChildren(services);
         }
         const count=item.serviceCount && Number.isInteger(item.serviceMatchedCount)
           ? `${item.serviceMatchedCount} из ${item.serviceCount} услуг` : '—';
@@ -178,16 +170,9 @@
           matched.setAttribute('aria-haspopup','dialog');
           if (!item.hubTripCheck) window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
         }
-        let original=item.archive ? packageLink(item) : '—';
-        if (item.archive && !item.rawArchive) {
-          original=link('Оригиналы',endpoint({id:item.id,q:receivedSearch(),layoutScope:params.get('layoutScope')},true));
-          original.dataset.diadocInvoiceDocument=item.id;
-          original.dataset.diadocInvoiceTrips=title;
-          original.setAttribute('aria-haspopup','dialog');
-        }
         const workflow=item.transferBlockedStatus ? {actionableStatus:item.transferBlockedStatus} : item.workflow;
-        const entry=row(index+1,[date(item.date),window.VitrineDiadocWorkflowDocument(source,workflow),item.partyName,item.sellerInn,documentType,
-          status,matches,matched,original],[],['A','B','C','D','E','F','H','I','G']);
+        const entry=row(index+1,[window.VitrineDiadocWorkflowDocument(source,workflow,false,statuses.invoice),statuses.closing,statuses.register,
+          date(item.date),item.partyName,item.sellerInn,status,matches,matched],[],['B','J','K','A','C','D','F','H','I']);
         if (item.hubTripCheck) window.VitrineDiadocPaintHubTripCheck(matched,item.hubTripCheck);
         return item.transferRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }

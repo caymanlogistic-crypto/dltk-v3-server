@@ -36,19 +36,28 @@ window.VitrineDiadocWorkflowLabel=workflow=>{
   return Object.hasOwn(diadocWorkflowStates,workflow?.state) ? diadocWorkflowStates[workflow.state] : '';
 };
 
-window.VitrineDiadocWorkflowDocument=(link,workflow,posted=false)=>{
+window.VitrineDiadocWorkflowDocument=(link,workflow,posted=false,documentStatus='')=>{
   const actionable=workflow?.actionableStatus;
   const decision=workflow?.state==='review' ? '' : window.VitrineDiadocWorkflowLabel(workflow);
   const label=actionable?.status ?? (workflow?.workflowVersion===2 && (workflow.state==='waiting_support' || workflow.agreedBeforeSignatureFailure) ? decision
     : workflow?.workflowVersion===2 && workflow.signatureLabel
     ? [decision,workflow.signatureLabel].join(' · ')
     : posted ? diadocPostingLabel : decision);
-  if (!label) return link;
+  if (!label && !documentStatus) return link;
+  const cell=document.createElement('span');
+  cell.append(link);
+  if (documentStatus && !(documentStatus==='Аннулирован' && workflow?.state==='revoked')) {
+    const availability=document.createElement('small');
+    availability.className='registry-ui-secondary';
+    availability.textContent=documentStatus;
+    cell.dataset.diadocInvoiceActionable='';
+    cell.append('\n',availability);
+  }
+  if (!label) return cell;
   const status=document.createElement('span');
   status.className='registry-ui-secondary';
   status.dataset.diadocInvoiceWorkflowLabel='';
   status.textContent=label;
-  const cell=document.createElement('span');
   if (actionable?.nextStep) {
     cell.dataset.diadocInvoiceActionable='';
     const nextStep=document.createElement('small');
@@ -56,8 +65,8 @@ window.VitrineDiadocWorkflowDocument=(link,workflow,posted=false)=>{
     nextStep.dataset.diadocInvoiceNextStep='';
     nextStep.textContent=actionable.nextStep;
     cell.title=[label,actionable.nextStep].join('\n');
-    cell.append(link,'\n',status,'\n',nextStep);
-  } else cell.append(link,' · ',status);
+    cell.append('\n',status,'\n',nextStep);
+  } else cell.append(documentStatus?'\n':' · ',status);
   return cell;
 };
 
@@ -154,9 +163,105 @@ function diadocPreviewLink(file,href) {
   return link;
 }
 
-window.VitrineDiadocAppendRelatedPreviews=(container,previews)=>{
+function diadocRegisterActions(container,item,endpoint,refresh,dialog=null) {
+  if (!dialog) container.onkeydown=null;
+  if (!item.registerRevision) return null;
+  const context={cancel:null,posting:false,append:registerButton};
+  function registerButton(row,file) {
+    const button=document.createElement('button');
+    const cancel=document.createElement('button');
+    const prompt=document.createElement('span');
+    button.type=cancel.type='button';
+    button.dataset.registerCandidate=String(file.candidateId);
+    button.className=cancel.className='btn btn-secondary btn-sm';
+    const label=file.chosen ? 'Отменить выбор' : 'Выбрать реестр';
+    button.textContent=label;
+    button.setAttribute('aria-label',label+' · '+file.name);
+    cancel.textContent='Отмена';
+    const actions=document.createElement('span');
+    actions.append(prompt,button,' ',cancel);
+    cancel.hidden=true;
+    row.append(file.chosen ? ' · Выбран · ' : ' · ',actions);
+    function reset() {
+      context.cancel=null;
+      prompt.textContent='';
+      button.textContent=label;
+      button.setAttribute('aria-label',label+' · '+file.name);
+      cancel.hidden=true;
+      button.focus();
+    }
+    cancel.addEventListener('click',reset);
+    button.addEventListener('click',async ()=>{
+      if (context.posting) return;
+      if (cancel.hidden) {
+        context.cancel?.();
+        context.cancel=reset;
+        button.focus();
+        prompt.textContent=file.chosen ? 'Отменить выбор файла? ' : 'Включить этот файл в комплект? ';
+        button.textContent='Подтвердить';
+        button.removeAttribute('aria-label');
+        cancel.hidden=false;
+        return;
+      }
+      context.posting=true;
+      const controls=[...(dialog??container).querySelectorAll('button:enabled')];
+      controls.forEach(control=>control.disabled=true);
+      const failure='Не удалось сохранить выбор. Повторите попытку.';
+      try {
+        const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',
+          'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
+          body:JSON.stringify({action:'choose-register',document:Number(item.id),
+            revision:item.registerRevision,file:file.chosen ? 0 : file.candidateId})});
+        const data=await response.json().catch(()=>null);
+        if (!response.ok || !data?.saved) {
+          const error=new Error(data?.error?.message || failure);
+          error.stale=response.status===409;
+          throw error;
+        }
+        if (button.isConnected) await refresh(file.candidateId);
+      } catch (error) {
+        window.PlanexNotifications.show({tone:'danger',message:error instanceof TypeError ? failure : error.message});
+        if (error.stale && button.isConnected) await refresh(file.candidateId);
+      } finally {
+        context.posting=false;
+        controls.forEach(control=>control.disabled=false);
+        if (button.isConnected) button.focus();
+      }
+    });
+  }
+  if (!dialog) container.onkeydown=event=>{
+    if (event.key==='Escape' && context.cancel && !context.posting) {
+      event.preventDefault();
+      context.cancel();
+    }
+  };
+  return context;
+}
+
+function focusRegisterButton(container,id,fallback) {
+  const target=container.querySelector('[data-register-candidate="'+CSS.escape(String(id))+'"]');
+  (target??fallback)?.focus();
+}
+
+window.VitrineDiadocAppendRelatedPreviews=(container,previews,item={},endpoint,reload)=>{
+  const actions=diadocRegisterActions(container,item,endpoint,async id=>{
+    await reload();
+    focusRegisterButton(container,id,container.querySelector('a'));
+  });
   for (const file of previews??[]) {
-    if (file.previewUrl) container.append(diadocPreviewLink(file,file.previewUrl));
+    if (!file.previewUrl) continue;
+    const link=diadocPreviewLink(file,file.previewUrl);
+    if (!actions || !file.candidateId) {
+      container.append(link);
+      continue;
+    }
+    const group=document.createElement('span');
+    group.className='inline-actions';
+    // The inline selector uses the same keyboard focus as the invoice dialog.
+    group.dataset.diadocInvoiceSelector='';
+    group.append(link);
+    actions.append(group,file);
+    container.append(group);
   }
 };
 
@@ -362,7 +467,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
 };
 
 (window.VitrineViewLifecycle?.register ?? (start=>start()))(scope=>{
-  const dialog=document.querySelector('[data-diadoc-invoice-selector]');
+  const dialog=document.querySelector('dialog[data-diadoc-invoice-selector]');
   if (!dialog) return;
   const root=dialog.closest('.vitrine-grid-region');
   const files=dialog.querySelector('[data-diadoc-preview-files]');
@@ -520,7 +625,9 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     }
   }
 
+  let registerActions=null;
   async function load() {
+    registerActions=null;
     pending?.abort();
     const controller=new AbortController();
     pending=controller;
@@ -559,6 +666,18 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       hasWorkflowRegister=Boolean(item.hasRegister);
       party.textContent=[item.partyName,item.source==='manual' ? 'Загружен файлом' : ''].filter(Boolean).join(' · ');
       party.hidden=!party.textContent;
+      registerActions=diadocRegisterActions(files,item,url(),async candidate=>{
+        // Refresh the source row while the dialog is still open, even if the
+        // employee closes the card before the detail request completes.
+        const linkId=opener?.id;
+        const detail={result:null};
+        root.dispatchEvent(new CustomEvent('diadoc-approval-changed',{detail}));
+        const loaded=await load();
+        if (dialog.open && loaded) focusRegisterButton(files,candidate,close);
+        await detail.result;
+        if (linkId && opener?.id===linkId) opener=document.getElementById(linkId)??opener;
+        if (!dialog.open && document.activeElement===document.body) opener?.focus();
+      },dialog);
       for (const file of item.previews??[]) {
         const row=document.createElement('li');
         row.append(diadocPreviewLink(file,file.previewUrl??url({preview:file.index,version:item.archiveVersion})));
@@ -571,6 +690,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
           if (!compactSummary) row.append(' · ');
           row.append(download);
         }
+        if (file.candidateId && registerActions) registerActions.append(row,file);
         files.append(row);
       }
       files.hidden=!files.children.length;
@@ -597,7 +717,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       }
       const registerNotice=item.needsRegister && !comparison?.messages?.some(message=>
         message==='Нужен реестр.' || message==='Нужен исправленный реестр.');
-      status.textContent=item.recognitionMessage || (registerNotice ? 'Нужен реестр.' : (!item.needsRegister && files.hidden
+      status.textContent=item.recognitionMessage || item.registerReviewMessage || (registerNotice ? 'Нужен реестр.' : (!item.needsRegister && files.hidden
         ? (item.archive ? 'В комплекте нет документов для предварительного просмотра.' : 'Оригинал ещё загружается из Диадока.')
         : ''));
       if (approval?.approved) status.textContent=[status.textContent,approval.reviewReason || 'Счёт передан в работу.']
@@ -887,7 +1007,11 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     }
   });
   on(dialog,'cancel',event=>{
-    if (posting) event.preventDefault();
+    if (posting || registerActions?.posting) event.preventDefault();
+    else if (registerActions?.cancel) {
+      event.preventDefault();
+      registerActions.cancel();
+    }
     else if (reviewReturnCancel && !reviewReturnCancel.hidden) {
       event.preventDefault();
       cancelReviewReturn();
@@ -909,7 +1033,8 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     const linkId=opener?.id;
     const active=document.activeElement;
     if (active===document.body || dialog.contains(active)) {
-      const target=opener?.isConnected ? opener : root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
+      const target=opener?.isConnected ? opener : document.getElementById(linkId)
+        ?? root.querySelector('.vitrine-diadoc-toolbar [aria-current="page"]');
       target?.focus();
     }
     if (refreshTransferList) {

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceTripMargin.php';
 require_once __DIR__.'/WorkspaceDiadocSeparateRegisters.php';
+require_once __DIR__.'/WorkspaceDiadocRegisterDecision.php';
 
 const DIADOC_REGISTER_REQUESTED=1;
 const DIADOC_REGISTER_IN_PACKAGE=2;
@@ -186,7 +187,7 @@ function diadoc_invoice_package_document_ids(array $documents,string $message): 
 }
 
 function diadoc_invoice_package_upd_register(array $invoice,array $manifest,string $inn,?int $total,?Closure $equivalent=null,
-    ?Closure $verifiedWorkbook=null): array {
+    ?Closure $verifiedWorkbook=null,?Closure $verifiedPdf=null): array {
     if (integration_diadoc_id($manifest['MessageId']??null)!==$invoice['message_id']) return [false,null,false];
     $byId=[];
     foreach ($manifest['Entities']??[] as $entity) {
@@ -233,7 +234,8 @@ function diadoc_invoice_package_upd_register(array $invoice,array $manifest,stri
     $updTotal=diadoc_invoice_metadata_total($upd['DocumentInfo']);
     if (($sellers && $sellers!==[$inn]) || ($total!==null && $updTotal!==null && $total!==$updTotal)) return [true,null,false];
     $knownWorkbook=$verifiedWorkbook!==null && $verifiedWorkbook($id,$upd,$updTotal);
-    return [true,$knownWorkbook || diadoc_invoice_package_register_file($register,$invoice['message_id'],$initial) ? $id : null,false];
+    if ($knownWorkbook || diadoc_invoice_package_register_file($register,$invoice['message_id'],$initial)) return [true,$id,false];
+    return [true,$verifiedPdf!==null && $verifiedPdf($id,$initial[0]) ? $id : null,false];
 }
 
 function diadoc_invoice_package_register_file(array $entity,string $message,array $initial,bool $requireName=true): bool {
@@ -300,6 +302,31 @@ function diadoc_invoice_package_equivalent_terminal_register(array $invoice,ZipA
     return isset($variants['pdf'],$variants['xlsx']) && $variants['pdf'][1]===$variants['xlsx'][1] ? $variants['pdf'][0] : null;
 }
 
+function diadoc_invoice_package_closing_pdf_register(
+    array $invoice,ZipArchive $zip,string $id,string $closingId,string $inn,?int $total,int $deadline
+): bool {
+    if (hrtime(true)>=$deadline || $total===null || $total<=0) return false;
+    $entities=diadoc_invoice_support_entities($invoice,$zip);
+    if (!isset($entities[$id],$entities[$closingId])
+        || !diadoc_invoice_support_entity($entities[$id]) || !diadoc_invoice_support_entity($entities[$closingId])
+        || diadoc_invoice_support_kind($entities[$id])!==null) return false;
+    $closingRoot=diadoc_invoice_support_root(['entity_id'=>$closingId]+$invoice,$zip);
+    $registerRoot=diadoc_invoice_support_root(['entity_id'=>$id]+$invoice,$zip);
+    if ($closingRoot===null || $registerRoot===null
+        || $closingRoot[1][0]>DIADOC_PRESENTATION_XML_BYTES || $registerRoot[1][0]>DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT
+        || strtolower(pathinfo($registerRoot[1][1],PATHINFO_EXTENSION))!=='pdf') return false;
+    $closingBytes=$zip->getFromIndex($closingRoot[0]);
+    $registerBytes=$zip->getFromIndex($registerRoot[0]);
+    if (!is_string($closingBytes) || !is_string($registerBytes) || !str_starts_with($registerBytes,'%PDF-')) return false;
+    $upd=diadoc_invoice_support_upd($closingBytes);
+    $facts=$upd===null ? null : diadoc_invoice_support_upd_facts($upd);
+    if ($facts===null || $facts['seller']!==$inn || $facts['total']!==$total) return false;
+    $holder=diadoc_invoice_support_holder($invoice,$zip,$deadline);
+    if ($holder===null || $holder['buyer']!==$facts['buyer'] || $holder['total']!==$total) return false;
+    $text=diadoc_register_pdf_text($registerBytes,'-raw',11,$deadline);
+    return diadoc_package_pdf_closing_register_matches($text,$facts);
+}
+
 function diadoc_invoice_package_register(array $invoice,string $inn,?int $total,?ZipArchive $zip=null,?int $deadline=null): array {
     $initial=json_decode($invoice['initial_documents']??'[]',true);
     $owned=$zip===null;
@@ -314,6 +341,7 @@ function diadoc_invoice_package_register(array $invoice,string $inn,?int $total,
         $deadline??=hrtime(true)+4_000_000_000;
         $terminalWorkbook=null;
         $verifyWorkbook=null;
+        $equivalentEntities=[];
         if (in_array($inn,['5009089644','7731179571'],true)) {
             require_once __DIR__.'/WorkspaceTerminalInvoiceServiceRecognition.php';
             $verifyWorkbook=static function(string $id,array $upd,?int $updTotal) use ($invoice,$zip,$inn,$deadline,&$terminalWorkbook): bool {
@@ -322,10 +350,16 @@ function diadoc_invoice_package_register(array $invoice,string $inn,?int $total,
             };
         }
         [$found,$id,$ambiguous]=diadoc_invoice_package_upd_register($invoice,$manifest,$inn,$total,
-            static fn(array $candidates,?int $updTotal): ?string=>
-                diadoc_invoice_package_equivalent_terminal_register($invoice,$zip,$candidates,$inn,$total,$updTotal,$deadline),$verifyWorkbook);
+            static function(array $candidates,?int $updTotal) use ($invoice,$zip,$inn,$total,$deadline,&$equivalentEntities): ?string {
+                $selected=diadoc_invoice_package_equivalent_terminal_register($invoice,$zip,$candidates,$inn,$total,$updTotal,$deadline);
+                if ($selected!==null) $equivalentEntities=array_values(array_diff($candidates,[$selected]));
+                return $selected;
+            },$verifyWorkbook,
+            static fn(string $id,string $closingId): bool=>
+                diadoc_invoice_package_closing_pdf_register($invoice,$zip,$id,$closingId,$inn,$total,$deadline));
         if ($id===null) return [$found,null,$ambiguous];
         $register=['entity_id'=>$id]+$invoice;
+        if ($equivalentEntities) $register['equivalent_register_entities']=$equivalentEntities;
         if ($terminalWorkbook!==null) return [true,$terminalWorkbook+$register,false];
         foreach (diadoc_invoice_connection_members($register,$zip) as $index=>$member) {
             if ($member[2] && diadoc_invoice_presentation_kind($zip,$index,$member)!==null) {
@@ -346,16 +380,21 @@ function diadoc_invoice_register_meta_total(array $invoice): ?int {
 function diadoc_invoice_register_lookup(array $invoice,?string $inn): ?array {
     $reference=diadoc_invoice_document_reference($invoice);
     $partner=integration_diadoc_id($invoice['partner']??null);
-    if ($reference===null || $partner===null || $inn===null || $invoice['seller_conflict']) return null;
+    if ($reference===null || $partner===null || $inn===null || $invoice['seller_conflict']
+        || !empty($invoice['revoked']) || !empty($invoice['review_revoked']) || !empty($invoice['archive_pending'])) return null;
     return ['id'=>(int)$invoice['id'],'box'=>$invoice['box_id'],'partner'=>$partner,'inn'=>$inn,
         'total'=>diadoc_invoice_register_meta_total($invoice),'message'=>$invoice['message_id'],'entity'=>$invoice['entity_id'],
-        'version'=>$invoice['archive_version']]+$reference;
+        'version'=>$invoice['archive_version'],'source'=>$invoice]+$reference;
 }
 
 function diadoc_invoice_indexed_register_matches(array $requests): array {
     if (!$requests) return [];
-    $related=[];
-    $rows=wquery("SELECT q.invoice_id,d.id,d.box_id,d.message_id,d.entity_id,r.archive_version,r.archive_member
+    $requests=array_column($requests,null,'id');
+    $partners=carrier_inbox_partner_expr();
+    $live=diadoc_register_active_sql('d');
+    $rows=wquery("SELECT q.invoice_id,d.id,d.box_id,d.message_id,d.entity_id,r.archive_version,r.archive_member,
+            d.fingerprint,r.total_minor AS verified_total,r.seller_inn,d.payload->>'$.InitialDocumentIds' AS parents,
+            d.payload->>'$.LinkedDocumentIds' AS links
         FROM JSON_TABLE(?, '$[*]' COLUMNS (
             invoice_id BIGINT UNSIGNED PATH '$.id', box_id CHAR(32) PATH '$.box', partner_box_id CHAR(32) PATH '$.partner',
             invoice_number VARCHAR(80) PATH '$.number', invoice_date DATE PATH '$.date', seller_inn VARCHAR(12) PATH '$.inn',
@@ -365,24 +404,35 @@ function diadoc_invoice_indexed_register_matches(array $requests): array {
           AND r.invoice_number=CONVERT(q.invoice_number USING utf8mb4) COLLATE utf8mb4_0900_bin AND r.invoice_date=q.invoice_date
         JOIN diadoc_documents d ON d.id=r.document_id AND d.box_id=r.box_id
         JOIN diadoc_messages m ON m.box_id=d.box_id AND m.message_id=d.message_id AND m.archive_version=r.archive_version
-        WHERE d.id<>q.invoice_id AND d.document_direction='Inbound' AND d.document_type='Nonformalized'
-          AND COALESCE(d.payload->>'$.IsDeleted','false') NOT IN ('true','1')
-          AND COALESCE(d.payload->>'$.IsTest','false') NOT IN ('true','1')
+        WHERE d.id<>q.invoice_id AND m.pending=0 AND $live AND d.document_direction='Inbound'
+          AND $partners=CONVERT(q.partner_box_id USING ascii) COLLATE ascii_bin
+          AND d.document_type='Nonformalized'
           AND (r.seller_inn IS NULL OR r.seller_inn=CONVERT(q.seller_inn USING ascii) COLLATE ascii_bin)
           AND (q.total_minor IS NULL OR r.total_minor IS NULL OR r.total_minor=q.total_minor)
           AND (r.target_entity_id IS NULL OR (r.target_entity_id=CONVERT(q.entity_id USING ascii) COLLATE ascii_bin
-              AND d.message_id=CONVERT(q.message_id USING ascii) COLLATE ascii_bin))",
-        [json_encode(array_values($requests),JSON_THROW_ON_ERROR)]);
-    foreach ($rows as $row) $related[(int)$row['invoice_id']][]=$row;
+              AND d.message_id=CONVERT(q.message_id USING ascii) COLLATE ascii_bin))
+        ORDER BY q.invoice_id,d.id",[json_encode(array_map(static fn(array $q): array=>array_diff_key($q,['source'=>true]),
+            array_values($requests)),JSON_THROW_ON_ERROR)])->fetchAll();
+    $related=[];
+    foreach ($rows as $file) {
+        $id=(int)$file['invoice_id'];
+        $request=$requests[$id];
+        $remote=$file['message_id']!==$request['message'];
+        if ($remote && !diadoc_register_separate_proof($request,$file)) continue;
+        $related[$id][]=$file;
+    }
     return $related;
 }
 
-function diadoc_invoice_register_matches(array $requests): array {
+function diadoc_invoice_register_matches(array $requests,?array &$options=null): array {
+    if (!$requests) return [];
+    $bills=diadoc_register_current_bills(array_column($requests,'source'));
+    $requests=array_values(array_filter($requests,static fn(array $request): bool=>isset($bills[$request['id']])));
     if (!$requests) return [];
     $claims=diadoc_verified_pdf_claims(array_column($requests,'id'));
     $related=diadoc_invoice_indexed_register_matches($requests);
-    $unmatched=array_filter($requests,static fn(array $request): bool=>!isset($related[$request['id']]) || isset($claims[$request['id']]));
-    $separate=diadoc_separate_register_matches($unmatched);
+    $separate=diadoc_separate_register_matches(array_map(static fn(array $request): array=>
+        array_intersect_key($request,['id'=>true,'inn'=>true,'version'=>true]),$requests));
     foreach ($claims as $id=>$_) {
         $verified=$separate[$id]??null;
         if ($verified===null) {
@@ -394,21 +444,47 @@ function diadoc_invoice_register_matches(array $requests): array {
                 || (int)$candidate['archive_member']!==(int)$verified['archive_member']))];
         unset($separate[$id]);
     }
-    foreach ($separate as $id=>$row) $related[$id]=[$row];
+    foreach ($separate as $id=>$row) {
+        if ($row['message_id']!==$bills[$id]['message_id']
+            && !diadoc_register_package_safe($row,diadoc_register_current_package($row))) continue;
+        $related[$id][]=$row;
+    }
+    diadoc_register_apply_package_decisions($bills,$related);
+    foreach ($related as $id=>$files) {
+        $unique=[];
+        foreach ($files as $file) $unique[$file['id'].':'.$file['archive_member']]=$file;
+        ksort($unique,SORT_STRING);
+        $related[$id]=array_values($unique);
+    }
+    $options=$related;
+    foreach ($related as $id=>$files) {
+        if (count($files)<2) continue;
+        [$choice]=diadoc_register_link_result($bills[$id],$files,$bills[$id]['seller_inn']);
+        if ($choice!==null) $related[$id]=[$choice];
+    }
     return $related;
 }
 
 function diadoc_invoice_resolve_register(array $invoice,?string $inn): array {
     if (integration_diadoc_id($invoice['partner']??null)===null || $inn===null || $invoice['seller_conflict']) return [null,false];
+    if (!empty($invoice['revoked']) || !empty($invoice['review_revoked']) || !empty($invoice['archive_pending'])) return [null,true];
     [$structured,$register,$ambiguous]=diadoc_invoice_package_register($invoice,$inn,diadoc_invoice_register_meta_total($invoice));
-    if ($structured) return diadoc_verified_pdf_claims([(int)$invoice['id']]) ? [null,true] : [$register,$ambiguous];
+    $requested=(int)($invoice['register_flags']??0) & (DIADOC_REGISTER_AMBIGUOUS|DIADOC_REGISTER_REQUESTED|DIADOC_REGISTER_IN_PACKAGE);
+    if ($structured && !$ambiguous && ($register!==null || !$requested)) {
+        if (diadoc_verified_pdf_claims([(int)$invoice['id']])) return [null,true];
+        if ($register===null || diadoc_register_package_member_active($invoice,$register)) return [$register,false];
+        $ambiguous=true;
+    }
     $query=diadoc_invoice_register_lookup($invoice,$inn);
     $rows=($query===null ? [] : diadoc_invoice_register_matches([$query]))[(int)$invoice['id']]??[];
-    if (count($rows)!==1 || !($zip=diadoc_invoice_connection_open_archive($rows[0]))) return [null,count($rows)>1];
+    if (count($rows)!==1) return [null,$ambiguous || count($rows)>1];
+    $zip=diadoc_invoice_connection_open_archive($rows[0]);
+    if (!$zip) return [null,true];
     try {
         $index=(int)$rows[0]['archive_member'];
         $member=diadoc_invoice_connection_members($rows[0],$zip)[$index]??null;
-        return [$member!==null && diadoc_invoice_presentation_kind($zip,$index,$member)!==null ? $rows[0] : null,false];
+        if ($member===null || diadoc_invoice_presentation_kind($zip,$index,$member)===null) return [null,true];
+        return [$rows[0],false];
     } finally { $zip->close(); }
 }
 

@@ -129,6 +129,30 @@ function diadoc_invoice_support_pdf_upd_facts(string $text): ?array {
         'buyer'=>$parties[0][2],'total'=>$total,'function'=>'ДОП','description'=>$description,'accountingLines'=>$lines];
 }
 
+function diadoc_invoice_support_pdf_holder(string $text,string $inn): ?array {
+    $text=preg_replace('/\R/u',"\n",$text)??'';
+    $facts=terminal_invoice_pdf_parties($text,$inn);
+    $references=diadoc_invoice_printed_references($text);
+    if ($facts===null || count($references)!==1 || diadoc_rate_currency_text($text)===false) return null;
+    $reference=reset($references);
+    return ['number'=>$reference['number'],'date'=>$reference['date'],'seller'=>$inn,'buyer'=>$facts['buyerInn'],
+        'total'=>$facts['totalMinor'],'description'=>$text];
+}
+
+function diadoc_invoice_support_multipage_holder(string $text,string $inn): ?array {
+    [$first,$continuation]=explode("\f",$text,2)+[1=>''];
+    $buyer='^\h*(?:покупатель|заказчик)\b';
+    if (trim($continuation)==='' || substr_count($text,"\f")>10
+        || count(diadoc_invoice_printed_references($first))!==1 || diadoc_invoice_payable_total($first)!==null
+        || diadoc_original_invoice_text($first)['sellers']!==[$inn]
+        || preg_match_all('~'.$buyer.'~imu',$first)!==1
+        || preg_match_all('~'.$buyer.'[^\r\n]*?\bИНН\h*[:№]?\h*(\d{10}|\d{12})(?!\d)~imu',$first,$buyers)!==1
+        || preg_match('~(?:^|\R|\h{2,})\h*(?:'.DIADOC_ORIGINAL_NEXT_PARTY.'\b|ИНН\b'
+            .'|сч[её]т\h*(?:на\h+оплату\h*)?№)~iu',$continuation)) return null;
+    $holder=diadoc_invoice_support_pdf_holder($text,$inn);
+    return ($holder['buyer']??null)===$buyers[1][0] ? $holder : null;
+}
+
 function diadoc_invoice_support_holder(array $row,ZipArchive $zip,int $deadline): ?array {
     $inn=$row['seller_inn']??null;
     if ($inn===null || !empty($row['seller_conflict'])) return null;
@@ -139,10 +163,15 @@ function diadoc_invoice_support_holder(array $row,ZipArchive $zip,int $deadline)
     require_once __DIR__.'/WorkspaceTerminalInvoiceServiceRecognition.php';
     if (str_starts_with($bytes,'%PDF-')) {
         $source=diadoc_register_pdf_text($bytes,'-raw',1,$deadline);
-        $facts=terminal_invoice_pdf_parties($source,$inn);
-        $refs=diadoc_invoice_printed_references($source);
-        $reference=count($refs)===1 ? reset($refs) : null;
-        if ($facts===null || $reference===null || diadoc_rate_currency_text($source)===false) return null;
+        $holder=diadoc_invoice_support_pdf_holder($source,$inn);
+        if ($holder!==null) return $holder;
+        // Parties and the invoice reference must be present on the first page. A long
+        // item table can move the printed payable total to a following page.
+        if (count(diadoc_invoice_printed_references($source))!==1
+            || diadoc_rate_currency_text($source)===false || diadoc_invoice_payable_total($source)!==null
+            || hrtime(true)>=$deadline) return null;
+        $source=diadoc_register_pdf_text($bytes,'-raw',11,$deadline);
+        return diadoc_invoice_support_multipage_holder($source,$inn);
     } elseif (strtolower(pathinfo($root[1][1],PATHINFO_EXTENSION))==='xml') {
         $facts=terminal_invoice_recognition_xml($bytes,$inn);
         $reference=diadoc_invoice_document_reference($row);
@@ -200,6 +229,10 @@ function diadoc_invoice_support_formal_act(string $bytes,array $info,array $hold
     return ['number'=>mb_strtoupper($number),'date'=>$date,'seller'=>$holder['seller'],'buyer'=>$holder['buyer'],'total'=>$holder['total']];
 }
 
+function diadoc_invoice_support_register_copy_name(string $name): bool {
+    return preg_match('~^копия\h+реестр\b.*\.xlsx?$~iuD',$name)===1;
+}
+
 function diadoc_invoice_support_single_bill(array $entities,string $invoice,array $support): bool {
     foreach ($entities as $id=>$entity) {
         if ($id===$invoice || isset($support[$id]) || !diadoc_invoice_support_entity($entity)) continue;
@@ -208,7 +241,7 @@ function diadoc_invoice_support_single_bill(array $entities,string $invoice,arra
         if ($type!=='Nonformalized') continue;
         $name=(string)($entity['FileName']??'');
         if (mb_strtolower($name)==='card.xml' || diadoc_invoice_register_attachment_name($name)
-            || preg_match('~^копия\h+реестр\b.*\.xlsx?$~iuD',$name)) continue;
+            || diadoc_invoice_support_register_copy_name($name)) continue;
         return false;
     }
     return true;
@@ -326,7 +359,8 @@ function diadoc_invoice_support_verified_file(array $holder,array $child,array $
 }
 
 function diadoc_invoice_support_candidates(
-    array $row,ZipArchive $zip,?array &$expected=null,bool $onlyExpected=false,?array &$holder=null,array $previous=[]
+    array $row,ZipArchive $zip,?array &$expected=null,bool $onlyExpected=false,?array &$holder=null,array $previous=[],
+    ?int $deadline=null
 ): array {
     $entities=diadoc_invoice_support_entities($row,$zip);
     $message=$row['message_id']; $invoice=$row['entity_id'];
@@ -360,7 +394,8 @@ function diadoc_invoice_support_candidates(
         }
     }
     if ($onlyExpected) return [];
-    $deadline=hrtime(true)+DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS;
+    $deadline??=hrtime(true)+DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS;
+    if (hrtime(true)>=$deadline) return [];
     $holder=diadoc_invoice_support_holder($row,$zip,$deadline);
     if ($holder===null || count($support)>DIADOC_INCOMING_INVOICE_RELATION_LIMIT) return [];
     $counts=array_count_values($support);
@@ -410,18 +445,80 @@ function diadoc_invoice_support_previews(array $row,string $bucket): array {
     return $previews;
 }
 
-function diadoc_invoice_support_files(array $row): array {
+function diadoc_invoice_register_review_link_snapshot(?string $payload,array $entity,string $box): bool {
+    $current=json_decode($payload??'',true);
+    if (!is_array($current)) return false;
+    foreach (DIADOC_INCOMING_INVOICE_RELATION_FIELDS as $field=>$_index) {
+        $links=$current[$field]??[];
+        $archived=$entity['DocumentInfo'][$field]??[];
+        if (!is_array($links) || !is_array($archived)) return false;
+        $currentIds=diadoc_invoice_support_document_links([$field=>$links],$box);
+        $archivedIds=diadoc_invoice_support_document_links([$field=>$archived],$box);
+        if (count($currentIds)!==count($links) || count($archivedIds)!==count($archived)
+            || array_diff_key($currentIds,$archivedIds) || array_diff_key($archivedIds,$currentIds)) return false;
+    }
+    return true;
+}
+
+function diadoc_invoice_register_review_files(array $row,ZipArchive $zip): array {
+    if (!empty($row['review_revoked'])) return [];
+    $entities=diadoc_invoice_support_entities($row,$zip);
+    if (!$entities) return [];
+    $package=diadoc_package_register_candidates($row,forReview:true);
+    if ($package['bills']!==1 || $package['pending']
+        || !diadoc_invoice_register_review_link_snapshot($package['invoicePayload']??null,$entities[$row['entity_id']],$row['box_id'])) return [];
+    $files=[];
+    foreach ($package['registers'] as $candidate) {
+        $id=$candidate['entity_id'];
+        $entity=$entities[$id]??null;
+        if ($candidate['partner']!==$row['partner'] || $entity===null || !diadoc_invoice_support_entity($entity)
+            || ($entity['AttachmentType']??null)!=='Nonformalized'
+            || !diadoc_invoice_register_review_link_snapshot($candidate['payload'],$entity,$row['box_id'])) continue;
+        $relation=diadoc_invoice_support_relation($entities,$row['entity_id'],$id,$row['message_id'],$row['box_id']);
+        if ($relation===null || ($relation==='unlinked' && ($entity['DocumentInfo']['LinkedDocumentIds']??[])!==[])) continue;
+        $root=diadoc_invoice_support_root($candidate,$zip);
+        if ($root===null) continue;
+        [$index,$member]=$root;
+        $preview=diadoc_invoice_presentation_kind($zip,$index,$member);
+        if ($preview===null || !in_array($preview['format'],['PDF','XLS','XLSX'],true)) continue;
+        $files[$index]=['row'=>$candidate,'name'=>'Реестр на проверке · '.$member[1],'preview'=>$preview,'member'=>$member];
+    }
+    return $files;
+}
+
+function diadoc_invoice_register_review(array $row,string $bucket): ?array {
+    $zip=diadoc_invoice_connection_open_archive($row);
+    if ($zip===null) return null;
+    try { $files=diadoc_invoice_register_review_files($row,$zip); }
+    finally { $zip->close(); }
+    if (!$files) return null;
+    $message=count($files)>1
+        ? 'Найдено несколько реестров. Сверьте номер, даты и итог каждого файла.'
+        : (diadoc_invoice_support_register_copy_name(reset($files)['member'][1])
+            ? 'В сообщении есть копия реестра. Сверьте её с действующей версией поставщика.'
+            : 'Связь реестра со счётом ждёт подтверждения. Сверьте номер, даты и итог.');
+    $previews=[];
+    foreach ($files as $index=>$file) {
+        $preview=diadoc_invoice_support_preview($row,$bucket,$index,$file['name'],$file['preview']['format']);
+        $preview['previewUrl'].='&registerReview=1';
+        $previews[]=$preview;
+    }
+    return ['message'=>$message,'previews'=>$previews];
+}
+
+function diadoc_invoice_support_files(array $row,?int $deadline=null): array {
     $zip=diadoc_invoice_connection_open_archive($row);
     if ($zip===null) return [];
     try {
         $expected=[];
         $holder=null;
-        $files=diadoc_invoice_support_candidates($row,$zip,holder:$holder);
+        $files=diadoc_invoice_support_candidates($row,$zip,holder:$holder,deadline:$deadline);
         $invoiceInfo=diadoc_invoice_support_entities($row,$zip)[$row['entity_id']]['DocumentInfo']??[];
         $files+=diadoc_invoice_late_support_candidates($row,$invoiceInfo,$holder,$expected,
-            hrtime(true)+DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS);
+            $deadline??(hrtime(true)+DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS),findByRegister:!$files);
     } finally { $zip->close(); }
-    return diadoc_incoming_invoice_updated_rules() ? $files+diadoc_invoice_decision_support_files($row,$files) : $files;
+    return $deadline===null && diadoc_incoming_invoice_updated_rules()
+        ? $files+diadoc_invoice_decision_support_files($row,$files) : $files;
 }
 
 function diadoc_invoice_support_file_version(array $file): ?string {
@@ -461,7 +558,7 @@ function diadoc_invoice_support_revision(array $versions): ?string {
 }
 
 function diadoc_invoice_support_send(array $row,string $bucket,int $index,?string $version,bool $download,
-    ?int $supportDocument=null,?string $supportVersion=null): never {
+    ?int $supportDocument=null,?string $supportVersion=null,bool $registerReview=false): never {
     if (!is_string($row['archive_version']) || $version===null || !hash_equals($row['archive_version'],$version)) {
         throw new ApiError('archive_changed','Архив обновился. Откройте карточку заново.',409);
     }
@@ -489,8 +586,13 @@ function diadoc_invoice_support_send(array $row,string $bucket,int $index,?strin
     $zip=diadoc_invoice_connection_open_archive($row);
     if ($zip===null) throw new ApiError('not_found','Архив оригинала недоступен.',404);
     try {
-        $file=diadoc_invoice_support_candidates($row,$zip)[$index]??null;
-        if ($file===null && $bucket==='carriers' && ($row['seller_inn']??null)===DIADOC_PROMTEH_SELLER_INN
+        if ($registerReview) {
+            $query['registerReview']=1;
+            $file=diadoc_invoice_register_review_files($row,$zip)[$index]??null;
+        } else {
+            $file=diadoc_invoice_support_candidates($row,$zip)[$index]??null;
+        }
+        if (!$registerReview && $file===null && $bucket==='carriers' && ($row['seller_inn']??null)===DIADOC_PROMTEH_SELLER_INN
             && ($reference=diadoc_rate_reference($row))!==null) {
             $difference=diadoc_promteh_register_difference($row,$zip,$reference,diadoc_invoice_register_meta_total($row),
                 hrtime(true)+3_000_000_000);
@@ -529,6 +631,8 @@ function diadoc_invoice_late_support_documents(array $row): array {
     $package=json_decode($record['decision_package']??'null',true);
     $closings=[];
     foreach ($package['closings']??[] as $closing) {
+        // Reference-based matches are served through fresh support discovery.
+        if (!empty($closing['registerReferenceProof'])) continue;
         $transport=$closing['transport']??null;
         $locator=$closing['locator']??null;
         if (!is_array($transport) || !is_array($locator) || $transport['box_id']!==$row['box_id']

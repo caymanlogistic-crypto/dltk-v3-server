@@ -17,12 +17,8 @@ function terminal_invoice_grid(bool $details,bool $received=false,bool $invoiceC
             'G'=>'Разница, ₽','H'=>'Клиенту · план','I'=>'Клиенту · факт','J'=>'Счёт клиенту']
         : ['A'=>'Счёт','B'=>'Дата счёта','C'=>'Терминал','D'=>'Рейсов','E'=>'Сумма, ₽','F'=>'Статус']);
     if ($invoiceConnection) {
-        $labels['A']='Дата в Диадоке';
-        $labels['D']='ИНН поставщика';
-        $labels['E']='Вид документа';
-        $original=$labels['G'];
-        unset($labels['G']);
-        $labels+=['H'=>'Найдены соответствия','I'=>'Услуги по рейсам новой базы','G'=>$original];
+        $labels=['B'=>'Счёт','J'=>'УПД/Акт','K'=>'Реестр','A'=>'Дата в Диадоке','C'=>'Терминал',
+            'D'=>'ИНН поставщика','F'=>'Статус','H'=>'Найдены соответствия','I'=>'Услуги по рейсам новой базы'];
     }
     $columns=[];
     foreach ($labels as $letter=>$label) $columns[]=['letter'=>$letter,'label'=>$label];
@@ -30,17 +26,17 @@ function terminal_invoice_grid(bool $details,bool $received=false,bool $invoiceC
         : ($received ? 'terminal-received-invoices' : ($details ? 'terminal-invoice-lines' : 'terminal-invoices'));
     return ['id'=>$table['id'],'slug'=>$key,'sourceTable'=>'vyvoz','directoryKey'=>$key,
         'title'=>$received ? 'Полученные счета терминалов' : ($details ? 'Позиции счёта терминала' : 'Счета терминалов'),'columns'=>$columns]
-        +($invoiceConnection ? ['columnOrderVersion'=>3,'columnOrderAfter'=>['F'=>['H'],'H'=>['I']]] : []);
+        +($invoiceConnection ? ['columnOrderVersion'=>4,'columnOrderAfter'=>['B'=>['J','K'],'F'=>['H'],'H'=>['I']]] : []);
 }
 
 function terminal_invoice_preferences(array $grid,?array $body=null): array {
     $settings=workspace_preferences($grid,$body);
     $widths=in_array($grid['slug'],['terminal-received-invoices','diadoc-invoice-terminals'],true)
-        ? ['A'=>125,'B'=>240,'C'=>180,'D'=>160,'E'=>$grid['slug']==='diadoc-invoice-terminals' ? 145 : 276,'F'=>145,'G'=>125] : ($grid['slug']==='terminal-invoice-lines'
+        ? ['A'=>125,'B'=>240,'C'=>180,'D'=>160,'E'=>276,'F'=>145,'G'=>125] : ($grid['slug']==='terminal-invoice-lines'
         ? ['A'=>180,'B'=>120,'C'=>118,'D'=>210,'E'=>107,'F'=>125,'G'=>98,'H'=>122,'I'=>130,'J'=>150]
         : ['A'=>146,'B'=>114,'C'=>245,'D'=>88,'E'=>128,'F'=>150]);
     $stored=$settings['layoutDefaults']['settings']['widths']??[];
-    if ($grid['slug']==='diadoc-invoice-terminals') $widths+=['H'=>174,'I'=>228];
+    if ($grid['slug']==='diadoc-invoice-terminals') $widths+=['H'=>174,'I'=>228,'J'=>175,'K'=>145];
     $settings['layoutDefaults']['settings']['widths']=$stored+$widths;
     return $settings;
 }

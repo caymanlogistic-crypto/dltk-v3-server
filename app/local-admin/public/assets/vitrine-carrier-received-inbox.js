@@ -40,7 +40,7 @@
   function status(text) { message.textContent=text;message.hidden=!text; }
   function local(params) { return url(root.dataset.page,{tab:inboxTab,q:filters.q,fromTrip:filters.fromTrip,
     layoutScope:filters.layoutScope,hidden:filters.hidden,filter:filters.filter,...params}); }
-  function row(index,values,detail=false) {
+  function row(index,values,detail=false,columns=null) {
     const tr=node('tr');
     tr.dataset.vitrineRow='';
     const header=node('th',String(index+1),'vitrine-row-number');
@@ -48,7 +48,7 @@
     tr.append(header);
     for (const [column,value] of values.entries()) {
       const cell=node('td');
-      if (!detail) cell.dataset.column=String.fromCharCode(65+column);
+      if (!detail) cell.dataset.column=columns?.[column] ?? String.fromCharCode(65+column);
       if (value instanceof HTMLElement && value.hasAttribute('data-diadoc-invoice-actionable')) cell.dataset.multiline='';
       cell.append(value instanceof Node ? value : String(value??'—'));
       tr.append(cell);
@@ -219,44 +219,25 @@
     const tbody=root.querySelector('[data-register-list-rows]');
     const rows=data.documents.map((item,index)=>{
       const title=item.number||item.title||'Документ №'+item.id;
-      const documentLabel=connectionView && item.hasRegister ? title+' + Реестр' : title;
       const documentKey=item.bucket==='terminals' ? 'id' : 'document';
-      const previewUrl=item.workflow ? null : item.previewUrl;
-      const documentLink=link(documentLabel,
-        previewUrl??(overview ? local({tab:item.bucket,[documentKey]:item.id,hidden:item.hidden ? '1' : null})
-          : local({document:item.id,before:filters.before})));
+      const documentLink=link(title,overview ? local({tab:item.bucket,[documentKey]:item.id,hidden:item.hidden ? '1' : null})
+        : local({document:item.id,before:filters.before}));
       documentLink.id='carrier-inbox-document-'+item.id;
       if (connectionView) {
         documentLink.dataset.diadocInvoiceDocument=item.id;
         if (overview) documentLink.dataset.diadocInvoiceBucket=item.bucket;
-        if (previewUrl) {
-          documentLink.target='_blank';
-          documentLink.rel='noopener';
-          documentLink.setAttribute('aria-label',documentLink.textContent+' — открыть в новой вкладке');
-        } else {
-          documentLink.setAttribute('aria-haspopup','dialog');
-        }
-        let archive=item.rawArchive && item.archive && item.archiveVersion
-          ? link(item.source==='manual' ? 'Скачать комплект' : 'Скачать комплект Диадока',url(root.dataset.endpoint,{
-            tab:item.bucket,[documentKey]:item.id,archive:'1',version:item.archiveVersion}))
-          : item.archive ? 'Доступен' : 'Ожидает загрузки';
-        if (item.archive && !item.rawArchive) {
-          archive=link('Оригиналы',local({document:item.id,before:filters.before}));
-          archive.dataset.diadocInvoiceDocument=item.id;
-          archive.dataset.diadocInvoiceTrips=item.title||title;
-          archive.setAttribute('aria-haspopup','dialog');
-        }
-        const original=node('span');
-        original.append(archive);
-        if (item.needsRegister) original.append(' · Нужен реестр');
-        const documentType=(item.hasRegister ? 'Счёт + реестр' : item.type)
-          +(item.source==='manual' ? ' · Загружен файлом' : '');
+        documentLink.setAttribute('aria-haspopup','dialog');
+        const statuses=item.documentStatuses??{};
         const posted=inboxTab==='carriers' && item.rateState==='posted' && item.workflow?.state==='accepted'
           && item.tripReviewReason!=='revoked';
         const workflow=item.transferBlockedStatus ? {actionableStatus:item.transferBlockedStatus} : item.workflow;
-        const cells=[window.VitrineDiadocWorkflowDocument(documentLink,workflow,posted),date(item.date),
-          item.partyName,documentType,item.sellerInn,original];
-        if (overview) cells.push(item.bucketLabel);
+        const cells=[window.VitrineDiadocWorkflowDocument(documentLink,workflow,posted,statuses.invoice),
+          statuses.closing,statuses.register,date(item.date),item.partyName,item.sellerInn];
+        const columns=['A','J','K','B','C','E'];
+        if (overview) {
+          cells.push(item.bucketLabel);
+          columns.push('G');
+        }
         if (inboxTab==='carriers') {
           cells.push(tripReadingCell(item,title));
           const reason=tripReviewLabels.get(item.tripReviewReason);
@@ -275,10 +256,17 @@
             if (!item.hubTripCheck) window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
             cells.push(matched);
           } else cells.push('—');
-          if (Object.hasOwn(item,'responsibleManager')) cells.push(item.responsibleManager);
+          columns.push('G','H');
+          if (Object.hasOwn(item,'responsibleManager')) {
+            cells.push(item.responsibleManager);
+            columns.push('I');
+          }
         }
-        if (decisionDialog) cells.push(decisionCell(item,data.carrierChoices??[]));
-        const entry=row(index,cells);
+        if (decisionDialog) {
+          cells.push(decisionCell(item,data.carrierChoices??[]));
+          columns.push('G');
+        }
+        const entry=row(index,cells,false,columns);
         const tripCheck=entry.querySelector('[data-diadoc-invoice-matched]');
         if (tripCheck && item.hubTripCheck) window.VitrineDiadocPaintHubTripCheck(tripCheck,item.hubTripCheck);
         return item.transferRevision || item.recallRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
@@ -310,7 +298,8 @@
     const original=find('files');
     original.replaceChildren(...item.files.map(file=>link(connectionView && file.original ? 'Скачать счёт · '+file.name : file.name,
       url(root.dataset.endpoint,{document:item.id,file:file.index,version:item.archiveVersion}))));
-    if (connectionView) window.VitrineDiadocAppendRelatedPreviews?.(original,item.previews);
+    if (connectionView) window.VitrineDiadocAppendRelatedPreviews?.(original,item.previews,item,
+      url(root.dataset.endpoint,{document:item.id}),()=>load());
     if (connectionView && item.rawArchive && item.archive && item.archiveVersion) {
       original.append(link(item.source==='manual' ? 'Скачать комплект' : 'Скачать комплект Диадока',url(root.dataset.endpoint,{document:item.id,archive:'1',version:item.archiveVersion})));
     }
@@ -322,7 +311,8 @@
       if (item.bundleUrl) original.append(link(item.bundleLabel || 'Скачать счёт и реестр',item.bundleUrl));
       window.VitrineDiadocRenderTrips?.(find('trip-reading'),reading);
       original.hidden=!original.childElementCount;
-      status(item.archive ? '' : (item.source==='manual' ? 'Загруженные файлы недоступны.' : 'Ожидает загрузки оригинала из Диадока.'));
+      status(item.registerReviewMessage || (item.archive ? '' : (item.source==='manual'
+        ? 'Загруженные файлы недоступны.' : 'Ожидает загрузки оригинала из Диадока.')));
       return;
     }
     if (item.registerId) original.append(link('Открыть связанную сверку',url(root.dataset.reconciliationPage||root.dataset.page,

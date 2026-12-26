@@ -22,6 +22,19 @@ function diadoc_incoming_invoice_signature_package_reason(
     return null;
 }
 
+function diadoc_incoming_invoice_equivalent_registers(array $expected,array $register): array {
+    $alternatives=$register['equivalent_register_entities']??[];
+    if (!empty($register['employee_choice'])) {
+        array_push($alternatives,...($register['unselected_register_entities']??[]));
+    }
+    array_push($alternatives,...($register['cancelled_register_entities']??[]));
+    foreach ($alternatives as $entity) {
+        $key=diadoc_incoming_invoice_transport_key(['entity_id'=>$entity]+$register);
+        if ($key!==null && ($expected[$key]??null)==='register') unset($expected[$key]);
+    }
+    return $expected;
+}
+
 function diadoc_incoming_invoice_prepare_package(array $row,array $package,?string $seller): array {
     if (!diadoc_incoming_invoice_links_ready()) {
         $package['waitReason']='Ожидается обновление поиска связанных документов.';
@@ -32,9 +45,18 @@ function diadoc_incoming_invoice_prepare_package(array $row,array $package,?stri
     }
     $expected=array_filter($package['expectedOriginals']??[],static fn(string $kind): bool=>$kind!=='unknown');
     $previous=[];
+    $savedClosings=[];
+    $registerClosingIdentities=$package['registerClosingIdentities']??[];
+    // A reference-based match depends on the current set of candidates, even
+    // if the bytes and archive version of the previous UPD have not changed.
     foreach ($package['closings']??[] as $document) {
         $transport=$document['transport']??[];
         $key=diadoc_incoming_invoice_transport_key($transport);
+        if ($key!==null && !empty($document['registerReferenceProof'])) {
+            $registerClosingIdentities[$key]??=$document['identity'];
+            continue;
+        }
+        $savedClosings[]=$document;
         if ($key===null || (($document['kind']??null)==='upd' && empty($document['function']))) continue;
         $version=wquery('SELECT archive_version FROM diadoc_messages WHERE box_id=? AND message_id=? AND pending=0',
             [$transport['box_id'],$transport['message_id']])->fetchColumn();
@@ -42,15 +64,18 @@ function diadoc_incoming_invoice_prepare_package(array $row,array $package,?stri
     }
     $closing=diadoc_incoming_invoice_closings($row,$expected,$previous);
     $known=[];
-    foreach ([...($package['closings']??[]),...$closing] as $document) {
+    foreach ([...$savedClosings,...$closing] as $document) {
         $key=diadoc_incoming_invoice_transport_key($document['transport']??[]);
         if ($key===null) continue;
         $expected[$key]??=$document['kind'];
         if ($expected[$key]!==$document['kind']) $expected[$key]='unknown';
+        if (isset($registerClosingIdentities[$key]) && $registerClosingIdentities[$key]!==$document['identity']) continue;
+        if (!empty($document['registerReferenceProof'])) $registerClosingIdentities[$key]=$document['identity'];
         // A refresh may replace archive metadata for the same verified original.
         if (!isset($known[$key]) || $known[$key]['identity']===$document['identity']) $known[$key]=$document;
     }
     $package['closings']=array_values($known);
+    if ($registerClosingIdentities) $package['registerClosingIdentities']=$registerClosingIdentities;
     $transport=array_values(array_filter(diadoc_incoming_invoice_transport_items($package['closings']),
         static fn(array $document): bool=>diadoc_invoice_workflow_package_status([$document],true)==='current'));
 
@@ -75,7 +100,10 @@ function diadoc_incoming_invoice_prepare_package(array $row,array $package,?stri
     if ($registerKey!==$package['registerOriginalKey']) $original=null;
     $status=diadoc_invoice_workflow_package_status($package['invoice']??[],true);
     $waitingForClosing=false;
-    $package['waitReason']=diadoc_incoming_invoice_signature_package_reason($expected,$package['closings'],$transport,
+    // Retain every archived original. The selected version alone satisfies
+    // the register requirement for the alternatives verified in this envelope.
+    $required=$original===null ? $expected : diadoc_incoming_invoice_equivalent_registers($expected,$register);
+    $package['waitReason']=diadoc_incoming_invoice_signature_package_reason($required,$package['closings'],$transport,
         $status,$package['registerRequired'],$original===null ? null : $registerKey,$waitingForClosing);
     $package['waitingForClosing']=$waitingForClosing;
     $package['accountingManifest']=diadoc_incoming_invoice_accounting_manifest($row,$package,$original);
@@ -235,6 +263,10 @@ function diadoc_incoming_invoice_accounting_package_ready(array $row,array $work
     if (!diadoc_incoming_invoice_links_ready() || !diadoc_invoice_workflow_package_matches($payload['documents']??[])
         || !diadoc_invoice_workflow_package_matches($package['invoice']??[])
         || !diadoc_incoming_invoice_indexed_originals_accessible([...$package['invoice'],...$payload['documents']])) return false;
+    if (in_array(true,array_column($package['closings'],'registerReferenceProof'),true)) {
+        [$current]=diadoc_incoming_invoice_prepare_package($row,$package,$row['approved_inn']);
+        if (!diadoc_incoming_invoice_manifest_matches($current['accountingManifest'],$manifest)) return false;
+    }
     $zip=diadoc_invoice_connection_open_archive($row);
     if ($zip===null) return false;
     try { $known=diadoc_incoming_invoice_known_originals($row,$zip); }
