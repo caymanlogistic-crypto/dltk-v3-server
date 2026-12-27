@@ -118,6 +118,22 @@ function diadocPaintGroup(cell,group) {
 }
 
 window.VitrineDiadocInvoiceCells=(row,item)=>{
+  const version=item.invoiceVersion;
+  if (version) {
+    const source=row.querySelector('a[data-diadoc-invoice-document]')?.closest('td');
+    if (source) {
+      const details=document.createElement('small');
+      details.className='registry-ui-secondary';
+      const change=version.sameFile ? 'Повтор того же файла.'
+        : version.previousMinor===null ? 'У прежних версий разные суммы.'
+        : version.currentMinor===version.previousMinor ? 'Сумма не изменилась.'
+        : `Сумма ${version.currentMinor>version.previousMinor?'увеличилась':'уменьшилась'} с ${diadocInvoiceMoney(version.previousMinor)} до ${diadocInvoiceMoney(version.currentMinor)}.`;
+      const sourceLabel=version.sameArrival ? 'Последнее вложение' : 'Последняя версия';
+      details.textContent=`${sourceLabel} · ${version.received} МСК. ${change}`;
+      source.dataset.multiline='';
+      source.append('\n',details);
+    }
+  }
   const registerCell=row.querySelector('td[data-column="K"]');
   const group=diadocRegisterGroups.get(item.documentStatuses?.register);
   if (group) diadocPaintGroup(registerCell,group);
