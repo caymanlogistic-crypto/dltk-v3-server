@@ -6,7 +6,7 @@ from uuid import uuid4
 import re
 
 from trip_billing_export import document_pair
-from render_trip_upd import unnumbered_title
+from render_trip_upd import UNNUMBERED_LABEL, unnumbered_title
 
 
 def select_box(org, party, participant, box):
@@ -114,7 +114,7 @@ def _linked_files(invoice, number, pdf, xml):
         "TotalVat": str(Decimal(sum(invoice["taxes"].values())) / 100), "CurrencyCode": "643",
     }
     if number is None:
-        del fields["DocumentNumber"]
+        fields["DocumentNumber"] = UNNUMBERED_LABEL
         fields["FileName"] = "Счёт.pdf"
     bill["Metadata"] = [{"Key": key, "Value": value} for key, value in fields.items()]
     return [upd, bill]

@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from xml.etree import ElementTree as ET
 
 
+UNNUMBERED_LABEL = "б/н"
 TITLE = "Универсальный передаточный документ"
 FACT = ("Документ об отгрузке товаров (выполнении работ), передаче имущественных прав "
         "(документ об оказании услуг)")
@@ -60,7 +61,7 @@ def unnumbered_title(invoice, exchange, *, created=None, file_uuid=None):
     """Only for an unsigned draft. Both number fields have minLength=1 in format 5.03."""
     if invoice.get("unnumbered") is not True or invoice.get("number") != "" or invoice.get("training"):
         raise ValueError("Для черновика без номера нужен счёт без номера 1С")
-    return _seller_title(invoice, exchange, "б/н", created=created, file_uuid=file_uuid)
+    return _seller_title(invoice, exchange, UNNUMBERED_LABEL, created=created, file_uuid=file_uuid)
 
 
 def _seller_title(invoice, exchange, number, *, created, file_uuid):

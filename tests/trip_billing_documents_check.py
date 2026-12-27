@@ -17,7 +17,7 @@ sys.path.insert(0, str(TOOLS))
 from render_trip_invoice import BOLD, REGULAR
 from trip_billing_export import document_pair, from_onec
 from render_trip_upd import seller_xml
-from trip_diadoc_pair import pair_draft
+from trip_diadoc_pair import pair_draft, unnumbered_attachments
 
 
 def fixture():
@@ -188,6 +188,14 @@ class ContractExport(unittest.TestCase):
                               input=json.dumps(draft).encode(), capture_output=True, check=True)
         self.assertTrue(proc.stdout.startswith(b"%PDF-"))
         self.assertNotIn(b"<?xml", proc.stdout)
+
+        upd, bill = unnumbered_attachments(draft, self.exchange, proc.stdout)
+        self.assertEqual(b64decode(bill["SignedContent"]["Content"]), proc.stdout)
+        fields = {m["Key"]: m["Value"] for m in bill["Metadata"]}
+        self.assertEqual(fields["DocumentNumber"], "б/н")
+        self.assertEqual(fields["FileName"], "Счёт.pdf")
+        title = ET.fromstring(b64decode(upd["SignedContent"]["Content"]))
+        self.assertEqual(title.find(".//СвСчФакт").get("НомерДок"), fields["DocumentNumber"])
 
 
 if __name__ == "__main__":
