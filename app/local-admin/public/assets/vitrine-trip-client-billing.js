@@ -214,6 +214,7 @@
     try { await run(); }
     catch (error) {
       activityLabel.textContent = 'Операция остановлена.';
+      if (state.diadocOnly && !state.draftLocked && !confirmingRollback) activity.hidden = true;
       throw error;
     } finally {
       window.clearInterval(timer);
@@ -227,7 +228,7 @@
       const previousStatus = state.onec;
       state = error.providerDraft;
       confirming = false;
-      editing = false;
+      editing = state.diadocOnly && state.canPrepare && !state.draftLocked && state.diadoc === 'ready';
       markIssued(previousStatus);
       render();
       title.focus();
@@ -261,10 +262,18 @@
         title.focus();
       }
     } else if (error.field && Number.isInteger(error.line)) {
+      if (confirming && editing && state.diadocOnly && !state.draftLocked) {
+        confirming = false;
+        render();
+      }
       const activeRows = invoiceRows.filter(line => !line.manual && isIncluded(line));
       const field = activeRows[error.line]?.element.querySelector('[data-billing-field="' + CSS.escape(error.field) + '"]');
-      field?.setAttribute('aria-invalid','true');
-      field?.focus();
+      if (field && !field.disabled) {
+        field.setAttribute('aria-invalid','true');
+        field.focus();
+      } else {
+        title.focus();
+      }
     } else if (error.row) {
       grid.querySelector('[data-trip-billing-row="' + Number(error.row) + '"] input')?.focus();
     }
@@ -752,7 +761,7 @@
 
   function render() {
     const {buyerDetails = {}, sellerLabel, currencyLabel} = state.details;
-    title.textContent = state.onecNumber ? 'Счёт ' + state.onecNumber
+    title.textContent = state.diadocOnly ? 'Черновик счёта' : state.onecNumber ? 'Счёт ' + state.onecNumber
       : 'Черновик счёта' + (state.id ? ' №' + state.id : '');
     requisites.replaceChildren(
       label('Покупатель 1С', [buyerDetails.name, buyerDetails.inn, buyerDetails.kpp && 'КПП ' + buyerDetails.kpp].filter(Boolean).join(' · ')),
@@ -781,7 +790,9 @@
       rejected:'Ошибка сохранения черновика Диадока.', saved:'Черновик Диадока сохранён.'
     };
     const external = state.demoTransport || state.liveTransport;
-    const rollbackConfirmation = external
+    const rollbackConfirmation = state.diadocOnly
+      ? 'Черновик Диадока будет убран в корзину. Рейсы вернутся в очередь.'
+      : external
       ? (state.diadocId && state.rollback !== 'onec' ? 'Черновик Диадока попадёт в корзину. ' : '')
         + 'Счёт будет полностью удалён из 1С. Отменить удаление нельзя.'
       : 'Черновик Диадока и счёт 1С будут отменены. После этого рейсы вернутся в очередь.';
@@ -790,18 +801,24 @@
         ? 'Черновик Диадока уже в корзине. Осталось полностью удалить счёт из 1С.'
         : 'Осталось полностью удалить счёт из 1С.')
       : 'Черновик Диадока уже убран. Осталось отменить счёт в 1С.';
+    const draftStatus = state.rollback || confirmingRollback || state.diadoc === 'saved' ? ''
+      : state.transport ? 'В черновике Диадока сохранятся счёт без номера и УПД с отметкой «б/н».' : 'Сохранение черновика сейчас недоступно.';
     const status = [
-      state.liveTransport ? '1С ДЛТК (Боевая). Счёт без проведения. Черновик Диадока без отправки.'
+      state.diadocOnly ? draftStatus
+        : state.liveTransport ? '1С ДЛТК (Боевая). Счёт без проведения. Черновик Диадока без отправки.'
         : state.demoTransport ? '1С ДЛТК (Демо). Черновик Диадока без отправки.'
         : state.transport ? 'Учебное подключение.' : 'Выставление через это подключение недоступно.',
       state.rollbackBlocked ? (state.rollback === 'onec' && state.diadocId ? 'Черновик Диадока уже в корзине. ' : '')
         + state.rollbackBlockReason
         : confirmingRollback ? rollbackConfirmation
+        : state.rollback === 'done' && state.diadocOnly ? 'Черновик убран в корзину Диадока. Рейсы вернутся в очередь.'
         : state.rollback === 'done' ? 'Откат завершён. Рейсы вернутся в очередь.'
         : state.rollback === 'onec' ? rollbackOnec
-        : confirming ? 'Проверьте реквизиты и итог перед выставлением.' : onec[state.onec],
+        : confirming && state.diadocOnly ? 'Проверьте реквизиты и итог перед сохранением.'
+        : confirming ? 'Проверьте реквизиты и итог перед выставлением.' : state.diadocOnly ? '' : onec[state.onec],
       state.sourcesChanged ? 'Состав и суммы изменённых рейсов пересчитаны.' : '',
-      state.onec === 'saved' && !state.rollback && !confirmingRollback ? diadoc[state.diadoc] : ''
+      (state.onec === 'saved' || state.draftLocked) && !state.rollback && !confirmingRollback
+        && !(state.diadocOnly && state.diadoc === 'saved' && !activity.hidden) ? diadoc[state.diadoc] : ''
     ];
     stage.hidden = false;
     stage.textContent = status.filter(Boolean).join(' ');
@@ -810,15 +827,16 @@
     renderGroupChoice();
     renderManualPicker();
     saveButton.hidden = !editingComposition();
+    saveButton.textContent = state.diadocOnly ? 'Сохранить в ЛК' : 'Сохранить черновик';
     back.hidden = !editing && !confirming && !confirmingRollback;
     close.hidden = editing || confirming || confirmingRollback;
-    rollback.hidden = state.rollbackBlocked || !state.canIssue || !state.transport || state.onec !== 'saved' || state.diadoc === 'pending'
+    rollback.hidden = state.rollbackBlocked || !state.canIssue || !state.transport || (state.onec !== 'saved' && !state.draftLocked) || state.diadoc === 'pending'
       || state.rollback === 'done' || confirmingRollback;
-    rollback.textContent = state.rollback ? 'Продолжить откат' : 'Откатить счёт';
+    rollback.textContent = state.diadocOnly ? 'Убрать черновик Диадока' : state.rollback ? 'Продолжить откат' : 'Откатить счёт';
     diadocPdf.hidden = (!state.diadocPdf && !state.trainingPdf) || confirmingRollback;
     if (diadocPdf.hidden) diadocPdf.removeAttribute('href');
     else {
-      diadocPdf.textContent = state.trainingPdf ? 'Скачать учебный PDF' : 'Посмотреть счёт в Диадоке';
+      diadocPdf.textContent = state.diadocOnly ? 'Открыть PDF черновика' : state.trainingPdf ? 'Скачать учебный PDF' : 'Посмотреть счёт в Диадоке';
       diadocPdf.target = state.trainingPdf ? '_self' : '_blank';
       const format = state.trainingPdf ? 'training-pdf' : 'diadoc-pdf';
       diadocPdf.href = endpoint + '?' + new URLSearchParams({client, id:state.id, format});
@@ -828,13 +846,15 @@
     primary.hidden = !state.canIssue || !state.transport || (!confirmingRollback && (state.diadoc === 'saved' || state.rollback));
     primary.classList.toggle('btn-primary',!confirmingRollback);
     primary.classList.toggle('btn-danger',confirmingRollback);
-    if (state.onec === 'saved') {
+    if (state.diadocOnly && !state.draftLocked) {
+      primary.textContent = confirming ? 'Сохранить в Диадоке' : 'Подготовить для Диадока';
+    } else if (state.onec === 'saved' || state.diadocOnly) {
       primary.textContent = state.diadoc === 'pending' ? 'Проверить черновик Диадока' : 'Сохранить черновик Диадока';
     } else {
       primary.textContent = state.onec === 'pending' ? 'Проверить счёт в 1С' : 'Выставить счёт';
     }
     if (confirmingRollback) {
-      primary.textContent = 'Подтвердить откат';
+      primary.textContent = state.diadocOnly ? 'Убрать в корзину' : 'Подтвердить откат';
       back.textContent = 'К счёту';
     } else if (confirming) back.textContent = 'К черновику';
     else back.textContent = 'К отбору';
@@ -913,8 +933,8 @@
     confirming = false;
     confirmingRollback = false;
     activity.hidden = true;
-    editing = state.canPrepare && ['ready','rejected'].includes(state.onec);
-    if (state.id && (fromSelection || editing)) {
+    editing = !state.draftLocked && state.canPrepare && ['ready','rejected'].includes(state.onec);
+    if (state.id && !state.draftLocked && (fromSelection || editing)) {
       resume.id = state.id;
       resume.revision = state.revision;
       resume.draftTrips = draftRecords();
@@ -932,6 +952,14 @@
   }
 
   function markIssued(previousStatus) {
+    if (state.draftLocked) {
+      editing = false;
+      refreshRequired = true;
+      if (resume.id === state.id) resume = {};
+      for (const id of draftRecords()) chosen.delete(id);
+      remember();
+      return;
+    }
     if (['ready','rejected'].includes(state.onec)) return;
     editing = false;
     if (resume.id === state.id) {
@@ -1013,7 +1041,7 @@
 
   async function draftForEditing(id) {
     const documentState = await request(null,id);
-    if (!documentState.canPrepare || !['ready','rejected'].includes(documentState.onec)) return documentState;
+    if (documentState.draftLocked || !documentState.canPrepare || !['ready','rejected'].includes(documentState.onec)) return documentState;
     try { return await request({action:'preview',id}); }
     catch (error) {
       if (error.field !== 'contract') throw error;
@@ -1187,14 +1215,14 @@
         const external = state.demoTransport || state.liveTransport;
         // Send the decision the current dialog actually described, including on resume.
         const rollbackConsent = {action:'rollback',id:state.id,confirmed:true,
-          rollbackContract:external ? 'physical-delete-v1' : 'fixture-v1'};
+          rollbackContract:state.diadocOnly ? 'draft-trash-v1' : external ? 'physical-delete-v1' : 'fixture-v1'};
         const onecRollback = external ? 'Удаляем счёт из 1С и проверяем результат' : 'Отменяем счёт в 1С';
         const diadocRollback = external && !state.diadocId ? 'Начинаем откат' : 'Убираем черновик Диадока';
         await runOperation(state.rollback === 'onec' ? 1 : 0,state.rollback === 'onec' ? onecRollback : diadocRollback,async()=>{
             if (!state.rollback || state.rollback === 'diadoc') {
               state = await request({...rollbackConsent,step:'diadoc',revision:state.revision});
             }
-            if (state.rollback === 'onec') {
+            if (!state.diadocOnly && state.rollback === 'onec') {
               operationStep(1,onecRollback);
               state = await request({...rollbackConsent,step:'onec',revision:state.revision});
             }
@@ -1210,7 +1238,7 @@
         title.focus();
         return;
       }
-      if (['ready','rejected'].includes(state.onec) && !confirming) {
+      if (!state.draftLocked && ['ready','rejected'].includes(state.onec) && !confirming) {
         if (await persistDraft() === false) {
           return;
         }
@@ -1220,7 +1248,15 @@
         title.focus();
         return;
       }
-      await runOperation(state.onec === 'saved' ? 1 : 0,
+      if (state.diadocOnly) {
+        const label = state.diadoc === 'pending' ? 'Проверяем черновик Диадока' : 'Сохраняем черновик Диадока';
+        await runOperation(1,label,async()=>{
+          state = await request({action:'diadoc',diadocOnly:true,id:state.id,revision:state.revision,
+            confirmed:confirming,confirmedTotals:state.totals,invoiceDate});
+          operationStep(state.diadoc === 'saved' ? 2 : 1,
+            state.diadoc === 'saved' ? 'Черновик Диадока сохранён без отправки' : 'Проверьте результат сохранения черновика');
+        });
+      } else await runOperation(state.onec === 'saved' ? 1 : 0,
         state.onec === 'saved' ? 'Проверяем черновик Диадока'
           : state.onec === 'pending' ? 'Проверяем счёт в 1С' : 'Создаём счёт в 1С',async()=>{
           const issue = state.onec !== 'saved';
@@ -1248,7 +1284,11 @@
       render();
       title.focus();
     } catch (error) {
-      if (rollingBack || (!activity.hidden && state.onec === 'saved')) {
+      if (state.diadocOnly && confirming && !state.draftLocked && !rollingBack) {
+        render();
+        title.focus();
+      }
+      if (rollingBack || (!activity.hidden && (state.onec === 'saved' || state.draftLocked))) {
         confirmingRollback = false;
         confirming = false;
         if (!rollingBack || state.rollback === 'onec') markIssued(previousStatus);
