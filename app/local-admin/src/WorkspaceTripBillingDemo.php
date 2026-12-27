@@ -106,6 +106,9 @@ function trip_billing_onec_http(
     if ($payload!==null) {
         $headers[]='Content-Type: application/json; charset=utf-8';
         $options[CURLOPT_POSTFIELDS]=json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+    } elseif ($method==='POST') {
+        $headers[]='Content-Length: 0';
+        $options[CURLOPT_POSTFIELDS]='';
     }
     $options[CURLOPT_HTTPHEADER]=$headers;
     $handle=curl_init($url);
@@ -296,7 +299,7 @@ function trip_billing_demo_diadoc_pdf(array $record): array {
     }
     $box=trip_billing_diadoc_snapshot_box($details['demoDraft']);
     $query=['boxId'=>$box,'messageId'=>$record['diadoc_id']];
-    $name=trip_billing_demo_diadoc_filename($record['onec_number']??'');
+    $name=$details['demoDraft']['filename']??trip_billing_demo_diadoc_filename($record['onec_number']??'');
     try {
         $access=integration_diadoc_access(true);
         $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
@@ -328,20 +331,23 @@ function trip_billing_demo_diadoc_clean_draft(array $draft,string $box,mixed $re
         && integration_diadoc_id($draft['FromBoxId']??null)===$sender;
 }
 
-function trip_billing_remove_diadoc_draft(?string $ref,?string $box,?array $pair=null): void {
+function trip_billing_remove_diadoc_draft(?string $ref,?string $box,?array $pair=null,?callable $heartbeat=null): void {
     if ($ref===null) return;
     if ($box===null) throw new LogicException('Missing saved draft box');
     $access=integration_diadoc_access(true);
     $query=['boxId'=>$box,'messageId'=>$ref];
+    if ($heartbeat!==null) $heartbeat();
     $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
     $recipient=$pair['recipientBox']??null;
     if (trip_billing_demo_diadoc_clean_draft($draft,$box,$recipient)) {
         if (empty($draft['DraftIsRecycled'])) {
-            if ($pair!==null && !trip_billing_check_pair($access,$query,$draft,$pair)) {
+            if ($pair!==null && !trip_billing_check_pair($access,$query,$draft,$pair,trip_billing_pair_reader($access,$heartbeat))) {
                 throw new ApiError('billing_rollback','Счёт или УПД изменились в Диадоке. Сверьте черновик.',409);
             }
             $url=INTEGRATION_DIADOC_API.'/RecycleDraft?'.http_build_query(['boxId'=>$box,'draftId'=>$ref]);
+            if ($heartbeat!==null) $heartbeat();
             integration_diadoc_http($url,['Authorization: Bearer '.$access,'Accept: application/json'],'');
+            if ($heartbeat!==null) $heartbeat();
             $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
         }
         if (trip_billing_demo_diadoc_clean_draft($draft,$box,$recipient) && ($draft['DraftIsRecycled']??false)===true) return;

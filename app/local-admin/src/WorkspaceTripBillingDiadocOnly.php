@@ -183,7 +183,7 @@ function trip_billing_diadoc_addressed_details_match(array $draft,string $pdfId,
 function trip_billing_check_pair(string $access,array $query,array $draft,array $hashes,?callable $readContent=null): bool {
     // Older single-PDF drafts have neither of the new digests. Never downgrade a partial pair.
     $legacy=!array_key_exists('pairHash',$hashes) && !array_key_exists('xmlHash',$hashes);
-    $filename=trip_billing_demo_diadoc_filename('');
+    $filename=$hashes['filename']??trip_billing_demo_diadoc_filename('');
     $pdfId=trip_billing_demo_diadoc_attachment($draft,$filename);
     $recipient=$hashes['recipientBox']??null;
     if (integration_diadoc_id($query['boxId'])===null || !trip_billing_demo_diadoc_clean_draft($draft,$query['boxId'],$recipient)
@@ -208,6 +208,16 @@ function trip_billing_check_pair(string $access,array $query,array $draft,array 
     return true;
 }
 
+function trip_billing_pair_filename(array $documents): string {
+    $fields=array_values(array_filter($documents[1]['Metadata']??[],
+        static fn(array $field): bool=>($field['Key']??null)==='FileName'));
+    $value=$fields[0]['Value']??null;
+    if (count($fields)!==1 || !is_string($value) || !preg_match('/^[\pL\d .№_-]{1,120}\.pdf$/Du',$value)) {
+        throw new ApiError('billing_pdf','Проверьте имя файла счёта в комплекте Диадока.',409);
+    }
+    return $value;
+}
+
 function trip_billing_draft_pair_payload(string $box,array $documents,?string $recipient): array {
     $payload=['FromBoxId'=>$box,'IsDraft'=>true,'StrictDraftValidation'=>true,'DocumentAttachments'=>$documents];
     if ($recipient!==null) {
@@ -219,7 +229,7 @@ function trip_billing_draft_pair_payload(string $box,array $documents,?string $r
     return $payload;
 }
 
-function trip_billing_post_pair(string $operation,array $documents,bool $lookup,string $box,?string $recipient): array {
+function trip_billing_post_pair(string $operation,array $documents,bool $lookup,string $box,?string $recipient,?callable $heartbeat=null): array {
     [$xml,$pdf]=trip_billing_pair_contents($documents);
     $payload=trip_billing_draft_pair_payload($box,$documents,$recipient);
     $grounds=trip_billing_diadoc_grounds($documents[1]['Metadata']??null);
@@ -227,6 +237,7 @@ function trip_billing_post_pair(string $operation,array $documents,bool $lookup,
         throw new ApiError('billing_pdf','Для сохранения нужно основание из договора.',409);
     }
     $access=integration_diadoc_access(true);
+    if ($heartbeat!==null) $heartbeat();
     try {
         $answer=integration_diadoc_request($access,'/V3/PostMessage',['operationId'=>$operation],$payload);
     } catch (IntegrationServiceError $error) {
@@ -238,10 +249,21 @@ function trip_billing_post_pair(string $operation,array $documents,bool $lookup,
     $id=onec_data_guid($answer['MessageId']??null);
     if ($id===null) return ['status'=>'pending'];
     $query=['boxId'=>$box,'messageId'=>$id];
+    if ($heartbeat!==null) $heartbeat();
     $stored=integration_diadoc_request($access,'/V6/GetMessage',$query);
-    $expected=['sha256'=>hash('sha256',$pdf),'xmlHash'=>hash('sha256',$xml),'recipientBox'=>$recipient,'grounds'=>$grounds];
-    if (!trip_billing_check_pair($access,$query,$stored,$expected)) return ['status'=>'pending'];
+    $expected=['sha256'=>hash('sha256',$pdf),'xmlHash'=>hash('sha256',$xml),'recipientBox'=>$recipient,'grounds'=>$grounds,
+        'filename'=>trip_billing_pair_filename($documents)];
+    if (!trip_billing_check_pair($access,$query,$stored,$expected,trip_billing_pair_reader($access,$heartbeat))) {
+        return ['status'=>'pending'];
+    }
     return ['status'=>'saved','id'=>$id];
+}
+
+function trip_billing_pair_reader(string $access,?callable $heartbeat): ?Closure {
+    return $heartbeat===null ? null : static function(array $params) use ($access,$heartbeat): string {
+        $heartbeat();
+        return integration_diadoc_request($access,'/V4/GetEntityContent',$params,null,true);
+    };
 }
 
 function trip_billing_check_unnumbered_state(array $record,array $details): void {

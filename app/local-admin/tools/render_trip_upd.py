@@ -45,14 +45,14 @@ def seller_xml(invoice, exchange, *, created=None, file_uuid=None):
     return _seller_title(invoice, exchange, number, created=created, file_uuid=file_uuid)
 
 
-def unit_minor(amount, quantity, line, draft):
+def unit_minor(amount, quantity, source_price):
     """Use the shortest rate whose product rounds to the stored service amount."""
     rate = Decimal(amount) / quantity
     for scale in range(10):  # ЦенаТов: up to eleven decimal places in RUB
         rounded = rate.quantize(Decimal(1).scaleb(-scale), rounding=ROUND_HALF_UP)
         if (rounded * quantity).to_integral_value(rounding=ROUND_HALF_UP) == amount:
             return rounded
-        if not draft or line.get("sourceGross") != line["net"] + line["vat"]:
+        if not source_price:
             break
     raise ValueError("Цена без НДС и количество расходятся с суммой для УПД")
 
@@ -103,10 +103,10 @@ def _seller_title(invoice, exchange, number, *, created, file_uuid):
                 or line['net'] < 0 or line['vat'] < 0 or str(line['vatRate']) not in invoice["taxes"]):
             raise ValueError("Проверьте код, количество и единицу услуги")
         validate_vat(line["net"], line["vat"], int(line["vatRate"]))
-        draft = invoice.get("unnumbered") is True
-        price = unit_minor(line["net"], qty, line, draft)
+        source_price = line.get("sourceGross") == line["net"] + line["vat"]
+        price = unit_minor(line["net"], qty, source_price)
         printed = line["net"] + (line["vat"] if invoice["includesVat"] else 0)
-        if draft and line.get("sourceGross") == line["net"] + line["vat"]:
+        if source_price:
             expected = (printed / qty).to_integral_value(rounding=ROUND_HALF_UP)
             matches = expected == line["price"]
         else:
