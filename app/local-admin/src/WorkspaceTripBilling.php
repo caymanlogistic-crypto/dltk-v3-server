@@ -224,15 +224,23 @@ function trip_billing_template(array $client,?array $queue=null,?array $previous
     return ['revision'=>$state['revision'],'details'=>$details,'templateContract'=>$templateContract];
 }
 
+function trip_billing_diadoc_grid_status(string $status,?string $rollback): string {
+    return $status==='saved' && $rollback==='onec' ? 'recycled' : $status;
+}
+
 function trip_billing_claims(array $ids): array {
     if (!$ids) return [];
     $slots=implode(',',array_fill(0,count($ids),'?'));
     $claims=wquery("SELECT c.record_id,c.service_key,c.draft_id,b.actor_id,b.onec_status,b.onec_number,b.diadoc_status,d.client_id AS draft_client_id,
+        JSON_UNQUOTE(JSON_EXTRACT(d.details,'$.rollback')) AS rollback_step,
         COALESCE(JSON_UNQUOTE(JSON_EXTRACT(d.details,'$.partialBilling'))='true',0) AS partial
         FROM trip_client_billing_claims c JOIN trip_client_billing b ON b.draft_id=c.draft_id
         JOIN client_invoice_drafts d ON d.id=b.draft_id WHERE c.record_id IN ($slots) ORDER BY c.draft_id DESC",$ids)->fetchAll();
     $result=[];
-    foreach ($claims as $claim) $result[(int)$claim['record_id']][$claim['service_key']]=$claim;
+    foreach ($claims as $claim) {
+        $claim['diadoc_status']=trip_billing_diadoc_grid_status($claim['diadoc_status'],$claim['rollback_step']);
+        $result[(int)$claim['record_id']][$claim['service_key']]=$claim;
+    }
     return $result;
 }
 
@@ -635,7 +643,16 @@ function trip_billing_present(array $record): array {
     $trainingPdf=trip_billing_training_pdf_ready($record,$details);
     $invoiceDate=$details['invoiceDate']??(isset($details['demoPayload']['Date'])
         ? substr($details['demoPayload']['Date'],0,10) : null);
-    unset($details['demoPayload'],$details['demoDraft'],$details['onecSource']);
+    $rollbackBlockReason=null;
+    if ($external && $record['onec_status']==='saved' && ($details['rollback']??null)!=='done') {
+        try {
+            trip_billing_require_conditional_rollback($record,trip_billing_onec_route()['mode']['url']);
+        } catch (ApiError $exception) {
+            $rollbackBlockReason=$exception->publicMessage;
+        }
+    }
+    unset($details['demoPayload'],$details['demoDraft'],$details['onecSource'],$details['onecDeleteVersion'],$details['onecMarkVersion'],
+        $details['onecIssueProof'],$details['rollbackConsent']);
     $canPrepare=trip_billing_can_edit($record);
     $contractChoices=$canPrepare && in_array($record['onec_status'],['ready','rejected'],true)
         && workspace_role_matrix_can('catalog.contracts') ? trip_billing_contract_choices($details) : [];
@@ -645,9 +662,10 @@ function trip_billing_present(array $record): array {
         'totals'=>client_invoice_totals($details['lines']),'onec'=>$record['onec_status'],
         'tripGross'=>(object)($record['onec_status']==='saved' ? array_map('workspace_trip_amount_label',trip_billing_gross_by_record($details)) : []),
         'onecNumber'=>$record['onec_number'],'diadoc'=>$record['diadoc_status'],'diadocId'=>$record['diadoc_id'],
+        'diadocGridStatus'=>trip_billing_diadoc_grid_status($record['diadoc_status'],$details['rollback']??null),
         'diadocPdf'=>$diadocPdf,
         'trainingPdf'=>$trainingPdf,
-        'rollback'=>$details['rollback']??null,
+        'rollback'=>$details['rollback']??null,'rollbackBlocked'=>$rollbackBlockReason!==null,'rollbackBlockReason'=>$rollbackBlockReason,
         'busy'=>(bool)$record['busy'],'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
         'canPrepare'=>$canPrepare,'contractChoices'=>$contractChoices,
         'transport'=>$external || $fixture,'demoTransport'=>$external && trip_billing_demo_enabled(),
@@ -1023,6 +1041,11 @@ function trip_billing_lease_record(array $client,int $id,string $token): array {
 
 function trip_billing_record_result(array $client,int $id,string $provider,array $result,bool $fixture): array {
     if ($provider==='onec') {
+        if (!$fixture && $result['status']==='saved' && isset($result['issueProof'])) {
+            // Same lease and transaction as the issued number. Do not rewrite any unrelated details.
+            wquery("UPDATE client_invoice_drafts SET details=JSON_SET(details,'$.onecIssueProof',CAST(? AS JSON)) WHERE id=?",
+                [wjson($result['issueProof']),$id]);
+        }
         wquery('UPDATE trip_client_billing SET onec_status=?,onec_id=?,onec_number=?,lease_token=NULL,lease_until=NULL
             WHERE draft_id=?',[$result['status'],$result['id']??null,$result['number']??null,$id]);
         if ($result['status']==='rejected') wquery('DELETE FROM trip_client_billing_claims WHERE draft_id=?',[$id]);
@@ -1127,6 +1150,7 @@ function trip_billing_demo_dispatch(array $table,array $client,int $id,string $p
             $date=$details['invoiceDate'].$now->format('\TH:i:s');
             $live=trip_billing_live_enabled();
             if ($live) $details['onecSource']=trip_billing_onec_route()['source'];
+            unset($details['onecIssueProof'],$details['onecDeleteVersion'],$details['onecMarkVersion'],$details['rollbackConsent']);
             $details['demoPayload']=trip_billing_demo_onec_payload($record['request_key'],$date,$details,$live);
             wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
             $details=trip_billing_details(trip_billing_draft($id,$client['id']));
@@ -1200,6 +1224,16 @@ function trip_billing_submit(array $table,array $client,int $id,array $input,boo
     return trip_billing_present(trip_billing_submit_provider($table,$client,$id,$input,'diadoc'));
 }
 
+const TRIP_BILLING_PHYSICAL_DELETE='physical-delete-v1';
+
+// A cached client may still describe a reversible mark. Refuse its request before any side effect.
+function trip_billing_require_physical_confirmation(array $input,string $provider): void {
+    if (($input['confirmed']??null)!==true || ($input['rollbackContract']??null)!==TRIP_BILLING_PHYSICAL_DELETE
+        || ($input['step']??null)!==$provider || !in_array($provider,['diadoc','onec'],true)) {
+        throw new ApiError('billing_confirmation','Обновите страницу и заново подтвердите полное удаление счёта из 1С.',409);
+    }
+}
+
 function trip_billing_rollback(array $client,int $id,array $input): array {
     workspace_role_matrix_require('trip.billing.issue');
     if (!trip_billing_transport_enabled()) {
@@ -1231,34 +1265,56 @@ function trip_billing_rollback(array $client,int $id,array $input): array {
     },true);
 }
 
+function trip_billing_rollback_checkpoint(array $client,int $id,string $token,string $field,string $value): void {
+    workspace_transaction(static function() use ($client,$id,$token,$field,$value): void {
+        $locked=trip_billing_lease_record($client,$id,$token);
+        $details=trip_billing_details($locked);
+        $details[$field]=$value;
+        if ($field==='rollback') $details['rollbackConsent']=TRIP_BILLING_PHYSICAL_DELETE;
+        wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
+        wquery('UPDATE trip_client_billing SET lease_until=UTC_TIMESTAMP(6)+INTERVAL 90 SECOND WHERE draft_id=?',[$id]);
+    },true);
+}
+
 function trip_billing_demo_rollback(array $client,int $id,array $input,string $provider): array {
-    [$record,$payload,$token,$box]=workspace_transaction(static function() use ($client,$id,$input,$provider): array {
+    trip_billing_require_physical_confirmation($input,$provider);
+    [$record,$token,$box]=workspace_transaction(static function() use ($client,$id,$input,$provider): array {
         $record=trip_billing_draft($id,$client['id'],true);
         $details=trip_billing_details($record);
         $next=$details['rollback']??'diadoc';
-        if ($next==='done' || ($next==='onec' && $provider==='diadoc')) return [$record,null,null,null];
+        if ($next==='done' || ($next==='onec' && $provider==='diadoc')) return [$record,null,null];
         trip_billing_revision($record,$input);
         if (!isset($details['demoPayload']) || $record['onec_status']!=='saved' || $record['diadoc_status']==='pending'
             || $record['busy'] || $provider!==$next) {
             throw new ApiError('billing_rollback','Проверьте результат выставления перед откатом.',409);
         }
         trip_billing_require_source($details);
+        trip_billing_require_conditional_rollback($record,trip_billing_onec_route()['mode']['url']);
         $box=$details['demoDraft']['box']??null;
         if ($provider==='diadoc' && $record['diadoc_id']!==null
             && $box!==strtolower(runtime_config()['TRIP_BILLING_DIADOC_BOX_ID'])) {
             throw new ApiError('billing_rollback','Для отмены нужен исходный ящик Диадока.',409);
         }
         $token=bin2hex(random_bytes(16));
-        $details['rollback']=$provider;
-        wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
         wquery('UPDATE trip_client_billing SET lease_token=?,lease_until=UTC_TIMESTAMP(6)+INTERVAL 90 SECOND
             WHERE draft_id=?',[$token,$id]);
-        return [$record,$details['demoPayload'],$token,$box];
+        return [$record,$token,$box];
     },true);
     if ($token===null) return trip_billing_present($record);
 
     try {
-        trip_billing_demo_remove($provider,$record[$provider.'_id'],$payload,$box);
+        if ($provider==='diadoc') {
+            // Refuse legacy or changed documents before touching either system.
+            trip_billing_check_issued_invoice($record,trip_billing_onec_route()['mode']['url'],'trip_billing_onec_request');
+            trip_billing_rollback_checkpoint($client,$id,$token,'rollback','diadoc');
+            trip_billing_remove_diadoc_draft($record['diadoc_id'],$box);
+        } else {
+            // Persist the verified version before DELETE so a lost response can be reconciled.
+            $remember=static function(string $version,string $checkpoint) use ($client,$id,$token): void {
+                trip_billing_rollback_checkpoint($client,$id,$token,$checkpoint,$version);
+            };
+            trip_billing_delete_onec_invoice($record,trip_billing_onec_route()['mode']['url'],$remember,'trip_billing_onec_request');
+        }
         return workspace_transaction(static function() use ($client,$id,$provider,$token): array {
             $record=trip_billing_lease_record($client,$id,$token);
             $details=trip_billing_details($record);

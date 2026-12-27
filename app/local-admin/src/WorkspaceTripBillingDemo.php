@@ -77,6 +77,8 @@ function trip_billing_onec_http(
     }
     $body='';
     $headers=['Accept: application/json'];
+    $etag=null;
+    if ($method==='PATCH') $headers[]='Prefer: return=representation';
     if ($version!==null) {
         if (!preg_match('~^[A-Za-z0-9+/=]{4,128}$~D',$version)) throw new LogicException('Invalid 1C data version');
         $headers[]='If-Match: '.$version;
@@ -87,6 +89,11 @@ function trip_billing_onec_http(
         CURLOPT_PROXY=>$direct ? '' : 'http://127.0.0.1:'.$proxy, CURLOPT_NOPROXY=>$direct ? '*' : '',
         CURLOPT_HTTPPROXYTUNNEL=>!$direct, CURLOPT_CONNECTTIMEOUT=>8, CURLOPT_TIMEOUT=>22,
         CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
+        CURLOPT_HEADERFUNCTION=>static function($handle,string $line) use (&$etag): int {
+            if (str_starts_with($line,'HTTP/')) $etag=null;
+            if (preg_match('~^ETag:\s*"([A-Za-z0-9+/=]{4,128})"\s*$~iD',$line,$match)) $etag=$match[1];
+            return strlen($line);
+        },
         CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
         CURLOPT_WRITEFUNCTION=>static function($handle,string $chunk) use (&$body,$responseLimit): int {
             if (strlen($body)+strlen($chunk)>$responseLimit) return 0;
@@ -105,11 +112,15 @@ function trip_billing_onec_http(
         throw new IntegrationServiceError('unavailable','1С не подтвердила результат запроса.');
     }
     $data=json_decode($body,true);
-    return ['http'=>curl_getinfo($handle,CURLINFO_RESPONSE_CODE),'data'=>is_array($data) ? $data : []];
+    return ['http'=>curl_getinfo($handle,CURLINFO_RESPONSE_CODE),'data'=>is_array($data) ? $data : [],'etag'=>$etag];
 }
 
 function trip_billing_onec_url(?string $ref=null): string {
-    $collection=trip_billing_onec_route()['mode']['url'].rawurlencode(INTEGRATION_ONEC_RESOURCES['outgoing'][0]);
+    return trip_billing_onec_resource_url(trip_billing_onec_route()['mode']['url'],$ref);
+}
+
+function trip_billing_onec_resource_url(string $base,?string $ref=null): string {
+    $collection=$base.rawurlencode(INTEGRATION_ONEC_RESOURCES['outgoing'][0]);
     if ($ref!==null) {
         if (onec_data_guid($ref)!==$ref) throw new LogicException('Invalid 1C reference');
         $collection.="(guid'$ref')";
@@ -166,6 +177,7 @@ function trip_billing_demo_onec(array $payload,bool $lookup,?callable $beforeCre
     $ref=$payload['Ref_Key'];
     $url=trip_billing_onec_url($ref);
     $read=trip_billing_onec_request('GET',$url);
+    $created=null;
     if ($read['http']===404) {
         // After a timeout, a live retry can only look up the original Ref_Key.
         if ($lookup && trip_billing_live_enabled()) return ['status'=>'pending'];
@@ -182,7 +194,14 @@ function trip_billing_demo_onec(array $payload,bool $lookup,?callable $beforeCre
         || !is_string($invoice['Number']??null) || $invoice['Number']==='') {
         return ['status'=>'pending'];
     }
-    return ['status'=>'saved','id'=>$ref,'number'=>$invoice['Number']];
+    $result=['status'=>'saved','id'=>$ref,'number'=>$invoice['Number']];
+    // A lookup after a timeout proves existence, but cannot prove who last edited the document.
+    $proof=trip_billing_onec_issue_proof($created,$invoice,$payload);
+    if ($proof!==null) {
+        $proof['publication']=hash('sha256',trip_billing_onec_route()['mode']['url']);
+        $result['issueProof']=$proof;
+    }
+    return $result;
 }
 
 function trip_billing_demo_pdf(array $record): string {
@@ -289,39 +308,183 @@ function trip_billing_demo_diadoc_clean_draft(array $draft,string $box): bool {
         && integration_diadoc_id($draft['FromBoxId']??null)===integration_diadoc_id($box);
 }
 
-function trip_billing_demo_remove(string $provider,?string $ref,array $payload,?string $box=null): void {
-    if ($provider==='diadoc') {
-        if ($ref===null) return;
-        if ($box===null) throw new LogicException('Missing saved draft box');
-        $access=integration_diadoc_access(true);
-        $query=['boxId'=>$box,'messageId'=>$ref];
-        $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
-        if (trip_billing_demo_diadoc_clean_draft($draft,$box)) {
-            if (empty($draft['DraftIsRecycled'])) {
-                $url=INTEGRATION_DIADOC_API.'/RecycleDraft?'.http_build_query(['boxId'=>$box,'draftId'=>$ref]);
-                integration_diadoc_http($url,['Authorization: Bearer '.$access,'Accept: application/json'],'');
-                $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
-            }
-            if (trip_billing_demo_diadoc_clean_draft($draft,$box) && ($draft['DraftIsRecycled']??false)===true) return;
+function trip_billing_remove_diadoc_draft(?string $ref,?string $box): void {
+    if ($ref===null) return;
+    if ($box===null) throw new LogicException('Missing saved draft box');
+    $access=integration_diadoc_access(true);
+    $query=['boxId'=>$box,'messageId'=>$ref];
+    $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
+    if (trip_billing_demo_diadoc_clean_draft($draft,$box)) {
+        if (empty($draft['DraftIsRecycled'])) {
+            $url=INTEGRATION_DIADOC_API.'/RecycleDraft?'.http_build_query(['boxId'=>$box,'draftId'=>$ref]);
+            integration_diadoc_http($url,['Authorization: Bearer '.$access,'Accept: application/json'],'');
+            $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
         }
-        throw new ApiError('billing_rollback','Диадок не подтвердил удаление исходного неотправленного черновика.',409);
+        if (trip_billing_demo_diadoc_clean_draft($draft,$box) && ($draft['DraftIsRecycled']??false)===true) return;
     }
-    if ($ref===null || $ref!==$payload['Ref_Key']) throw new LogicException('Unexpected rollback reference');
-    $url=trip_billing_onec_url($ref);
-    $first=trip_billing_onec_request('GET',$url);
-    if ($first['http']===200 && ($first['data']['Posted']??null)===false
-        && trip_billing_demo_onec_matches($first['data']??[],$payload)) {
-        if (empty($first['data']['DeletionMark'])) {
-            $version=$first['data']['DataVersion']??null;
-            if (!is_string($version) || $version==='') {
-                throw new ApiError('billing_rollback','1С не выдала версию счёта для отмены.',409);
-            }
-            trip_billing_onec_request('PATCH',$url,['DeletionMark'=>true],$version);
-            $first=trip_billing_onec_request('GET',$url);
+    throw new ApiError('billing_rollback','Диадок не подтвердил удаление исходного неотправленного черновика.',409);
+}
+
+// OData adds fields to the document. Compare every field *sent* by the LK, including
+// the line order, before either mutation. 1C can return decimal numbers as strings.
+function trip_billing_onec_snapshot_matches(array $invoice,array $snapshot): bool {
+    if (array_is_list($snapshot) && (!array_is_list($invoice) || count($invoice)!==count($snapshot))) return false;
+    foreach ($snapshot as $field=>$expected) {
+        $actual=$invoice[$field]??null;
+        if (is_array($expected)) {
+            if (!is_array($actual) || !trip_billing_onec_snapshot_matches($actual,$expected)) return false;
+        } elseif (is_int($expected) || is_float($expected)) {
+            if (!is_numeric($actual) || (float)$actual!==(float)$expected) return false;
+        } elseif ($field==='LineNumber' && is_int($actual)) {
+            if ((string)$actual!==$expected) return false;
+        } elseif ($actual!==$expected) {
+            return false;
         }
-        if ($first['http']===200 && ($first['data']['Ref_Key']??null)===$ref
-            && ($first['data']['Комментарий']??null)===$payload['Комментарий']
-            && ($first['data']['DeletionMark']??false)===true && ($first['data']['Posted']??null)===false) return;
     }
-    throw new ApiError('billing_rollback','1С не подтвердила отмену именно этого счёта.',409);
+    return true;
+}
+
+// The GET includes 1C defaults absent from the LK payload (including the bank account).
+// Object key order and OData transport annotations are immaterial. Line order is significant.
+function trip_billing_onec_document_hash(array $invoice,array $payload): string {
+    unset($invoice['DataVersion'],$invoice['DeletionMark']);
+    $normalize=static function(array $fields,array $schema) use (&$normalize): array {
+        if (!array_is_list($fields)) ksort($fields,SORT_STRING);
+        foreach ($fields as $name=>$value) {
+            if (is_string($name) && (str_starts_with($name,'odata.') || str_starts_with($name,'@odata.'))) {
+                unset($fields[$name]);
+            } elseif (is_array($value)) {
+                $fields[$name]=$normalize($value,$schema[$name]??[]);
+            } elseif (isset($schema[$name]) && (is_int($schema[$name]) || is_float($schema[$name]) || $name==='LineNumber')) {
+                // Already validated against the original numeric value, including 1C numeric strings.
+                $fields[$name]=$schema[$name];
+            }
+        }
+        return $fields;
+    };
+    return hash('sha256',json_encode($normalize($invoice,$payload),JSON_THROW_ON_ERROR));
+}
+
+function trip_billing_onec_write_version(array $response): ?string {
+    $version=$response['data']['DataVersion']??$response['etag']??null;
+    if (!is_string($version) || !preg_match('~^[A-Za-z0-9+/=]{4,128}$~D',$version)
+        || ($response['etag']??$version)!==$version) return null;
+    return $version;
+}
+
+function trip_billing_onec_issue_proof(?array $created,array $invoice,array $payload): ?array {
+    if (($created['http']??null)!==201) return null;
+    $version=trip_billing_onec_write_version($created);
+    if ($version===null || $version!==($invoice['DataVersion']??null)
+        || ($created['data']['Ref_Key']??null)!==$payload['Ref_Key']
+        || ($invoice['Posted']??null)!==false || ($invoice['DeletionMark']??null)!==false
+        || !trip_billing_onec_snapshot_matches($invoice,$payload)
+        || !trip_billing_onec_snapshot_matches($invoice,$created['data'])) return null;
+    return ['version'=>$version,'hash'=>trip_billing_onec_document_hash($invoice,$payload)];
+}
+
+function trip_billing_onec_rollback_origin(array $record): array {
+    $details=trip_billing_details($record);
+    $payload=$details['demoPayload']??[];
+    $ref=$record['onec_id'];
+    if (!$ref || onec_data_guid($ref)!==$ref || $ref!==$record['request_key'] || $ref!==($payload['Ref_Key']??null)
+        || !in_array($payload['Комментарий']??null,['ЛК ДЛТК · '.$ref,'ЛК ДЛТК · ТЕСТ · '.$ref],true)
+        || !is_string($record['onec_number']) || trim($record['onec_number'])==='') {
+        throw new ApiError('billing_rollback','Не удалось сверить исходный счёт 1С с заявкой ЛК.',409);
+    }
+    if (isset($details['rollback']) && ($details['rollbackConsent']??null)!==TRIP_BILLING_PHYSICAL_DELETE) {
+        throw new ApiError('billing_rollback','Откат начат в старой версии. Сверьте счёт вручную в 1С.',409);
+    }
+    $proof=$details['onecIssueProof']??null;
+    $original=$proof['version']??null;
+    $attempt=$details['onecDeleteVersion']??null;
+    $markReceipt=$details['onecMarkVersion']??null;
+    if (!is_string($original) || !preg_match('~^[A-Za-z0-9+/=]{4,128}$~D',$original)
+        || !is_string($proof['hash']??null) || !preg_match('~^[a-f0-9]{64}$~D',$proof['hash'])
+        || ($markReceipt!==null && (!is_string($markReceipt) || $markReceipt===$original
+            || !preg_match('~^[A-Za-z0-9+/=]{4,128}$~D',$markReceipt)))
+        || (($markReceipt!==null || $attempt!==null) && ($details['rollback']??null)!=='onec')
+        || ($attempt!==null && $attempt!==$markReceipt)) {
+        throw new ApiError('billing_rollback','Нет подтверждённой версии счёта при создании. Автоматическое удаление заблокировано.',409);
+    }
+    return [$payload,$proof,$attempt,$markReceipt];
+}
+
+// GET followed by PATCH/DELETE cannot enforce concurrency on a publication which ignores If-Match.
+// An operator must attest BOTH verbs for this exact OData publication outside the billing flow.
+function trip_billing_require_conditional_rollback(array $record,string $base): void {
+    [, $proof]=trip_billing_onec_rollback_origin($record);
+    $publication=hash('sha256',$base);
+    $approved=runtime_config()['TRIP_BILLING_IF_MATCH_SHA256']??null;
+    if (($proof['publication']??null)!==$publication || $approved!==$publication) {
+        throw new ApiError('billing_rollback','Для этой базы 1С не подтверждена защита от одновременных изменений. Откат недоступен.',409);
+    }
+}
+
+function trip_billing_check_issued_invoice(array $record,string $base,callable $request): void {
+    trip_billing_require_conditional_rollback($record,$base);
+    $url=trip_billing_onec_resource_url($base,$record['onec_id']);
+    trip_billing_onec_delete_version($request('GET',$url),$record,null);
+}
+
+function trip_billing_onec_delete_version(array $read,array $record,?string $markedVersion): string {
+    [$payload,$proof]=trip_billing_onec_rollback_origin($record);
+    $invoice=$read['data']??[];
+    $version=trip_billing_onec_write_version($read);
+    if ($read['http']!==200 || $version===null || $version!==($markedVersion??$proof['version'])
+        || ($invoice['DataVersion']??null)!==$version || ($invoice['Posted']??null)!==false
+        || ($invoice['DeletionMark']??null)!==($markedVersion!==null)
+        || ($invoice['Number']??null)!==$record['onec_number']
+        || !trip_billing_onec_snapshot_matches($invoice,$payload)
+        || trip_billing_onec_document_hash($invoice,$payload)!==$proof['hash']) {
+        throw new ApiError('billing_rollback','Проверьте счёт в 1С. Он недоступен, изменён или проведён.',409);
+    }
+    return $version;
+}
+
+function trip_billing_delete_onec_invoice(array $record,string $base,callable $remember,callable $request): void {
+    if ((trip_billing_details($record)['rollback']??null)!=='onec') {
+        throw new ApiError('billing_rollback','Сначала подтвердите шаг Диадока.',409);
+    }
+    trip_billing_require_conditional_rollback($record,$base);
+    [,,$attempt,$markReceipt]=trip_billing_onec_rollback_origin($record);
+    $ref=$record['onec_id'];
+    $url=trip_billing_onec_resource_url($base,$ref);
+    $read=$request('GET',$url);
+    // A lost response or a failed local commit may require a read-only retry.
+    if ($read['http']===404 && $attempt!==null) {
+        $filter=rawurlencode("Ref_Key eq guid'$ref'");
+        $lookup=$request('GET',trip_billing_onec_resource_url($base).'&$select=Ref_Key&$top=1&$filter='.$filter);
+        if ($lookup['http']===200 && ($lookup['data']['value']??null)===[]) return;
+        throw new ApiError('billing_rollback','1С не подтвердила отсутствие счёта. Повторите проверку.',409);
+    }
+    $version=trip_billing_onec_delete_version($read,$record,$markReceipt);
+    if ($markReceipt===null) {
+        $mark=$request('PATCH',$url,['DeletionMark'=>true],$version);
+        if (!in_array($mark['http'],[200,204],true)) {
+            throw new ApiError('billing_rollback','1С отклонила подготовку счёта к удалению. Проверьте права и версию счёта.',409);
+        }
+        // Never learn the version for DELETE from an arbitrary subsequent GET.
+        $next=trip_billing_onec_write_version($mark);
+        if ($next===null || $next===$version || ($mark['data']['Ref_Key']??$ref)!==$ref
+            || ($mark['data']['DeletionMark']??true)!==true) {
+            throw new ApiError('billing_rollback','1С не вернула новую версию в ответ на пометку. Удаление остановлено.',409);
+        }
+        // Checkpoint the response even if the next read times out. This does not yet prove DELETE.
+        $remember($next,'onecMarkVersion');
+        $version=trip_billing_onec_delete_version($request('GET',$url),$record,$next);
+    }
+    $remember($version,'onecDeleteVersion');
+    $deleted=$request('DELETE',$url,null,$version);
+    if (!in_array($deleted['http'],[200,204],true)) {
+        $message=match ($deleted['http']) {
+            401,403,405=>'1С запретила полное удаление счёта. Проверьте права на удаление.',
+            412=>'Версия счёта изменилась. Проверьте счёт в 1С.',
+            default=>'1С отклонила удаление счёта. Проверьте права и связанные документы.',
+        };
+        throw new ApiError('billing_rollback',$message,409);
+    }
+    if ($request('GET',$url)['http']!==404) {
+        throw new ApiError('billing_rollback','1С не подтвердила полное удаление счёта. Повторите откат.',409);
+    }
 }
