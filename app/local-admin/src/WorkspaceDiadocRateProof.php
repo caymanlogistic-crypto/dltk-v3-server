@@ -182,7 +182,87 @@ function diadoc_rate_conflicting_original(array $row,?string $inn,array $directo
     return isset(diadoc_rate_conflicting_originals([[$row,$inn]],$directories)[$row['id']]);
 }
 
+function diadoc_rate_original_identity(array $row,array $original,string $inn): ?array {
+    if (diadoc_rate_currency_metadata($row)===false) return null;
+    $reference=diadoc_rate_reference($row,false);
+    if ($reference===null) return null;
+    $format=strtolower(pathinfo($original['name']??'',PATHINFO_EXTENSION));
+    $bytes=$original['bytes'];
+    if ($format==='xml' && is_string($bytes)) {
+        require_once __DIR__.'/WorkspaceDiadocCommerceMl.php';
+        $xml=new DOMDocument();
+        if (!@$xml->loadXML($bytes,LIBXML_NONET) || ($invoice=diadoc_commerceml_invoice($xml))===null) return null;
+        $xpath=diadoc_commerceml_xpath($xml);
+        if (diadoc_commerceml_invoice_reference($invoice)!==$reference
+            || diadoc_commerceml_party_inns($invoice,'Продавец')!==[$inn]
+            || diadoc_rate_currency_value(diadoc_commerceml_value($xpath,'c:Валюта',$invoice))!==true) return null;
+        $buyers=diadoc_commerceml_party_inns($invoice,'Покупатель');
+        $total=diadoc_invoice_register_minor(diadoc_commerceml_value($xpath,'c:Сумма',$invoice));
+        return count($buyers)===1 && $total!==null && $total>0
+            ? ['format'=>'xml','proof'=>$reference+['buyer'=>$buyers[0],'total'=>$total]] : null;
+    }
+    if ($format!=='pdf' || !$bytes instanceof DiadocPdfReading || !$bytes->valid()) return null;
+
+    // Lists and approval checks use the index built during sync. A missing PDF
+    // proof keeps the conflict open instead of reading or OCRing the original here.
+    require_once __DIR__.'/WorkspaceTerminalInvoiceServiceRecognition.php';
+    require_once __DIR__.'/WorkspaceDiadocInvoiceSupport.php';
+    $identity=null;
+    $buyers=[];
+    $buyerPattern='/(?:^|\h+)\h*(?:покупатель|заказчик)\b'
+        .'(?:(?!(?:^|\h+)\h*(?:покупатель|заказчик|поставщик|продавец|основание|№\h+товары)\b).)*?'
+        .'\bИНН\h*[:№]?\h*(\d{10}|\d{12})(?!\d)/msiu';
+    foreach (['-layout','-raw','-ocr'] as $mode) {
+        $text=preg_replace('/\R/u',"\n",$bytes->text($mode,1))??'';
+        preg_match_all($buyerPattern,mb_substr($text,0,5000),$labels);
+        foreach ($labels[1]??[] as $buyer) $buyers[$buyer]=true;
+        if (count($buyers)>1) return null;
+        $holder=diadoc_invoice_support_pdf_holder($text,$inn);
+        if ($holder===null) continue;
+        if ($holder['number']!==$reference['number'] || $holder['date']!==$reference['date'] || $holder['total']<=0
+            || !isset($buyers[$holder['buyer']])) return null;
+        $proof=$reference+['buyer'=>$holder['buyer'],'total'=>$holder['total']];
+        if ($identity!==null && $identity!==$proof) return null;
+        $identity=$proof;
+    }
+    return $identity===null ? null : ['format'=>'pdf','proof'=>$identity];
+}
+
+function diadoc_rate_equivalent_xml(array $originals): ?int {
+    $xmlVersions=[];
+    $proof=null;
+    $hasPdf=false;
+    foreach ($originals as $id=>$item) {
+        $identity=$item['identity'];
+        if ($identity===null || ($proof!==null && $identity['proof']!==$proof)) return null;
+        $proof=$identity['proof'];
+        if ($identity['format']==='xml') $xmlVersions[$item['digest']][$id]=(int)$id;
+        else $hasPdf=true;
+    }
+    return $hasPdf && count($xmlVersions)===1 ? min(reset($xmlVersions)) : null;
+}
+
+function diadoc_rate_originals_already_used(array $ids): array {
+    if (!$ids) return [];
+    $slots=implode(',',array_fill(0,count($ids),'?'));
+    $tables=['diadoc_invoice_approvals'];
+    if (diadoc_invoice_workflow_storage_ready()) $tables[]='diadoc_invoice_workflow';
+    if (diadoc_rate_storage_ready()) $tables[]='diadoc_invoice_rate_postings';
+    $queries=array_map(static fn(string $table): string=>"SELECT document_id FROM $table WHERE document_id IN ($slots)",$tables);
+    $parameters=array_merge(...array_fill(0,count($tables),$ids));
+    $used=wquery(implode(' UNION ',$queries),$parameters)->fetchAll(PDO::FETCH_COLUMN);
+    return array_fill_keys($used,true);
+}
+
+function diadoc_rate_original_selection(array $documents,array $directories): array {
+    return DiadocPdfIndex::reading(static fn(): array=>diadoc_rate_original_groups($documents,$directories));
+}
+
 function diadoc_rate_conflicting_originals(array $documents,array $directories): array {
+    return diadoc_rate_original_selection($documents,$directories)['conflicts'];
+}
+
+function diadoc_rate_original_groups(array $documents,array $directories): array {
     $targets=$references=$inns=$series=$copies=[];
     foreach ($documents as [$row,$inn]) {
         if ($inn===null || ($reference=diadoc_rate_reference($row))===null) continue;
@@ -194,7 +274,7 @@ function diadoc_rate_conflicting_originals(array $documents,array $directories):
             $series[$reference['number']]=$reference['number'];
         }
     }
-    if (!$targets) return [];
+    if (!$targets) return ['conflicts'=>[],'aliases'=>[],'previews'=>[]];
 
     if ($series) {
         // A newly mirrored copy may have no current recognition row yet.
@@ -212,7 +292,7 @@ function diadoc_rate_conflicting_originals(array $documents,array $directories):
             if (isset($targets[$key])) $copies[$key][$candidate['id']]=$candidate;
         }
     }
-    $boxes=[];
+    $boxes=$parties=[];
     $slots=implode(',',array_fill(0,count($inns),'?'));
     // Load recognized supplier candidates once, independently of list search, page or category.
     foreach (wquery(diadoc_invoice_catalog_query(point:true)." AND (r.seller_inn IN ($slots) OR r.seller_inn IS NULL)",
@@ -226,8 +306,9 @@ function diadoc_rate_conflicting_originals(array $documents,array $directories):
         $reference=diadoc_rate_reference($candidate,isset($series[$number]));
         $referenceKey=$reference===null ? '' : $reference['number']."\0".$reference['date'];
         if (!isset($references[$referenceKey]) && !isset($targets[$seriesKey])) continue;
-        [, $seller]=diadoc_invoice_catalog_party($candidate,$directories,$boxes);
+        [$party,$seller]=diadoc_invoice_catalog_party($candidate,$directories,$boxes);
         if ($seller===null || !isset($inns[$seller])) continue;
+        $parties[$candidate['id']]=$party;
         if ($seller===DIADOC_RATE_MGS_INN && isset($targets[$seriesKey])) $copies[$seriesKey][$candidate['id']]??=$candidate;
         if ($referenceKey!=='') {
             $key=$seller."\0".$referenceKey;
@@ -235,26 +316,70 @@ function diadoc_rate_conflicting_originals(array $documents,array $directories):
         }
     }
 
-    $conflicts=$digests=[];
-    $digest=static function(array $row) use (&$digests): ?string {
-        $id=$row['id'];
-        if (!array_key_exists($id,$digests)) {
-            $original=diadoc_separate_register_original($row,DIADOC_PRESENTATION_WORKBOOK_BYTES);
-            $digests[$id]=$original===null ? null : diadoc_invoice_content_digest($original['bytes']);
-        }
-        return $digests[$id];
-    };
+    $resolved=$secondary=$preferredGroups=[];
     foreach ($targets as $key=>$rows) {
+        $versions=$rows+($copies[$key]??[]);
+        if (count($versions)<2) continue;
+        $inn=strstr($key,"\0",true);
+        $originals=[];
+        foreach ($versions as $id=>$row) {
+            $original=diadoc_separate_register_original($row,DIADOC_PRESENTATION_WORKBOOK_BYTES);
+            $originals[$id]=[
+                'digest'=>$original===null ? null : diadoc_invoice_content_digest($original['bytes']),
+                'identity'=>$original===null ? null : diadoc_rate_original_identity($row,$original,$inn),
+                'member'=>$original['member']??null,
+                'row'=>$row,
+            ];
+        }
+        $categories=array_intersect_key($parties,$versions);
+        $preferred=count($categories)===count($versions) && count(array_unique($categories))===1
+            && in_array(reset($categories),['carriers','terminals'],true)
+            ? diadoc_rate_equivalent_xml($originals) : null;
+        if ($preferred!==null) {
+            foreach (array_keys($versions) as $id) {
+                $preferredGroups[$id]=$id;
+                if ($id!==$preferred) $secondary[$id]=$id;
+            }
+        }
+        $resolved[]=[$rows,$originals,$preferred];
+    }
+
+    $active=[];
+    if ($preferredGroups) {
+        $slots=implode(',',array_fill(0,count($preferredGroups),'?'));
+        $exclusions=diadoc_invoice_exclusions();
+        foreach (wquery(diadoc_invoice_catalog_query(point:true,approval:true,visibility:true,manualAssignment:true)
+            ." AND d.id IN ($slots)",array_values($preferredGroups))->fetchAll() as $row) {
+            [$party]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
+            if (in_array($party,['carriers','terminals'],true) && empty($row['archive_pending'])
+                && !$row['revoked'] && !$row['review_revoked'] && !diadoc_invoice_catalog_matches_archive_version($row)) {
+                $active[$row['id']]=$party;
+            }
+        }
+    }
+
+    $used=diadoc_rate_originals_already_used(array_values($secondary));
+    $result=['conflicts'=>[],'aliases'=>[],'previews'=>[]];
+    foreach ($resolved as [$rows,$originals,$preferred]) {
+        $categories=array_intersect_key($active,$originals);
+        if ($preferred!==null && count($categories)===count($originals) && count(array_unique($categories))===1
+            && !array_intersect_key(array_diff_key($originals,[$preferred=>true]),$used)) {
+            foreach ($originals as $id=>$item) {
+                if ($id===$preferred) continue;
+                $result['aliases'][$id]=$preferred;
+                if ($item['identity']['format']==='pdf') $result['previews'][$preferred][]=$item;
+            }
+            continue;
+        }
         foreach ($rows as $id=>$row) {
-            foreach ($copies[$key]??[] as $copyId=>$candidate) {
-                if ($id===$copyId) continue;
-                $original=$digest($row);
-                if ($original===null || $original!==$digest($candidate)) {
-                    $conflicts[$id]=true;
+            $digest=$originals[$id]['digest'];
+            foreach ($originals as $copyId=>$item) {
+                if ($copyId!==$id && ($digest===null || $digest!==$item['digest'])) {
+                    $result['conflicts'][$id]=true;
                     break;
                 }
             }
         }
     }
-    return $conflicts;
+    return $result;
 }
