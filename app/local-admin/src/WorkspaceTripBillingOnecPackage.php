@@ -82,11 +82,27 @@ function trip_billing_package_upd(array $sale,string $ref,string $number,array $
             'НомерДокумента'=>$number,'ДатаДокумента'=>$sale['Date'],'НомераСтрок'=>'']]];
 }
 
+function trip_billing_package_display_number(string $number): string {
+    return preg_match('/^00БП-0*([1-9][0-9]*)$/uD',$number,$match) ? $match[1] : $number;
+}
+
 function trip_billing_package_copy(array $response,array $payload): array {
     $data=$response['data']??[];
     $version=trip_billing_onec_write_version($response);
-    $number=$data['Number']??null;
+    $rawNumber=$data['Number']??null;
+    // OData can return the UPD number with one padding space on the right.
+    // Keep the raw value in the document hash used for rollback.
+    $number=isset($payload['ДокументыОбОтгрузке']) && is_string($rawNumber) && str_ends_with($rawNumber,' ')
+        ? substr($rawNumber,0,-1) : $rawNumber;
     $immutable=array_diff_key($payload,['Posted'=>true,'ЭтоУниверсальныйДокумент'=>true]);
+    $shipmentNumber=$immutable['ДокументыОбОтгрузке'][0]['НомерДокумента']??null;
+    if (is_string($shipmentNumber)) {
+        // 1C may store the printed number of the linked realization in this field.
+        $printed=trip_billing_package_display_number($shipmentNumber);
+        if (($data['ДокументыОбОтгрузке'][0]['НомерДокумента']??null)===$printed) {
+            $immutable['ДокументыОбОтгрузке'][0]['НомерДокумента']=$printed;
+        }
+    }
     if ($response['http']!==200 || $version===null || ($data['DataVersion']??null)!==$version
         || ($data['DeletionMark']??null)!==false || !is_bool($data['Posted']??null)
         || !is_string($number) || !preg_match('/^[0-9A-Za-zА-Яа-яЁё._-]{1,60}$/Du',$number)
@@ -120,9 +136,9 @@ function trip_billing_package_create(array &$doc,string $url,string $collection,
         }
         $read=$request('GET',$url);
     }
-    $data=$read['data']??[];
     $proof=trip_billing_package_copy($read,$payload);
-    if (empty($doc['createAttempt']) || $proof['posted'] || !trip_billing_onec_snapshot_matches($data,$payload)
+    if (empty($doc['createAttempt']) || $proof['posted']
+        || (isset($payload['ЭтоУниверсальныйДокумент']) && $proof['universal']!==$payload['ЭтоУниверсальныйДокумент'])
         || (isset($doc['created']) && $proof!==$doc['created'])) {
         throw trip_billing_package_error('Документ 1С отличается от исходной заявки. Проверьте комплект.');
     }
