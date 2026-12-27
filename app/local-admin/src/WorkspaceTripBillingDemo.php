@@ -101,6 +101,7 @@ function trip_billing_onec_http(
             return strlen($chunk);
         },
     ];
+    if (isset($mode['caFile'])) $options[CURLOPT_CAINFO]=$mode['caFile'];
     if (PHP_OS_FAMILY==='Windows' && defined('CURLSSLOPT_NATIVE_CA')) $options[CURLOPT_SSL_OPTIONS]=CURLSSLOPT_NATIVE_CA;
     if ($payload!==null) {
         $headers[]='Content-Type: application/json; charset=utf-8';
@@ -266,13 +267,24 @@ function trip_billing_demo_diadoc_attachment(array $draft,string $filename): ?st
     return count($entities)===1 && is_string($id) && $id!=='' ? $id : null;
 }
 
+function trip_billing_diadoc_snapshot_box(array $snapshot): ?string {
+    if (!array_intersect_key($snapshot,['fromBox'=>true,'recipientBox'=>true,'grounds'=>true])) {
+        return onec_data_guid($snapshot['box']??null);
+    }
+    if (array_key_exists('box',$snapshot)) return null;
+    $box=onec_data_guid($snapshot['fromBox']??null);
+    $recipient=$snapshot['recipientBox']??null;
+    return $box!==null && is_string($recipient) && integration_diadoc_id($recipient)===$recipient
+        && integration_diadoc_id($box)!==$recipient ? $box : null;
+}
+
 function trip_billing_demo_diadoc_pdf_ready(array $record,array $details): bool {
     $source=trip_billing_unnumbered($record)
         ? $record['onec_number']===null && $record['onec_id']===null
         : $record['onec_status']==='saved' && !empty($record['onec_number']);
     return $source && $record['diadoc_status']==='saved' && empty($details['rollback'])
         && onec_data_guid($record['diadoc_id'])!==null
-        && onec_data_guid($details['demoDraft']['box']??null)!==null
+        && trip_billing_diadoc_snapshot_box($details['demoDraft']??[])!==null
         && preg_match('/^[a-f0-9]{64}$/D',(string)($details['demoDraft']['sha256']??''))===1;
 }
 
@@ -282,13 +294,13 @@ function trip_billing_demo_diadoc_pdf(array $record): array {
     if (!trip_billing_demo_diadoc_pdf_ready($record,$details)) {
         throw new ApiError('not_found',$unavailable,404);
     }
-    $box=$details['demoDraft']['box'];
+    $box=trip_billing_diadoc_snapshot_box($details['demoDraft']);
     $query=['boxId'=>$box,'messageId'=>$record['diadoc_id']];
     $name=trip_billing_demo_diadoc_filename($record['onec_number']??'');
     try {
         $access=integration_diadoc_access(true);
         $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
-        if (!trip_billing_demo_diadoc_clean_draft($draft,$box) || !empty($draft['DraftIsRecycled'])) {
+        if (!trip_billing_demo_diadoc_clean_draft($draft,$box,$details['demoDraft']['recipientBox']??null) || !empty($draft['DraftIsRecycled'])) {
             throw new ApiError('not_found',$unavailable,404);
         }
         $entityId=trip_billing_demo_diadoc_attachment($draft,$name);
@@ -305,10 +317,15 @@ function trip_billing_demo_diadoc_pdf(array $record): array {
     return [$name,$pdf];
 }
 
-function trip_billing_demo_diadoc_clean_draft(array $draft,string $box): bool {
-    return ($draft['IsDraft']??false)===true && empty($draft['DraftIsTransformedToMessageIdList'])
-        && empty($draft['DraftIsTransformedToMessageId']) && empty($draft['ToBoxId'])
-        && integration_diadoc_id($draft['FromBoxId']??null)===integration_diadoc_id($box);
+function trip_billing_demo_diadoc_clean_draft(array $draft,string $box,mixed $recipient=null): bool {
+    $sender=integration_diadoc_id($box);
+    $expected=integration_diadoc_id($recipient);
+    $to=$draft['ToBoxId']??'';
+    $sameRecipient=$recipient===null ? $to===''
+        : $expected!==null && $expected!==$sender && integration_diadoc_id($to)===$expected;
+    return $sender!==null && $sameRecipient && ($draft['IsDraft']??false)===true
+        && empty($draft['DraftIsTransformedToMessageIdList']) && empty($draft['DraftIsTransformedToMessageId'])
+        && integration_diadoc_id($draft['FromBoxId']??null)===$sender;
 }
 
 function trip_billing_remove_diadoc_draft(?string $ref,?string $box,?array $pair=null): void {
@@ -317,7 +334,8 @@ function trip_billing_remove_diadoc_draft(?string $ref,?string $box,?array $pair
     $access=integration_diadoc_access(true);
     $query=['boxId'=>$box,'messageId'=>$ref];
     $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
-    if (trip_billing_demo_diadoc_clean_draft($draft,$box)) {
+    $recipient=$pair['recipientBox']??null;
+    if (trip_billing_demo_diadoc_clean_draft($draft,$box,$recipient)) {
         if (empty($draft['DraftIsRecycled'])) {
             if ($pair!==null && !trip_billing_check_pair($access,$query,$draft,$pair)) {
                 throw new ApiError('billing_rollback','Счёт или УПД изменились в Диадоке. Сверьте черновик.',409);
@@ -326,7 +344,7 @@ function trip_billing_remove_diadoc_draft(?string $ref,?string $box,?array $pair
             integration_diadoc_http($url,['Authorization: Bearer '.$access,'Accept: application/json'],'');
             $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
         }
-        if (trip_billing_demo_diadoc_clean_draft($draft,$box) && ($draft['DraftIsRecycled']??false)===true) return;
+        if (trip_billing_demo_diadoc_clean_draft($draft,$box,$recipient) && ($draft['DraftIsRecycled']??false)===true) return;
     }
     throw new ApiError('billing_rollback','Диадок не подтвердил удаление исходного неотправленного черновика.',409);
 }

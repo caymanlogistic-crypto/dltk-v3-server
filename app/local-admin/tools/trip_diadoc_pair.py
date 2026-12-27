@@ -112,6 +112,7 @@ def _linked_files(invoice, number, pdf, xml):
         "FileName": f"Счет №{number} от {day}.pdf", "DocumentNumber": number, "DocumentDate": day,
         "TotalSum": str(Decimal(invoice["gross"]) / 100),
         "TotalVat": str(Decimal(sum(invoice["taxes"].values())) / 100), "CurrencyCode": "643",
+        "Grounds": f"Договор №{invoice['contractNumber']} от {invoice['contractDate']}",
     }
     if number is None:
         fields["DocumentNumber"] = UNNUMBERED_LABEL

@@ -194,8 +194,11 @@ class ContractExport(unittest.TestCase):
         fields = {m["Key"]: m["Value"] for m in bill["Metadata"]}
         self.assertEqual(fields["DocumentNumber"], "б/н")
         self.assertEqual(fields["FileName"], "Счёт.pdf")
+        self.assertEqual(fields["Grounds"], "Договор №TEST/1 от 02.01.2026")
         title = ET.fromstring(b64decode(upd["SignedContent"]["Content"]))
         self.assertEqual(title.find(".//СвСчФакт").get("НомерДок"), fields["DocumentNumber"])
+        self.assertEqual(title.find(".//ОснПер").attrib, dict(
+            РеквНаимДок="Договор", РеквНомерДок="TEST/1", РеквДатаДок="02.01.2026"))
 
 
 if __name__ == "__main__":

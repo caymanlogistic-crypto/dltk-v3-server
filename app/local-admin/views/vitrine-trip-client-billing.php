@@ -194,10 +194,13 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
         <progress value="0" max="2" aria-label="Ход операции"></progress>
         <output data-billing-elapsed aria-label="Прошло времени"></output>
       </div>
-      <div class="vitrine-client-relations-scroll" tabindex="0" role="region" aria-label="Строки счёта">
+      <div class="vitrine-client-relations-scroll" tabindex="0" role="region" aria-label="Строки счёта" data-billing-lines-scroll>
         <table class="vitrine-service-rates" aria-label="Услуги счёта">
-          <colgroup><col class="vitrine-service-rate-column" data-billing-selection-column hidden><col><col class="vitrine-service-rate-column"><col class="vitrine-service-rate-column">
-            <col class="vitrine-service-amount-column"><col class="vitrine-service-rate-column"><col class="vitrine-service-amount-column"></colgroup>
+          <colgroup>
+            <col data-billing-selection-column hidden><col><col class="vitrine-billing-source-column">
+            <col class="vitrine-service-rate-column"><col class="vitrine-service-amount-column">
+            <col class="vitrine-service-rate-column"><col class="vitrine-service-amount-column">
+          </colgroup>
           <thead><tr>
             <th scope="col" data-billing-selection-column hidden>В счёт</th>
             <?php foreach (['Услуга','Рейсы-источники','Количество','Цена без НДС','НДС','Сумма'] as $label): ?>

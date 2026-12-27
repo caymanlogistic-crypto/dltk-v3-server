@@ -1328,7 +1328,7 @@ function trip_billing_demo_rollback(array $client,int $id,array $input,string $p
             trip_billing_require_source($details);
             trip_billing_require_conditional_rollback($record,trip_billing_onec_route()['mode']['url']);
         }
-        $box=$details['demoDraft']['box']??null;
+        $box=trip_billing_diadoc_snapshot_box($details['demoDraft']??[]);
         if ($provider==='diadoc' && $record['diadoc_id']!==null
             && $box!==strtolower(runtime_config()['TRIP_BILLING_DIADOC_BOX_ID'])) {
             throw new ApiError('billing_rollback','Для отмены нужен исходный ящик Диадока.',409);

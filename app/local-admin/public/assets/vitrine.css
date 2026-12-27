@@ -4265,9 +4265,63 @@ input[type=color].field-input{width:50px;height:32px;padding:2px}
   margin-inline-start:auto;
 }
 .vitrine-trip-services-dialog .vitrine-services-footer-actions .btn { min-block-size:30px; }
+#trip-client-billing-dialog {
+  --billing-selection-width:60px;
+  box-sizing:border-box;
+  width:min(1200px,calc(100vw - 24px));
+}
+#trip-client-billing-dialog .modal-body > .vitrine-invoice-party-fields { padding-inline:0; }
+#trip-client-billing-dialog [data-billing-lines-scroll] {
+  max-block-size:min(50dvh,480px);
+  scroll-padding-block-start:2.5rem;
+}
+#trip-client-billing-dialog [data-billing-lines-scroll]:focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:-2px;
+}
+#trip-client-billing-dialog .vitrine-service-rates { min-inline-size:760px; }
+#trip-client-billing-dialog .vitrine-service-rates :is(th,td) { padding:5px 8px; }
+#trip-client-billing-dialog .vitrine-service-rates thead {
+  position:sticky;
+  inset-block-start:0;
+  z-index:1;
+}
+#trip-client-billing-dialog .vitrine-service-rates tbody th { background:var(--surface-muted); }
+#trip-client-billing-dialog .vitrine-service-rates tbody th:has(.ui-checkbox) { padding-inline-start:0; }
+#trip-client-billing-dialog .vitrine-service-rates .checkbox-inline:has(.ui-checkbox) {
+  display:grid;
+  grid-template-columns:var(--billing-selection-width) minmax(0,1fr);
+  gap:8px;
+  white-space:normal;
+}
+#trip-client-billing-dialog .vitrine-service-rates .checkbox-inline .ui-checkbox { justify-self:center; }
+#trip-client-billing-dialog .vitrine-service-rates .ui-checkbox:focus-visible {
+  outline:2px solid var(--accent) !important;
+  outline-offset:2px;
+}
+#trip-client-billing-dialog col[data-billing-selection-column] { width:var(--billing-selection-width); }
+#trip-client-billing-dialog .vitrine-billing-source-column { width:124px; }
+#trip-client-billing-dialog .vitrine-service-amount-column { width:114px; }
+#trip-client-billing-dialog :is(th[data-billing-selection-column],td:nth-last-child(7)) { text-align:center; }
+#trip-client-billing-dialog .vitrine-service-rates :is(th[scope="col"],td):nth-last-child(-n+4),
+#trip-client-billing-dialog input:is([data-billing-field="quantity"],[data-billing-field="price"]) {
+  text-align:end;
+  font-variant-numeric:tabular-nums;
+}
+#trip-client-billing-dialog .vitrine-service-rates :is(th[scope="col"],td):nth-last-child(2) { text-align:center; }
+#trip-client-billing-dialog textarea[data-billing-field="text"] {
+  block-size:auto;
+  min-block-size:calc(2lh + 10px);
+  max-block-size:12lh;
+  padding-block:4px;
+  line-height:1.4;
+  field-sizing:content;
+  resize:vertical;
+}
+#trip-client-billing-dialog .vitrine-services-footer-actions { flex-wrap:wrap; }
+#trip-client-billing-dialog [data-billing-totals] { font-variant-numeric:tabular-nums; }
 #trip-client-billing-dialog [data-billing-result-actions] {
   margin-inline-start:0;
-  flex-wrap:wrap;
 }
 #trip-client-billing-dialog [data-billing-diadoc-pdf] {
   padding-inline:13px;
