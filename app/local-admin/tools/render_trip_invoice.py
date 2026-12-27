@@ -280,12 +280,15 @@ if __name__ == "__main__":
     invoice = json.load(sys.stdin.buffer)
     if sys.argv[3:] == ["--draft-pair"]:
         from io import BytesIO
-        from trip_diadoc_pair import unnumbered_attachments
+        from trip_diadoc_pair import pair_attachments, unnumbered_attachments
 
         exchange = invoice.pop("exchange")
-        output = BytesIO()
-        render(invoice, output)
-        documents = unnumbered_attachments(invoice, exchange, output.getvalue())
+        if invoice.get("unnumbered") is True:
+            output = BytesIO()
+            render(invoice, output)
+            documents = unnumbered_attachments(invoice, exchange, output.getvalue())
+        else:
+            documents = pair_attachments(invoice, exchange)
         sys.stdout.buffer.write(json.dumps(documents, ensure_ascii=False).encode("utf-8"))
     else:
         render(invoice, sys.stdout.buffer)
