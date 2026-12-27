@@ -119,6 +119,7 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
     $archived=$archivedRead ? " AND (($current) OR archive_mark.`key` IS NOT NULL)" : '';
     $columns=$idsOnly ? 'd.id' : "d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,
         NULLIF(d.payload->>'$.DocumentDate','null') AS provider_document_date,
+        d.payload->>'$.DeliveryTimestampTicks' AS delivery_ticks,
         COALESCE(NULLIF(r.invoice_title,''),NULLIF(d.payload->>'$.Title','null'),'') AS title,
         NULLIF(d.payload->>'$.Title','null') AS provider_title,
         NULLIF(d.payload->>'$.CounteragentName','null') AS sender_name,
@@ -373,7 +374,7 @@ function diadoc_invoice_carrier_trip_review_reason(array $reading): ?string {
     return null;
 }
 
-function diadoc_invoice_catalog_prefer_xml(array $selected,string $bucket,array $directories,array $aliases,string $search): array {
+function diadoc_invoice_catalog_prefer_latest(array $selected,string $bucket,array $directories,array $aliases,string $search): array {
     if (!$aliases) return $selected;
     $selectedIds=array_fill_keys(array_column(array_column($selected,0),'id'),true);
     $result=[];
@@ -392,8 +393,8 @@ function diadoc_invoice_catalog_prefer_xml(array $selected,string $bucket,array 
                 continue;
             }
             $primaryTitle=implode(' ',[$row['title'],$row['provider_title'],$row['document_number'],$name,$inn]);
-            // Search by the PDF's label should still find the XML. When the XML
-            // itself matches, it stays on its own page and is not repeated here.
+            // Searching for an earlier title may still find the active version.
+            // A match on the active title stays on its own page.
             if (!str_contains(diadoc_invoice_catalog_search($primaryTitle),$search)
                 && !$row['review_revoked'] && !$row['revoked']
                 && !diadoc_invoice_approval_current($row,$bucket,$inn)) {
@@ -787,7 +788,7 @@ function diadoc_invoice_catalog_rows(string $bucket,array $query,array $director
     } while (count($rows)===$chunk);
     if ($byCarrier) [$selected,$nextBefore]=diadoc_invoice_catalog_carrier_page($selected,$before);
     $allowTransfer=$registry && !$showHidden && !$overview && $bucket!=='unclassified';
-    $transferConflicts=[];
+    $transferConflicts=$versions=[];
     if ($allowTransfer) {
         $sources=[];
         foreach ($selected as [$row,$inn]) {
@@ -798,7 +799,8 @@ function diadoc_invoice_catalog_rows(string $bucket,array $query,array $director
         }
         $originals=diadoc_rate_original_selection($sources,$directories);
         $transferConflicts=$originals['conflicts'];
-        $selected=diadoc_invoice_catalog_prefer_xml($selected,$bucket,$directories,$originals['aliases'],$search);
+        $versions=$originals['versions'];
+        $selected=diadoc_invoice_catalog_prefer_latest($selected,$bucket,$directories,$originals['aliases'],$search);
     }
     if ($overview) {
         $allowRecall=$sent && $registry && diadoc_invoice_recall_enabled();
@@ -831,6 +833,10 @@ function diadoc_invoice_catalog_rows(string $bucket,array $query,array $director
     }
     $documents=diadoc_invoice_list_document_statuses($documents,$selected);
     diadoc_invoice_list_amounts($documents,$selected,$directories);
+    foreach ($documents as &$document) {
+        if (isset($versions[$document['id']])) $document['invoiceVersion']=$versions[$document['id']];
+    }
+    unset($document);
     $result=['documents'=>$documents,
         'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'sentCount'=>$sentCount,'hasHidden'=>$hasHidden];
     if ($monitor) $result['monitorVersion']=1;
@@ -925,7 +931,7 @@ function diadoc_invoice_catalog_find(int $id,string $bucket,array $directories,b
     if ($lock && !$workingInbox && $registry && $inn!==null) {
         $originals=diadoc_rate_original_selection([[$row,$inn]],$directories);
         if (isset($originals['aliases'][$id])) {
-            throw new ApiError('invoice_use_xml','Для передачи счёта откройте его оригинал XML.',409,
+            throw new ApiError('invoice_use_latest','Откройте последнюю версию счёта для передачи в работу.',409,
                 ['document'=>$originals['aliases'][$id]]);
         }
     }
@@ -957,10 +963,10 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
         $originals=diadoc_rate_original_selection([[$row,$inn]],$directories);
         foreach ($originals['previews'][$id]??[] as $copy) {
             if ($copy['member']===null) continue;
-            $pdf=$copy['row'];
-            $item['previews'][]=['name'=>'Копия счёта','original'=>false,'format'=>'pdf',
+            $previous=$copy['row'];
+            $item['previews'][]=['name'=>'Предыдущая версия счёта','original'=>false,'format'=>$copy['identity']['format'],
                 'previewUrl'=>app_url_path('/api/diadoc-invoices?'.http_build_query([
-                    'tab'=>$bucket,$key=>$pdf['id'],'preview'=>$copy['member'],'version'=>$pdf['archive_version'],
+                    'tab'=>$bucket,$key=>$previous['id'],'preview'=>$copy['member'],'version'=>$previous['archive_version'],
                 ]))];
         }
     }

@@ -189,17 +189,7 @@ function diadoc_rate_original_identity(array $row,array $original,string $inn): 
     $format=strtolower(pathinfo($original['name']??'',PATHINFO_EXTENSION));
     $bytes=$original['bytes'];
     if ($format==='xml' && is_string($bytes)) {
-        require_once __DIR__.'/WorkspaceDiadocCommerceMl.php';
-        $xml=new DOMDocument();
-        if (!@$xml->loadXML($bytes,LIBXML_NONET) || ($invoice=diadoc_commerceml_invoice($xml))===null) return null;
-        $xpath=diadoc_commerceml_xpath($xml);
-        if (diadoc_commerceml_invoice_reference($invoice)!==$reference
-            || diadoc_commerceml_party_inns($invoice,'Продавец')!==[$inn]
-            || diadoc_rate_currency_value(diadoc_commerceml_value($xpath,'c:Валюта',$invoice))!==true) return null;
-        $buyers=diadoc_commerceml_party_inns($invoice,'Покупатель');
-        $total=diadoc_invoice_register_minor(diadoc_commerceml_value($xpath,'c:Сумма',$invoice));
-        return count($buyers)===1 && $total!==null && $total>0
-            ? ['format'=>'xml','proof'=>$reference+['buyer'=>$buyers[0],'total'=>$total]] : null;
+        return diadoc_rate_xml_original_identity($bytes,$reference,$inn);
     }
     if ($format!=='pdf' || !$bytes instanceof DiadocPdfReading || !$bytes->valid()) return null;
 
@@ -228,18 +218,93 @@ function diadoc_rate_original_identity(array $row,array $original,string $inn): 
     return $identity===null ? null : ['format'=>'pdf','proof'=>$identity];
 }
 
-function diadoc_rate_equivalent_xml(array $originals): ?int {
-    $xmlVersions=[];
-    $proof=null;
-    $hasPdf=false;
-    foreach ($originals as $id=>$item) {
-        $identity=$item['identity'];
-        if ($identity===null || ($proof!==null && $identity['proof']!==$proof)) return null;
-        $proof=$identity['proof'];
-        if ($identity['format']==='xml') $xmlVersions[$item['digest']][$id]=(int)$id;
-        else $hasPdf=true;
+function diadoc_rate_xml_original_identity(string $bytes,array $reference,string $inn): ?array {
+    if (strlen($bytes)>DIADOC_PRESENTATION_XML_BYTES) return null;
+    $invoice=diadoc_invoice_presentation_xml($bytes);
+    if ($invoice===null || diadoc_rate_currency_xml($invoice)!==true) return null;
+    if ($invoice->namespaceURI===DIADOC_COMMERCEML_NAMESPACE) {
+        if (diadoc_commerceml_invoice_reference($invoice)!==$reference
+            || diadoc_commerceml_party_inns($invoice,'Продавец')!==[$inn]) return null;
+        $buyers=diadoc_commerceml_party_inns($invoice,'Покупатель');
+        $buyer=count($buyers)===1 ? $buyers[0] : null;
+        $total=diadoc_invoice_register_minor(diadoc_commerceml_value(diadoc_commerceml_xpath($invoice->ownerDocument),'c:Сумма',$invoice));
+    } else {
+        $xpath=new DOMXPath($invoice->ownerDocument);
+        $formal=$xpath->query('/*[local-name()="Файл"]/*[local-name()="Документ" and @*[local-name()="КНД"]="1110379"]/*[local-name()="СодСч"]');
+        if ($invoice->namespaceURI!==null || $formal->length!==1 || !$formal->item(0)->isSameNode($invoice)
+            || mb_strtoupper(trim($invoice->getAttribute('НомерДок')))!==$reference['number']
+            || workspace_carrier_register_date($invoice->getAttribute('ДатаДок'))!==$reference['date']) return null;
+        $partyInn=static function(string $role) use ($xpath,$invoice): ?string {
+            $nodes=$xpath->query('./*[local-name()="'.$role.'"]/*[local-name()="ИдСв"]/*'
+                .'/@*[local-name()="ИННЮЛ" or local-name()="ИННФЛ"]',$invoice);
+            return $nodes->length===1 ? diadoc_original_invoice_inn($nodes->item(0)->nodeValue) : null;
+        };
+        if ($partyInn('СвПрод')!==$inn) return null;
+        $buyer=$partyInn('СвПокуп');
+        $amounts=$xpath->query('./*[local-name()="ВсегоОпл"]/@*[local-name()="СтТовУчНалВсего"]',$invoice);
+        $total=$amounts->length===1 ? diadoc_invoice_register_minor($amounts->item(0)->nodeValue) : null;
     }
-    return $hasPdf && count($xmlVersions)===1 ? min(reset($xmlVersions)) : null;
+    return $buyer!==null && $total!==null && $total>0
+        ? ['format'=>'xml','proof'=>$reference+['buyer'=>$buyer,'total'=>$total]] : null;
+}
+
+function diadoc_rate_original_received_ticks(array $row): ?int {
+    $ticks=filter_var($row['delivery_ticks']??null,FILTER_VALIDATE_INT);
+    return $ticks!==false && $ticks>621355968000000000 ? $ticks : null;
+}
+
+function diadoc_rate_original_version_order(array $originals): array {
+    $identity=null;
+    $ranks=[];
+    foreach ($originals as $id=>$item) {
+        $proof=$item['identity']['proof']??null;
+        $ticks=$item['received'];
+        if ($proof===null || $ticks===null) return [];
+        unset($proof['total']);
+        if ($identity!==null && $identity!==$proof) return [];
+        $identity=$proof;
+        $ranks[$id]=[$ticks,$item['member']??-1,-$id];
+    }
+    arsort($ranks);
+    $order=array_keys($ranks);
+    if (count($order)<2) return [];
+    $latest=$order[0];
+    foreach (array_slice($order,1) as $id) {
+        if ($ranks[$id][0]!==$ranks[$latest][0]) break;
+        $candidate=$originals[$id];
+        $current=$originals[$latest];
+        // A message delivers all its attachments at once. Only use the archive
+        // order for copies with the same total in that exact message.
+        if (($current['member']??-1)<=($candidate['member']??-1) || ($candidate['member']??-1)<0
+            || $candidate['identity']['proof']['total']!==$current['identity']['proof']['total']) return [];
+        foreach (['box_id','message_id','archive_version'] as $field) {
+            if (empty($current['row'][$field]) || $current['row'][$field]!==($candidate['row'][$field]??null)) return [];
+        }
+    }
+    return $order;
+}
+
+function diadoc_rate_original_version_note(array $originals,array $order): array {
+    $latest=$originals[$order[0]];
+    $previous=$originals[$order[1]];
+    $earlier=[];
+    foreach (array_slice($order,1) as $id) {
+        $candidate=$originals[$id];
+        if ($candidate['received']!==$previous['received']) break;
+        $earlier[]=$candidate;
+    }
+    $totals=array_unique(array_map(static fn(array $item): int=>$item['identity']['proof']['total'],$earlier));
+    $digests=array_unique(array_column($earlier,'digest'));
+    $received=(new DateTimeImmutable('@'.(intdiv($latest['received'],10000000)-62135596800)))
+        ->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i');
+    return [
+        'received'=>$received,
+        'previousMinor'=>count($totals)===1 ? reset($totals) : null,
+        'currentMinor'=>$latest['identity']['proof']['total'],
+        'sameFile'=>$digests===[$latest['digest']],
+        'sameArrival'=>$previous['received']===$latest['received']
+            && $previous['row']['message_id']===$latest['row']['message_id'],
+    ];
 }
 
 function diadoc_rate_originals_already_used(array $ids): array {
@@ -274,7 +339,7 @@ function diadoc_rate_original_groups(array $documents,array $directories): array
             $series[$reference['number']]=$reference['number'];
         }
     }
-    if (!$targets) return ['conflicts'=>[],'aliases'=>[],'previews'=>[]];
+    if (!$targets) return ['conflicts'=>[],'aliases'=>[],'previews'=>[],'versions'=>[]];
 
     if ($series) {
         // A newly mirrored copy may have no current recognition row yet.
@@ -316,10 +381,11 @@ function diadoc_rate_original_groups(array $documents,array $directories): array
         }
     }
 
-    $resolved=$secondary=$preferredGroups=[];
+    $resolved=$groupIds=$preferredGroups=[];
     foreach ($targets as $key=>$rows) {
         $versions=$rows+($copies[$key]??[]);
         if (count($versions)<2) continue;
+        $groupIds+=array_fill_keys(array_keys($versions),true);
         $inn=strstr($key,"\0",true);
         $originals=[];
         foreach ($versions as $id=>$row) {
@@ -328,20 +394,21 @@ function diadoc_rate_original_groups(array $documents,array $directories): array
                 'digest'=>$original===null ? null : diadoc_invoice_content_digest($original['bytes']),
                 'identity'=>$original===null ? null : diadoc_rate_original_identity($row,$original,$inn),
                 'member'=>$original['member']??null,
+                'received'=>diadoc_rate_original_received_ticks($row),
                 'row'=>$row,
             ];
         }
         $categories=array_intersect_key($parties,$versions);
-        $preferred=count($categories)===count($versions) && count(array_unique($categories))===1
+        $order=count($categories)===count($versions) && count(array_unique($categories))===1
             && in_array(reset($categories),['carriers','terminals'],true)
-            ? diadoc_rate_equivalent_xml($originals) : null;
+            ? diadoc_rate_original_version_order($originals) : [];
+        $preferred=$order[0]??null;
         if ($preferred!==null) {
             foreach (array_keys($versions) as $id) {
                 $preferredGroups[$id]=$id;
-                if ($id!==$preferred) $secondary[$id]=$id;
             }
         }
-        $resolved[]=[$rows,$originals,$preferred];
+        $resolved[]=[$rows,$originals,$order];
     }
 
     $active=[];
@@ -358,27 +425,24 @@ function diadoc_rate_original_groups(array $documents,array $directories): array
         }
     }
 
-    $used=diadoc_rate_originals_already_used(array_values($secondary));
-    $result=['conflicts'=>[],'aliases'=>[],'previews'=>[]];
-    foreach ($resolved as [$rows,$originals,$preferred]) {
+    $used=diadoc_rate_originals_already_used(array_keys($groupIds));
+    $result=['conflicts'=>[],'aliases'=>[],'previews'=>[],'versions'=>[]];
+    foreach ($resolved as [$rows,$originals,$order]) {
+        $preferred=$order[0]??null;
         $categories=array_intersect_key($active,$originals);
         if ($preferred!==null && count($categories)===count($originals) && count(array_unique($categories))===1
             && !array_intersect_key(array_diff_key($originals,[$preferred=>true]),$used)) {
-            foreach ($originals as $id=>$item) {
-                if ($id===$preferred) continue;
+            $result['versions'][$preferred]=diadoc_rate_original_version_note($originals,$order);
+            foreach (array_slice($order,1) as $id) {
                 $result['aliases'][$id]=$preferred;
-                if ($item['identity']['format']==='pdf') $result['previews'][$preferred][]=$item;
+                $result['previews'][$preferred][]=$originals[$id];
             }
             continue;
         }
-        foreach ($rows as $id=>$row) {
-            $digest=$originals[$id]['digest'];
-            foreach ($originals as $copyId=>$item) {
-                if ($copyId!==$id && ($digest===null || $digest!==$item['digest'])) {
-                    $result['conflicts'][$id]=true;
-                    break;
-                }
-            }
+        // A group without a proven current version must not create another
+        // transfer. Any earlier transfer keeps its existing workflow.
+        foreach (array_keys($rows) as $id) {
+            if (!isset($used[$id])) $result['conflicts'][$id]=true;
         }
     }
     return $result;
