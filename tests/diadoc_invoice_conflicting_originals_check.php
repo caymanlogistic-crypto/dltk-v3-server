@@ -7,7 +7,17 @@ require_once __DIR__.'/../app/local-admin/src/WorkspaceDiadocInvoiceMonitor.php'
 const DIADOC_PRESENTATION_WORKBOOK_BYTES=1024;
 
 function diadoc_rate_reference(array $row,bool $checkTerminalSeries=true): ?array { return $row['reference']; }
-function diadoc_invoice_catalog_query(bool $point=false): string { return 'ROW_CANDIDATES'; }
+function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,bool $visibility=false,
+    bool $manualAssignment=false): string {
+    return $approval ? 'ROW_DECISIONS' : 'ROW_CANDIDATES';
+}
+function diadoc_invoice_exclusions(): array { return []; }
+function diadoc_invoice_catalog_decision(array $row,array $directories,array &$boxes,array $exclusions): array {
+    return diadoc_invoice_catalog_party($row,$directories,$boxes);
+}
+function diadoc_invoice_approval_current(array $row,string $bucket,?string $inn): bool {
+    return in_array($row['id'],$GLOBALS['currentApprovals'],true);
+}
 function diadoc_invoice_catalog_party(array $row,array $directories,array &$boxes): array {
     return ['carriers',$row['resolvedSeller']??$row['seller_inn']];
 }
@@ -27,9 +37,19 @@ function wquery(string $sql,array $parameters): object {
             public function fetchAll(): array { return $GLOBALS['candidates']; }
         };
     }
-    if (str_starts_with($sql,'SELECT document_id FROM diadoc_invoice_approvals')) {
+    if (str_starts_with($sql,'ROW_DECISIONS')) {
+        return new class($parameters) {
+            public function __construct(private array $ids) {}
+            public function fetchAll(): array {
+                return array_filter($GLOBALS['candidates'],fn(array $row): bool=>in_array($row['id'],$this->ids,true));
+            }
+        };
+    }
+    if (str_starts_with($sql,'SELECT document_id, 0 AS protects_version FROM diadoc_invoice_approvals')) {
         return new class {
-            public function fetchAll(int $mode=0): array { return $GLOBALS['usedOriginals']; }
+            public function fetchAll(): array {
+                return array_map(static fn(int $id): array=>['document_id'=>$id,'protects_version'=>0],$GLOBALS['usedOriginals']);
+            }
         };
     }
     return new ArrayIterator($GLOBALS['unrecognizedSeries']);
@@ -53,16 +73,22 @@ $unrelated=original_invoice(30,'QA-unrelated','outside query');
 $unreadable=original_invoice(32,'QA-3',null);
 $known=original_invoice(31,'QA-3','original');
 $candidates=[$first,$second,$third,$sameBytes,$anotherSeller,$voided,$differentDate,$unrelated,$unreadable,$known];
-$requests=$archiveReads=$unrecognizedSeries=$usedOriginals=[];
+$requests=$archiveReads=$unrecognizedSeries=$usedOriginals=$currentApprovals=[];
 $page=[[$first,'1234567890'],[$third,'1234567890'],[$known,'1234567890']];
 $conflicts=diadoc_rate_conflicting_originals($page,[]);
 conflict_expect($conflicts===[10=>true,20=>true,31=>true],
     'Without the delivery order, matching bytes cannot be transferred as another invoice');
 conflict_expect(count($requests)===2 && $archiveReads===[10,11,20,21,31,32],
     'The list reads candidate and history batches and opens only matching archives');
-$usedOriginals=[20];
-conflict_expect(diadoc_rate_conflicting_originals([[$third,'1234567890'],[$sameBytes,'1234567890']],[])===[21=>true],
-    'An earlier transfer stays in its workflow while the unverified copy cannot transfer again');
+$usedOriginals=$currentApprovals=[20];
+$unordered=[[$third,'1234567890'],[$sameBytes,'1234567890']];
+conflict_expect(diadoc_rate_conflicting_originals($unordered,[])===[21=>true],
+    'A current approval stays valid while the unverified copy cannot transfer again');
+$currentApprovals=[];
+conflict_expect(diadoc_rate_conflicting_originals($unordered,[])===[20=>true,21=>true],
+    'A superseded approval must not exempt either unordered original from the transfer conflict');
+conflict_expect(diadoc_rate_conflicting_original($third,'1234567890',[]),
+    'A direct action on the stale approval also sees the transfer conflict');
 $usedOriginals=[];
 conflict_expect(diadoc_rate_conflicting_original($second,'1234567890',[]),
     'The card and submission block the other version with the same rule');
@@ -94,8 +120,27 @@ conflict_expect(diadoc_rate_original_version_order([10=>$firstPdf,11=>$different
     'Do not merge versions with different buyers');
 conflict_expect(diadoc_rate_original_version_order([10=>$firstPdf,11=>array_replace($lastPdf,['received'=>$firstPdf['received']])])===[],
     'Do not pick between different files with the same arrival time');
-conflict_expect(diadoc_rate_original_version_order([10=>$firstPdf,11=>array_replace($lastPdf,['received'=>null])])===[],
-    'Do not guess an unknown arrival time');
+$withoutDelivery=[10=>$firstPdf,11=>array_replace($lastPdf,['received'=>null])];
+$importOrder=diadoc_rate_original_version_order($withoutDelivery);
+conflict_expect($importOrder===[11,10],'A version missing delivery time can be selected by local insertion order');
+$importNote=diadoc_rate_original_version_note($withoutDelivery,$importOrder);
+conflict_expect($importNote['received']===null && !$importNote['sameArrival']
+    && $importNote['previousMinor']===5445000 && $importNote['currentMinor']===4695000,
+    'The fallback note compares the two newest local versions without presenting a provider delivery time');
+$bothWithoutDelivery=array_map(static fn(array $item): array=>array_replace($item,['received'=>null]),$withoutDelivery);
+conflict_expect(diadoc_rate_original_version_order($bothWithoutDelivery)===[11,10],
+    'Matching originals with no provider delivery times still have one current local version');
+$conflictingKnown=[10=>$firstPdf,11=>array_replace($lastPdf,['received'=>$firstPdf['received']])];
+conflict_expect(diadoc_rate_original_version_order($conflictingKnown+[9=>$bothWithoutDelivery[10]])===[],
+    'An undated copy cannot clear a simultaneous-arrival conflict in the known deliveries');
+$earlierTie=[11=>$firstPdf,12=>array_replace($lastPdf,['received'=>$firstPdf['received']])];
+$mixedOrder=$earlierTie+[9=>$bothWithoutDelivery[10],10=>$lastPdf];
+$mixedRanks=diadoc_rate_original_version_order($mixedOrder);
+$mixedNote=diadoc_rate_original_version_note($mixedOrder,$mixedRanks);
+conflict_expect($mixedRanks[0]===10 && $mixedNote['received']!==null,
+    'An undated copy does not promote an older known delivery that has a larger local ID');
+conflict_expect($mixedNote['previousMinor']===null,
+    'An undated copy does not invent a single amount for equally timed earlier versions');
 conflict_expect(diadoc_rate_original_version_order([10=>$firstPdf,11=>array_replace($lastPdf,['identity'=>null])])===[],
     'A missing PDF index is not evidence that the invoices have the same buyer');
 $message=['box_id'=>'box','message_id'=>'message','archive_version'=>'version'];
@@ -103,6 +148,10 @@ $attachment=array_replace($firstPdf,['member'=>7,'row'=>$message]);
 $laterAttachment=array_replace($attachment,['member'=>25,'digest'=>'different-print']);
 conflict_expect(diadoc_rate_original_version_order([10=>$attachment,11=>$laterAttachment])===[11,10],
     'Copies received in one message with equal totals follow archive attachment order');
+$withOlderUndatedCopy=[10=>$attachment,11=>$laterAttachment,9=>$bothWithoutDelivery[10]];
+$withOlderUndatedOrder=diadoc_rate_original_version_order($withOlderUndatedCopy);
+conflict_expect(diadoc_rate_original_version_note($withOlderUndatedCopy,$withOlderUndatedOrder)['sameArrival'],
+    'An undated earlier copy does not change the note for two known attachments in the same delivery');
 conflict_expect(diadoc_rate_original_version_order([10=>$attachment,11=>array_replace($laterAttachment,['identity'=>$lastPdf['identity']])])===[],
     'Equal arrival time does not select an arbitrary changed amount');
 conflict_expect(diadoc_rate_original_version_order([10=>$attachment,11=>array_replace($laterAttachment,['row'=>array_replace($message,['message_id'=>'other'])])])===[],

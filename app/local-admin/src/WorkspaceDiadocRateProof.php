@@ -256,19 +256,20 @@ function diadoc_rate_original_received_ticks(array $row): ?int {
 function diadoc_rate_original_version_order(array $originals): array {
     $identity=null;
     $ranks=[];
+    $untimed=[];
     foreach ($originals as $id=>$item) {
         $proof=$item['identity']['proof']??null;
-        $ticks=$item['received'];
-        if ($proof===null || $ticks===null) return [];
+        if ($proof===null) return [];
         unset($proof['total']);
         if ($identity!==null && $identity!==$proof) return [];
         $identity=$proof;
-        $ranks[$id]=[$ticks,$item['member']??-1,-$id];
+        if ($item['received']===null) $untimed[]=$id;
+        else $ranks[$id]=[$item['received'],$item['member']??-1,-$id];
     }
     arsort($ranks);
     $order=array_keys($ranks);
-    if (count($order)<2) return [];
-    $latest=$order[0];
+    if (count($originals)<2) return [];
+    $latest=$order[0]??null;
     foreach (array_slice($order,1) as $id) {
         if ($ranks[$id][0]!==$ranks[$latest][0]) break;
         $candidate=$originals[$id];
@@ -281,42 +282,65 @@ function diadoc_rate_original_version_order(array $originals): array {
             if (empty($current['row'][$field]) || $current['row'][$field]!==($candidate['row'][$field]??null)) return [];
         }
     }
-    return $order;
+    if (!$untimed) return $order;
+
+    // Insert untimed records by local import order while keeping verified deliveries in their order.
+    rsort($untimed,SORT_NUMERIC);
+    $merged=[];
+    $known=0;
+    foreach ($untimed as $id) {
+        while (isset($order[$known]) && $order[$known]>$id) {
+            $merged[]=$order[$known++];
+        }
+        $merged[]=$id;
+    }
+    return array_merge($merged,array_slice($order,$known));
 }
 
 function diadoc_rate_original_version_note(array $originals,array $order): array {
     $latest=$originals[$order[0]];
     $previous=$originals[$order[1]];
-    $earlier=[];
-    foreach (array_slice($order,1) as $id) {
-        $candidate=$originals[$id];
-        if ($candidate['received']!==$previous['received']) break;
-        $earlier[]=$candidate;
+    $earlier=[$previous];
+    if ($previous['received']!==null) {
+        foreach (array_slice($order,2) as $id) {
+            $candidate=$originals[$id];
+            if ($candidate['received']===null) continue;
+            if ($candidate['received']!==$previous['received']) break;
+            $earlier[]=$candidate;
+        }
     }
+    $received=$latest['received']===null ? null
+        : (new DateTimeImmutable('@'.(intdiv($latest['received'],10000000)-62135596800)))
+            ->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i');
     $totals=array_unique(array_map(static fn(array $item): int=>$item['identity']['proof']['total'],$earlier));
     $digests=array_unique(array_column($earlier,'digest'));
-    $received=(new DateTimeImmutable('@'.(intdiv($latest['received'],10000000)-62135596800)))
-        ->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y H:i');
     return [
         'received'=>$received,
         'previousMinor'=>count($totals)===1 ? reset($totals) : null,
         'currentMinor'=>$latest['identity']['proof']['total'],
         'sameFile'=>$digests===[$latest['digest']],
-        'sameArrival'=>$previous['received']===$latest['received']
+        'sameArrival'=>$latest['received']!==null && $previous['received']===$latest['received']
             && $previous['row']['message_id']===$latest['row']['message_id'],
     ];
 }
 
-function diadoc_rate_originals_already_used(array $ids): array {
+function diadoc_rate_original_work_history(array $ids): array {
     if (!$ids) return [];
     $slots=implode(',',array_fill(0,count($ids),'?'));
-    $tables=['diadoc_invoice_approvals'];
-    if (diadoc_invoice_workflow_storage_ready()) $tables[]='diadoc_invoice_workflow';
-    if (diadoc_rate_storage_ready()) $tables[]='diadoc_invoice_rate_postings';
-    $queries=array_map(static fn(string $table): string=>"SELECT document_id FROM $table WHERE document_id IN ($slots)",$tables);
+    $tables=['diadoc_invoice_approvals'=>0];
+    if (diadoc_invoice_workflow_storage_ready()) $tables['diadoc_invoice_workflow']=1;
+    if (diadoc_rate_storage_ready()) $tables['diadoc_invoice_rate_postings']=1;
+    $queries=[];
+    foreach ($tables as $table=>$protectsVersion) {
+        $queries[]="SELECT document_id, $protectsVersion AS protects_version FROM $table WHERE document_id IN ($slots)";
+    }
+    $history=[];
     $parameters=array_merge(...array_fill(0,count($tables),$ids));
-    $used=wquery(implode(' UNION ',$queries),$parameters)->fetchAll(PDO::FETCH_COLUMN);
-    return array_fill_keys($used,true);
+    foreach (wquery(implode(' UNION ', $queries),$parameters)->fetchAll() as $row) {
+        $id=$row['document_id'];
+        $history[$id]=!empty($history[$id]) || (bool)$row['protects_version'];
+    }
+    return $history;
 }
 
 function diadoc_rate_original_selection(array $documents,array $directories): array {
@@ -411,27 +435,36 @@ function diadoc_rate_original_groups(array $documents,array $directories): array
         $resolved[]=[$rows,$originals,$order];
     }
 
+    $history=diadoc_rate_original_work_history(array_keys($groupIds));
+    $protected=array_filter($history);
+    $approvalsToCheck=array_diff_key($history,$protected);
+    $decisionIds=array_keys($preferredGroups+$approvalsToCheck);
     $active=[];
-    if ($preferredGroups) {
-        $slots=implode(',',array_fill(0,count($preferredGroups),'?'));
+    if ($decisionIds) {
+        $slots=implode(',',array_fill(0,count($decisionIds),'?'));
         $exclusions=diadoc_invoice_exclusions();
         foreach (wquery(diadoc_invoice_catalog_query(point:true,approval:true,visibility:true,manualAssignment:true)
-            ." AND d.id IN ($slots)",array_values($preferredGroups))->fetchAll() as $row) {
-            [$party]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
-            if (in_array($party,['carriers','terminals'],true) && empty($row['archive_pending'])
-                && !$row['revoked'] && !$row['review_revoked'] && !diadoc_invoice_catalog_matches_archive_version($row)) {
-                $active[$row['id']]=$party;
+            ." AND d.id IN ($slots)",$decisionIds)->fetchAll() as $row) {
+            [$party,$seller]=diadoc_invoice_catalog_decision($row,$directories,$boxes,$exclusions);
+            $id=$row['id'];
+            // Only a current decision can exempt an ambiguous version from the conflict.
+            if (isset($approvalsToCheck[$id]) && diadoc_invoice_approval_current($row,$party,$seller)) {
+                $protected[$id]=true;
+            }
+            if (isset($preferredGroups[$id]) && in_array($party,['carriers','terminals'],true)
+                && empty($row['archive_pending']) && !$row['revoked'] && !$row['review_revoked']
+                && !diadoc_invoice_catalog_matches_archive_version($row)) {
+                $active[$id]=$party;
             }
         }
     }
 
-    $used=diadoc_rate_originals_already_used(array_keys($groupIds));
     $result=['conflicts'=>[],'aliases'=>[],'previews'=>[],'versions'=>[]];
     foreach ($resolved as [$rows,$originals,$order]) {
         $preferred=$order[0]??null;
         $categories=array_intersect_key($active,$originals);
         if ($preferred!==null && count($categories)===count($originals) && count(array_unique($categories))===1
-            && !array_intersect_key(array_diff_key($originals,[$preferred=>true]),$used)) {
+            && !array_intersect_key(array_diff_key($originals,[$preferred=>true]),$protected)) {
             $result['versions'][$preferred]=diadoc_rate_original_version_note($originals,$order);
             foreach (array_slice($order,1) as $id) {
                 $result['aliases'][$id]=$preferred;
@@ -442,7 +475,7 @@ function diadoc_rate_original_groups(array $documents,array $directories): array
         // A group without a proven current version must not create another
         // transfer. Any earlier transfer keeps its existing workflow.
         foreach (array_keys($rows) as $id) {
-            if (!isset($used[$id])) $result['conflicts'][$id]=true;
+            if (!isset($protected[$id])) $result['conflicts'][$id]=true;
         }
     }
     return $result;
