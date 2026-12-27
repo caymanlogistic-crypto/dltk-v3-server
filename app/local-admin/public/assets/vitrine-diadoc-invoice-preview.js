@@ -129,7 +129,8 @@ window.VitrineDiadocInvoiceCells=(row,item)=>{
         : version.currentMinor===version.previousMinor ? 'Сумма не изменилась.'
         : `Сумма ${version.currentMinor>version.previousMinor?'увеличилась':'уменьшилась'} с ${diadocInvoiceMoney(version.previousMinor)} до ${diadocInvoiceMoney(version.currentMinor)}.`;
       const sourceLabel=version.sameArrival ? 'Последнее вложение' : 'Последняя версия';
-      details.textContent=`${sourceLabel} · ${version.received} МСК. ${change}`;
+      const selection=version.received===null ? 'Последняя загрузка в ЛК.' : `${sourceLabel} · ${version.received} МСК.`;
+      details.textContent=`${selection} ${change}`;
       source.dataset.multiline='';
       source.append('\n',details);
     }
