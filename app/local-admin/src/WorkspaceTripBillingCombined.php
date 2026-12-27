@@ -43,7 +43,7 @@ function trip_billing_package_rollback_available(array $package,array $route): v
 
 function trip_billing_package_print(array $print,string $number): string {
     // Both files follow the existing print convention for 1C invoice numbers.
-    $print['number']=preg_match('/^00БП-0*([1-9][0-9]*)$/uD',$number,$match) ? $match[1] : $number;
+    $print['number']=trip_billing_package_display_number($number);
     unset($print['unnumbered']);
     return trip_billing_print_render($print,true);
 }

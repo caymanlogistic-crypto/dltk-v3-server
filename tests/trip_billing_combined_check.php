@@ -63,6 +63,9 @@ final class PackageOnecFixture {
             billing_check(!isset($this->documents[$ref]),'Duplicate create attempt');
             $data=$payload+['Posted'=>false,'DeletionMark'=>false,'Number'=>$this->numbers[$kind]??'00БП-007676',
                 'ConfigurationField'=>'Verified 1C defaults'];
+            if ($kind==='upd' && $data['ДокументыОбОтгрузке'][0]['НомерДокумента']==='00БП-007676') {
+                $data['ДокументыОбОтгрузке'][0]['НомерДокумента']='7676';
+            }
         } else {
             $data=$this->documents[$ref];
             billing_check($version===$data['DataVersion'],'Mutation must use the previously verified 1C version');
@@ -139,15 +142,33 @@ $reject(static fn()=>trip_billing_package_require_write_admission($route),'billi
 $save=static function(): void {};
 $docs=$clean;
 $fixture=new PackageOnecFixture();
+$fixture->numbers['upd']='00БП-007676 ';
 billing_check($run($docs,$fixture,$save)==='00БП-007676','Use the common confirmed number');
 billing_check($fixture->writes===['invoice.create','sale.create','sale.post','sale.patch','upd.create','upd.post'],
     'Creation and posting order follows the proved sequence');
 billing_check(count($fixture->documents)===3 && !$fixture->documents[$request]['Posted'] && $fixture->documents[$upd]['Posted'],
     'Invoice remains unposted and UPD is posted');
+billing_check($docs['upd']['proof']['number']==='00БП-007676' && str_ends_with($fixture->documents[$upd]['Number'],' '),
+    'Compare the OData UPD number without fixed-width padding and preserve the original document');
 $run($docs,$fixture,$save);
 billing_check(count($fixture->writes)===6,'Repeated issue uses existing documents');
 $issuedDocs=$docs;
 $issuedFixture=clone $fixture;
+
+$changedNumber=clone $issuedFixture;
+$changedNumber->documents[$upd]['Number']='00БП-007676';
+$reject(static fn()=>trip_billing_package_check_rollback_onec($issuedDocs,$base,$changedNumber),'billing_package');
+billing_check(count($changedNumber->writes)===6,'Normalized numbering does not weaken proof of the original document');
+$changedShipment=clone $issuedFixture;
+$changedShipment->documents[$upd]['ДокументыОбОтгрузке'][0]['НомерДокумента']='7677';
+$reject(static fn()=>trip_billing_package_check_rollback_onec($issuedDocs,$base,$changedShipment),'billing_package');
+billing_check(count($changedShipment->writes)===6,'An unrelated printed shipment number cannot pass the OData checks');
+foreach (['invoice'=>'00БП-007676 ','sale'=>'00БП-007676 ','upd'=>'00БП-007676  '] as $kind=>$badNumber) {
+    $payload=$issuedDocs[$kind]['payload'];
+    $bad=$issuedFixture->documents[$payload['Ref_Key']];
+    $bad['Number']=$badNumber;
+    $reject(static fn()=>trip_billing_package_copy(['http'=>200,'data'=>$bad],$payload),'billing_package');
+}
 
 trip_billing_package_check_rollback_onec($docs,$base,$fixture);
 $fixture->lose='upd.delete';
