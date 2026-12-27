@@ -67,4 +67,22 @@ $monitor=diadoc_invoice_monitor_hub(['archive'=>true,'sellerInn'=>'1234567890'],
 conflict_expect($monitor['stage']==='hub_review' && !$monitor['ready'] && in_array($reason,$monitor['reasons'],true),
     'The monitor keeps the invoice in review and records the conflict reason');
 
-echo "Conflicting originals: page, card and monitor checks passed.\n";
+$proof=['number'=>'201','date'=>'2026-12-08','buyer'=>'4025426990','total'=>23731000];
+$xml=['digest'=>'xml-one','identity'=>['format'=>'xml','proof'=>$proof]];
+$pdf=['digest'=>'pdf-one','identity'=>['format'=>'pdf','proof'=>$proof]];
+$differentBuyer=array_replace($pdf,['identity'=>['format'=>'pdf','proof'=>array_replace($proof,['buyer'=>'1234567890'])]]);
+$differentTotal=array_replace($pdf,['identity'=>['format'=>'pdf','proof'=>array_replace($proof,['total'=>100])]]);
+conflict_expect(diadoc_rate_equivalent_xml([10=>$pdf,11=>$xml])===11,
+    'The XML is primary even when the PDF was sent later');
+conflict_expect(diadoc_rate_equivalent_xml([10=>$pdf,11=>$xml,12=>$xml])===11,
+    'Identical XML files select one stable original');
+conflict_expect(diadoc_rate_equivalent_xml([10=>$pdf,11=>$xml,12=>array_replace($xml,['digest'=>'xml-two'])])===null,
+    'Distinct XML originals remain a conflict');
+conflict_expect(diadoc_rate_equivalent_xml([11=>$xml,10=>$differentBuyer])===null,
+    'The PDF from another buyer is not a copy');
+conflict_expect(diadoc_rate_equivalent_xml([11=>$xml,10=>$differentTotal])===null,
+    'The PDF with a different total is not a copy');
+conflict_expect(diadoc_rate_equivalent_xml([11=>$xml,10=>['digest'=>null,'identity'=>null]])===null,
+    'An incomplete PDF index is not evidence that the invoices match');
+
+echo "Conflicting originals: page, card, monitor and XML preference checks passed.\n";

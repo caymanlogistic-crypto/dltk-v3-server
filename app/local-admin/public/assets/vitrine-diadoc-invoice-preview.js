@@ -543,7 +543,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
   const request=scope?.request ?? window.fetch.bind(window);
   const on=scope?.on ?? ((target,type,listener)=>target.addEventListener(type,listener));
   const isReviewList=Boolean(root.querySelector('[data-diadoc-batch]'));
-  let opener, pending, comparison, approval, summary, posting=false, refreshTransferList=false;
+  let opener, documentId, pending, comparison, approval, summary, posting=false, refreshTransferList=false;
   let invoiceWorkflow=null, workflowDraft=null, workflowTrigger=null, workflowNeedsReload=false, hasWorkflowRegister=false;
 
   function renderWorkflow(workflow) {
@@ -638,7 +638,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     const bucket=opener.dataset.diadocInvoiceBucket;
     if (bucket) target.searchParams.set('tab',bucket);
     const key=bucket==='terminals' ? 'id' : dialog.dataset.detailKey;
-    target.searchParams.set(key,opener.dataset.diadocInvoiceDocument);
+    target.searchParams.set(key,documentId??opener.dataset.diadocInvoiceDocument);
     for (const [key,value] of Object.entries(parameters)) target.searchParams.set(key,value);
     return target;
   }
@@ -648,7 +648,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     const label=workflow?.state==='accepted' ? diadocPostingLabel
       : ['revoked','revoke_pending'].includes(workflow?.state) ? window.VitrineDiadocWorkflowLabel(workflow) : '';
     if (!label) return;
-    const id=opener?.dataset.diadocInvoiceDocument;
+    const id=documentId??opener?.dataset.diadocInvoiceDocument;
     const link=id && root.querySelector(`#${CSS.escape('carrier-inbox-document-'+id)}`);
     const cell=link?.parentElement;
     const status=cell?.querySelector('[data-diadoc-invoice-workflow-label]');
@@ -699,6 +699,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         throw new Error(data?.error?.message || (matchedView ? 'Не удалось открыть сверку.' : 'Не удалось открыть список документов.'));
       }
       const item=data.document??data;
+      documentId=Number.isSafeInteger(item.id) && item.id>0 ? item.id : null;
       approval=item.approval??null;
       hasWorkflowRegister=Boolean(item.hasRegister);
       party.textContent=[item.partyName,item.source==='manual' ? 'Загружен файлом' : ''].filter(Boolean).join(' · ');
@@ -805,6 +806,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
         || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     opener=trigger;
+    documentId=null;
     workflowDraft=null;
     const name=trigger.dataset.diadocInvoiceTrips??trigger.textContent.trim();
     title.textContent=name;
@@ -879,7 +881,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
       try {
         const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
           'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
-          body:JSON.stringify({action:'invoice-workflow',operation,document:Number(opener.dataset.diadocInvoiceDocument),
+          body:JSON.stringify({action:'invoice-workflow',operation,document:Number(documentId??opener.dataset.diadocInvoiceDocument),
             revision:invoiceWorkflow.revision,comment})});
         const data=await response.json().catch(()=>null);
         if (!response.ok || !data?.saved || !data.workflow) {
@@ -930,7 +932,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     try {
       const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
         'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
-        body:JSON.stringify({action:'summary-visibility',document:Number(opener.dataset.diadocInvoiceDocument),
+        body:JSON.stringify({action:'summary-visibility',document:Number(documentId??opener.dataset.diadocInvoiceDocument),
           archiveVersion:summary.archiveVersion,hidden:summary.hidden})});
       const data=await response.json();
       if (!response.ok || !data.saved) throw new Error(data.error?.message || 'Не удалось обновить сводку.');
@@ -957,7 +959,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     try {
       const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
         'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
-        body:JSON.stringify({action:'post-rates',document:Number(opener.dataset.diadocInvoiceDocument),revision:comparison.revision})});
+        body:JSON.stringify({action:'post-rates',document:Number(documentId??opener.dataset.diadocInvoiceDocument),revision:comparison.revision})});
       const data=await response.json();
       if (!response.ok || data.state!=='posted') {
         if (response.status===409) await load();
@@ -1016,7 +1018,7 @@ window.VitrineDiadocRenderServices=(services,reading,matched=null,comparison=nul
     try {
       const response=await request(url(),{method:'POST',headers:{'Content-Type':'application/json',
         'X-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},
-        body:JSON.stringify({action,document:Number(opener.dataset.diadocInvoiceDocument),revision})});
+        body:JSON.stringify({action,document:Number(documentId??opener.dataset.diadocInvoiceDocument),revision})});
       const data=await response.json().catch(()=>null);
       if (!response.ok || !data?.saved) {
         if (response.status===409) await load();
