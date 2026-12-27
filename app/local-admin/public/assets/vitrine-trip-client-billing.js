@@ -782,21 +782,22 @@
     };
     const external = state.demoTransport || state.liveTransport;
     const rollbackConfirmation = external
-      ? (state.diadocId
-        ? 'Черновик Диадока будет убран в корзину, а счёт 1С помечен на удаление. Затем рейсы вернутся в очередь.'
-        : 'Счёт 1С будет помечен на удаление. Затем рейсы вернутся в очередь.')
+      ? (state.diadocId && state.rollback !== 'onec' ? 'Черновик Диадока попадёт в корзину. ' : '')
+        + 'Счёт будет полностью удалён из 1С. Отменить удаление нельзя.'
       : 'Черновик Диадока и счёт 1С будут отменены. После этого рейсы вернутся в очередь.';
     const rollbackOnec = external
       ? (state.diadocId
-        ? 'Черновик Диадока уже в корзине. Осталось пометить счёт 1С на удаление.'
-        : 'Осталось пометить счёт 1С на удаление.')
+        ? 'Черновик Диадока уже в корзине. Осталось полностью удалить счёт из 1С.'
+        : 'Осталось полностью удалить счёт из 1С.')
       : 'Черновик Диадока уже убран. Осталось отменить счёт в 1С.';
     const status = [
       state.liveTransport ? '1С ДЛТК (Боевая). Счёт без проведения. Черновик Диадока без отправки.'
         : state.demoTransport ? '1С ДЛТК (Демо). Черновик Диадока без отправки.'
         : state.transport ? 'Учебное подключение.' : 'Выставление через это подключение недоступно.',
-      confirmingRollback ? rollbackConfirmation
-        : state.rollback === 'done' ? 'Счёт отменён. Рейсы вернутся в очередь.'
+      state.rollbackBlocked ? (state.rollback === 'onec' && state.diadocId ? 'Черновик Диадока уже в корзине. ' : '')
+        + state.rollbackBlockReason
+        : confirmingRollback ? rollbackConfirmation
+        : state.rollback === 'done' ? 'Откат завершён. Рейсы вернутся в очередь.'
         : state.rollback === 'onec' ? rollbackOnec
         : confirming ? 'Проверьте реквизиты и итог перед выставлением.' : onec[state.onec],
       state.sourcesChanged ? 'Состав и суммы изменённых рейсов пересчитаны.' : '',
@@ -811,7 +812,7 @@
     saveButton.hidden = !editingComposition();
     back.hidden = !editing && !confirming && !confirmingRollback;
     close.hidden = editing || confirming || confirmingRollback;
-    rollback.hidden = !state.canIssue || !state.transport || state.onec !== 'saved' || state.diadoc === 'pending'
+    rollback.hidden = state.rollbackBlocked || !state.canIssue || !state.transport || state.onec !== 'saved' || state.diadoc === 'pending'
       || state.rollback === 'done' || confirmingRollback;
     rollback.textContent = state.rollback ? 'Продолжить откат' : 'Откатить счёт';
     diadocPdf.hidden = (!state.diadocPdf && !state.trainingPdf) || confirmingRollback;
@@ -940,20 +941,20 @@
     }
     const newIssue = ['ready','rejected'].includes(previousStatus);
     if (newIssue || (state.onec === 'saved' && previousStatus !== 'saved')) refreshRequired = true;
-    const diadocStates = {ready:'Ожидает',pending:'Проверяем результат',rejected:'Ошибка сохранения',saved:'Сохранён'};
+    const diadocStates = {ready:'Ожидает',pending:'Проверяем результат',rejected:'Ошибка сохранения',saved:'Сохранён',recycled:'В корзине'};
     for (const id of new Set(state.details.tripSources.map(line => line.record))) {
       if (newIssue || state.onec === 'saved') chosen.delete(id);
       const row = grid.querySelector('[data-trip-billing-row="' + id + '"]');
       if (!row) continue;
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'vitrine-client-relations-cell';
+      button.className = 'vitrine-client-relations-cell vitrine-cell-link';
       button.dataset.billingOpen = state.id;
       button.dataset.billingOpenClient = client;
       button.setAttribute('aria-haspopup','dialog');
       button.setAttribute('aria-controls',dialog.id);
       if (state.onec === 'pending') button.dataset.billingReserved = '';
-      if (state.onec === 'saved') button.dataset.billingDiadoc = state.diadoc;
+      if (state.onec === 'saved') button.dataset.billingDiadoc = state.diadocGridStatus ?? state.diadoc;
       button.textContent = state.onecNumber || 'Черновик №' + state.id;
       const billCell = row.querySelector('[data-column="G"]');
       const previous = billCell.querySelector('[data-billing-open="' + state.id + '"]');
@@ -1184,15 +1185,18 @@
     try {
       if (confirmingRollback) {
         const external = state.demoTransport || state.liveTransport;
-        const onecRollback = external ? 'Помечаем счёт на удаление в 1С' : 'Отменяем счёт в 1С';
+        // Send the decision the current dialog actually described, including on resume.
+        const rollbackConsent = {action:'rollback',id:state.id,confirmed:true,
+          rollbackContract:external ? 'physical-delete-v1' : 'fixture-v1'};
+        const onecRollback = external ? 'Удаляем счёт из 1С и проверяем результат' : 'Отменяем счёт в 1С';
         const diadocRollback = external && !state.diadocId ? 'Начинаем откат' : 'Убираем черновик Диадока';
         await runOperation(state.rollback === 'onec' ? 1 : 0,state.rollback === 'onec' ? onecRollback : diadocRollback,async()=>{
             if (!state.rollback || state.rollback === 'diadoc') {
-              state = await request({action:'rollback',step:'diadoc',id:state.id,revision:state.revision,confirmed:true});
+              state = await request({...rollbackConsent,step:'diadoc',revision:state.revision});
             }
             if (state.rollback === 'onec') {
               operationStep(1,onecRollback);
-              state = await request({action:'rollback',step:'onec',id:state.id,revision:state.revision,confirmed:true});
+              state = await request({...rollbackConsent,step:'onec',revision:state.revision});
             }
             if (state.rollback === 'done') {
               editing = false;
@@ -1247,7 +1251,7 @@
       if (rollingBack || (!activity.hidden && state.onec === 'saved')) {
         confirmingRollback = false;
         confirming = false;
-        if (!rollingBack) markIssued(previousStatus);
+        if (!rollingBack || state.rollback === 'onec') markIssued(previousStatus);
         render();
       }
       showError(error);

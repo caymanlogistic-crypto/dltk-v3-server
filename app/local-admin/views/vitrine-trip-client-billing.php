@@ -7,7 +7,7 @@ $billingUrl=static fn(array $query): string=>$viewUrl('/vitrine?'.http_build_que
 $templateUrl=static fn(array $query): string=>$viewUrl('/accounting/invoice-templates?'.http_build_query($query,'','&',PHP_QUERY_RFC3986));
 $labels=['A'=>TRIP_BILLING_COLUMNS['A']]+array_column($data['table']['columns'],'label','letter');
 $serviceLabels=array_diff_key($labels,TRIP_BILLING_COLUMNS);
-$diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем результат','rejected'=>'Ошибка сохранения','saved'=>'Сохранён'];
+$diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем результат','rejected'=>'Ошибка сохранения','saved'=>'Сохранён','recycled'=>'В корзине'];
 ?>
 <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" data-billing-toolbar aria-label="Управление таблицей">
   <h1>Таблица: <strong><?= $escape($currentTable['title']) ?></strong></h1>
@@ -128,7 +128,7 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
             <td data-column="F" class="registry-ui-number"><?= $row['gross']===null ? '—' : $escape(workspace_trip_amount_label($row['gross']).' ₽') ?></td>
             <td data-column="G">
               <?php foreach ($row['documents'] as $document): ?>
-              <button type="button" class="vitrine-client-relations-cell" data-billing-open="<?= (int)$document['draft_id'] ?>"
+              <button type="button" class="vitrine-client-relations-cell vitrine-cell-link" data-billing-open="<?= (int)$document['draft_id'] ?>"
                 data-billing-open-client="<?= (int)$document['draft_client_id'] ?>"
                 <?php if ($document['onec_status']==='pending'): ?>data-billing-reserved<?php endif; ?>
                 <?php if ($document['onec_status']==='saved'): ?>data-billing-diadoc="<?= $escape($document['diadoc_status']) ?>"<?php endif; ?>
