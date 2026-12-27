@@ -66,4 +66,34 @@ for (const [label,color,totalsDiffer,group,announcement] of [
   assert(!link.attributes.has('data-diadoc-invoice-difference'),'opening the card preserves the list color');
 }
 
-console.log('Diadoc hub trip palette and focus marker passed.');
+
+const number=new FixtureNode();
+number.textContent='№ 25';
+assert.equal(mockWindow.VitrineDiadocWorkflowDocument(number,null,false,'Доступен'),number);
+for (const state of ["Аннулирован","Обновляется","Ожидает загрузки"]) {
+  assert.equal(mockWindow.VitrineDiadocWorkflowDocument(number,null,false,state).textContent,'№ 25\n'+state);
+}
+for (const [label,group] of [["Подтверждён","Зелёный"],["Не требуется","Зелёный"],["На проверке","Оранжевый"],["Ожидается","Жёлтый"],["—",null]]) {
+  const cell=tripLink(label).parentElement;
+  mockWindow.VitrineDiadocInvoiceCells({querySelector:selector=>selector.includes('"K"')?cell:{}},{documentStatuses:{register:label}});
+  assert.equal(cell.dataset.statusColor,group?'palette:'+group:undefined,label);
+}
+const renderAmount=(remaining,total=100001)=>{
+  const cell=new FixtureNode();
+  cell.classList=new Set();
+  cell.setAttribute=(name,value)=>cell[name]=value;
+  mockWindow.VitrineDiadocInvoiceCells({querySelector:selector=>selector.includes('"L"')?cell:{}},
+    {invoiceAmountMinor:total,invoiceBalanceMinor:remaining});
+  return cell;
+};
+const full=renderAmount(0);
+assert.equal(full.dataset.statusColor,'palette:Зелёный');
+assert.match(full['aria-label'],/Оплачено полностью/);
+const partial=renderAmount(43012);
+assert.equal(partial.dataset.statusColor,'palette:Оранжевый');
+assert.match(partial.textContent.replace(/\s/g,''),/^1000,01₽Остаток430,12₽$/);
+for (const missing of [undefined,null,100001,100002,-1,0.2]) {
+  const cell=renderAmount(missing);
+  assert(!cell.dataset.statusColor && !cell.textContent.includes('Остаток'));
+}
+console.log('Diadoc invoice status, group, allocation and focus checks passed.');

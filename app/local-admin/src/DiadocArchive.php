@@ -120,6 +120,10 @@ function diadoc_archive_store(string $token,string $box,string $message,array $s
             if (is_file($tmp)) @unlink($tmp);
         }
     }
+    // Persist the hashes already computed on download. A new signature does
+    // not require re-opening the original invoice during the next sync.
+    require_once __DIR__.'/WorkspaceDiadocPdfIndex.php';
+    DiadocPdfIndex::remember($path,$fileDigests);
     $previous=diadoc_archive_publish($box,$message,$version,$source,$digests);
     if ($previous!==null && $previous!==$version) @unlink(diadoc_archive_path($box,$message,$previous));
 }

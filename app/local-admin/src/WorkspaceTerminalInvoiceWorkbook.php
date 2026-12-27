@@ -19,10 +19,10 @@ function terminal_invoice_linked_workbook(array $invoice,ZipArchive $zip,string 
         $member=array_key_first($roots);
         // The archived name of a formal XML can be shortened before the extension.
         if ($kind!=='upd' && strtolower(pathinfo($roots[$member][1],PATHINFO_EXTENSION))!==$type) return null;
-        $files[$kind]=$zip->getFromIndex($member);
-        if (!is_string($files[$kind])) return null;
+        $files[$kind]=DiadocPdfIndex::member($zip,$member);
+        if ($files[$kind]===false || ($kind!=='invoice' && !is_string($files[$kind]))) return null;
     }
-    if (!str_starts_with($files['invoice'],'%PDF-')) return null;
+    if (!diadoc_invoice_is_pdf($files['invoice'])) return null;
     $xml=terminal_invoice_recognition_xml($files['upd'],$inn);
     if ($xml===null || $xml['totalMinor']!==$total
         || array_sum(array_column($xml['items'],'actualMinor'))!==$total) return null;

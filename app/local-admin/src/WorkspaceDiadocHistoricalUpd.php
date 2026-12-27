@@ -179,14 +179,18 @@ function diadoc_historical_upd_current_archive(ZipArchive $zip,array $manifest,s
         }
         if (!preg_match('/^\d{3}-.+$/D',$name) || isset($digests[$name])) return false;
         if (hrtime(true)>=$deadline) throw new RuntimeException('Cannot verify current Diadoc archive within the time budget');
-        $file=$zip->getFromIndex($i);
+        $file=DiadocPdfIndex::member($zip,$i);
+        if ($file instanceof DiadocPdfReading) {
+            $digests[$name]=$file->digest;
+            continue;
+        }
         if (!is_string($file) || strlen($file)!==$entry['size']) return false;
         $digests[$name]=hash('sha256',$file);
     }
     return $manifestFound && hash_equals($version,diadoc_archive_content_version($manifest,$digests));
 }
 
-function diadoc_historical_upd_file(ZipArchive $zip,int $ordinal,int $maxBytes): ?string {
+function diadoc_historical_upd_file(ZipArchive $zip,int $ordinal,int $maxBytes): string|DiadocPdfReading|null {
     $index=null;
     $prefix=sprintf('%03d-',$ordinal);
     for ($i=0;$i<$zip->numFiles;$i++) {
@@ -198,7 +202,8 @@ function diadoc_historical_upd_file(ZipArchive $zip,int $ordinal,int $maxBytes):
     if ($index===null) return null;
     $size=$zip->statIndex($index)['size']??0;
     if ($size<1 || $size>$maxBytes) return null;
-    $bytes=$zip->getFromIndex($index);
+    $bytes=DiadocPdfIndex::member($zip,$index);
+    if ($bytes instanceof DiadocPdfReading) return $bytes;
     return is_string($bytes) && strlen($bytes)===$size ? $bytes : null;
 }
 
@@ -296,9 +301,9 @@ function diadoc_historical_upd_read(array $invoice,array $reading,?string $inn,i
         $sellerBytes=diadoc_historical_upd_file($zip,$sellerIndex,DIADOC_HISTORICAL_UPD_XML_LIMIT);
         $buyerBytes=diadoc_historical_upd_file($zip,$buyerIndex,DIADOC_HISTORICAL_UPD_XML_LIMIT);
         $sellerSignature=diadoc_historical_upd_file($zip,$sellerSignatureIndex,DIADOC_HISTORICAL_UPD_XML_LIMIT);
-        if ($pdfBytes===null || !str_starts_with($pdfBytes,'%PDF-') || $sellerBytes===null || $buyerBytes===null
-            || $sellerSignature===null || diadoc_historical_upd_file($zip,$pdfSignatureIndex,DIADOC_HISTORICAL_UPD_XML_LIMIT)===null
-            || diadoc_historical_upd_file($zip,$buyerSignatureIndex,DIADOC_HISTORICAL_UPD_XML_LIMIT)===null) return null;
+        if ($pdfBytes===null || !diadoc_invoice_is_pdf($pdfBytes) || !is_string($sellerBytes) || !is_string($buyerBytes)
+            || !is_string($sellerSignature) || !is_string(diadoc_historical_upd_file($zip,$pdfSignatureIndex,DIADOC_HISTORICAL_UPD_XML_LIMIT))
+            || !is_string(diadoc_historical_upd_file($zip,$buyerSignatureIndex,DIADOC_HISTORICAL_UPD_XML_LIMIT))) return null;
     } finally { $zip->close(); }
     $seller=diadoc_historical_upd_xml($sellerBytes);
     $buyer=diadoc_historical_upd_xml($buyerBytes);

@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceDiadocPdfIndex.php';
+
 function diadoc_invoice_confirmation_participant(string $xml,string $file): ?array {
     $document=new DOMDocument();
     if (!@$document->loadXML($xml,LIBXML_NONET) || $document->doctype!==null || $document->documentElement?->namespaceURI!==null) return null;
@@ -93,7 +95,7 @@ function diadoc_invoice_confirmed_carrier(array $row,array $carriers,array $term
             if (!isset($needed[$ordinal])) continue;
             if (isset($files[$ordinal]) || strtolower($parts[2])!==$needed[$ordinal] || $member['size']<=0) return null;
             if ($ordinal===$proof['pdf']) {
-                if ($member['size']!==$proof['pdfSize'] || $zip->getFromIndex($i,5)!=='%PDF-') return null;
+                if ($member['size']!==$proof['pdfSize'] || DiadocPdfIndex::prefix($zip,$i,5)!=='%PDF-') return null;
                 $files[$ordinal]=true;
                 continue;
             }

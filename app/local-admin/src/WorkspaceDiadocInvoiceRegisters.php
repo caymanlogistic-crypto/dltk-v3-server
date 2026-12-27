@@ -149,9 +149,11 @@ function diadoc_invoice_workbook_register(ZipArchive $zip,string $name,string $b
     if ($reference===null) return null;
     [$size,$filename,$target]=reset($bills);
     if ($size>DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT) return null;
-    $pdf=$zip->getFromIndex(array_key_first($bills));
-    if (!is_string($pdf) || !str_starts_with($pdf,'%PDF-')) return null;
-    $invoice=diadoc_original_invoice_file($filename,$pdf,deadline:$deadline);
+    $pdf=DiadocPdfIndex::member($zip,array_key_first($bills));
+    if ($pdf===false || !diadoc_invoice_is_pdf($pdf)) return null;
+    $invoice=$pdf instanceof DiadocPdfReading
+        ? $pdf->invoice()
+        : diadoc_original_invoice_file($filename,$pdf,deadline:$deadline);
     $identified=count($invoice['printed_references'])===1 ? reset($invoice['printed_references']) : null;
     if (!$invoice['contrary'] && $identified!==null && $identified['number']===$reference['number'] && $identified['date']===$reference['date']
         && $invoice['sellers']===[$reference['seller']] && $invoice['payable_total']===$reference['total']) {
@@ -275,10 +277,10 @@ function diadoc_invoice_package_equivalent_terminal_register(array $invoice,ZipA
         if (count($roots)!==1) return null;
         $index=array_key_first($roots);
         $extension=strtolower(pathinfo($roots[$index][1],PATHINFO_EXTENSION));
-        $bytes=$zip->getFromIndex($index);
-        if (!is_string($bytes)) return null;
+        $bytes=DiadocPdfIndex::member($zip,$index);
+        if ($bytes===false) return null;
         if ($entity===$invoice['entity_id']) {
-            if ($extension!=='pdf' || !str_starts_with($bytes,'%PDF-')) return null;
+            if ($extension!=='pdf' || !diadoc_invoice_is_pdf($bytes)) return null;
             $facts=terminal_invoice_pdf_parties(diadoc_register_pdf_text($bytes,'-raw',1,$deadline),$inn);
             if ($facts===null || ($total!==null && $facts['totalMinor']!==$total)
                 || ($updTotal!==null && $facts['totalMinor']!==$updTotal)) return null;
@@ -288,7 +290,7 @@ function diadoc_invoice_package_equivalent_terminal_register(array $invoice,ZipA
         }
         if (isset($variants[$extension]) || !in_array($extension,['pdf','xlsx'],true)) return null;
         if ($extension==='pdf') {
-            if (!str_starts_with($bytes,'%PDF-')) return null;
+            if (!diadoc_invoice_is_pdf($bytes)) return null;
             $lines=terminal_invoice_recognition_registry(diadoc_register_pdf_text($bytes,'-layout',10,$deadline),$inn,$buyer,$total);
             $keys=$lines===null ? null : terminal_invoice_registry_comparison_keys($lines);
         } else {
@@ -315,9 +317,9 @@ function diadoc_invoice_package_closing_pdf_register(
     if ($closingRoot===null || $registerRoot===null
         || $closingRoot[1][0]>DIADOC_PRESENTATION_XML_BYTES || $registerRoot[1][0]>DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT
         || strtolower(pathinfo($registerRoot[1][1],PATHINFO_EXTENSION))!=='pdf') return false;
-    $closingBytes=$zip->getFromIndex($closingRoot[0]);
-    $registerBytes=$zip->getFromIndex($registerRoot[0]);
-    if (!is_string($closingBytes) || !is_string($registerBytes) || !str_starts_with($registerBytes,'%PDF-')) return false;
+    $closingBytes=DiadocPdfIndex::member($zip,$closingRoot[0]);
+    $registerBytes=DiadocPdfIndex::member($zip,$registerRoot[0]);
+    if (!is_string($closingBytes) || $registerBytes===false || !diadoc_invoice_is_pdf($registerBytes)) return false;
     $upd=diadoc_invoice_support_upd($closingBytes);
     $facts=$upd===null ? null : diadoc_invoice_support_upd_facts($upd);
     if ($facts===null || $facts['seller']!==$inn || $facts['total']!==$total) return false;

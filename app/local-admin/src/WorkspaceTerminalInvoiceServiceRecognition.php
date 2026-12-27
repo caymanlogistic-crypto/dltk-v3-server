@@ -218,6 +218,11 @@ function terminal_invoice_registry_comparison_keys(array $rows): ?array {
     return $keys ?: null;
 }
 
+function diadoc_terminal_pdf_text(string|DiadocPdfReading $bytes,string $mime,int $deadline): string {
+    return $bytes instanceof DiadocPdfReading ? $bytes->text('-table',25)
+        : terminal_invoice_import_text($bytes,$mime,$deadline);
+}
+
 function terminal_invoice_recognition_document(int $id,?int $deadline=null,?array $directories=null): array {
     $deadline??=hrtime(true)+8_000_000_000;
     $invoice=wquery(diadoc_invoice_catalog_query(true).' AND d.id=?',[$id])->fetch();
@@ -234,8 +239,8 @@ function terminal_invoice_recognition_document(int $id,?int $deadline=null,?arra
     $original=diadoc_separate_register_original($invoice,TERMINAL_INVOICE_FILE_LIMIT);
     if ($original===null) throw new ApiError('terminal_recognition_source','Оригинал счёта недоступен.',404);
     $text='';
-    if (str_starts_with($original['bytes'],'%PDF-')) {
-        $text=terminal_invoice_import_text($original['bytes'],'application/pdf',$deadline);
+    if (diadoc_invoice_is_pdf($original['bytes'])) {
+        $text=diadoc_terminal_pdf_text($original['bytes'],'application/pdf',$deadline);
         $header=terminal_invoice_pdf_parties($text,$inn);
         if ($header===null && $inn==='5009089644') {
             $raw=diadoc_register_pdf_text($original['bytes'],'-raw',1,$deadline);
@@ -252,9 +257,9 @@ function terminal_invoice_recognition_document(int $id,?int $deadline=null,?arra
         try {
             $member=(int)$register['archive_member'];
             $eligible=diadoc_invoice_connection_members($register,$zip,TERMINAL_INVOICE_FILE_LIMIT)[$member]??null;
-            $bytes=$eligible!==null ? $zip->getFromIndex($member) : false;
-            if (is_string($bytes) && str_starts_with($bytes,'%PDF-')) {
-                $items=terminal_invoice_recognition_registry(terminal_invoice_import_text($bytes,'application/pdf',$deadline),$inn,$main['buyerInn'],$main['totalMinor']);
+            $bytes=$eligible!==null ? DiadocPdfIndex::member($zip,$member) : false;
+            if ($bytes!==false && diadoc_invoice_is_pdf($bytes)) {
+                $items=terminal_invoice_recognition_registry(diadoc_terminal_pdf_text($bytes,'application/pdf',$deadline),$inn,$main['buyerInn'],$main['totalMinor']);
             }
         } finally { $zip->close(); }
     }

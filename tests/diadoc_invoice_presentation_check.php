@@ -108,6 +108,33 @@ try {
     }
     $zip->close();
     check_invoice_presentation($zip->open($outer,ZipArchive::RDONLY)===true,'Open archive fixture');
+    $bundle=$outer.'-mixed.zip';
+    $metadata=['box_id'=>str_repeat('c',32),'message_id'=>str_repeat('d',32),
+        'archive_version'=>bin2hex(random_bytes(32)),'entity_id'=>str_repeat('a',32)];
+    $entries=[['EntityId'=>$metadata['entity_id']],['EntityId'=>str_repeat('b',32),'ParentEntityId'=>$metadata['entity_id']]];
+    $mixed=new ZipArchive();
+    $indexFile=diadoc_invoice_presentation_index_path($metadata);
+    try {
+        check_invoice_presentation($mixed->open($bundle,ZipArchive::CREATE|ZipArchive::EXCL)===true,'Create paired originals');
+        $mixed->addFromString('diadoc-message.json',json_encode(['Entities'=>$entries],JSON_THROW_ON_ERROR));
+        $mixed->addFromString('001-invoice.xml',$xml);
+        $mixed->addFromString('002-proof.pdf',$pdf);
+        $mixed->close();
+        check_invoice_presentation($mixed->open($bundle,ZipArchive::RDONLY)===true,'Open the two documents');
+        check_invoice_presentation(diadoc_invoice_presentation_archive_single($metadata,$mixed)===null,'Two originals');
+        DiadocPdfIndex::reading(static function() use ($mixed,$metadata,$indexFile): void {
+            check_invoice_presentation(diadoc_invoice_presentation_prime($metadata,$mixed)==='unavailable'
+                && !file_exists($indexFile),'Pending child prevents single XML preview from being cached');
+        });
+        check_invoice_presentation(diadoc_invoice_presentation_prime($metadata,$mixed)==='indexed'
+            && diadoc_invoice_presentation_index_read($indexFile)===null,'New pass sees the whole package');
+        $mixed->close();
+    } finally {
+        unset($mixed);
+        if (is_file($indexFile)) unlink($indexFile);
+        if (is_file($bundle)) unlink($bundle);
+    }
+
     $kinds=[];
     for ($i=0;$i<$zip->numFiles;$i++) {
         $entry=$zip->statIndex($i);
