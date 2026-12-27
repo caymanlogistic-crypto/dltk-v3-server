@@ -127,7 +127,8 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
             </td>
             <td data-column="F" class="registry-ui-number"><?= $row['gross']===null ? '—' : $escape(workspace_trip_amount_label($row['gross']).' ₽') ?></td>
             <td data-column="G">
-              <?php foreach ($row['documents'] as $document): ?>
+              <?php $bills=array_filter($row['documents'],static fn(array $item): bool=>empty($item['unnumbered'])); ?>
+              <?php foreach ($bills as $document): ?>
               <button type="button" class="vitrine-client-relations-cell vitrine-cell-link" data-billing-open="<?= (int)$document['draft_id'] ?>"
                 data-billing-open-client="<?= (int)$document['draft_client_id'] ?>"
                 <?php if ($document['onec_status']==='pending'): ?>data-billing-reserved<?php endif; ?>
@@ -138,10 +139,17 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
               <a class="vitrine-tariff-back analytics-tab"
                 href="<?= $escape($billingUrl(['table'=>'vyvoz','tripView'=>'counterparty-settlements','q'=>$row['row']])) ?>"><?= $escape($number) ?></a>
               <?php endforeach; ?>
-              <?php if (!$row['documents'] && !$row['legacy']): ?>—<?php endif; ?>
+              <?php if (!$bills && !$row['legacy']): ?>—<?php endif; ?>
             </td>
             <td data-column="H"><?php $issued=array_filter($row['documents'],static fn(array $item): bool=>$item['onec_status']==='saved'); ?>
-              <?= $escape($issued ? implode(' · ',array_map(static fn(array $item): string=>$diadocLabels[$item['diadoc_status']],$issued)) : '—') ?></td>
+              <?php $standalone=array_filter($row['documents'],static fn(array $item): bool=>!empty($item['unnumbered'])); ?>
+              <?= $escape($issued ? implode(' · ',array_map(static fn(array $item): string=>$diadocLabels[$item['diadoc_status']],$issued)) : ($standalone ? '' : '—')) ?>
+              <?php foreach ($standalone as $draft): ?>
+              <button type="button" class="vitrine-client-relations-cell" data-billing-open="<?= (int)$draft['draft_id'] ?>"
+                data-billing-open-client="<?= (int)$draft['draft_client_id'] ?>" data-billing-diadoc="<?= $escape($draft['diadoc_status']) ?>"
+                aria-haspopup="dialog" aria-controls="trip-client-billing-dialog"><?= $escape($diadocLabels[$draft['diadoc_status']]) ?></button>
+              <?php endforeach; ?>
+            </td>
             <?php foreach ($serviceLabels as $letter=>$label): $amount=$row['serviceAmounts'][$letter]??0; ?>
             <td data-column="<?= $escape($letter) ?>" class="registry-ui-number"><?= $amount===0 ? '—' : $escape(workspace_trip_amount_label($amount).' ₽') ?></td>
             <?php endforeach; ?>

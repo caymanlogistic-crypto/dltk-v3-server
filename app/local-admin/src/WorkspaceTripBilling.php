@@ -6,6 +6,7 @@ require_once __DIR__.'/WorkspaceClientInvoices.php';
 require_once __DIR__.'/WorkspaceVitrine.php';
 require_once __DIR__.'/WorkspaceTripBillingTransport.php';
 require_once __DIR__.'/WorkspaceTripBillingDemo.php';
+require_once __DIR__.'/WorkspaceTripBillingDiadocOnly.php';
 require_once __DIR__.'/WorkspaceTripBillingComposition.php';
 
 const TRIP_BILLING_VIEW = 'client-billing';
@@ -122,7 +123,7 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
         // Filter for the stored shape. trip_billing_rows validates the calendar date.
         $act="JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.AQ')) LIKE '%__.__.20__%'";
         $issued="EXISTS (SELECT 1 FROM trip_client_billing_claims c JOIN trip_client_billing b ON b.draft_id=c.draft_id
-            WHERE c.record_id=r.id AND b.onec_status='saved')";
+            WHERE c.record_id=r.id AND (b.onec_status='saved' OR (b.onec_status='ready' AND b.diadoc_status<>'ready')))";
         $where.=empty($options['keepIssued']) ? " AND $act AND NOT $issued" : " AND ($act OR $issued)";
     }
     $search=$options['search']??'';
@@ -233,6 +234,7 @@ function trip_billing_claims(array $ids): array {
     $slots=implode(',',array_fill(0,count($ids),'?'));
     $claims=wquery("SELECT c.record_id,c.service_key,c.draft_id,b.actor_id,b.onec_status,b.onec_number,b.diadoc_status,d.client_id AS draft_client_id,
         JSON_UNQUOTE(JSON_EXTRACT(d.details,'$.rollback')) AS rollback_step,
+        b.onec_status='ready' AND b.diadoc_status<>'ready' AS unnumbered,
         COALESCE(JSON_UNQUOTE(JSON_EXTRACT(d.details,'$.partialBilling'))='true',0) AS partial
         FROM trip_client_billing_claims c JOIN trip_client_billing b ON b.draft_id=c.draft_id
         JOIN client_invoice_drafts d ON d.id=b.draft_id WHERE c.record_id IN ($slots) ORDER BY c.draft_id DESC",$ids)->fetchAll();
@@ -248,7 +250,7 @@ function trip_billing_saved_by_record(array $ids): array {
     $slots=implode(',',array_fill(0,count($ids),'?'));
     $drafts=wquery("SELECT s.record_id,s.draft_id,b.onec_status,b.onec_number,b.diadoc_status,d.client_id AS draft_client_id
         FROM trip_client_billing_sources s JOIN trip_client_billing b ON b.draft_id=s.draft_id
-        JOIN client_invoice_drafts d ON d.id=b.draft_id WHERE s.record_id IN ($slots) AND b.actor_id=? AND b.onec_status IN ('ready','rejected') ORDER BY s.draft_id DESC",
+        JOIN client_invoice_drafts d ON d.id=b.draft_id WHERE s.record_id IN ($slots) AND b.actor_id=? AND b.onec_status IN ('ready','rejected') AND b.diadoc_status='ready' ORDER BY s.draft_id DESC",
         [...$ids,workspace_current_user()['id']])->fetchAll();
     $result=[];
     foreach ($drafts as $draft) $result[(int)$draft['record_id']]??=$draft;
@@ -337,7 +339,7 @@ function trip_billing_issued_amounts(array $claims): array {
     $wanted=$amounts=[];
     foreach ($claims as $record=>$lines) {
         foreach ($lines as $claim) {
-            if ($claim['onec_status']!=='saved') continue;
+            if ($claim['onec_status']!=='saved' && !trip_billing_unnumbered($claim)) continue;
             $wanted[(int)$claim['draft_id']][$record]=$record;
             $amounts[$record]=null;
         }
@@ -443,6 +445,8 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         }
         $otherClaims=array_filter($allClaims,static fn(array $claim): bool=>(int)$claim['draft_id']!==$draftId);
         $legacySaved=(bool)array_filter($otherClaims,static fn(array $claim): bool=>$claim['onec_status']==='saved' && empty($claim['partial']));
+        $draftClaims=array_filter($otherClaims,'trip_billing_unnumbered');
+        $fullDraft=(bool)array_filter($draftClaims,static fn(array $claim): bool=>empty($claim['partial']));
         $hasManual=false;
         foreach ($manualProducts as $product=>$item) {
             if (!isset($legacy['terminal']) && !isset($otherClaims[trip_billing_manual_service($product)])
@@ -475,7 +479,7 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
         if ($group===null) {
             if (!$hasActDate) $report('Укажите дату в столбце «Акт Пор»','trip','AQ');
             if ($legacySaved) $report('Клиентский счёт уже выставлен');
-            if ($pending && !$amounts && !$hasManual) $report('Начисления уже заняты другим черновиком или счётом');
+            if ($pending && !$amounts && !$hasManual && !$draftClaims) $report('Начисления уже заняты другим черновиком или счётом');
         }
         if ($amounts || $missingTransport || $missingTerminal || $incompleteExtras) {
             if (empty($v['F'])) $report('Укажите дату загрузки','trip','F');
@@ -543,25 +547,30 @@ function trip_billing_rows(array $table,array $client,array $records,?int $draft
                 'line'=>trip_billing_source_gross_line($preset,$amount,$sourceQuantity)];
         }
         $documents=array_column(array_filter($allClaims,static fn(array $claim): bool=>
-            (int)($claim['actor_id']??0)===$actor || in_array($claim['onec_status'],['pending','saved'],true)),null,'draft_id');
+            (int)($claim['actor_id']??0)===$actor || !empty($claim['unnumbered']) || in_array($claim['onec_status'],['pending','saved'],true)),null,'draft_id');
         if (!$lines && !$hasManual && !$documents && !$legacy && !$reason) $report('Нет услуг к выставлению','trip',$group==='terminal' ? 'BL' : 'X');
-        $ready=!$reason && ((bool)$lines || $hasManual);
+        // A split draft can cover all automatic charges even when manual additions are still allowed.
+        $coveredByDraft=$fullDraft || ($draftClaims && !$lines && !$reason);
+        $savedDraft=in_array('saved',array_column($draftClaims,'diadoc_status'),true);
+        $ready=!$fullDraft && !$reason && ((bool)$lines || $hasManual);
         $totals=$ready ? client_invoice_totals(array_column($lines,'line')) : null;
         $state=match (true) {
             $cancelled=>'Отменён',
+            $coveredByDraft && $savedDraft=>'Черновик Диадока',
+            $coveredByDraft=>'Услуги зарезервированы',
             $ready=>'Готов',
             $pending=>'Услуги зарезервированы',
             $issued=>'Счёт выставлен',
             default=>'Нужно заполнить',
         };
-        $keepIssued=array_key_exists($id,$issuedAmounts) && ($legacySaved || (!$amounts && !$hasManual));
+        $keepIssued=$issued && !$fullDraft && array_key_exists($id,$issuedAmounts) && ($legacySaved || (!$amounts && !$hasManual));
         if ($keepIssued) $legacy=array_diff($legacy,array_column($documents,'onec_number'));
         if ($group===null && !$keepIssued && isset($saved[$id])) $documents[$saved[$id]['draft_id']]??=$saved[$id];
         $rows[$id]=['id'=>$id,'row'=>$number,'date'=>$v['F']??'','container'=>$v['H']??'','client'=>$client['name'],
-            'ready'=>$ready && !$keepIssued,'eligible'=>$hasActDate && !$legacySaved && (!$issued || (bool)$amounts || $hasManual)
+            'ready'=>$ready && !$keepIssued,'eligible'=>$hasActDate && !$legacySaved && ($fullDraft || !$issued || (bool)$amounts || $hasManual)
                 && !$cancelled,'keptIssued'=>$keepIssued,
-            'status'=>$keepIssued ? 'Счёт выставлен' : $state,'reason'=>$keepIssued ? [] : array_values(array_unique($reason)),
-            'gross'=>$keepIssued ? $issuedAmounts[$id] : workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
+            'status'=>$keepIssued ? 'Счёт выставлен' : $state,'reason'=>$keepIssued || $fullDraft ? [] : array_values(array_unique($reason)),
+            'gross'=>$keepIssued || $coveredByDraft ? ($issuedAmounts[$id]??null) : workspace_trip_amount_minor($totals['gross']??null),'legacy'=>array_values($legacy),
             'documents'=>array_values($documents),'lines'=>$lines,'serviceAmounts'=>$serviceAmounts,
             'repairs'=>$keepIssued ? [] : array_values($repairs),'otherClaims'=>$otherClaims,'legacyGroups'=>$legacy,
             'printValues'=>$printValues,'newTextFieldsVisible'=>$newTextFieldsVisible,
@@ -621,7 +630,7 @@ function trip_billing_source_gross_lines(array $lines,array $sources): array {
 
 function trip_billing_details(array $record): array {
     $details=json_decode($record['details'],true,64,JSON_THROW_ON_ERROR);
-    if (isset($details['lines'],$details['tripSources']) && in_array($record['onec_status']??null,['ready','rejected'],true)) {
+    if (!trip_billing_unnumbered($record) && isset($details['lines'],$details['tripSources']) && in_array($record['onec_status']??null,['ready','rejected'],true)) {
         $details['lines']=trip_billing_source_gross_lines($details['lines'],$details['tripSources']);
     }
     return $details;
@@ -629,7 +638,10 @@ function trip_billing_details(array $record): array {
 
 function trip_billing_present(array $record): array {
     $details=trip_billing_details($record);
-    $external=trip_billing_onec_enabled()
+    $locked=trip_billing_unnumbered($record);
+    $separate=trip_billing_diadoc_only();
+    $diadocOnly=$locked || ($separate && $record['onec_status']==='ready' && !isset($details['demoPayload']));
+    $external=!$locked && trip_billing_onec_enabled()
         && (isset($details['demoPayload']) || in_array($record['onec_status'],['ready','rejected'],true));
     if ($external && isset($details['demoPayload'])) {
         try {
@@ -638,7 +650,7 @@ function trip_billing_present(array $record): array {
             $external=false;
         }
     }
-    $fixture=trip_billing_fixture_enabled() && !isset($details['demoPayload']);
+    $fixture=!$locked && trip_billing_fixture_enabled() && !isset($details['demoPayload']);
     $diadocPdf=trip_billing_demo_diadoc_pdf_ready($record,$details);
     $trainingPdf=trip_billing_training_pdf_ready($record,$details);
     $invoiceDate=$details['invoiceDate']??(isset($details['demoPayload']['Date'])
@@ -653,14 +665,14 @@ function trip_billing_present(array $record): array {
     }
     unset($details['demoPayload'],$details['demoDraft'],$details['onecSource'],$details['onecDeleteVersion'],$details['onecMarkVersion'],
         $details['onecIssueProof'],$details['rollbackConsent']);
-    $canPrepare=trip_billing_can_edit($record);
+    $canPrepare=!$locked && trip_billing_can_edit($record);
     $contractChoices=$canPrepare && in_array($record['onec_status'],['ready','rejected'],true)
         && workspace_role_matrix_can('catalog.contracts') ? trip_billing_contract_choices($details) : [];
     return ['id'=>(int)$record['id'],'revision'=>(int)$record['revision'],'details'=>$details,
         'invoiceDate'=>$invoiceDate,
         'templateKind'=>$details['templateKind']??((int)$record['template_revision']>0 ? 'individual' : null),
         'totals'=>client_invoice_totals($details['lines']),'onec'=>$record['onec_status'],
-        'tripGross'=>(object)($record['onec_status']==='saved' ? array_map('workspace_trip_amount_label',trip_billing_gross_by_record($details)) : []),
+        'tripGross'=>(object)(($record['onec_status']==='saved' || $locked) ? array_map('workspace_trip_amount_label',trip_billing_gross_by_record($details)) : []),
         'onecNumber'=>$record['onec_number'],'diadoc'=>$record['diadoc_status'],'diadocId'=>$record['diadoc_id'],
         'diadocGridStatus'=>trip_billing_diadoc_grid_status($record['diadoc_status'],$details['rollback']??null),
         'diadocPdf'=>$diadocPdf,
@@ -668,7 +680,8 @@ function trip_billing_present(array $record): array {
         'rollback'=>$details['rollback']??null,'rollbackBlocked'=>$rollbackBlockReason!==null,'rollbackBlockReason'=>$rollbackBlockReason,
         'busy'=>(bool)$record['busy'],'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
         'canPrepare'=>$canPrepare,'contractChoices'=>$contractChoices,
-        'transport'=>$external || $fixture,'demoTransport'=>$external && trip_billing_demo_enabled(),
+        'diadocOnly'=>$diadocOnly,'draftLocked'=>$locked,
+        'transport'=>$external || $fixture || ($diadocOnly && $separate),'demoTransport'=>$external && trip_billing_demo_enabled(),
         'liveTransport'=>$external && trip_billing_live_enabled()];
 }
 
@@ -785,7 +798,7 @@ function trip_billing_build(array $table,array $client,array $ids,array $edits,?
 function trip_billing_preview(array $table,array $client,array $input): array {
     $id=filter_var($input['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $record=$id ? trip_billing_draft($id,$client['id']) : null;
-    if ($record && (!trip_billing_can_edit($record) || !in_array($record['onec_status'],['ready','rejected'],true) || $record['busy'])) {
+    if ($record && (!trip_billing_can_edit($record) || trip_billing_unnumbered($record) || !in_array($record['onec_status'],['ready','rejected'],true) || $record['busy'])) {
         throw new ApiError('forbidden','Состав может изменить автор открытого черновика.',403);
     }
     $prior=$record ? trip_billing_details($record) : [];
@@ -796,7 +809,7 @@ function trip_billing_preview(array $table,array $client,array $input): array {
     [, $details,$composition]=trip_billing_build($table,$client,$ids,[],$record,$group,trip_billing_input_contract($input),$input,true);
     $result=$record ? trip_billing_present($record) : ['id'=>null,'revision'=>0,'onec'=>'ready','diadoc'=>'ready',
         'invoiceDate'=>null,'busy'=>false,'canPrepare'=>true,'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
-        'transport'=>trip_billing_transport_enabled(),'demoTransport'=>trip_billing_demo_enabled(),
+        'diadocOnly'=>trip_billing_diadoc_only(),'transport'=>trip_billing_transport_enabled(),'demoTransport'=>trip_billing_demo_enabled(),
         'liveTransport'=>trip_billing_live_enabled()];
     $result['details']=$details;
     $result['templateKind']=$details['templateKind'];
@@ -845,7 +858,7 @@ function trip_billing_save(array $table,array $client,array $input): array {
             if ((trip_billing_details($record)['discarded']??false)===true) {
                 throw new ApiError('rolled_back_invoice','Черновик удалён. Подготовьте новый черновик.',409);
             }
-            if (!in_array($record['onec_status'],['ready','rejected'],true)) {
+            if (trip_billing_unnumbered($record) || !in_array($record['onec_status'],['ready','rejected'],true)) {
                 if ((trip_billing_details($record)['rollback']??null)==='done') {
                     throw new ApiError('rolled_back_invoice','Счёт отменён. Подготовьте новый черновик.',409);
                 }
@@ -899,7 +912,7 @@ function trip_billing_discard(array $client,int $id,array $input): array {
         $details=trip_billing_details($record);
         if (($details['discarded']??false)===true) return ['discarded'=>true];
         trip_billing_revision($record,$input);
-        if (!in_array($record['onec_status'],['ready','rejected'],true) || $record['busy']) {
+        if (trip_billing_unnumbered($record) || !in_array($record['onec_status'],['ready','rejected'],true) || $record['busy']) {
             throw new ApiError('issued_invoice','Удалить можно только невыставленный черновик.',409);
         }
         wquery('DELETE FROM trip_client_billing_claims WHERE draft_id=?',[$id]);
@@ -992,6 +1005,9 @@ function trip_billing_prepare_submission(array $client,int $id,array $input,stri
             throw new ApiError('rolled_back_invoice','Черновик удалён. Подготовьте новый черновик.',409);
         }
         $details=trip_billing_details($record);
+        if (trip_billing_unnumbered($record)) {
+            throw new ApiError('billing_unavailable','Откройте сохранённый черновик Диадока. Повторное выставление в 1С заблокировано.',409);
+        }
         $demoPayload=$details['demoPayload']??null;
         if (trip_billing_onec_enabled()) {
             if ($demoPayload!==null || in_array($record['onec_status'],['saved','pending'],true)) {
@@ -1216,6 +1232,13 @@ function trip_billing_submit(array $table,array $client,int $id,array $input,boo
     if (!trip_billing_transport_enabled()) {
         throw new ApiError('billing_unavailable','Подключение для записи не настроено.',503);
     }
+    if (trip_billing_diadoc_only()) {
+        if (!$onlyDiadoc || ($input['diadocOnly']??false)!==true || !empty($input['liveConfirmed'])) {
+            throw new ApiError('billing_confirmation','Подтвердите сохранение черновика без 1С.',409);
+        }
+        return trip_billing_save_unnumbered($table,$client,$id,$input);
+    }
+    if (!empty($input['diadocOnly'])) throw new ApiError('billing_confirmation','Подключение изменилось. Откройте счёт заново.',409);
     if ($onlyDiadoc) return trip_billing_present(trip_billing_submit_provider($table,$client,$id,$input,'diadoc'));
     $document=trip_billing_submit_provider($table,$client,$id,$input,'onec');
     if (($input['onecOnly']??false)===true || $document['onec_status']!=='saved' || $document['diadoc_status']!=='ready') {
@@ -1243,11 +1266,11 @@ function trip_billing_rollback(array $client,int $id,array $input): array {
     if (($input['confirmed']??null)!==true || !in_array($provider,['diadoc','onec'],true)) {
         throw new ApiError('billing_confirmation','Подтвердите полный откат счёта.');
     }
-    if (trip_billing_onec_enabled()) return trip_billing_demo_rollback($client,$id,$input,$provider);
+    if (trip_billing_onec_enabled() || trip_billing_diadoc_only()) return trip_billing_demo_rollback($client,$id,$input,$provider);
     return workspace_transaction(static function() use ($client,$id,$provider,$input): array {
         $record=trip_billing_draft($id,$client['id'],true);
         $details=trip_billing_details($record);
-        if (isset($details['demoPayload'])) throw new ApiError('billing_unavailable','Для счёта требуется исходное подключение.',409);
+        if (trip_billing_unnumbered($record) || isset($details['demoPayload'])) throw new ApiError('billing_unavailable','Для счёта требуется исходное подключение.',409);
         $next=$details['rollback']??'diadoc';
         if ($next==='done' || ($next==='onec' && $provider==='diadoc')) return trip_billing_present($record);
         trip_billing_revision($record,$input);
@@ -1270,26 +1293,41 @@ function trip_billing_rollback_checkpoint(array $client,int $id,string $token,st
         $locked=trip_billing_lease_record($client,$id,$token);
         $details=trip_billing_details($locked);
         $details[$field]=$value;
-        if ($field==='rollback') $details['rollbackConsent']=TRIP_BILLING_PHYSICAL_DELETE;
+        if ($field==='rollback') {
+            $details['rollbackConsent']=trip_billing_unnumbered($locked) ? 'draft-trash-v1' : TRIP_BILLING_PHYSICAL_DELETE;
+        }
         wquery('UPDATE client_invoice_drafts SET details=? WHERE id=?',[wjson($details),$id]);
         wquery('UPDATE trip_client_billing SET lease_until=UTC_TIMESTAMP(6)+INTERVAL 90 SECOND WHERE draft_id=?',[$id]);
     },true);
 }
 
 function trip_billing_demo_rollback(array $client,int $id,array $input,string $provider): array {
-    trip_billing_require_physical_confirmation($input,$provider);
     [$record,$token,$box]=workspace_transaction(static function() use ($client,$id,$input,$provider): array {
         $record=trip_billing_draft($id,$client['id'],true);
         $details=trip_billing_details($record);
         $next=$details['rollback']??'diadoc';
+        $standalone=trip_billing_unnumbered($record);
+        if ($standalone) {
+            if ($provider!=='diadoc' || ($input['rollbackContract']??null)!=='draft-trash-v1') {
+                throw new ApiError('billing_confirmation','Подтвердите перемещение черновика Диадока в корзину.',409);
+            }
+        } else {
+            trip_billing_require_physical_confirmation($input,$provider);
+        }
         if ($next==='done' || ($next==='onec' && $provider==='diadoc')) return [$record,null,null];
         trip_billing_revision($record,$input);
-        if (!isset($details['demoPayload']) || $record['onec_status']!=='saved' || $record['diadoc_status']==='pending'
-            || $record['busy'] || $provider!==$next) {
+        $valid=$standalone
+            ? trip_billing_diadoc_only() && $provider==='diadoc' && isset($details['demoDraft']) && !isset($details['demoPayload'])
+                && $record['onec_id']===null && $record['onec_number']===null && $record['diadoc_status']==='saved'
+                && onec_data_guid($record['diadoc_id'])!==null
+            : trip_billing_onec_enabled() && isset($details['demoPayload']) && $record['onec_status']==='saved';
+        if (!$valid || $record['diadoc_status']==='pending' || $record['busy'] || $provider!==$next) {
             throw new ApiError('billing_rollback','Проверьте результат выставления перед откатом.',409);
         }
-        trip_billing_require_source($details);
-        trip_billing_require_conditional_rollback($record,trip_billing_onec_route()['mode']['url']);
+        if (!$standalone) {
+            trip_billing_require_source($details);
+            trip_billing_require_conditional_rollback($record,trip_billing_onec_route()['mode']['url']);
+        }
         $box=$details['demoDraft']['box']??null;
         if ($provider==='diadoc' && $record['diadoc_id']!==null
             && $box!==strtolower(runtime_config()['TRIP_BILLING_DIADOC_BOX_ID'])) {
@@ -1304,10 +1342,13 @@ function trip_billing_demo_rollback(array $client,int $id,array $input,string $p
 
     try {
         if ($provider==='diadoc') {
-            // Refuse legacy or changed documents before touching either system.
-            trip_billing_check_issued_invoice($record,trip_billing_onec_route()['mode']['url'],'trip_billing_onec_request');
+            // A standalone draft has no 1C invoice. Numbered invoices keep all conditional-delete checks.
+            if (!trip_billing_unnumbered($record)) {
+                trip_billing_check_issued_invoice($record,trip_billing_onec_route()['mode']['url'],'trip_billing_onec_request');
+            }
             trip_billing_rollback_checkpoint($client,$id,$token,'rollback','diadoc');
-            trip_billing_remove_diadoc_draft($record['diadoc_id'],$box);
+            $pair=trip_billing_unnumbered($record) ? trip_billing_details($record)['demoDraft'] : null;
+            trip_billing_remove_diadoc_draft($record['diadoc_id'],$box,$pair);
         } else {
             // Persist the verified version before DELETE so a lost response can be reconciled.
             $remember=static function(string $version,string $checkpoint) use ($client,$id,$token): void {
@@ -1318,12 +1359,12 @@ function trip_billing_demo_rollback(array $client,int $id,array $input,string $p
         return workspace_transaction(static function() use ($client,$id,$provider,$token): array {
             $record=trip_billing_lease_record($client,$id,$token);
             $details=trip_billing_details($record);
-            $details['rollback']=$provider==='diadoc' ? 'onec' : 'done';
-            if ($provider==='onec') wquery('DELETE FROM trip_client_billing_claims WHERE draft_id=?',[$id]);
+            $details['rollback']=$provider==='diadoc' && !trip_billing_unnumbered($record) ? 'onec' : 'done';
+            if ($details['rollback']==='done') wquery('DELETE FROM trip_client_billing_claims WHERE draft_id=?',[$id]);
             wquery('UPDATE client_invoice_drafts SET revision=revision+1,details=?,updated_at=UTC_TIMESTAMP(6) WHERE id=?',
                 [wjson($details),$id]);
             wquery('UPDATE trip_client_billing SET lease_token=NULL,lease_until=NULL WHERE draft_id=?',[$id]);
-            workspace_audit(['row'=>$client['id'],'label'=>'Счёт '.$record['onec_number'],'category'=>'client_invoice',
+            workspace_audit(['row'=>$client['id'],'label'=>'Счёт '.($record['onec_number'] ?: 'без номера'),'category'=>'client_invoice',
                 'action'=>'rollback_trip_invoice_'.$provider,'after'=>['step'=>$details['rollback'],'fixture'=>false]]);
             return trip_billing_present(trip_billing_draft($id,$client['id']));
         },true);
@@ -1399,7 +1440,7 @@ function trip_billing_api(string $method): never {
     $id=filter_var($input['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if ($method==='GET') {
         $record=trip_billing_draft($id?:0,$clientId);
-        if (in_array($record['onec_status'],['ready','rejected'],true)
+        if (!trip_billing_unnumbered($record) && in_array($record['onec_status'],['ready','rejected'],true)
             && (int)$record['actor_id']!==(int)workspace_current_user()['id']) {
             throw new ApiError('not_found','Черновик недоступен.',404);
         }

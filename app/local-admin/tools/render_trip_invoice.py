@@ -222,7 +222,15 @@ def line_capacity(top, reserve=0):
 def render(invoice, output):
     issue = date.fromisoformat(invoice["date"][:10])
     training = invoice.get("training", False)
-    title = f"{'Учебный счёт' if training else 'Счет'} №{invoice['number']} от {issue:%d.%m.%Y}"
+    number = invoice["number"]
+    if invoice.get("unnumbered") is True and not training and number == "":
+        number = " " * 12
+    elif not str(number or "").strip():
+        raise ValueError("Missing invoice number")
+    if invoice.get("layout") == "contract-6" and not training:
+        from render_contract_invoice import render_contract
+        return render_contract(invoice, output, number, money)
+    title = f"{'Учебный счёт' if training else 'Счет'} №{number} от {issue:%d.%m.%Y}"
     canvas = Canvas(output, pagesize=(PAGE_WIDTH, PAGE_HEIGHT), invariant=True)
     canvas.setTitle(title)
     page_setup(canvas, training)
@@ -269,4 +277,15 @@ def render(invoice, output):
 if __name__ == "__main__":
     pdfmetrics.registerFont(TTFont(REGULAR, sys.argv[1]))
     pdfmetrics.registerFont(TTFont(BOLD, sys.argv[2]))
-    render(json.load(sys.stdin.buffer), sys.stdout.buffer)
+    invoice = json.load(sys.stdin.buffer)
+    if sys.argv[3:] == ["--draft-pair"]:
+        from io import BytesIO
+        from trip_diadoc_pair import unnumbered_attachments
+
+        exchange = invoice.pop("exchange")
+        output = BytesIO()
+        render(invoice, output)
+        documents = unnumbered_attachments(invoice, exchange, output.getvalue())
+        sys.stdout.buffer.write(json.dumps(documents, ensure_ascii=False).encode("utf-8"))
+    else:
+        render(invoice, sys.stdout.buffer)

@@ -2,7 +2,16 @@
 declare(strict_types=1);
 
 function trip_billing_transport_enabled(): bool {
-    return trip_billing_fixture_enabled() || trip_billing_onec_enabled();
+    return trip_billing_fixture_enabled() || trip_billing_onec_enabled() || trip_billing_diadoc_only();
+}
+
+// This is an explicit transport, never a fallback for an unavailable 1C connection.
+function trip_billing_diadoc_only(): bool {
+    $config=runtime_config();
+    return ($config['TRIP_BILLING_TRANSPORT']??'')==='diadoc-only'
+        && ($config['TRIP_BILLING_SERVER_LIVE']??'')!=='1' && ($config['TRIP_BILLING_SERVER_DEMO']??'')!=='1'
+        && parse_url($config['APP_URL'],PHP_URL_SCHEME)==='https' && ($_SERVER['HTTPS']??null)==='on'
+        && trip_billing_box_configured($config);
 }
 
 function trip_billing_fixture_enabled(): bool {

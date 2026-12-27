@@ -144,6 +144,18 @@ function trip_billing_training_pdf(array $record): array {
         throw new ApiError('not_found','Учебный PDF этого счёта недоступен.',404);
     }
     $emptyParty=['inn'=>'','kpp'=>'','address'=>'','phone'=>''];
+    $number=$record['onec_number'];
+    $pdf=trip_billing_print_render(['training'=>true,'number'=>$number,'date'=>$details['invoiceDate']??$record['created_at'],
+        'seller'=>['name'=>$details['sellerLabel']]+$emptyParty,
+        'buyer'=>array_intersect_key($details['buyerDetails'],array_flip(['name','inn','kpp']))+$emptyParty,
+        'director'=>'','accountant'=>'']+trip_billing_local_print_lines($details));
+    if (!str_starts_with($pdf,'%PDF-') || strlen($pdf)>8000000 || !str_contains(substr($pdf,-1024),'%%EOF')) {
+        throw new ApiError('billing_pdf','Не удалось сформировать учебный PDF счёта.',503);
+    }
+    return ['Учебный счёт '.$number.'.pdf',$pdf];
+}
+
+function trip_billing_local_print_lines(array $details): array {
     $lines=$taxes=[];
     $net=0;
     foreach ($details['lines'] as $line) {
@@ -157,18 +169,10 @@ function trip_billing_training_pdf(array $record): array {
         $lines[]=['text'=>$line['text'],'quantity'=>$line['quantity'],'unit'=>$line['unit'],
             'price'=>workspace_trip_amount_minor($line['price']),'net'=>$amount,'vatRate'=>$vat,'vat'=>$vatAmount];
     }
-    $number=$record['onec_number'];
-    $pdf=trip_billing_print_render(['training'=>true,'number'=>$number,'date'=>$details['invoiceDate']??$record['created_at'],
-        'seller'=>['name'=>$details['sellerLabel']]+$emptyParty,
-        'buyer'=>array_intersect_key($details['buyerDetails'],array_flip(['name','inn','kpp']))+$emptyParty,
-        'director'=>'','accountant'=>'','lines'=>$lines,'net'=>$net,'taxes'=>(object)$taxes,'gross'=>$net+array_sum($taxes)]);
-    if (!str_starts_with($pdf,'%PDF-') || strlen($pdf)>8000000 || !str_contains(substr($pdf,-1024),'%%EOF')) {
-        throw new ApiError('billing_pdf','Не удалось сформировать учебный PDF счёта.',503);
-    }
-    return ['Учебный счёт '.$number.'.pdf',$pdf];
+    return ['lines'=>$lines,'net'=>$net,'taxes'=>(object)$taxes,'gross'=>$net+array_sum($taxes)];
 }
 
-function trip_billing_print_render(array $invoice): string {
+function trip_billing_print_render(array $invoice,bool $pair=false): string {
     $config=runtime_config();
     $python=$config['TRIP_BILLING_PDF_PYTHON']??'';
     $regular=$config['TRIP_BILLING_PDF_FONT']??'';
@@ -184,12 +188,14 @@ function trip_billing_print_render(array $invoice): string {
         $json=json_encode($invoice,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         if (fwrite($input,$json)!==strlen($json)) throw new RuntimeException('Cannot write invoice PDF data');
         rewind($input);
-        $process=proc_open([$python,dirname(__DIR__).'/tools/render_trip_invoice.py',$regular,$bold],
+        $command=[$python,dirname(__DIR__).'/tools/render_trip_invoice.py',$regular,$bold];
+        if ($pair) $command[]='--draft-pair';
+        $process=proc_open($command,
             [$input,$output,$errors],$pipes,null,null,['bypass_shell'=>true]);
         if (!is_resource($process) || proc_close($process)!==0) {
             throw new ApiError('billing_pdf','Не удалось сформировать PDF счёта.',503);
         }
         rewind($output);
-        return stream_get_contents($output,8000001);
+        return stream_get_contents($output,$pair ? 12000001 : 8000001);
     } finally { fclose($input); fclose($output); fclose($errors); }
 }

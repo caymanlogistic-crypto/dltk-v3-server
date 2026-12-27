@@ -170,7 +170,7 @@ function client_invoice_json(array $row): array {
 }
 
 function client_invoice_onec_prefix(): string {
-    if (!trip_billing_live_configured()) return '';
+    if (!trip_billing_live_configured() && !trip_billing_diadoc_only()) return '';
     $prefix=onec_data_schema_prefix();
     if ($prefix==='') throw new ApiError('billing_configuration','Подключите справочники боевой 1С.',503);
     return $prefix;

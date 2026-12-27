@@ -255,6 +255,7 @@ function trip_billing_demo_diadoc(string $ref,string $number,string $pdf,bool $l
 }
 
 function trip_billing_demo_diadoc_filename(string $number): string {
+    if ($number==='') return 'Счёт.pdf';
     return 'Счёт '.preg_replace('/[^\p{L}\d.-]+/u','-',trim($number)).'.pdf';
 }
 
@@ -266,8 +267,10 @@ function trip_billing_demo_diadoc_attachment(array $draft,string $filename): ?st
 }
 
 function trip_billing_demo_diadoc_pdf_ready(array $record,array $details): bool {
-    return $record['onec_status']==='saved' && $record['diadoc_status']==='saved'
-        && empty($details['rollback']) && !empty($record['onec_number'])
+    $source=trip_billing_unnumbered($record)
+        ? $record['onec_number']===null && $record['onec_id']===null
+        : $record['onec_status']==='saved' && !empty($record['onec_number']);
+    return $source && $record['diadoc_status']==='saved' && empty($details['rollback'])
         && onec_data_guid($record['diadoc_id'])!==null
         && onec_data_guid($details['demoDraft']['box']??null)!==null
         && preg_match('/^[a-f0-9]{64}$/D',(string)($details['demoDraft']['sha256']??''))===1;
@@ -281,7 +284,7 @@ function trip_billing_demo_diadoc_pdf(array $record): array {
     }
     $box=$details['demoDraft']['box'];
     $query=['boxId'=>$box,'messageId'=>$record['diadoc_id']];
-    $name=trip_billing_demo_diadoc_filename($record['onec_number']);
+    $name=trip_billing_demo_diadoc_filename($record['onec_number']??'');
     try {
         $access=integration_diadoc_access(true);
         $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
@@ -308,7 +311,7 @@ function trip_billing_demo_diadoc_clean_draft(array $draft,string $box): bool {
         && integration_diadoc_id($draft['FromBoxId']??null)===integration_diadoc_id($box);
 }
 
-function trip_billing_remove_diadoc_draft(?string $ref,?string $box): void {
+function trip_billing_remove_diadoc_draft(?string $ref,?string $box,?array $pair=null): void {
     if ($ref===null) return;
     if ($box===null) throw new LogicException('Missing saved draft box');
     $access=integration_diadoc_access(true);
@@ -316,6 +319,9 @@ function trip_billing_remove_diadoc_draft(?string $ref,?string $box): void {
     $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
     if (trip_billing_demo_diadoc_clean_draft($draft,$box)) {
         if (empty($draft['DraftIsRecycled'])) {
+            if ($pair!==null && !trip_billing_check_pair($access,$query,$draft,$pair)) {
+                throw new ApiError('billing_rollback','Счёт или УПД изменились в Диадоке. Сверьте черновик.',409);
+            }
             $url=INTEGRATION_DIADOC_API.'/RecycleDraft?'.http_build_query(['boxId'=>$box,'draftId'=>$ref]);
             integration_diadoc_http($url,['Authorization: Bearer '.$access,'Accept: application/json'],'');
             $draft=integration_diadoc_request($access,'/V6/GetMessage',$query);
