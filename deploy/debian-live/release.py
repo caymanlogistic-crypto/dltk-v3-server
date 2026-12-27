@@ -131,7 +131,8 @@ def approved(run, sha, flow_id, artifacts):
     prefix = 'lk-debian-' + sha + '-'
     check(not artifact['expired'] and artifact['name'].startswith(prefix)
           and DIGEST.fullmatch(artifact['name'][len(prefix):]) and artifact['size_in_bytes'] > 0
-          and artifact['workflow_run']['id'] == run['id'] and artifact['workflow_run']['head_sha'] == sha,
+          and artifact['workflow_run']['id'] == run['id'] and artifact['workflow_run']['head_sha'] == sha
+          and artifact['workflow_run']['head_branch'] == 'main',
           'Inconsistent archive proof')
     return {'run':run['id'], 'attempt':run['run_attempt'], 'artifact':artifact['id'],
             'sha256':artifact['name'][len(prefix):], 'sha':sha}
@@ -173,22 +174,74 @@ class Release:
             check(reply.status == 200 and reply.geturl() == req.full_url, 'Unexpected Actions API origin')
             return json.loads(reply.read(2_000_000))
 
-    def proof(self, target):
-        runs = self.api('/actions/workflows/lk-debian.yml/runs?branch=main&event=push&head_sha='+target+'&per_page=5')
-        if not runs['workflow_runs']:
+    def push_runs(self, target):
+        listing = self.api('/actions/workflows/lk-debian.yml/runs?branch=main&event=push&head_sha='+target+'&per_page=5')
+        runs = listing['workflow_runs']
+        check(isinstance(runs, list) and type(listing['total_count']) is int
+              and listing['total_count'] == len(runs) <= 1, 'Incomplete or ambiguous push listing')
+        return runs
+
+    def commit_verification(self, target):
+        # The Actions search index can lag behind the commit's checks. Only use
+        # the numeric identity from this repository's single Actions verify job.
+        data = self.api('/commits/'+target+'/check-runs?filter=all&per_page=100')
+        checks = data['check_runs']
+        check(type(data['total_count']) is int and isinstance(checks, list)
+              and data['total_count'] == len(checks) < 100, 'Incomplete commit checks')
+        actions = [c for c in checks if c['app']['slug'] == 'github-actions']
+        if not actions:
             return None
-        check(len(runs['workflow_runs']) == 1, 'Ambiguous CI identity')
-        run = runs['workflow_runs'][0]
+        check(len(actions) == 1, 'Ambiguous commit verification')
+        item = actions[0]
+        check(item['name'] == 'verify' and item['head_sha'] == target, 'Unexpected commit check')
+        if item['status'] != 'completed':
+            return None
+        check(item['conclusion'] == 'success', 'Commit verification failed')
+        match = re.fullmatch(r'https://github\.com/'+re.escape(REPO)+r'/actions/runs/([1-9][0-9]{0,18})/job/([1-9][0-9]{0,18})',
+                             item['details_url'])
+        check(match and item['url'] == API+'/check-runs/'+str(item['id']), 'Unexpected check origin')
+        suite = item['check_suite']['id']
+        check(type(suite) is int and suite > 0 and type(item['id']) is int and item['id'] > 0,
+              'Invalid check identity')
+        return int(match[1]), int(match[2]), suite, item['url']
+
+    def proof(self, target):
+        check(SHA.fullmatch(target), 'Invalid release target')
+        runs = self.push_runs(target)
+        verification = None
+        if runs:
+            run = runs[0]
+        else:
+            verification = self.commit_verification(target)
+            if verification is None:
+                return None
+            run = self.api('/actions/runs/'+str(verification[0]))
+            check(run['id'] == verification[0] and run['run_attempt'] == 1
+                  and type(run['check_suite_id']) is int and run['check_suite_id'] == verification[2], 'Different run, suite or attempt')
         if run['status'] != 'completed':
             return None
         check(run['conclusion'] == 'success', 'CI failed on main')
-        jobs=self.api('/actions/runs/'+str(run['id'])+'/attempts/'+str(run['run_attempt'])+'/jobs')
-        check(jobs['total_count']==1 and [j['name'] for j in jobs['jobs']]==['verify']
-              and jobs['jobs'][0]['conclusion']=='success' and jobs['jobs'][0]['head_sha']==target,
-              'Unexpected CI job')
+        check(type(run['id']) is int and run['id'] > 0 and type(run['run_attempt']) is int
+              and run['run_attempt'] > 0, 'Invalid CI identifiers')
+        jobs = self.api('/actions/runs/'+str(run['id'])+'/attempts/'+str(run['run_attempt'])+'/jobs')
+        check(jobs['total_count'] == 1 and [j['name'] for j in jobs['jobs']] == ['verify'], 'Unexpected CI job')
+        job = jobs['jobs'][0]
+        check(job['conclusion'] == 'success' and job['head_sha'] == target and job['status'] == 'completed'
+              and job['head_branch'] == 'main' and job['run_id'] == run['id'] and job['run_attempt'] == run['run_attempt'], 'Unexpected CI job')
+        if verification is not None:
+            check(job['id'] == verification[1] and job['check_run_url'] == verification[3], 'Different check job')
         items = self.api('/actions/runs/'+str(run['id'])+'/artifacts')
         check(items['total_count'] == 1, 'Unexpected artifact count')
-        return approved(run, target, self.cfg['workflow'], items['artifacts'])
+        evidence = approved(run, target, self.cfg['workflow'], items['artifacts'])
+        if verification is not None:
+            check(self.commit_verification(target) == verification, 'Commit checks changed')
+            current = self.push_runs(target)
+            if current:
+                visible = current[0]
+                check(visible['id'] == run['id'] and visible['run_attempt'] == run['run_attempt']
+                      and approved(visible, target, self.cfg['workflow'], items['artifacts']) == evidence,
+                      'CI identity changed during lookup')
+        return evidence
 
     def archive(self, sha):
         data = self.git('archive','--format=tar',sha, timeout=55)
