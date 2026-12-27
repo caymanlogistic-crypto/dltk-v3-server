@@ -1572,15 +1572,19 @@
       }
     }
     const unavailable = 'КриптоПро не отвечает. Проверьте плагин и расширение в этом браузере.';
-    try { await window.cadesplugin; } catch { throw keyProblem(unavailable); }
-    if (!window.cadesplugin?.CreateObjectAsync) throw keyProblem('Браузер не видит КриптоПро. Установите плагин и включите расширение в этом браузере.');
-    return window.cadesplugin;
+    const plugin = window.cadesplugin;
+    try { await plugin; } catch { throw keyProblem(unavailable); }
+    if (typeof plugin?.CreateObjectAsync !== 'function') throw keyProblem('Браузер не видит КриптоПро. Установите плагин и включите расширение в этом браузере.');
+    // The SDK exposes its API on a Promise that resolves without a value.
+    // Wrap it so the async return keeps the original object and its methods.
+    return {plugin};
   }
 
   async function withCertificate(thumbprint,operation) {
-    const plugin = await loadSigningPlugin();
+    const {plugin} = await loadSigningPlugin();
     const store = await plugin.CreateObjectAsync('CAdESCOM.Store');
-    await store.Open(plugin.CAPICOM_CURRENT_USER_STORE,plugin.CAPICOM_MY_STORE,plugin.CAPICOM_STORE_OPEN_READ_ONLY);
+    // The bundled SDK omits CAPICOM_STORE_OPEN_READ_ONLY (0).
+    await store.Open(plugin.CAPICOM_CURRENT_USER_STORE,plugin.CAPICOM_MY_STORE,plugin.CAPICOM_STORE_OPEN_READ_ONLY ?? 0);
     try {
       const certificates = await store.Certificates;
       const selected = await certificates.Find(plugin.CAPICOM_CERTIFICATE_FIND_SHA1_HASH,thumbprint);

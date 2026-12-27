@@ -47,6 +47,13 @@ if (array_keys($menuRows)!==['trip.row-menu.history','trip.row-menu.archive','tr
 }
 $international=[WORKSPACE_INTERNATIONAL_SENIOR_MANAGER];
 $senior=['directory_senior_manager'];
+// Turning off preparation must never hide an ETRN from an Avtovyvoz role.
+foreach (array_keys(workspace_role_matrix_roles()) as $role) {
+    $readOnly=['trip.etrn.prepare'=>[$role=>false]];
+    if (!workspace_role_matrix_effective('trip.etrn',[$role],$readOnly)) {
+        throw new RuntimeException('Read-only ETRN missing for '.$role);
+    }
+}
 $tripDocuments=['trip.etrn','trip.etrn.prepare','trip.ezz'];
 foreach ($tripDocuments as $permission) {
     if (!workspace_role_matrix_can($permission)) throw new RuntimeException('Manager cannot use '.$permission);

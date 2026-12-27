@@ -86,7 +86,9 @@ function workspace_trip_etrn_identity(): array {
 }
 
 function workspace_trip_etrn_can_view(array $table): bool {
-    return workspace_can('table',(string)$table['id'],'view',$table['id']) && workspace_can('field','F','view',$table['id'])
+    return workspace_role_matrix_can('trip.etrn')
+        && workspace_can('table',(string)$table['id'],'view',$table['id'])
+        && workspace_can('field','F','view',$table['id'])
         && workspace_can('field','H','view',$table['id']) && workspace_can('field','U','view',$table['id']);
 }
 
@@ -1889,7 +1891,6 @@ function workspace_trip_etrn_endpoint(?callable $readEdoAddress=null,?callable $
         }
         json_response($view);
     }
-    workspace_role_matrix_require('trip.etrn');
     $body=wbody();
     json_response(workspace_with_access_snapshot(static fn()=>match($body['intent']??null) {
         'repeat'=>workspace_trip_etrn_repeat($table,$record,$body),
