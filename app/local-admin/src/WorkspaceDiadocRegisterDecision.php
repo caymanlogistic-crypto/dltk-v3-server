@@ -119,8 +119,8 @@ function diadoc_register_confirmed_copy(array $row,ZipArchive $zip,array $candid
 // Keep different renderings separate until the employee confirms one of them.
 function diadoc_register_terminal_variant(array $file,ZipArchive $zip,array $holder,int $deadline): bool {
     if ($file['member'][0]>DIADOC_PRESENTATION_WORKBOOK_BYTES) return false;
-    $bytes=$zip->getFromIndex($file['archive_member']);
-    if (!is_string($bytes)) return false;
+    $bytes=DiadocPdfIndex::member($zip,$file['archive_member']);
+    if ($bytes===false) return false;
     $date=date('d.m.Y',strtotime($holder['date']));
     $format=$file['preview']['format'];
     if ($format==='PDF') {
@@ -142,7 +142,7 @@ function diadoc_register_terminal_variant(array $file,ZipArchive $zip,array $hol
         }
         return $sum===$holder['total'];
     }
-    if ($format!=='XLSX') return false;
+    if ($format!=='XLSX' || !is_string($bytes)) return false;
     $truncated=false;
     $book=diadoc_invoice_presentation_xlsx($bytes,$truncated);
     if ($truncated || !$book || count($book)>2) return false;

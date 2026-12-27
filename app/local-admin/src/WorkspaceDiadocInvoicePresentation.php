@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceDiadocPdfIndex.php';
+
 require_once __DIR__.'/WorkspaceDiadocCommerceMl.php';
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 
@@ -37,7 +39,7 @@ function diadoc_invoice_presentation_kind(ZipArchive $zip,int $index,array $memb
     [$size,$name]=$member;
     $ext=strtolower(pathinfo($name,PATHINFO_EXTENSION));
     if (!in_array($ext,['pdf','jpg','jpeg','png','gif','webp','xml','xlsx','xls'],true)) return null;
-    $prefix=$zip->getFromIndex($index,16);
+    $prefix=DiadocPdfIndex::prefix($zip,$index,16);
     if (!is_string($prefix)) return null;
     $type=match($ext) {
         'pdf'=>str_starts_with($prefix,'%PDF-') ? 'application/pdf' : null,
@@ -134,6 +136,8 @@ function diadoc_invoice_presentation_prime(array $row,?ZipArchive $zip=null,bool
     if ($zip===null) return 'unavailable';
     try {
         $index=diadoc_invoice_presentation_archive_single($row,$zip);
+        // A missing child can change a single-file preview into a package.
+        if (DiadocPdfIndex::pending($zip->filename)) return 'unavailable';
     } catch (Throwable) {
         return 'error';
     } finally { if ($owned) $zip->close(); }

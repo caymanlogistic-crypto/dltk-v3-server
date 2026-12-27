@@ -9,6 +9,7 @@ function diadoc_invoice_list_document_statuses(array $documents,array $selected)
     foreach ($documents as &$item) {
         $id=$item['id'];
         $row=$rows[$id];
+        DiadocPdfIndex::checkpoint();
         $invoice=match (true) {
             (bool)$row['revoked'] || (bool)$row['review_revoked']=>'Аннулирован',
             (bool)$row['archive_pending']=>'Обновляется',
@@ -22,6 +23,10 @@ function diadoc_invoice_list_document_statuses(array $documents,array $selected)
             $linkedRegister=false;
             $closing=diadoc_invoice_list_closing_status($row,$decision??[],$deadline,$linkedRegister);
             $register=diadoc_invoice_list_register_status($row,$item,isset($reviews[$id]),$linkedRegister);
+        }
+        if ($invoice==='Доступен' && DiadocPdfIndex::incomplete()) {
+            if ($closing==='На проверке') $closing='В очереди...';
+            if ($register==='На проверке' && !isset($reviews[$id])) $register='В очереди...';
         }
         $item['documentStatuses']=['invoice'=>$invoice,'closing'=>$closing,'register'=>$register];
     }

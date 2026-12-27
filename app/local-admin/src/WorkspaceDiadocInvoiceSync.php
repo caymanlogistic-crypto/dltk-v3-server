@@ -70,39 +70,48 @@ function diadoc_invoice_connection_run(bool $drain=false,bool $offline=false,boo
             $checks[]=['resource'=>"Входящие комплекты для распознавания: сохранено $available, ожидают $pending, ошибок $errors",
                 'outcome'=>$outcome,'updated'=>$archived];
 
-            $processed=$invoices=$conflicts=0;
-            do {
-                $recognition=diadoc_original_invoice_batch();
-                $processed+=$recognition['processed'];
-                $invoices+=$recognition['invoices'];
-                $conflicts+=$recognition['conflicts'];
-            } while ($drain && $recognition['processed']>0);
-            $checks[]=['resource'=>"Распознавание оригиналов: счетов $invoices, конфликтов продавца $conflicts",
-                'outcome'=>'ok','updated'=>$processed];
+            $pdf=DiadocPdfIndex::batch($drain);
+            $checks[]=['resource'=>"PDF: распознано {$pdf['processed']}, в очереди {$pdf['waiting']}, ошибок {$pdf['errors']}",
+                'outcome'=>($pdf['waiting'] || $pdf['errors']) ? 'partial' : 'ok','updated'=>$pdf['processed']];
+            if ($pdf['waiting'] || $pdf['errors']) $outcome='partial';
+            $readingErrors=0;
+            DiadocPdfIndex::reading(static function() use ($drain,&$checks,&$outcome,&$readingErrors): void {
+                $processed=$invoices=$conflicts=0;
+                do {
+                    $recognition=diadoc_original_invoice_batch();
+                    $processed+=$recognition['processed'];
+                    $invoices+=$recognition['invoices'];
+                    $conflicts+=$recognition['conflicts'];
+                } while ($drain && $recognition['processed']>0);
+                $checks[]=['resource'=>"Распознавание оригиналов: счетов $invoices, конфликтов продавца $conflicts",
+                    'outcome'=>'ok','updated'=>$processed];
 
-            $checked=$linked=$review=0;
-            do {
-                $registers=diadoc_separate_register_batch();
-                $checked+=$registers['processed'];
-                $linked+=$registers['linked'];
-                $review+=$registers['review'];
-            } while ($drain && $registers['processed']>0);
-            $checks[]=['resource'=>"Отдельные реестры: связано $linked, на проверку $review",'outcome'=>'ok','updated'=>$checked];
+                $checked=$linked=$review=0;
+                do {
+                    $registers=diadoc_separate_register_batch();
+                    $checked+=$registers['processed'];
+                    $linked+=$registers['linked'];
+                    $review+=$registers['review'];
+                } while ($drain && $registers['processed']>0);
+                $checks[]=['resource'=>"Отдельные реестры: связано $linked, на проверку $review",'outcome'=>'ok','updated'=>$checked];
 
-            $readings=$pairs=$currencies=$readingErrors=0;
-            do {
-                $reading=diadoc_invoice_trip_reading_batch();
-                $readings+=$reading['processed'];
-                $pairs+=$reading['pairs'];
-                $currencies+=$reading['currencyChecked'];
-                $readingErrors+=$reading['errors'];
-            } while ($drain && $reading['processed']+$reading['currencyChecked']>0);
-            $checks[]=['resource'=>"Даты перевозки и контейнеры: распознано пар $pairs",'outcome'=>'ok','updated'=>$readings];
-            $checks[]=['resource'=>'Проверка валюты оригиналов','outcome'=>'ok','updated'=>$currencies];
-            if ($readingErrors>0) {
-                $outcome='unavailable';
-                $checks[]=['resource'=>'Ошибки при чтении счетов','outcome'=>$outcome,'updated'=>$readingErrors];
-            }
+                $readings=$pairs=$currencies=$readingErrors=0;
+                do {
+                    $reading=diadoc_invoice_trip_reading_batch();
+                    $readings+=$reading['processed'];
+                    $pairs+=$reading['pairs'];
+                    $currencies+=$reading['currencyChecked'];
+                    $readingErrors+=$reading['errors'];
+                } while ($drain && $reading['processed']+$reading['currencyChecked']>0);
+                $checks[]=['resource'=>"Даты перевозки и контейнеры: распознано пар $pairs",'outcome'=>'ok','updated'=>$readings];
+                $checks[]=['resource'=>'Проверка валюты оригиналов','outcome'=>'ok','updated'=>$currencies];
+                if ($readingErrors>0) {
+                    $outcome='unavailable';
+                    $checks[]=['resource'=>'Ошибки при чтении счетов','outcome'=>$outcome,'updated'=>$readingErrors];
+                }
+            });
+            // The queue is per member. A missing PDF can only defer the
+            // affected invoice. Signed decisions still validate their originals.
             if (!$offline && diadoc_incoming_invoice_updated_rules()) {
                 $checks[]=['resource'=>'Проверка закрывающих документов входящих счетов','outcome'=>'ok',
                     'updated'=>diadoc_incoming_invoice_refresh_packages()];

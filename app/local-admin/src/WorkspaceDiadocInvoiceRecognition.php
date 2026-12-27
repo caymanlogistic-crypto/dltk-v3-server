@@ -315,9 +315,13 @@ function diadoc_original_invoice_extract(array $row,?int $deadline=null): ?array
         $register=null;
         foreach (diadoc_invoice_connection_members($row,$zip,DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT) as $index=>[$size,$name,$root]) {
             if (!$root) continue;
-            $bytes=$zip->getFromIndex($index);
-            if (is_string($bytes)) {
+            $bytes=DiadocPdfIndex::member($zip,$index);
+            if ($bytes instanceof DiadocPdfReading) {
+                $original=$bytes->invoice();
+            } elseif (is_string($bytes)) {
                 $original=diadoc_original_invoice_file($name,$bytes,deadline:$deadline);
+            }
+            if ($bytes!==false) {
                 if ($row['document_type']==='Nonformalized' && $original['register']!==null
                     && preg_match('/\.(?:pdf|xlsx?|jpe?g|png|webp)$/iD',$name)) {
                     $register=$original['register']+['index'=>$index];
@@ -354,6 +358,7 @@ function diadoc_original_invoice_extract(array $row,?int $deadline=null): ?array
             }
         }
         if ($deadline!==null && hrtime(true)>=$deadline) return null;
+        if (DiadocPdfIndex::incomplete()) return null;
         return $facts+['register'=>$register,'register_flags'=>$flags];
     } finally { $zip->close(); }
 }
@@ -391,6 +396,7 @@ function diadoc_original_invoice_batch(int $limit=40,int $timeBudget=25): array 
     $result=['processed'=>0,'invoices'=>0,'conflicts'=>0];
     foreach ($rows->fetchAll() as $row) {
         if ($result['processed']>=$limit || hrtime(true)>=$deadline) break;
+        DiadocPdfIndex::checkpoint();
         $facts=diadoc_original_invoice_extract($row,$deadline);
         if ($facts===null || !diadoc_original_invoice_store($row,$facts)) continue;
         $result['processed']++;

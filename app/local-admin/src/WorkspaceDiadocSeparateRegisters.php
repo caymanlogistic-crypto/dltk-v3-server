@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceDiadocPdfIndex.php';
+
 require_once __DIR__.'/WorkspaceDiadocSeparateRegisterFacts.php';
 require_once __DIR__.'/WorkspaceDiadocPackageRegisterFacts.php';
 require_once __DIR__.'/WorkspaceDiadocReferencedPdfRegister.php';
@@ -16,18 +18,19 @@ function diadoc_separate_register_original(array $row,int $byteLimit): ?array {
         $members=array_filter(diadoc_invoice_connection_members($row,$zip,$byteLimit),static fn(array $member): bool=>$member[2]);
         if (count($members)!==1) return null;
         $member=array_key_first($members);
-        $bytes=$zip->getFromIndex($member);
-        return is_string($bytes) ? ['bytes'=>$bytes,'member'=>$member,'name'=>$members[$member][1]] : null;
+        $bytes=DiadocPdfIndex::member($zip,$member);
+        return $bytes!==false ? ['bytes'=>$bytes,'member'=>$member,'name'=>$members[$member][1]] : null;
     } finally { $zip->close(); }
 }
 
 function diadoc_separate_register_pdf(array $invoice,int $deadline): ?array {
     $file=diadoc_separate_register_original($invoice,DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT);
-    if ($file===null || !str_starts_with($file['bytes'],'%PDF-')) return null;
+    if ($file===null || !diadoc_invoice_is_pdf($file['bytes'])) return null;
     return diadoc_transport_invoice_facts(diadoc_register_pdf_text($file['bytes'],'-raw',1,$deadline));
 }
 
-function diadoc_register_pdf_text(string $bytes,string $mode,int $pages,int $deadline): string {
+function diadoc_register_pdf_text(string|DiadocPdfReading $bytes,string $mode,int $pages,int $deadline): string {
+    if ($bytes instanceof DiadocPdfReading) return $bytes->text($mode,$pages);
     $tmp=tempnam(private_dir(),'diadoc-register-check-');
     if ($tmp===false) return '';
     try {
@@ -83,7 +86,7 @@ function diadoc_package_register_evaluate(array $invoice,array $package,int $dea
     if ($file===null) return ['reason'=>'unreadable_invoice'];
     $reference=diadoc_invoice_document_reference($invoice);
     $text='';
-    if (str_starts_with($file['bytes'],'%PDF-')) {
+    if (diadoc_invoice_is_pdf($file['bytes'])) {
         $text=diadoc_register_pdf_text($file['bytes'],'-raw',1,$deadline);
         $printed=array_values(diadoc_invoice_printed_references($text));
         $sellers=diadoc_original_invoice_text($text)['sellers'];
@@ -109,7 +112,7 @@ function diadoc_package_register_evaluate(array $invoice,array $package,int $dea
     $extension=strtolower(pathinfo($original['name'],PATHINFO_EXTENSION));
     $truncated=false;
     $facts=null;
-    if ($extension==='pdf' && str_starts_with($original['bytes'],'%PDF-')) {
+    if ($extension==='pdf' && diadoc_invoice_is_pdf($original['bytes'])) {
         $registry=diadoc_register_pdf_text($original['bytes'],'-layout',10,$deadline);
         if (diadoc_referenced_pdf_register_filename($original['name'])!==null) {
             $bbox=diadoc_register_pdf_text($original['bytes'],'-bbox',2,$deadline);
@@ -163,7 +166,7 @@ function diadoc_package_register_evaluate(array $invoice,array $package,int $dea
         return ['reason'=>'package_register_facts_conflict'];
     }
     return ['reason'=>'linked','register'=>$register,'archiveMember'=>$original['member'],'facts'=>$facts,
-        'registerDigest'=>hash('sha256',$original['bytes'])];
+        'registerDigest'=>diadoc_invoice_content_digest($original['bytes'])];
 }
 
 function diadoc_separate_register_candidates(array $invoice): array {
@@ -205,7 +208,7 @@ function diadoc_separate_register_evaluate(array $invoice,array $candidates,int 
         if (!$candidate['available']) return ['reason'=>'archive_pending'];
         $file=diadoc_separate_register_original($candidate,DIADOC_PRESENTATION_WORKBOOK_BYTES);
         if ($file===null) return ['reason'=>'unreadable_register'];
-        $hash=hash('sha256',$file['bytes']);
+        $hash=diadoc_invoice_content_digest($file['bytes']);
         if ($digest!==null && $digest!==$hash) return ['reason'=>'ambiguous_registers'];
         if ($digest===null) {
             $digest=$hash;
@@ -258,7 +261,7 @@ function diadoc_separate_numbered_workbooks(array $invoice): array {
 
 function diadoc_separate_numbered_workbook_evaluate(array $invoice,array $candidates,int $deadline): array {
     $original=diadoc_separate_register_original($invoice,DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT);
-    if ($original===null || !str_starts_with($original['bytes'],'%PDF-')) return ['reason'=>'unreadable_invoice'];
+    if ($original===null || !diadoc_invoice_is_pdf($original['bytes'])) return ['reason'=>'unreadable_invoice'];
     $expected=diadoc_numbered_register_invoice_facts(diadoc_register_pdf_text($original['bytes'],'-raw',1,$deadline));
     if (hrtime(true)>=$deadline) return ['reason'=>'time_limit'];
     if ($expected===null) return ['reason'=>'no_candidate'];
@@ -286,7 +289,7 @@ function diadoc_separate_numbered_workbook_evaluate(array $invoice,array $candid
         }
         if ($linked!==null) return ['reason'=>'ambiguous_registers'];
         $linked=['reason'=>'linked','register'=>$candidate,'archiveMember'=>$file['member'],
-            'facts'=>$expected+['rows'=>$facts['rows']],'registerDigest'=>hash('sha256',$file['bytes'])];
+            'facts'=>$expected+['rows'=>$facts['rows']],'registerDigest'=>diadoc_invoice_content_digest($file['bytes'])];
     }
     return hrtime(true)>=$deadline ? ['reason'=>'time_limit'] : ($linked??['reason'=>'no_candidate']);
 }
@@ -344,6 +347,7 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
         if ($numbered) $signatureParts[]=['numbered_workbook',$numbered];
         $signature=hash('sha256',wjson($signatureParts));
         if ($signature===$invoice['input_signature']) continue;
+        DiadocPdfIndex::checkpoint();
         $check=$numbered ? diadoc_separate_numbered_workbook_evaluate($invoice,$numbered,$deadline)
             : diadoc_separate_register_evaluate($invoice,$candidates,$deadline);
         $scope=$numbered ? 'numbered_workbook' : null;
@@ -360,6 +364,7 @@ function diadoc_separate_register_batch(int $limit=40,int $timeBudget=25): array
                 $scope='package';
             }
         }
+        if (DiadocPdfIndex::incomplete()) continue;
         if ($check['reason']==='time_limit') break;
         $register=$check['register']??null;
         $allCandidates=[...$candidates,...$numbered,...($package['registers']??[])];

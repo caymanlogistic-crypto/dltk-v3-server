@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceDiadocPdfIndex.php';
+
 require_once __DIR__.'/WorkspaceDiadocLateInvoiceSupport.php';
 
 const DIADOC_INVOICE_SUPPORT_PDF_BUDGET_NS=6_000_000_000;
@@ -158,10 +160,10 @@ function diadoc_invoice_support_holder(array $row,ZipArchive $zip,int $deadline)
     if ($inn===null || !empty($row['seller_conflict'])) return null;
     $root=diadoc_invoice_support_root($row,$zip);
     if ($root===null || $root[1][0]>DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT) return null;
-    $bytes=$zip->getFromIndex($root[0]);
-    if (!is_string($bytes)) return null;
+    $bytes=DiadocPdfIndex::member($zip,$root[0]);
+    if ($bytes===false) return null;
     require_once __DIR__.'/WorkspaceTerminalInvoiceServiceRecognition.php';
-    if (str_starts_with($bytes,'%PDF-')) {
+    if (diadoc_invoice_is_pdf($bytes)) {
         $source=diadoc_register_pdf_text($bytes,'-raw',1,$deadline);
         $holder=diadoc_invoice_support_pdf_holder($source,$inn);
         if ($holder!==null) return $holder;
@@ -172,7 +174,7 @@ function diadoc_invoice_support_holder(array $row,ZipArchive $zip,int $deadline)
             || hrtime(true)>=$deadline) return null;
         $source=diadoc_register_pdf_text($bytes,'-raw',11,$deadline);
         return diadoc_invoice_support_multipage_holder($source,$inn);
-    } elseif (strtolower(pathinfo($root[1][1],PATHINFO_EXTENSION))==='xml') {
+    } elseif (is_string($bytes) && strtolower(pathinfo($root[1][1],PATHINFO_EXTENSION))==='xml') {
         $facts=terminal_invoice_recognition_xml($bytes,$inn);
         $reference=diadoc_invoice_document_reference($row);
         if ($facts===null || $reference===null) return null;
@@ -182,10 +184,10 @@ function diadoc_invoice_support_holder(array $row,ZipArchive $zip,int $deadline)
         'total'=>$facts['totalMinor'],'description'=>$source];
 }
 
-function diadoc_invoice_support_act_facts(string $bytes,string $extension,int $deadline): ?array {
-    if ($extension==='pdf' && str_starts_with($bytes,'%PDF-')) {
+function diadoc_invoice_support_act_facts(string|DiadocPdfReading $bytes,string $extension,int $deadline): ?array {
+    if ($extension==='pdf' && diadoc_invoice_is_pdf($bytes)) {
         $text=diadoc_register_pdf_text($bytes,'-raw',1,$deadline);
-    } elseif ($extension==='xlsx' || $extension==='xls') {
+    } elseif (is_string($bytes) && ($extension==='xlsx' || $extension==='xls')) {
         $trimmed=false;
         $book=$extension==='xlsx' ? diadoc_invoice_presentation_xlsx($bytes,$trimmed)
             : (($workbook=diadoc_invoice_presentation_workbook_stream($bytes))===null
@@ -308,16 +310,16 @@ function diadoc_invoice_support_verified_file(array $holder,array $child,array $
     $root=diadoc_invoice_support_root($child,$zip);
     if ($root===null) return null;
     [$index,$member]=$root;
-    $bytes=$zip->getFromIndex($index);
-    if (!is_string($bytes)) return null;
+    $bytes=DiadocPdfIndex::member($zip,$index);
+    if ($bytes===false) return null;
     if ($kind==='upd') {
         $pdf=$entity['AttachmentType']==='Nonformalized';
         if ($pdf) {
-            if (!str_starts_with($bytes,'%PDF-') || $member[0]>DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT) return null;
+            if (!diadoc_invoice_is_pdf($bytes) || $member[0]>DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT) return null;
             $facts=diadoc_invoice_support_pdf_upd_facts(diadoc_register_pdf_text($bytes,'-layout',2,$deadline));
             $preview=['format'=>'PDF','mime'=>'application/pdf'];
         } else {
-            if ($member[0]>DIADOC_PRESENTATION_XML_BYTES) return null;
+            if (!is_string($bytes) || $member[0]>DIADOC_PRESENTATION_XML_BYTES) return null;
             $upd=diadoc_invoice_support_upd($bytes);
             $facts=$upd===null ? null : diadoc_invoice_support_upd_facts($upd);
             $preview=['format'=>'XML','mime'=>null,'upd'=>$upd];
@@ -341,7 +343,7 @@ function diadoc_invoice_support_verified_file(array $holder,array $child,array $
         if ($preview!==null && in_array($preview['format'],['PDF','XLSX','XLS'],true)) {
             $facts=diadoc_invoice_support_act_facts($bytes,strtolower(pathinfo($member[1],PATHINFO_EXTENSION)),$deadline);
             if ($facts===null || $holder['number']!==$facts['number'] || $holder['date']!==$facts['date']) return null;
-        } elseif ($relation==='direct' && in_array($entity['AttachmentType'],['AcceptanceCertificate','XmlAcceptanceCertificate'],true)
+        } elseif (is_string($bytes) && $relation==='direct' && in_array($entity['AttachmentType'],['AcceptanceCertificate','XmlAcceptanceCertificate'],true)
             && ($facts=diadoc_invoice_support_formal_act($bytes,$entity['DocumentInfo'],$holder))!==null) {
             $preview=['format'=>'XML','mime'=>null,'supportSummary'=>['Дата акта'=>$facts['date'],
                 'ИНН исполнителя'=>$facts['seller'],'ИНН заказчика'=>$facts['buyer']]];
@@ -351,7 +353,7 @@ function diadoc_invoice_support_verified_file(array $holder,array $child,array $
     $name=($kind==='upd' ? 'УПД' : 'Акт').' №'.mb_substr($facts['number'],0,80);
     return ['index'=>$index,'name'=>$name,'kind'=>$kind,'row'=>$child,'member'=>$member,'preview'=>['title'=>$name]+$preview,
         'closing'=>['kind'=>$kind,'function'=>$facts['function']??($preview['upd']??null)?->getAttribute('Функция'),
-            'identity'=>hash('sha256',$bytes),
+            'identity'=>diadoc_invoice_content_digest($bytes),
             'locator'=>['member'=>$zip->getNameIndex($index),'name'=>$member[1]]
                 +array_intersect_key($child,array_fill_keys(['box_id','message_id','archive_version'],true)),
             'transport'=>['document_type'=>(string)$entity['AttachmentType']]
@@ -742,18 +744,23 @@ function diadoc_invoice_support_accounting_lines(array $closing,int $deadline): 
         $index=$root[0]??null;
         if ($index===null || $root[1][0]>DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT
             || $zip->getNameIndex($index)!==$locator['member']) return [];
-        $bytes=$zip->getFromIndex($index);
+        $bytes=DiadocPdfIndex::member($zip,$index);
     } finally { $zip->close(); }
-    if (!is_string($bytes) || !str_starts_with($bytes,'%PDF-')
-        || !hash_equals($closing['identity'],hash('sha256',$bytes))) return [];
-    $path=tempnam(private_dir(),'onec-original-');
-    if ($path===false) return [];
-    try {
-        if (file_put_contents($path,$bytes)!==strlen($bytes)) return [];
-        $info=workspace_carrier_register_tool('pdfinfo',[$path],$deadline);
-        if (!preg_match('/^Pages:\h+([1-4])\h*\r?$/mi',$info,$found)) return [];
-        $text=workspace_carrier_register_tool('pdftotext',['-layout','-l',$found[1],'-enc','UTF-8',$path,'-'],$deadline);
-    } finally { unlink($path); }
+    if ($bytes===false || !diadoc_invoice_is_pdf($bytes)
+        || !hash_equals($closing['identity'],diadoc_invoice_content_digest($bytes))) return [];
+    if ($bytes instanceof DiadocPdfReading) {
+        $text=$bytes->text('-layout',0);
+        if (!str_ends_with($text,"\f") || substr_count($text,"\f")>4) return [];
+    } else {
+        $path=tempnam(private_dir(),'onec-original-');
+        if ($path===false) return [];
+        try {
+            if (file_put_contents($path,$bytes)!==strlen($bytes)) return [];
+            $info=workspace_carrier_register_tool('pdfinfo',[$path],$deadline);
+            if (!preg_match('/^Pages:\h+([1-4])\h*\r?$/mi',$info,$found)) return [];
+            $text=workspace_carrier_register_tool('pdftotext',['-layout','-l',$found[1],'-enc','UTF-8',$path,'-'],$deadline);
+        } finally { unlink($path); }
+    }
     if ($text==='' || diadoc_rate_currency_text($text)===false) return [];
     require_once __DIR__.'/WorkspaceManualInvoiceRecognition.php';
     $recognized=[];

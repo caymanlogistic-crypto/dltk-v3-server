@@ -16,6 +16,7 @@ require_once __DIR__.'/WorkspaceDiadocInvoiceWorkflow.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceMonitor.php';
 require_once __DIR__.'/WorkspaceDiadocHubTripCheck.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceDocumentStatuses.php';
+require_once __DIR__.'/WorkspaceDiadocInvoicePayments.php';
 
 function diadoc_invoice_summary_manage_allowed(string $bucket): bool {
     return $bucket!=='unclassified' && (diadoc_rate_full_archive_allowed() || diadoc_rate_override_allowed($bucket));
@@ -330,6 +331,7 @@ function diadoc_invoice_catalog_reading(array $row,string $source,?array $saved,
     if ($source==='awaiting_register' && $complete) $review=null;
     $reading=diadoc_invoice_service_display($row,$registers,$reading,$review);
     if ($unconfirmedXmlAmounts) {
+        $reading['invoiceAmountConflict']=true;
         $reading['services']=[];
         unset($reading['serviceInvoiceTotal']);
     }
@@ -509,6 +511,11 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $document['newServiceCount']=$summary['serviceCount'];
         $document['newTripCount']=$summary['tripCount'];
         $document['hasTripReview']=!empty($evidence['services']) || !empty($evidence['pairs']) || !empty($evidence['undated']);
+        $document['invoiceAmountMinor']=diadoc_invoice_hub_source_total($reading);
+        if (!empty($reading['invoiceAmountConflict'])) {
+            $document['invoiceAmountConflict']=true;
+            unset($reading['invoiceAmountConflict']);
+        }
         if ($terminal) continue;
         if ($bucket==='carriers' && ($reason=diadoc_invoice_carrier_trip_review_reason($evidence))!==null) {
             $document['tripReviewReason']=$reason;
@@ -670,6 +677,11 @@ function diadoc_invoice_catalog_page_query(bool $registry,int $limit,bool $archi
 }
 
 function diadoc_invoice_catalog_list(string $bucket,array $query,array $directories,bool $workingInbox=false): array {
+    return DiadocPdfIndex::reading(static fn(): array=>
+        diadoc_invoice_catalog_rows($bucket,$query,$directories,$workingInbox));
+}
+
+function diadoc_invoice_catalog_rows(string $bucket,array $query,array $directories,bool $workingInbox=false): array {
     $before=filter_var($query['before']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]) ?: PHP_INT_MAX;
     $search=is_string($query['q']??null) ? diadoc_invoice_catalog_search(mb_substr(trim($query['q']),0,120)) : '';
     $byCarrier=$bucket==='carriers';
@@ -784,6 +796,7 @@ function diadoc_invoice_catalog_list(string $bucket,array $query,array $director
                 monitor:$monitor && !$showHidden && $bucket!=='unclassified');
     }
     $documents=diadoc_invoice_list_document_statuses($documents,$selected);
+    diadoc_invoice_list_amounts($documents,$selected,$directories);
     $result=['documents'=>$documents,
         'nextBefore'=>$nextBefore,'pendingCount'=>$pending,'sentCount'=>$sentCount,'hasHidden'=>$hasHidden];
     if ($monitor) $result['monitorVersion']=1;

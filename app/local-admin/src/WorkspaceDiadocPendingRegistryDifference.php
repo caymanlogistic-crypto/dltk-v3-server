@@ -54,12 +54,12 @@ function diadoc_promteh_register_difference(array $invoice,ZipArchive $zip,array
             static fn(array $member): bool=>$member[2]);
         if (count($rootFiles)!==1) return null;
         $index=array_key_first($rootFiles);
-        $bytes=$zip->getFromIndex($index);
-        if (!is_string($bytes) || $bytes==='') return null;
+        $bytes=DiadocPdfIndex::member($zip,$index);
+        if ($bytes===false || $bytes==='') return null;
         $files[$kind]=$bytes;
         $members[$kind]=['index'=>$index,'member'=>$rootFiles[$index]];
     }
-    if (!str_starts_with($files['invoice'],'%PDF-')) return null;
+    if (!diadoc_invoice_is_pdf($files['invoice'])) return null;
     $pdf=diadoc_register_pdf_text($files['invoice'],'-raw',1,$deadline);
     $bills=array_values(diadoc_invoice_printed_references($pdf));
     $registry=diadoc_package_invoice_register_reference($pdf);

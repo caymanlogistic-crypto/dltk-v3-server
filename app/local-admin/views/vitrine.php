@@ -53,7 +53,18 @@ if ($tripRowMenu!==null) {
 $showRowDialog = $canDeleteRows || $canManageDiscountRows || !empty($tripRowMenu['archiveToggle']);
 $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGrid['archive']
     && !in_array($data['table']['catalogKind']??null,['edo-counterparties','carriers'],true);
-$viewUrl = static fn(string $path): string => function_exists('app_url_path') ? app_url_path($path) : $path;
+// Version these entry points independently of the order of adjacent feature scripts.
+$viewUrl = static function(string $path): string {
+    $asset=explode('?',$path,2)[0];
+    if (in_array($asset,[
+        '/assets/vitrine-diadoc-invoice-preview.js',
+        '/assets/vitrine-terminal-invoices.js',
+        '/assets/vitrine-carrier-received-inbox.js',
+    ],true)) {
+        $path.=(str_contains($path,'?') ? '&' : '?').'invoice-cells=1';
+    }
+    return function_exists('app_url_path') ? app_url_path($path) : $path;
+};
 $currentTable = $data['table'] ?? ($directory ? ['id'=>0,'slug'=>'catalog-'.$directory,'title'=>workspace_order_status_directory($directory)['title']
     ?? ['clients'=>'Клиенты','employees'=>'Учётные записи','roles'=>'Роли','flight-statuses'=>'Статусы рейса','entries'=>'Справочник','integrations'=>'Интеграции','crone'=>'CRONE','database-dumps'=>'Дамп БД','onec-data'=>'Данные 1С','kontur-data'=>'Контур.Логистика','terminal-discounts'=>'Скидки терминалов'][$directory]] : workspace_table());
 $managementTable = $currentTable['sourceTable'] ?? ($directory ? 'vyvoz' : $currentTable['slug']);

@@ -29,7 +29,7 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
         default=>['A'=>'Реестр','B'=>'Перевозчик','C'=>'Период','D'=>'Рейсов','E'=>'Сумма','F'=>'Статус','G'=>'Счёт'],
     };
     if ($invoiceBucket!==null) {
-        $labels=['A'=>'Счёт','J'=>'УПД/Акт','K'=>'Реестр','B'=>'Дата в Диадоке',
+        $labels=['A'=>'Счёт','J'=>'УПД/Акт','K'=>'Реестр','L'=>'Сумма счёта','B'=>'Дата в Диадоке',
             'C'=>$invoiceBucket==='carriers' ? 'Перевозчик' : 'Поставщик','E'=>'ИНН поставщика'];
         if ($invoiceBucket==='unclassified') $labels['G']='Решение';
         if (in_array($invoiceBucket,DIADOC_INVOICE_OVERVIEW_TABS,true)) $labels['G']='Категория';
@@ -37,7 +37,7 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
             $labels['G']='Дата перевозки · контейнер';
             $labels['H']='Услуги по рейсам новой базы';
             if ($showResponsible) {
-                $labels=array_slice($labels,0,5,true)+['I'=>'Ответственный менеджер']+array_slice($labels,5,null,true);
+                $labels=array_slice($labels,0,6,true)+['I'=>'Ответственный менеджер']+array_slice($labels,6,null,true);
             }
         }
     }
@@ -49,8 +49,8 @@ function workspace_carrier_register_grid(array $table,?string $invoiceBucket=nul
         'directoryKey'=>$slug,'title'=>$invoiceBucket!==null && in_array($invoiceBucket,DIADOC_INVOICE_OVERVIEW_TABS,true)
             ? DIADOC_INVOICE_CONNECTION_TABS[$invoiceBucket]
             : match ($tab) {'incoming'=>'Полученные счета','invoices'=>'Счета перевозчиков','adjustments'=>'Согласованные превышения',default=>'Реестры перевозчиков'},
-        'columns'=>$columns]+($invoiceBucket!==null ? ['columnOrderVersion'=>4,
-            'columnOrderAfter'=>['A'=>['J','K']]+($invoiceBucket==='carriers' ? ['G'=>['H']] : [])
+        'columns'=>$columns]+($invoiceBucket!==null ? ['columnOrderVersion'=>5,
+            'columnOrderAfter'=>['A'=>['J','K','L']]+($invoiceBucket==='carriers' ? ['G'=>['H']] : [])
                 +($showResponsible ? ['C'=>['I']] : [])] : []);
 }
 
@@ -58,7 +58,7 @@ function workspace_carrier_register_preferences(array $grid,?array $body=null): 
     $preferences=workspace_preferences($grid,$body);
     if (str_starts_with($grid['slug'],'diadoc-invoice-')) {
         $widths=$preferences['layoutDefaults']['settings']['widths']??[];
-        $preferences['layoutDefaults']['settings']['widths']=$widths+['J'=>175,'K'=>145];
+        $preferences['layoutDefaults']['settings']['widths']=$widths+['J'=>175,'K'=>145,'L'=>188];
     }
     if ($grid['slug']==='diadoc-invoice-carriers') {
         $widths=$preferences['layoutDefaults']['settings']['widths']??[];

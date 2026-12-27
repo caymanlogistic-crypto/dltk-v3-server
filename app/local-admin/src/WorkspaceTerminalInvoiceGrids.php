@@ -17,7 +17,7 @@ function terminal_invoice_grid(bool $details,bool $received=false,bool $invoiceC
             'G'=>'Разница, ₽','H'=>'Клиенту · план','I'=>'Клиенту · факт','J'=>'Счёт клиенту']
         : ['A'=>'Счёт','B'=>'Дата счёта','C'=>'Терминал','D'=>'Рейсов','E'=>'Сумма, ₽','F'=>'Статус']);
     if ($invoiceConnection) {
-        $labels=['B'=>'Счёт','J'=>'УПД/Акт','K'=>'Реестр','A'=>'Дата в Диадоке','C'=>'Терминал',
+        $labels=['B'=>'Счёт','J'=>'УПД/Акт','K'=>'Реестр','L'=>'Сумма счёта','A'=>'Дата в Диадоке','C'=>'Терминал',
             'D'=>'ИНН поставщика','F'=>'Статус','H'=>'Найдены соответствия','I'=>'Услуги по рейсам новой базы'];
     }
     $columns=[];
@@ -26,7 +26,7 @@ function terminal_invoice_grid(bool $details,bool $received=false,bool $invoiceC
         : ($received ? 'terminal-received-invoices' : ($details ? 'terminal-invoice-lines' : 'terminal-invoices'));
     return ['id'=>$table['id'],'slug'=>$key,'sourceTable'=>'vyvoz','directoryKey'=>$key,
         'title'=>$received ? 'Полученные счета терминалов' : ($details ? 'Позиции счёта терминала' : 'Счета терминалов'),'columns'=>$columns]
-        +($invoiceConnection ? ['columnOrderVersion'=>4,'columnOrderAfter'=>['B'=>['J','K'],'F'=>['H'],'H'=>['I']]] : []);
+        +($invoiceConnection ? ['columnOrderVersion'=>5,'columnOrderAfter'=>['B'=>['J','K','L'],'F'=>['H'],'H'=>['I']]] : []);
 }
 
 function terminal_invoice_preferences(array $grid,?array $body=null): array {
@@ -36,7 +36,7 @@ function terminal_invoice_preferences(array $grid,?array $body=null): array {
         ? ['A'=>180,'B'=>120,'C'=>118,'D'=>210,'E'=>107,'F'=>125,'G'=>98,'H'=>122,'I'=>130,'J'=>150]
         : ['A'=>146,'B'=>114,'C'=>245,'D'=>88,'E'=>128,'F'=>150]);
     $stored=$settings['layoutDefaults']['settings']['widths']??[];
-    if ($grid['slug']==='diadoc-invoice-terminals') $widths+=['H'=>174,'I'=>228,'J'=>175,'K'=>145];
+    if ($grid['slug']==='diadoc-invoice-terminals') $widths+=['H'=>174,'I'=>228,'J'=>175,'K'=>145,'L'=>188];
     $settings['layoutDefaults']['settings']['widths']=$stored+$widths;
     return $settings;
 }

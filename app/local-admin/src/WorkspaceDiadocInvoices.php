@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__.'/WorkspaceCarrierRegisterDocuments.php';
 
+require_once __DIR__.'/WorkspaceDiadocPdfIndex.php';
+
 const DIADOC_INVOICE_CONNECTION_FROM='2026-12-09';
 const DIADOC_INVOICE_CONNECTION_TABS=[
     'carriers'=>'Счета перевозчиков','terminals'=>'Счета терминалов','unclassified'=>'Без категории',

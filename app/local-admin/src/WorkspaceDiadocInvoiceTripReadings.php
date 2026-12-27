@@ -134,10 +134,10 @@ function diadoc_invoice_trip_lookup(array $containers,bool $terminal,array $dire
         foreach ($containers as $inn=>$values) foreach ($values as $container) {
             foreach ($index[$container]??[] as $trip) {
                 $carrierId=$trip['carrierId'];
-                $carrierInn=$directory[0][$carrierId]['inn']??null;
+                $carrierInn=$carrierId===null ? null : ($directory[0][$carrierId]['inn']??null);
                 if ($carrierInn!==(string)$inn) {
                     $trip['carrierIssue']=$carrierInn===null ? 'carrier_unverified' : 'carrier_mismatch';
-                    if ($scope!==null && (!isset($scope[$carrierId]) || ($trip['logistId'] && $trip['logistId']!==$actor))) {
+                    if ($scope!==null && ($carrierId===null || !isset($scope[$carrierId]) || ($trip['logistId'] && $trip['logistId']!==$actor))) {
                         $trip['row']=null;
                     }
                 }
@@ -379,12 +379,19 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
             'services'=>$services]+($services ? ['amountSource'=>'xml'] : []);
     }
     if (!in_array($ext,['pdf','jpg','jpeg','png','webp','tif','tiff'],true)) return ['pairs'=>[],'complete'=>false,'missing'=>0];
-    $path=tempnam(private_dir(),'diadoc-trip-reading-');
+    $pdf=$bytes instanceof DiadocPdfReading ? $bytes : null;
+    $path=$pdf ? null : tempnam(private_dir(),'diadoc-trip-reading-');
     if ($path===false) throw new RuntimeException('Cannot open a local copy of the Diadoc original');
     try {
-        if (file_put_contents($path,$bytes)!==strlen($bytes)) throw new RuntimeException('Cannot read the complete original');
+        if (!$pdf && file_put_contents($path,$bytes)!==strlen($bytes)) throw new RuntimeException('Cannot read the complete original');
         $ocr=$ext!=='pdf';
-        if ($ocr) $text=workspace_carrier_register_tool('tesseract',[$path,'stdout','-l','rus+eng','--psm','6'],$deadline);
+        if ($pdf) {
+            $text=$pdf->text('-layout',11);
+            if (!preg_match('/[\p{L}\d]{4}/u',$text)) {
+                $ocr=true;
+                $text=$pdf->text('-ocr',3);
+            }
+        } elseif ($ocr) $text=workspace_carrier_register_tool('tesseract',[$path,'stdout','-l','rus+eng','--psm','6'],$deadline);
         else {
             $text=workspace_carrier_register_tool('pdftotext',['-layout','-l','11','-enc','UTF-8',$path,'-'],$deadline);
             if (!preg_match('/[\p{L}\d]{4}/u',$text)) {
@@ -397,7 +404,7 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
             $services=[];
             if ($expectedTotal!==null) {
                 if ($incomplete) throw new RuntimeException('Cannot read the linked PDF register text');
-                $bbox=workspace_carrier_register_tool('pdftotext',['-bbox','-l','2','-enc','UTF-8',$path,'-'],$deadline);
+                $bbox=$pdf ? $pdf->text('-bbox',2) : workspace_carrier_register_tool('pdftotext',['-bbox','-l','2','-enc','UTF-8',$path,'-'],$deadline);
                 if ($bbox==='') throw new RuntimeException('Cannot read the linked PDF register coordinates');
                 $facts=diadoc_referenced_pdf_register_facts($file['name'],$text,$bbox);
                 if ($facts!==null && $facts['totalMinor']===$expectedTotal) $services=$facts['services'];
@@ -413,11 +420,11 @@ function diadoc_invoice_trip_file(array $file,bool $register,int $deadline,?int 
         $services=$incomplete ? [] : ($register ? diadoc_carrier_pdf_register_services($text,$expectedTotal)
             : diadoc_carrier_invoice_services($text,$verifiedCarrierLayout));
         if (!$incomplete && !$register && !$services && hrtime(true)<$deadline) {
-            $raw=workspace_carrier_register_tool('pdftotext',['-raw','-l','11','-enc','UTF-8',$path,'-'],$deadline);
+            $raw=$pdf ? $pdf->text('-raw',11) : workspace_carrier_register_tool('pdftotext',['-raw','-l','11','-enc','UTF-8',$path,'-'],$deadline);
             if (substr_count($raw,"\f")<=10) $services=diadoc_carrier_invoice_services($raw,$verifiedCarrierLayout);
         }
         return diadoc_invoice_trip_text_lines($text,$register,$incomplete)+['services'=>$services];
-    } finally { @unlink($path); }
+    } finally { if ($path!==null) @unlink($path); }
 }
 
 function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,int $deadline,bool $verifiedCarrierLayout=false): array {
@@ -437,7 +444,7 @@ function diadoc_invoice_trip_extract(array $invoice,string $source,?string $inn,
             try {
                 $index=(int)$record['archive_member'];
                 $member=diadoc_invoice_connection_members($record,$zip,DIADOC_PRESENTATION_WORKBOOK_BYTES)[$index]??null;
-                if ($member && ($bytes=$zip->getFromIndex($index))!==false) {
+                if ($member && ($bytes=DiadocPdfIndex::member($zip,$index))!==false) {
                     $file=['name'=>$member[1],'bytes'=>$bytes];
                     $verified=$record['verified_total']??null;
                     if (is_string($verified) && ctype_digit($verified)) $verifiedTotal=(int)$verified;
@@ -563,6 +570,7 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
     $cached=diadoc_invoice_trip_readings(array_keys($invoices));
     $deadline=hrtime(true)+$budget*1_000_000_000;
     foreach ($invoices as $id=>[$row,$inn,$party,$confirmedSender]) {
+        DiadocPdfIndex::checkpoint();
         if ($outcome['processed']+$outcome['currencyChecked']>=$limit || hrtime(true)>=$deadline) break;
         $source=diadoc_invoice_trip_source($row,$matches[$id]??[]);
         if ($source==='invoice' && isset($reviews[$id])) $source='awaiting_register';
@@ -583,7 +591,7 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
         try {
             if (diadoc_rate_currency_marker($row)===false) {
                 $currency=diadoc_rate_currency_original($row,$deadline);
-                if (hrtime(true)<$deadline && diadoc_rate_store_currency_marker($row,$currency)) $outcome['currencyChecked']++;
+                if (!DiadocPdfIndex::incomplete() && hrtime(true)<$deadline && diadoc_rate_store_currency_marker($row,$currency)) $outcome['currencyChecked']++;
             }
             if (hrtime(true)>=$deadline) break;
             $itemDeadline=min($deadline,hrtime(true)+8_000_000_000);
@@ -609,11 +617,12 @@ function diadoc_invoice_trip_reading_batch(int $limit=40,int $budget=23): array 
                     if ($proof!==null) $reading['historicalUpd']=$proof;
                 }
             }
-            if ($reading===null || (hrtime(true)>=$itemDeadline && !$reading['pairs'] && !$reading['undated'])) continue;
+            if (DiadocPdfIndex::incomplete() || $reading===null || (hrtime(true)>=$itemDeadline && !$reading['pairs'] && !$reading['undated'])) continue;
             $encoded=wjson($reading);
         } catch (PDOException $error) {
             throw $error;
         } catch (Throwable $error) {
+            if (DiadocPdfIndex::incomplete()) continue;
             diadoc_invoice_trip_log_failure($error,$id);
             $outcome['errors']++;
             continue;

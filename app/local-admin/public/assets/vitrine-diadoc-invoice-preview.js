@@ -43,6 +43,7 @@ window.VitrineDiadocWorkflowDocument=(link,workflow,posted=false,documentStatus=
     : workflow?.workflowVersion===2 && workflow.signatureLabel
     ? [decision,workflow.signatureLabel].join(' · ')
     : posted ? diadocPostingLabel : decision);
+  if (documentStatus==='Доступен') documentStatus='';
   if (!label && !documentStatus) return link;
   const cell=document.createElement('span');
   cell.append(link);
@@ -102,6 +103,44 @@ function diadocPreviewRow(values,amountColumn=-1) {
   return row;
 }
 
+const diadocRegisterGroups=new Map([
+  ['Подтверждён','Зелёный'],['Не требуется','Зелёный'],
+  ['Ожидается','Жёлтый'],['На проверке','Оранжевый']
+]);
+const diadocInvoiceRubles=new Intl.NumberFormat('ru-RU',{style:'currency',currency:'RUB'});
+const diadocInvoiceMoney=minor=>diadocInvoiceRubles.format(minor/100);
+
+function diadocPaintGroup(cell,group) {
+  window.VitrineDisplay.paintGroup(cell,group);
+  if (!cell.dataset.displayColor) return;
+  cell.classList.add('has-status-color');
+  cell.dataset.statusColor=cell.dataset.displayColor;
+}
+
+window.VitrineDiadocInvoiceCells=(row,item)=>{
+  const registerCell=row.querySelector('td[data-column="K"]');
+  const group=diadocRegisterGroups.get(item.documentStatuses?.register);
+  if (group) diadocPaintGroup(registerCell,group);
+  const cell=row.querySelector('td[data-column="L"]');
+  const amount=item.invoiceAmountMinor;
+  if (!Number.isSafeInteger(amount) || amount<=0) return;
+  cell.classList.add('registry-ui-number');
+  cell.textContent=diadocInvoiceMoney(amount);
+  const remaining=item.invoiceBalanceMinor;
+  if (!Number.isSafeInteger(remaining) || remaining<0 || remaining>=amount) return;
+  if (remaining===0) {
+    diadocPaintGroup(cell,'Зелёный');
+    cell.setAttribute('aria-label',cell.textContent+' · Оплачено полностью');
+    return;
+  }
+  diadocPaintGroup(cell,'Оранжевый');
+  const balance=document.createElement('small');
+  balance.className='registry-ui-secondary';
+  balance.textContent='Остаток '+diadocInvoiceMoney(remaining);
+  cell.dataset.multiline='';
+  cell.append('\n',balance);
+};
+
 const diadocHubTripColors={matched:'Зелёный',review:'Жёлтый',different:'Красный'};
 const diadocHubTripAnnouncements={matched:'Рейсы проверены',review:'Требуется проверка'};
 
@@ -110,10 +149,8 @@ window.VitrineDiadocPaintHubTripCheck=(link,result)=>{
   if (!color) return;
   link.dataset.diadocHubTripCheck=result.color;
   const cell=link.parentElement;
-  window.VitrineDisplay.paintGroup(cell,color);
+  diadocPaintGroup(cell,color);
   if (cell.dataset.displayColor) {
-    cell.classList.add('has-status-color');
-    cell.dataset.statusColor=cell.dataset.displayColor;
     const text='var(--status-display-text, var(--text-main))';
     link.style.setProperty('--accent',text);
     link.style.setProperty('--accent-hover',text);

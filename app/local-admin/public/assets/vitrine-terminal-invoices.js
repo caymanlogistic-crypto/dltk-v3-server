@@ -171,8 +171,9 @@
           if (!item.hubTripCheck) window.VitrineDiadocMarkRateCheck(matched,item.rateFullyMatched,item.rateState!=='posted' && item.rateDifference);
         }
         const workflow=item.transferBlockedStatus ? {actionableStatus:item.transferBlockedStatus} : item.workflow;
-        const entry=row(index+1,[window.VitrineDiadocWorkflowDocument(source,workflow,false,statuses.invoice),statuses.closing,statuses.register,
-          date(item.date),item.partyName,item.sellerInn,status,matches,matched],[],['B','J','K','A','C','D','F','H','I']);
+        const entry=row(index+1,[window.VitrineDiadocWorkflowDocument(source,workflow,false,statuses.invoice),statuses.closing,statuses.register,null,
+          date(item.date),item.partyName,item.sellerInn,status,matches,matched],[],['B','J','K','L','A','C','D','F','H','I']);
+        window.VitrineDiadocInvoiceCells(entry,item);
         if (item.hubTripCheck) window.VitrineDiadocPaintHubTripCheck(matched,item.hubTripCheck);
         return item.transferRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
       }

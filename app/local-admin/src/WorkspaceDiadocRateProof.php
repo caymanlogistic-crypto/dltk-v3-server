@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/WorkspaceDiadocPdfIndex.php';
+
 const DIADOC_RATE_MGS_INN='4711006078';
 const DIADOC_RATE_MGS_NUMBER='/\AМГС([0-9]{8})\z/u';
 const DIADOC_RATE_CONFLICTING_ORIGINAL='Есть разные оригиналы счёта с теми же реквизитами. Проверьте покупателя.';
@@ -25,7 +27,7 @@ function diadoc_rate_terminal_series_reference(array $row,array $printed): ?arra
     if (isset($confirmed[$key])) return $confirmed[$key];
     $filename='Счет на оплату покупателю (Диадок) № '.$number.' от '.(new DateTimeImmutable($date))->format('d.m.Y').'.pdf';
     $original=diadoc_separate_register_original($row,DIADOC_ORIGINAL_INVOICE_BYTE_LIMIT);
-    if ($original===null || $original['name']!==$filename || !str_starts_with($original['bytes'],'%PDF-')) return null;
+    if ($original===null || $original['name']!==$filename || !diadoc_invoice_is_pdf($original['bytes'])) return null;
     // The total can be on the final page. Zero lets pdftotext read through the end of the original.
     $text=diadoc_register_pdf_text($original['bytes'],'-layout',0,hrtime(true)+2_000_000_000);
     $facts=diadoc_original_invoice_text($text);
@@ -99,6 +101,13 @@ function diadoc_rate_currency_xml(DOMElement $invoice): ?bool {
 }
 
 function diadoc_rate_currency_original(array $row,?int $budgetDeadline=null): ?bool {
+    return DiadocPdfIndex::reading(static function() use ($row,$budgetDeadline): ?bool {
+        $currency=diadoc_rate_indexed_currency($row,$budgetDeadline);
+        return DiadocPdfIndex::incomplete() ? null : $currency;
+    });
+}
+
+function diadoc_rate_indexed_currency(array $row,?int $budgetDeadline): ?bool {
     $structured=diadoc_rate_currency_metadata($row);
     if ($structured===false) return false;
     $file=diadoc_separate_register_original($row,DIADOC_PRESENTATION_WORKBOOK_BYTES);
@@ -106,7 +115,7 @@ function diadoc_rate_currency_original(array $row,?int $budgetDeadline=null): ?b
     $ext=strtolower(pathinfo($file['name'],PATHINFO_EXTENSION));
     $bytes=$file['bytes'];
     $printed=null;
-    if ($ext==='pdf' && str_starts_with($bytes,'%PDF-')) {
+    if ($ext==='pdf' && diadoc_invoice_is_pdf($bytes)) {
         $deadline=min($budgetDeadline??PHP_INT_MAX,hrtime(true)+2_000_000_000);
         $printed=diadoc_rate_currency_text(diadoc_register_pdf_text($bytes,'-raw',10,$deadline));
         if ($printed!==false && hrtime(true)<$deadline) {
@@ -231,7 +240,7 @@ function diadoc_rate_conflicting_originals(array $documents,array $directories):
         $id=$row['id'];
         if (!array_key_exists($id,$digests)) {
             $original=diadoc_separate_register_original($row,DIADOC_PRESENTATION_WORKBOOK_BYTES);
-            $digests[$id]=$original===null ? null : hash('sha256',$original['bytes']);
+            $digests[$id]=$original===null ? null : diadoc_invoice_content_digest($original['bytes']);
         }
         return $digests[$id];
     };

@@ -232,8 +232,8 @@
           && item.tripReviewReason!=='revoked';
         const workflow=item.transferBlockedStatus ? {actionableStatus:item.transferBlockedStatus} : item.workflow;
         const cells=[window.VitrineDiadocWorkflowDocument(documentLink,workflow,posted,statuses.invoice),
-          statuses.closing,statuses.register,date(item.date),item.partyName,item.sellerInn];
-        const columns=['A','J','K','B','C','E'];
+          statuses.closing,statuses.register,null,date(item.date),item.partyName,item.sellerInn];
+        const columns=['A','J','K','L','B','C','E'];
         if (overview) {
           cells.push(item.bucketLabel);
           columns.push('G');
@@ -267,6 +267,7 @@
           columns.push('G');
         }
         const entry=row(index,cells,false,columns);
+        window.VitrineDiadocInvoiceCells(entry,item);
         const tripCheck=entry.querySelector('[data-diadoc-invoice-matched]');
         if (tripCheck && item.hubTripCheck) window.VitrineDiadocPaintHubTripCheck(tripCheck,item.hubTripCheck);
         return item.transferRevision || item.recallRevision ? window.VitrineDiadocTransferChoice(entry,item) : entry;
