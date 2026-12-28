@@ -13,7 +13,7 @@ function trip_billing_onec_route(): array {
     if (!trip_billing_onec_enabled()) {
         throw new ApiError('billing_unavailable','Подключение для выставления счетов отключено.',503);
     }
-    $provider=trip_billing_live_enabled() ? INTEGRATION_ONEC_LIVE_PROVIDER : 'onec-demo';
+    $provider=trip_billing_live_connection_available() ? INTEGRATION_ONEC_LIVE_PROVIDER : 'onec-demo';
     $keys=integrations_enabled_keys($provider);
     $mode=trip_billing_onec_parameters($provider,$keys);
     return $route=['keys'=>$keys,'mode'=>$mode,'source'=>trip_billing_onec_source($provider,$mode['url'])];
@@ -78,6 +78,7 @@ function trip_billing_onec_http(
     $body='';
     $headers=['Accept: application/json'];
     $etag=null;
+    $hasEtag=false;
     if ($method==='PATCH') $headers[]='Prefer: return=representation';
     if ($version!==null) {
         if (!preg_match('~^[A-Za-z0-9+/=]{4,128}$~D',$version)) throw new LogicException('Invalid 1C data version');
@@ -89,9 +90,15 @@ function trip_billing_onec_http(
         CURLOPT_PROXY=>$direct ? '' : 'http://127.0.0.1:'.$proxy, CURLOPT_NOPROXY=>$direct ? '*' : '',
         CURLOPT_HTTPPROXYTUNNEL=>!$direct, CURLOPT_CONNECTTIMEOUT=>8, CURLOPT_TIMEOUT=>22,
         CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,
-        CURLOPT_HEADERFUNCTION=>static function($handle,string $line) use (&$etag): int {
-            if (str_starts_with($line,'HTTP/')) $etag=null;
-            if (preg_match('~^ETag:\s*"([A-Za-z0-9+/=]{4,128})"\s*$~iD',$line,$match)) $etag=$match[1];
+        CURLOPT_HEADERFUNCTION=>static function($handle,string $line) use (&$etag,&$hasEtag): int {
+            if (str_starts_with($line,'HTTP/')) {
+                $etag=null;
+                $hasEtag=false;
+            }
+            if (strncasecmp($line,'ETag:',5)===0) {
+                $etag=preg_match('~^ETag:\s*"([A-Za-z0-9+/=]{4,128})"\s*$~iD',$line,$match) ? $match[1] : null;
+                $hasEtag=true;
+            }
             return strlen($line);
         },
         CURLOPT_SSL_VERIFYPEER=>true, CURLOPT_SSL_VERIFYHOST=>2,
@@ -116,7 +123,8 @@ function trip_billing_onec_http(
         throw new IntegrationServiceError('unavailable','1С не подтвердила результат запроса.');
     }
     $data=json_decode($body,true);
-    return ['http'=>curl_getinfo($handle,CURLINFO_RESPONSE_CODE),'data'=>is_array($data) ? $data : [],'etag'=>$etag];
+    return ['http'=>curl_getinfo($handle,CURLINFO_RESPONSE_CODE),'data'=>is_array($data) ? $data : [],
+        'etag'=>$etag,'hasEtag'=>$hasEtag,'emptyBody'=>$body===''];
 }
 
 function trip_billing_onec_url(?string $ref=null): string {

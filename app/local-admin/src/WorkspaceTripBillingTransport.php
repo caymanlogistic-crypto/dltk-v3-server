@@ -5,11 +5,13 @@ function trip_billing_transport_enabled(): bool {
     return trip_billing_fixture_enabled() || trip_billing_onec_enabled() || trip_billing_diadoc_only();
 }
 
-// This is an explicit transport, never a fallback for an unavailable 1C connection.
+// The scoped live transport keeps standalone drafts available outside its accounting profile.
 function trip_billing_diadoc_only(): bool {
     $config=runtime_config();
-    return ($config['TRIP_BILLING_TRANSPORT']??'')==='diadoc-only'
-        && ($config['TRIP_BILLING_SERVER_LIVE']??'')!=='1' && ($config['TRIP_BILLING_SERVER_DEMO']??'')!=='1'
+    $standalone=($config['TRIP_BILLING_TRANSPORT']??'')==='diadoc-only'
+        && ($config['TRIP_BILLING_SERVER_LIVE']??'')!=='1';
+    return ($standalone || trip_billing_live_scoped())
+        && ($config['TRIP_BILLING_SERVER_DEMO']??'')!=='1'
         && parse_url($config['APP_URL'],PHP_URL_SCHEME)==='https' && ($_SERVER['HTTPS']??null)==='on'
         && trip_billing_box_configured($config);
 }
@@ -29,13 +31,23 @@ function trip_billing_server_demo_enabled(): bool {
 }
 
 function trip_billing_live_configured(): bool {
-    return (runtime_config()['TRIP_BILLING_TRANSPORT']??'')===INTEGRATION_ONEC_LIVE_PROVIDER;
+    return (runtime_config()['TRIP_BILLING_TRANSPORT']??'')===INTEGRATION_ONEC_LIVE_PROVIDER || trip_billing_live_scoped();
+}
+
+function trip_billing_live_scoped(): bool {
+    return (runtime_config()['TRIP_BILLING_TRANSPORT']??'')==='onec-live-scoped';
 }
 
 function trip_billing_live_enabled(): bool {
+    // Queue filters for full 1C mode must not affect standalone drafts in scoped mode.
+    return !trip_billing_live_scoped() && trip_billing_live_connection_available();
+}
+
+function trip_billing_live_connection_available(): bool {
     if (!trip_billing_live_configured()) return false;
     $runtime=runtime_config();
     return ($runtime['TRIP_BILLING_SERVER_LIVE']??'')==='1'
+        && (!trip_billing_live_scoped() || ($runtime['TRIP_BILLING_SERVER_DEMO']??'')!=='1')
         && parse_url($runtime['APP_URL'],PHP_URL_SCHEME)==='https' && ($_SERVER['HTTPS']??null)==='on'
         && onec_data_schema_prefix()!==''
         && trip_billing_box_configured($runtime);
@@ -46,7 +58,7 @@ function trip_billing_box_configured(array $runtime): bool {
 }
 
 function trip_billing_onec_enabled(): bool {
-    return trip_billing_live_enabled() || trip_billing_demo_enabled();
+    return trip_billing_live_connection_available() || trip_billing_demo_enabled();
 }
 
 function trip_billing_server_onec_enabled(): bool {

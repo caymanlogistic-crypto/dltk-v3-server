@@ -9,6 +9,14 @@ function trip_billing_unnumbered(array $record): bool {
         && in_array($record['diadoc_status']??null,['pending','saved','rejected'],true);
 }
 
+function trip_billing_existing_unnumbered_live(array $record,array $details): bool {
+    return trip_billing_live_connection_available() && trip_billing_unnumbered($record) && $record['diadoc_status']==='saved'
+        && onec_data_guid($record['diadoc_id']??null)!==null
+        && ($record['onec_id']??null)===null && ($record['onec_number']??null)===null
+        && !isset($details['combined']) && !isset($details['demoPayload'])
+        && trip_billing_diadoc_snapshot_box($details['demoDraft']??[])===strtolower(runtime_config()['TRIP_BILLING_DIADOC_BOX_ID']);
+}
+
 function trip_billing_offline_party(string $resource,string $key): array {
     $prefix=client_invoice_onec_prefix();
     $row=wquery("SELECT payload FROM {$prefix}onec_data_records
@@ -267,7 +275,11 @@ function trip_billing_pair_reader(string $access,?callable $heartbeat): ?Closure
 }
 
 function trip_billing_check_unnumbered_state(array $record,array $details): void {
-    if (!trip_billing_diadoc_only() || $record['onec_status']!=='ready' || $record['onec_id']!==null
+    if (trip_billing_live_scoped() && trip_billing_package_selected($record,$details)) {
+        throw new ApiError('billing_confirmation','Подключение изменилось. Откройте счёт заново.',409);
+    }
+    if ((!trip_billing_diadoc_only() && !trip_billing_existing_unnumbered_live($record,$details))
+        || $record['onec_status']!=='ready' || $record['onec_id']!==null
         || $record['onec_number']!==null || isset($details['demoPayload']) || isset($details['onecSource'])
         || isset($details['onecIssueProof']) || !empty($details['discarded']) || isset($details['rollback'])) {
         throw new ApiError('billing_unavailable','Для счёта требуется исходное подключение.',409);

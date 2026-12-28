@@ -6,12 +6,22 @@ require_once __DIR__.'/WorkspaceTripBillingOnecPackage.php';
 const TRIP_BILLING_PACKAGE_CONTRACT='onec-diadoc-package-v1';
 
 function trip_billing_package_selected(array $record,array $details): bool {
-    return isset($details['combined']) || (trip_billing_live_enabled() && !isset($details['demoPayload'])
-        && !trip_billing_unnumbered($record) && in_array($record['onec_status'],['ready','rejected'],true));
+    if (isset($details['combined'])) return true;
+    if (!trip_billing_live_connection_available() || isset($details['demoPayload']) || trip_billing_unnumbered($record)
+        || !in_array($record['onec_status'],['ready','rejected'],true)) return false;
+    if (!trip_billing_live_scoped()) return true;
+    try {
+        $route=trip_billing_onec_route();
+        trip_billing_package_require_write_admission($route);
+        $profile=trip_billing_package_accounting_profile($details,hash('sha256',$route['mode']['url']));
+        return $profile!==null && trip_billing_package_covers_lines($profile,$details['lines']??[]);
+    } catch (ApiError|IntegrationServiceError $error) {
+        return false;
+    }
 }
 
 function trip_billing_package_route(?array $package): array {
-    if (!trip_billing_live_enabled()) {
+    if (!trip_billing_live_connection_available()) {
         throw trip_billing_package_error('Для комплекта требуется исходное подключение 1С и Диадока.');
     }
     $route=trip_billing_onec_route();
@@ -22,11 +32,42 @@ function trip_billing_package_route(?array $package): array {
     return $route+['box'=>$box];
 }
 
+function trip_billing_package_check_act(array $table,array $client,array $details): void {
+    $ids=array_values(array_unique(array_map('intval',array_column($details['tripSources']??[],'record'))));
+    $group=$details['billingGroup']??null;
+    $terminal=$group==='terminal';
+    $records=$ids ? trip_billing_records($table,$client,['ids'=>$ids,'group'=>$group]) : [];
+    $ready=[];
+    if ($records) {
+        $numbers=array_map('intval',array_column($records,'row_num'));
+        $rows=vitrine_data($numbers,false,null,$table,includeViewOptions:false)['rows'];
+        foreach ($rows as $data) {
+            $act=(string)($data['values']['AQ']??'');
+            if ($terminal ? mb_strtolower(trim($act))==='да' : trip_billing_has_act_date($act)) {
+                $ready[]=(int)$data['recordId'];
+            }
+        }
+    }
+    if (!$ids || count($records)!==count($ids) || array_diff($ids,$ready)) {
+        $message=$terminal ? 'Для записи в 1С подтвердите «Акт Пор = Да» во всех рейсах счёта.'
+            : 'Для записи в 1С укажите действительную дату в столбце «Акт Пор» во всех рейсах счёта.';
+        throw new ApiError('billing_act_required',$message,409);
+    }
+}
+
 function trip_billing_package_require_write_admission(array $route): void {
     $publication=hash('sha256',$route['mode']['url']);
-    if ((runtime_config()['TRIP_BILLING_PACKAGE_IF_MATCH_SHA256']??null)!==$publication) {
+    if ((runtime_config()['TRIP_BILLING_PACKAGE_IF_MATCH_SHA256']??null)!==$publication
+        && !trip_billing_package_readback_enabled($route)) {
         throw trip_billing_package_error('Для подключения 1С требуется подтвердить защиту изменения и удаления документов комплекта.');
     }
+}
+
+function trip_billing_package_readback_enabled(array $route): bool {
+    $runtime=runtime_config();
+    $publication=hash('sha256',$route['mode']['url']);
+    return ($runtime['TRIP_BILLING_PACKAGE_IF_MATCH_SHA256']??null)!==$publication
+        && ($runtime['TRIP_BILLING_PACKAGE_READBACK_SHA256']??null)===$publication;
 }
 
 function trip_billing_package_rollback_available(array $package,array $route): void {
@@ -200,6 +241,7 @@ function trip_billing_package_submit(array $table,array $client,int $id,array $i
         trip_billing_verify_confirmed_totals($record,$input['confirmedTotals']??null);
         $date=trip_billing_invoice_date($input['invoiceDate']??null);
         if ($date===null) throw trip_billing_package_error('Укажите дату счёта.');
+        trip_billing_package_check_act($table,$client,$details);
         $initial=trip_billing_package_init($record,$details,$date,$route);
     }
     [$record,$token,$details]=trip_billing_package_prepare($client,$id,$input,false,$initial,$table);
@@ -215,9 +257,10 @@ function trip_billing_package_submit(array $table,array $client,int $id,array $i
     $heartbeat=trip_billing_package_heartbeat($client,$id,$token);
     try {
         trip_billing_package_route($package);
+        $beforeWrite=static fn()=>trip_billing_package_check_act($table,$client,$details);
         $number=trip_billing_package_issue_onec($package['docs'],$route['mode']['url'],
             trip_billing_package_ref($record['request_key'],'upd'),client_invoice_totals($details['lines']),
-            trip_billing_package_request($heartbeat,$route),$keep);
+            trip_billing_package_request($heartbeat,$route),$keep,trip_billing_package_readback_enabled($route),$beforeWrite);
         if ($record['onec_status']!=='saved') {
             $keep(['kind'=>'onec','status'=>'saved','number'=>$number,'id'=>$package['docs']['invoice']['payload']['Ref_Key']]);
         }
@@ -293,7 +336,8 @@ function trip_billing_package_rollback(array $client,int $id,array $input,array 
             $details['rollback']='onec';
             $keep();
         }
-        trip_billing_package_rollback_onec($package['docs'],$route['mode']['url'],$request,$keep);
+        trip_billing_package_rollback_onec($package['docs'],$route['mode']['url'],$request,$keep,
+            trip_billing_package_readback_enabled($route));
         $details['rollback']='done';
         $keep(['kind'=>'rollback','status'=>'done']);
     } catch (ApiError|IntegrationServiceError $error) {

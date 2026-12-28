@@ -159,10 +159,10 @@ class Form:
         self.rule(33.48, round(bottom, 2), 516.66)
 
     def unit_price(self, line, qty, money):
-        if self.unnumbered and line.get("sourceGross") == line["net"] + line["vat"]:
+        if line.get("sourceGross") == line["net"] + line["vat"]:
             from render_trip_upd import unit_minor
             total = line["net"] + (line["vat"] if self.inclusive else 0)
-            rate = unit_minor(total, qty, line, True)
+            rate = unit_minor(total, qty, True)
             if rate.as_tuple().exponent < 0:
                 return f"{rate / 100:,f}".replace(",", " ").replace(".", ",")
         return money(line["price"])
@@ -230,7 +230,6 @@ class Form:
 def render_contract(invoice, output, number, money):
     register_fonts()
     form = Form(output)
-    form.unnumbered = invoice.get("unnumbered") is True
     form.inclusive = invoice["includesVat"]
     form.pdf.setTitle(f'Счет на оплату № {number} от {invoice["date"]}')
     y = form.header(form.heading(invoice, number))

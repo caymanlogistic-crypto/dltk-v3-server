@@ -6,6 +6,9 @@ const TRIP_BILLING_PACKAGE_ENTITIES=[
     'sale'=>'Document_РеализацияТоваровУслуг',
     'upd'=>'Document_СчетФактураВыданный',
 ];
+const TRIP_BILLING_PACKAGE_HEADER_REFS=['СчетУчетаРасчетовСКонтрагентом_Key',
+    'СчетУчетаРасчетовПоАвансам_Key','БанковскийСчетОрганизации_Key'];
+const TRIP_BILLING_PACKAGE_LINE_REFS=['СчетДоходов_Key','СчетРасходов_Key','СчетУчетаНДСПоРеализации_Key','Субконто'];
 
 function trip_billing_package_error(string $message): ApiError {
     return new ApiError('billing_package',$message,409);
@@ -26,19 +29,38 @@ function trip_billing_package_od_url(string $base,string $kind,?string $ref=null
     return $url.$suffix.(str_contains($suffix,'?') ? '&' : '?').'$format=json';
 }
 
-function trip_billing_package_accounting(array $details,string $publication): array {
+function trip_billing_package_accounting_profile(array $details,string $publication): ?array {
     $path=private_dir().'/trip-client-billing-onec-accounting.json';
     $profiles=is_readable($path) ? json_decode((string)file_get_contents($path),true,12) : null;
-    $profile=$profiles[$publication][$details['seller']][$details['contract']]??null;
-    if (!is_array($profile) || ($profile['buyer']??null)!==$details['buyer']
-        || ($profile['currency']??null)!==$details['currency']) {
+    $profile=$profiles[$publication][$details['seller']??''][$details['contract']??'']??null;
+    return is_array($profile) && ($profile['buyer']??null)!==null && $profile['buyer']===($details['buyer']??null)
+        && ($profile['currency']??null)!==null && $profile['currency']===($details['currency']??null) ? $profile : null;
+}
+
+function trip_billing_package_accounting(array $details,string $publication): array {
+    $profile=trip_billing_package_accounting_profile($details,$publication);
+    if ($profile===null) {
         throw trip_billing_package_error('Для договора требуется проверенный профиль учёта 1С.');
     }
     return $profile;
 }
 
-function trip_billing_package_refs(array $values,array $names): array {
+function trip_billing_package_covers_lines(array $profile,array $lines): bool {
+    if (!$lines) return false;
+    try {
+        trip_billing_package_refs($profile['header']??null,TRIP_BILLING_PACKAGE_HEADER_REFS);
+        foreach ($lines as $line) {
+            trip_billing_package_refs($profile['items'][$line['product']??'']??null,TRIP_BILLING_PACKAGE_LINE_REFS);
+        }
+    } catch (ApiError $exception) {
+        return false;
+    }
+    return true;
+}
+
+function trip_billing_package_refs(mixed $values,array $names): array {
     $refs=[];
+    $values=is_array($values) ? $values : [];
     foreach ($names as $key) {
         $ref=onec_data_guid($values[$key]??null);
         if ($ref===null || $ref==='00000000-0000-0000-0000-000000000000') {
@@ -52,13 +74,11 @@ function trip_billing_package_refs(array $values,array $names): array {
 function trip_billing_package_sale(array $invoice,string $ref,array $profile): array {
     $common=array_intersect_key($invoice,array_fill_keys(['Date','Организация_Key','Контрагент_Key','ДоговорКонтрагента_Key',
         'ВалютаДокумента_Key','СуммаВключаетНДС','КурсВзаиморасчетов','КратностьВзаиморасчетов','СуммаДокумента'],true));
-    $header=trip_billing_package_refs($profile['header']??[],['СчетУчетаРасчетовСКонтрагентом_Key',
-        'СчетУчетаРасчетовПоАвансам_Key','БанковскийСчетОрганизации_Key']);
+    $header=trip_billing_package_refs($profile['header']??null,TRIP_BILLING_PACKAGE_HEADER_REFS);
     $lines=[];
     foreach ($invoice['Товары'] as $line) {
         $item=$line['Номенклатура'];
-        $accounting=trip_billing_package_refs($profile['items'][$item]??[],['СчетДоходов_Key','СчетРасходов_Key',
-            'СчетУчетаНДСПоРеализации_Key','Субконто']);
+        $accounting=trip_billing_package_refs($profile['items'][$item]??null,TRIP_BILLING_PACKAGE_LINE_REFS);
         unset($line['Номенклатура'],$line['Номенклатура_Type']);
         $lines[]=$line+$accounting+['Номенклатура_Key'=>$item,
             'СчетНаОплатуПокупателю_Key'=>$invoice['Ref_Key'],'Субконто_Type'=>'StandardODATA.Catalog_НоменклатурныеГруппы'];
@@ -113,7 +133,9 @@ function trip_billing_package_copy(array $response,array $payload): array {
         'posted'=>$data['Posted'],'universal'=>$data['ЭтоУниверсальныйДокумент']??null];
 }
 
-function trip_billing_package_create(array &$doc,string $url,string $collection,callable $request,callable $save): array {
+function trip_billing_package_create(
+    array &$doc,string $url,string $collection,callable $request,callable $save,?callable $beforeWrite=null
+): array {
     if (isset($doc['proof'])) {
         if (empty($doc['owned'])) throw trip_billing_package_error('Для документа найден исходный ключ. Требуется подтвердить результат его создания.');
         return $doc['proof'];
@@ -121,6 +143,7 @@ function trip_billing_package_create(array &$doc,string $url,string $collection,
     $read=$request('GET',$url);
     $payload=$doc['payload'];
     if ($read['http']===404 && empty($doc['createAttempt'])) {
+        if ($beforeWrite!==null) $beforeWrite();
         $doc['createAttempt']=true;
         $save();
         $answer=$request('POST',$collection,$payload);
@@ -158,14 +181,19 @@ function trip_billing_package_current(array $doc,string $url,callable $request):
     return $read['data'];
 }
 
-function trip_billing_package_transition(array &$doc,string $url,string $method,array $change,callable $request,callable $save): void {
+function trip_billing_package_transition(
+    array &$doc,string $url,string $method,array $change,callable $request,callable $save,bool $readbackMode=false,
+    ?callable $beforeWrite=null
+): void {
     $field=array_key_first($change);
     $before=$doc['proof'];
     $base=explode('?', $url,2)[0];
     $action=$change[$field] ? '/Post?PostingModeOperational=false&$format=json' : '/Unpost?$format=json';
-    if (!isset($doc['transition'])) {
+    $newTransition=!isset($doc['transition']);
+    if ($newTransition) {
         $data=trip_billing_package_current($doc,$url,$request);
         if ($data[$field]===$change[$field]) return;
+        if ($beforeWrite!==null) $beforeWrite();
         $doc['transition']=['method'=>$method,'change'=>$change,'expected'=>trip_billing_onec_document_hash(
             array_replace($data,$change),$doc['payload'])];
         $save();
@@ -174,20 +202,30 @@ function trip_billing_package_transition(array &$doc,string $url,string $method,
     if ($pending['method']!==$method || $pending['change']!==$change) {
         throw trip_billing_package_error('Сначала подтвердите результат предыдущего изменения в 1С.');
     }
+    $readback=false;
     if (!isset($pending['receipt'])) {
+        if ($readbackMode && !$newTransition) {
+            throw trip_billing_package_error('1С не подтвердила предыдущий запрос. Проверьте документ перед повтором.');
+        }
         // A repeat may mutate only the original version. Unexpected new versions require reconciliation.
         trip_billing_package_current($doc,$url,$request);
+        if (!$newTransition && $beforeWrite!==null) $beforeWrite();
         $answer=$request($method,$method==='POST' ? $base.$action : $url,$method==='POST' ? null : $change,$before['version']);
         if (!in_array($answer['http'],[200,204],true)) {
             throw trip_billing_package_error('1С не подтвердила изменение документа комплекта.');
         }
-        $doc['transition']['receipt']=['version'=>trip_billing_onec_write_version($answer)];
+        $version=trip_billing_onec_write_version($answer);
+        // A later attempt never repeats the acknowledged write or trusts a delayed read without a write version.
+        $readback=$version===null && $method==='POST' && ($change===['Posted'=>true] || $readbackMode)
+            && $answer['http']===200
+            && ($answer['emptyBody']??false)===true && ($answer['etag']??null)===null && ($answer['hasEtag']??true)===false;
+        $doc['transition']['receipt']=['version'=>$version];
         $save();
         $pending=$doc['transition'];
     }
     $after=trip_billing_package_copy($request('GET',$url),$doc['payload']);
     $receipt=$pending['receipt']['version'];
-    if ($receipt===null || $after['version']===$before['version'] || $after['version']!==$receipt
+    if ($after['version']===$before['version'] || (!$readback && $after['version']!==$receipt)
         || $after['hash']!==$pending['expected']) {
         throw trip_billing_package_error('1С вернула неподтверждённое состояние после изменения документа.');
     }
@@ -219,21 +257,24 @@ function trip_billing_package_linked_upd(string $base,string $sale,callable $req
     return array_values($refs);
 }
 
-function trip_billing_package_issue_onec(array &$docs,string $base,string $updRef,array $totals,callable $request,callable $save): string {
+function trip_billing_package_issue_onec(
+    array &$docs,string $base,string $updRef,array $totals,callable $request,callable $save,bool $readbackMode=false,
+    ?callable $beforeWrite=null
+): string {
     $url=static fn(string $kind): string=>trip_billing_package_od_url($base,$kind,$docs[$kind]['payload']['Ref_Key']);
-    trip_billing_package_create($docs['invoice'],$url('invoice'),trip_billing_package_od_url($base,'invoice'),$request,$save);
+    trip_billing_package_create($docs['invoice'],$url('invoice'),trip_billing_package_od_url($base,'invoice'),$request,$save,$beforeWrite);
     trip_billing_package_current($docs['invoice'],$url('invoice'),$request);
     trip_billing_package_check_links($docs,$base,'invoice',$request);
-    trip_billing_package_create($docs['sale'],$url('sale'),trip_billing_package_od_url($base,'sale'),$request,$save);
+    trip_billing_package_create($docs['sale'],$url('sale'),trip_billing_package_od_url($base,'sale'),$request,$save,$beforeWrite);
     $number=$docs['invoice']['proof']['number'];
     if ($docs['sale']['proof']['number']!==$number) {
         throw trip_billing_package_error('Номера счёта и реализации в 1С различаются. Проверьте комплект в 1С.');
     }
     if (!$docs['sale']['proof']['posted']) {
-        trip_billing_package_transition($docs['sale'],$url('sale'),'POST',['Posted'=>true],$request,$save);
+        trip_billing_package_transition($docs['sale'],$url('sale'),'POST',['Posted'=>true],$request,$save,$readbackMode,$beforeWrite);
     }
     if ($docs['sale']['proof']['universal']!==true) {
-        trip_billing_package_transition($docs['sale'],$url('sale'),'PATCH',['ЭтоУниверсальныйДокумент'=>true],$request,$save);
+        trip_billing_package_transition($docs['sale'],$url('sale'),'PATCH',['ЭтоУниверсальныйДокумент'=>true],$request,$save,$readbackMode,$beforeWrite);
     }
     trip_billing_package_current($docs['sale'],$url('sale'),$request);
     $sale=$docs['sale']['payload'];
@@ -246,12 +287,12 @@ function trip_billing_package_issue_onec(array &$docs,string $base,string $updRe
         $save();
     }
     $updUrl=trip_billing_package_od_url($base,'upd',$updRef);
-    $proof=trip_billing_package_create($docs['upd'],$updUrl,trip_billing_package_od_url($base,'upd'),$request,$save);
+    $proof=trip_billing_package_create($docs['upd'],$updUrl,trip_billing_package_od_url($base,'upd'),$request,$save,$beforeWrite);
     if ($proof['number']!==$number) {
         throw trip_billing_package_error('Номер УПД в 1С отличается от номера счёта. Проверьте комплект в 1С.');
     }
     if (!$docs['upd']['proof']['posted']) {
-        trip_billing_package_transition($docs['upd'],$updUrl,'POST',['Posted'=>true],$request,$save);
+        trip_billing_package_transition($docs['upd'],$updUrl,'POST',['Posted'=>true],$request,$save,$readbackMode,$beforeWrite);
     }
     trip_billing_package_current($docs['invoice'],$url('invoice'),$request);
     trip_billing_package_current($docs['sale'],$url('sale'),$request);
@@ -274,15 +315,22 @@ function trip_billing_package_assert_absent(string $base,string $kind,string $re
     }
 }
 
-function trip_billing_package_delete(array &$doc,string $base,string $kind,callable $request,callable $save,callable $checkLinks): void {
+function trip_billing_package_delete(
+    array &$doc,string $base,string $kind,callable $request,callable $save,callable $checkLinks,bool $readbackMode=false
+): void {
     if (!empty($doc['deleted']) || empty($doc['createAttempt'])) return;
     $ref=$doc['payload']['Ref_Key'];
     $url=trip_billing_package_od_url($base,$kind,$ref);
-    if (!empty($doc['deleteAttempt']) && $request('GET',$url)['http']===404) {
-        trip_billing_package_assert_absent($base,$kind,$ref,$request);
-        $doc['deleted']=true;
-        $save();
-        return;
+    if (!empty($doc['deleteAttempt'])) {
+        if ($request('GET',$url)['http']===404) {
+            trip_billing_package_assert_absent($base,$kind,$ref,$request);
+            $doc['deleted']=true;
+            $save();
+            return;
+        }
+        if ($readbackMode) {
+            throw trip_billing_package_error('1С не подтвердила предыдущий запрос на удаление. Проверьте документ.');
+        }
     }
     trip_billing_package_current($doc,$url,$request);
     $checkLinks($kind);
@@ -339,11 +387,28 @@ function trip_billing_package_check_links(array $docs,string $base,string $kind,
     return [];
 }
 
-function trip_billing_package_rollback_onec(array &$docs,string $base,callable $request,callable $save): void {
+function trip_billing_package_rollback_onec(
+    array &$docs,string $base,callable $request,callable $save,bool $readbackMode=false
+): void {
     if (!empty($docs['sale']['proof']['universal']) && empty($docs['sale']['deleted']) && empty($docs['sale']['deleteAttempt'])) {
         trip_billing_package_check_links($docs,$base,'sale',$request);
+        $updUrl=null;
+        if ($readbackMode && isset($docs['upd']['proof']) && empty($docs['upd']['deleted'])) {
+            $updUrl=trip_billing_package_od_url($base,'upd',$docs['upd']['payload']['Ref_Key']);
+            trip_billing_package_current($docs['upd'],$updUrl,$request);
+        }
         trip_billing_package_transition($docs['sale'],trip_billing_package_od_url($base,'sale',$docs['sale']['payload']['Ref_Key']),
-            'PATCH',['ЭтоУниверсальныйДокумент'=>false],$request,$save);
+            'PATCH',['ЭтоУниверсальныйДокумент'=>false],$request,$save,$readbackMode);
+        if ($updUrl!==null) {
+            // Clearing the realization flag can advance the linked UPD version.
+            $upd=&$docs['upd'];
+            $current=trip_billing_package_copy($request('GET',$updUrl),$upd['payload']);
+            if ($current!==array_replace($upd['proof'],['version'=>$current['version']])) {
+                throw trip_billing_package_error('УПД изменился после снятия признака УПД с реализации.');
+            }
+            $upd['proof']=$current;
+            $save();
+        }
     }
     foreach (['upd','sale','invoice'] as $kind) {
         if (empty($docs[$kind]['createAttempt']) || !empty($docs[$kind]['deleted'])) continue;
@@ -351,9 +416,9 @@ function trip_billing_package_rollback_onec(array &$docs,string $base,callable $
         if (empty($doc['deleteAttempt']) && $doc['proof']['posted']) {
             trip_billing_package_check_links($docs,$base,$kind,$request);
             trip_billing_package_transition($doc,trip_billing_package_od_url($base,$kind,$doc['payload']['Ref_Key']),
-                'POST',['Posted'=>false],$request,$save);
+                'POST',['Posted'=>false],$request,$save,$readbackMode);
         }
         trip_billing_package_delete($doc,$base,$kind,$request,$save,
-            static fn(string $current)=>trip_billing_package_check_links($docs,$base,$current,$request));
+            static fn(string $current)=>trip_billing_package_check_links($docs,$base,$current,$request),$readbackMode);
     }
 }
