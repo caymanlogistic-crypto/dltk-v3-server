@@ -18,6 +18,7 @@ final class PackageOnecFixture {
     public ?string $changeVersionAfterWrite=null;
     public ?Closure $beforeDelete=null;
     public ?Closure $afterPatch=null;
+    public bool $hideUpdLinks=false;
     public array $numbers=[];
     private int $clock=0;
 
@@ -29,13 +30,15 @@ final class PackageOnecFixture {
             preg_match("/'([a-f0-9-]{36})'/",$filter,$match);
             $ref=$match[1];
             $basis=str_contains($path,'_ДокументыОснования');
+            $typedBasis="ДокументОснование eq cast(guid'$ref', 'Document_РеализацияТоваровУслуг')";
+            $findsUpd=$filter===$typedBasis && !$this->hideUpdLinks;
             $results=[];
             foreach ($this->documents as $candidate=>$row) {
                 if (str_starts_with($filter,'Ref_Key eq') && $row['Ref_Key']===$ref) $results[]=['Ref_Key'=>$ref];
                 if (str_starts_with($filter,'СчетНаОплатуПокупателю_Key eq') && ($row['СчетНаОплатуПокупателю_Key']??null)===$ref) {
                     $results[]=['Ref_Key'=>$candidate];
                 }
-                if (str_starts_with($filter,'ДокументОснование eq') && ($row['ДокументОснование']??null)===$ref) {
+                if ($findsUpd && ($row['ДокументОснование']??null)===$ref) {
                     $results[]=['Ref_Key'=>$candidate]+($basis ? $row['ДокументыОснования'][0] : $row);
                 }
             }
@@ -211,6 +214,26 @@ $run($docs,$fixture,$save);
 billing_check(count($fixture->writes)===6,'Repeated issue uses existing documents');
 $issuedDocs=$docs;
 $issuedFixture=clone $fixture;
+
+$resumeDocs=$clean;
+$resumeFixture=new PackageOnecFixture();
+$resumeFixture->hideUpdLinks=true;
+$reject(static function() use (&$resumeDocs,$resumeFixture,$run,$save): void {
+    $run($resumeDocs,$resumeFixture,$save);
+},'billing_package');
+billing_check(count($resumeFixture->documents)===3 && $resumeFixture->documents[$upd]['Posted'],
+    'An empty OData association result can interrupt issuance after all three documents were created');
+$writes=$resumeFixture->writes;
+$resumeFixture->hideUpdLinks=false;
+$number=trip_billing_package_issue_onec($resumeDocs,$base,$upd,$totals,$resumeFixture,$save,true);
+billing_check($number==='00БП-007676' && $resumeFixture->writes===$writes && count($resumeFixture->documents)===3,
+    'Continuing an issued draft with a restored association performs no 1C writes');
+$resumeFixture->emptyReplies=['upd.unpost','sale.unpost'];
+trip_billing_package_check_rollback_onec($resumeDocs,$base,$resumeFixture);
+trip_billing_package_rollback_onec($resumeDocs,$base,$resumeFixture,$save,true);
+billing_check($resumeFixture->documents===[] && array_slice($resumeFixture->writes,count($writes))===
+    ['sale.patch','upd.unpost','upd.delete','sale.unpost','sale.delete','invoice.delete'],
+    'The same resumed package is physically deleted in dependency order after readback');
 
 $changedNumber=clone $issuedFixture;
 $changedNumber->documents[$upd]['Number']='00БП-007676';

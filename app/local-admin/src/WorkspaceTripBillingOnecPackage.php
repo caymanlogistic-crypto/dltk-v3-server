@@ -237,7 +237,11 @@ function trip_billing_package_transition(
 }
 
 function trip_billing_package_linked_upd(string $base,string $sale,callable $request): array {
-    $query=http_build_query(['$filter'=>"ДокументОснование eq '$sale'",'$select'=>'Ref_Key,ДокументОснование,ДокументОснование_Type',
+    if (onec_data_guid($sale)!==$sale) throw new LogicException('Invalid 1C realization reference');
+    $saleType=TRIP_BILLING_PACKAGE_ENTITIES['sale'];
+    // Document basis is a composite reference in 1C, even though its JSON value is a string.
+    $filter="ДокументОснование eq cast(guid'$sale', '$saleType')";
+    $query=http_build_query(['$filter'=>$filter,'$select'=>'Ref_Key,ДокументОснование,ДокументОснование_Type',
         '$top'=>2],'','&',PHP_QUERY_RFC3986);
     $refs=[];
     foreach ([TRIP_BILLING_PACKAGE_ENTITIES['upd'],TRIP_BILLING_PACKAGE_ENTITIES['upd'].'_ДокументыОснования'] as $collection) {
@@ -250,7 +254,7 @@ function trip_billing_package_linked_upd(string $base,string $sale,callable $req
         foreach ($rows as $item) {
             $ref=onec_data_guid($item['Ref_Key']??null);
             if ($ref===null || ($item['ДокументОснование']??null)!==$sale
-                || ($item['ДокументОснование_Type']??null)!=='StandardODATA.'.TRIP_BILLING_PACKAGE_ENTITIES['sale']) {
+                || ($item['ДокументОснование_Type']??null)!=='StandardODATA.'.$saleType) {
                 throw trip_billing_package_error('1С вернула неподтверждённую связь реализации и УПД.');
             }
             $refs[$ref]=$ref;
