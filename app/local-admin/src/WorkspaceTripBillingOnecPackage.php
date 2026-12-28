@@ -207,9 +207,11 @@ function trip_billing_package_transition(
         if ($readbackMode && !$newTransition) {
             throw trip_billing_package_error('1С не подтвердила предыдущий запрос. Проверьте документ перед повтором.');
         }
-        // A repeat may mutate only the original version. Unexpected new versions require reconciliation.
-        trip_billing_package_current($doc,$url,$request);
-        if (!$newTransition && $beforeWrite!==null) $beforeWrite();
+        if (!$newTransition) {
+            // A repeat may mutate only the original version. A fresh transition was checked before its checkpoint.
+            trip_billing_package_current($doc,$url,$request);
+            if ($beforeWrite!==null) $beforeWrite();
+        }
         $answer=$request($method,$method==='POST' ? $base.$action : $url,$method==='POST' ? null : $change,$before['version']);
         if (!in_array($answer['http'],[200,204],true)) {
             throw trip_billing_package_error('1С не подтвердила изменение документа комплекта.');
