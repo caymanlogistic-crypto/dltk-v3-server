@@ -415,6 +415,13 @@
       group.indeterminate = selected > 0 && selected < members.length;
     }
     updateAmounts();
+    showCompositionRecheck();
+  }
+
+  function showCompositionRecheck() {
+    if (!state.compositionCanChangeRoute || !compositionChanged || confirming || confirmingRollback) return;
+    primary.textContent = 'Проверить и продолжить';
+    stage.textContent = 'Способ выставления уточнится по выбранным услугам.';
   }
 
   function renderInvoiceLine(item, index) {
@@ -485,6 +492,7 @@
       manualRows = manualRows.filter(entry => entry !== item.entry);
       compositionChanged = true;
       renderLines();
+      showCompositionRecheck();
       manual.querySelector('summary').focus();
     });
     const label = document.createElement('div');
@@ -699,6 +707,7 @@
       });
       compositionChanged = true;
       renderLines();
+      showCompositionRecheck();
       quantity.value = '1';
       amount.value = '';
       quantity.focus();
@@ -867,6 +876,7 @@
       back.textContent = 'К счёту';
     } else if (confirming) back.textContent = 'К черновику';
     else back.textContent = 'К отбору';
+    showCompositionRecheck();
   }
 
   function restoreComposition() {

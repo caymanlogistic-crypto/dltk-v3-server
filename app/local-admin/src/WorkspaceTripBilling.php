@@ -637,13 +637,15 @@ function trip_billing_details(array $record): array {
     return $details;
 }
 
-function trip_billing_present(array $record): array {
-    $details=trip_billing_details($record);
+function trip_billing_present(array $record,?array $details=null): array {
+    $details??=trip_billing_details($record);
     $locked=trip_billing_unnumbered($record);
     $separate=trip_billing_diadoc_only();
+    $standaloneAvailable=$separate || trip_billing_existing_unnumbered_live($record,$details);
     $combined=trip_billing_package_selected($record,$details);
-    $diadocOnly=$locked || ($separate && $record['onec_status']==='ready' && !isset($details['demoPayload']));
+    $diadocOnly=$locked || (!$combined && $separate && $record['onec_status']==='ready' && !isset($details['demoPayload']));
     $external=!$locked && trip_billing_onec_enabled()
+        && (!trip_billing_live_scoped() || (isset($details['demoPayload']) && $record['onec_status']==='saved'))
         && (isset($details['demoPayload']) || in_array($record['onec_status'],['ready','rejected'],true));
     if ($combined) {
         try {
@@ -696,8 +698,10 @@ function trip_billing_present(array $record): array {
         'busy'=>(bool)$record['busy'],'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
         'canPrepare'=>$canPrepare,'contractChoices'=>$contractChoices,
         'diadocOnly'=>$diadocOnly,'draftLocked'=>$locked,'combined'=>$combined,
-        'transport'=>$external || $fixture || ($diadocOnly && $separate),'demoTransport'=>$external && trip_billing_demo_enabled(),
-        'liveTransport'=>$external && trip_billing_live_enabled()];
+        'compositionCanChangeRoute'=>!$locked && in_array($record['onec_status'],['ready','rejected'],true)
+            && trip_billing_package_scoped_profile($details)!==null,
+        'transport'=>$external || $fixture || ($diadocOnly && $standaloneAvailable),'demoTransport'=>$external && trip_billing_demo_enabled(),
+        'liveTransport'=>$external && trip_billing_live_connection_available()];
 }
 
 function trip_billing_can_edit(array $record): bool {
@@ -822,10 +826,12 @@ function trip_billing_preview(array $table,array $client,array $input): array {
     $ids=trip_billing_ids($trips);
     $group=($input['billingGroup']??null)==='terminal' ? 'terminal' : null;
     [, $details,$composition]=trip_billing_build($table,$client,$ids,[],$record,$group,trip_billing_input_contract($input),$input,true);
-    $result=$record ? trip_billing_present($record) : ['id'=>null,'revision'=>0,'onec'=>'ready','diadoc'=>'ready',
+    $combined=$record===null && trip_billing_package_selected(['onec_status'=>'ready','diadoc_status'=>'ready'],$details);
+    $result=$record ? trip_billing_present($record,$details) : ['id'=>null,'revision'=>0,'onec'=>'ready','diadoc'=>'ready',
         'invoiceDate'=>null,'busy'=>false,'canPrepare'=>true,'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
-        'diadocOnly'=>trip_billing_diadoc_only(),'transport'=>trip_billing_transport_enabled(),'demoTransport'=>trip_billing_demo_enabled(),
-        'liveTransport'=>trip_billing_live_enabled(),'combined'=>trip_billing_live_enabled()];
+        'diadocOnly'=>!$combined && trip_billing_diadoc_only(),'transport'=>trip_billing_transport_enabled(),'demoTransport'=>trip_billing_demo_enabled(),
+        'liveTransport'=>$combined,'combined'=>$combined,
+        'compositionCanChangeRoute'=>trip_billing_package_scoped_profile($details)!==null];
     $result['details']=$details;
     $result['templateKind']=$details['templateKind'];
     $result['contractChoices']=workspace_role_matrix_can('catalog.contracts') ? trip_billing_contract_choices($details) : [];
@@ -1013,6 +1019,9 @@ function trip_billing_invoice_date(mixed $value): ?string {
 }
 
 function trip_billing_prepare_submission(array $client,int $id,array $input,string $provider): array {
+    if ($provider==='onec' && trip_billing_live_scoped()) {
+        throw new ApiError('billing_confirmation','Подключение изменилось. Откройте счёт заново.',409);
+    }
     return workspace_transaction(static function() use ($client,$id,$input,$provider): array {
         $record=trip_billing_draft($id,$client['id'],true);
         trip_billing_revision($record,$input);
@@ -1047,7 +1056,7 @@ function trip_billing_prepare_submission(array $client,int $id,array $input,stri
                 throw new ApiError('billing_confirmation','Подтвердите выставление счёта.');
             }
             $liveConfirmed=($input['liveConfirmed']??false)===true;
-            if ($liveConfirmed!==trip_billing_live_enabled()) {
+            if ($liveConfirmed!==trip_billing_live_connection_available()) {
                 throw new ApiError('billing_confirmation','База 1С изменилась. Откройте счёт заново и подтвердите выставление.',409);
             }
             trip_billing_verify_confirmed_totals($record,$input['confirmedTotals']??null);
@@ -1179,7 +1188,7 @@ function trip_billing_demo_dispatch(array $table,array $client,int $id,string $p
             $now=new DateTimeImmutable('now',new DateTimeZone('Europe/Moscow'));
             $details['invoiceDate']=$invoiceDate??$now->format('Y-m-d');
             $date=$details['invoiceDate'].$now->format('\TH:i:s');
-            $live=trip_billing_live_enabled();
+            $live=trip_billing_live_connection_available();
             if ($live) $details['onecSource']=trip_billing_onec_route()['source'];
             unset($details['onecIssueProof'],$details['onecDeleteVersion'],$details['onecMarkVersion'],$details['rollbackConsent']);
             $details['demoPayload']=trip_billing_demo_onec_payload($record['request_key'],$date,$details,$live);
@@ -1247,13 +1256,20 @@ function trip_billing_submit(array $table,array $client,int $id,array $input,boo
     if (!trip_billing_transport_enabled()) {
         throw new ApiError('billing_unavailable','Подключение для записи не настроено.',503);
     }
-    if (trip_billing_live_enabled() || isset($input['issueContract'])) {
+    $existingStandalone=false;
+    if (trip_billing_live_connection_available() || isset($input['issueContract'])) {
         $record=trip_billing_draft($id,$client['id']);
-        if (trip_billing_package_selected($record,trip_billing_details($record)) || isset($input['issueContract'])) {
+        $details=trip_billing_details($record);
+        $existingStandalone=trip_billing_existing_unnumbered_live($record,$details);
+        if (trip_billing_package_selected($record,$details) || isset($input['issueContract'])) {
             return trip_billing_package_submit($table,$client,$id,$input,$onlyDiadoc,$record);
         }
+        if (trip_billing_live_scoped() && isset($details['demoPayload']) && $record['onec_status']==='saved'
+            && $onlyDiadoc && empty($input['diadocOnly'])) {
+            return trip_billing_present(trip_billing_submit_provider($table,$client,$id,$input,'diadoc'));
+        }
     }
-    if (trip_billing_diadoc_only()) {
+    if (trip_billing_diadoc_only() || $existingStandalone) {
         if (!$onlyDiadoc || ($input['diadocOnly']??false)!==true || !empty($input['liveConfirmed'])) {
             throw new ApiError('billing_confirmation','Подтвердите сохранение черновика без 1С.',409);
         }
@@ -1283,7 +1299,7 @@ function trip_billing_rollback(array $client,int $id,array $input): array {
     if (!trip_billing_transport_enabled()) {
         throw new ApiError('billing_unavailable','Подключение для отмены счёта не настроено.',503);
     }
-    if (trip_billing_live_enabled() || ($input['rollbackContract']??null)===TRIP_BILLING_PACKAGE_CONTRACT) {
+    if (trip_billing_live_connection_available() || ($input['rollbackContract']??null)===TRIP_BILLING_PACKAGE_CONTRACT) {
         $record=trip_billing_draft($id,$client['id']);
         if (isset(trip_billing_details($record)['combined'])) return trip_billing_package_rollback($client,$id,$input,$record);
     }
@@ -1342,7 +1358,8 @@ function trip_billing_demo_rollback(array $client,int $id,array $input,string $p
         if ($next==='done' || ($next==='onec' && $provider==='diadoc')) return [$record,null,null];
         trip_billing_revision($record,$input);
         $valid=$standalone
-            ? trip_billing_diadoc_only() && $provider==='diadoc' && isset($details['demoDraft']) && !isset($details['demoPayload'])
+            ? (trip_billing_diadoc_only() || trip_billing_existing_unnumbered_live($record,$details))
+                && $provider==='diadoc' && isset($details['demoDraft']) && !isset($details['demoPayload'])
                 && $record['onec_id']===null && $record['onec_number']===null && $record['diadoc_status']==='saved'
                 && onec_data_guid($record['diadoc_id'])!==null
             : trip_billing_onec_enabled() && isset($details['demoPayload']) && $record['onec_status']==='saved';

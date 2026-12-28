@@ -6,7 +6,9 @@ import unittest
 from base64 import b64decode
 from copy import deepcopy
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from reportlab.pdfbase import pdfmetrics
@@ -14,7 +16,8 @@ from reportlab.pdfbase.ttfonts import TTFont
 
 TOOLS = Path(__file__).resolve().parents[1] / "app" / "local-admin" / "tools"
 sys.path.insert(0, str(TOOLS))
-from render_trip_invoice import BOLD, REGULAR
+from render_trip_invoice import BOLD, REGULAR, render
+from render_contract_invoice import Form
 from trip_billing_export import document_pair, from_onec
 from render_trip_upd import seller_xml
 from trip_diadoc_pair import pair_draft, unnumbered_attachments
@@ -90,6 +93,20 @@ class ContractExport(unittest.TestCase):
         row = xml.find(".//СведТов")
         self.assertEqual((row.get("ЦенаТов"), row.get("СтТовБезНДС"), row.get("СтТовУчНал")),
                          ("1885.247", "5655.74", "6900.00"))
+        for document in (draft, dict(draft, unnumbered=False, number="1234")):
+            drawn = []
+            original_label = Form.label
+
+            def label(form, x, y, value, *args, **kwargs):
+                drawn.append(value)
+                return original_label(form, x, y, value, *args, **kwargs)
+
+            with BytesIO() as output, patch.object(Form, "label", label):
+                render(document, output)
+                self.assertTrue(output.getvalue().startswith(b"%PDF-"))
+            self.assertIn("1 885,247", drawn)
+        numbered_xml = ET.fromstring(seller_xml(dict(draft, unnumbered=False, number="1234"), self.exchange)[1])
+        self.assertEqual(numbered_xml.find(".//СведТов").get("ЦенаТов"), "1885.247")
         draft["lines"][0]["sourceGross"] += 1
         with self.assertRaises(ValueError):
             unnumbered_title(draft, self.exchange)
