@@ -350,8 +350,9 @@
     }
     renderFields(state,result,expanded);
     if (state.contractSelection) schedulePreparationValidation(state,'customerContract');
-    if (result.route?.deliveries.length>1) {
-      const addresses = result.route.deliveries.map(address=>[address]);
+    const listedDeliveries = result.route?.listedDeliveries ?? result.route?.deliveries ?? [];
+    if (listedDeliveries.length>1) {
+      const addresses = listedDeliveries.map(address=>[address]);
       fields.append(disclosureList('Точки выгрузки ('+addresses.length+')',addresses));
     }
   }
@@ -718,10 +719,17 @@
     const label = addressLabels[side];
     const wrap = renderField(state,side,field,label);
     const input = wrap.querySelector('input');
+    const redirectNote = field.redirected ? node('small','Учтена переадресация','vitrine-invoice-difference') : null;
+    const describedBy = input.getAttribute('aria-describedby');
+    if (redirectNote) {
+      redirectNote.id = input.id+'-redirect';
+      wrap.append(redirectNote);
+    }
     if (!state.result.editable) {
       const confirmed = Boolean(field.value) && field.value===state.result.edoAddresses?.[side]?.confirmedAddress;
       input.toggleAttribute('data-etrn-address-confirmed',confirmed);
       input.toggleAttribute('data-etrn-address-unconfirmed',!confirmed);
+      if (redirectNote) input.setAttribute('aria-describedby',[describedBy,redirectNote.id].filter(Boolean).join(' '));
       return wrap;
     }
     const search = node('button','Подобрать и проверить','btn btn-secondary');
@@ -737,7 +745,7 @@
     controls.replaceWith(line);
     line.append(controls,search);
     wrap.append(feedback);
-    state.addressControls.set(side,{input,search,feedback,describedBy:input.getAttribute('aria-describedby')});
+    state.addressControls.set(side,{input,search,feedback,describedBy,redirectNote});
     search.addEventListener('click',()=>openAddressPicker(state,side));
     input.addEventListener('keydown',event=>{
       if (event.key!=='Enter' || event.isComposing) return;
@@ -755,7 +763,7 @@
   }
 
   function paintAddress(state,side) {
-    const {input,search,feedback,describedBy} = state.addressControls.get(side);
+    const {input,search,feedback,describedBy,redirectNote} = state.addressControls.get(side);
     const value = input.value.trim();
     const failed = Boolean(addressFailure(state,side,value));
     const binding = state.result.edoAddresses?.[side];
@@ -765,7 +773,8 @@
     const addressStatus = confirmed ? 'Адрес для ЭДО подтверждён.'
       : failed ? 'Адрес для ЭДО не подтверждён. Причина в окне подбора.' : 'Адрес для ЭДО не подтверждён.';
     if (feedback.textContent!==addressStatus) feedback.textContent = addressStatus;
-    input.setAttribute('aria-describedby',[describedBy,feedback.id].filter(Boolean).join(' '));
+    if (redirectNote) redirectNote.hidden = value!==state.result.fields[side].value;
+    input.setAttribute('aria-describedby',[describedBy,redirectNote && !redirectNote.hidden ? redirectNote.id : null,feedback.id].filter(Boolean).join(' '));
     search.disabled = state.busy;
   }
 
