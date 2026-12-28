@@ -225,9 +225,27 @@ billing_check(count($resumeFixture->documents)===3 && $resumeFixture->documents[
     'An empty OData association result can interrupt issuance after all three documents were created');
 $writes=$resumeFixture->writes;
 $resumeFixture->hideUpdLinks=false;
+foreach ($resumeDocs as &$savedDoc) {
+    foreach (['created','proof'] as $field) {
+        // MySQL JSON returns object keys ordered by length, then lexically.
+        uksort($savedDoc[$field],static fn(string $a,string $b): int=>strlen($a)<=>strlen($b) ?: strcmp($a,$b));
+    }
+}
+unset($savedDoc);
 $number=trip_billing_package_issue_onec($resumeDocs,$base,$upd,$totals,$resumeFixture,$save,true);
 billing_check($number==='00БП-007676' && $resumeFixture->writes===$writes && count($resumeFixture->documents)===3,
     'Continuing an issued draft with a restored association performs no 1C writes');
+$changedProof=$resumeDocs;
+$changedProof['invoice']['proof']['version']='different version';
+$reject(static function() use (&$changedProof,$resumeFixture,$run,$save): void {
+    $run($changedProof,$resumeFixture,$save);
+},'billing_package');
+$reject(static function() use ($changedProof,$resumeFixture,$base): void {
+    trip_billing_package_check_rollback_onec($changedProof,$base,$resumeFixture);
+},'billing_package');
+billing_check($resumeFixture->writes===$writes,'A changed saved version blocks both operations before 1C writes');
+billing_check(!trip_billing_package_same_proof(['posted'=>false],['posted'=>0]),
+    'Comparing stored proof still requires the same field types');
 $resumeFixture->emptyReplies=['upd.unpost','sale.unpost'];
 trip_billing_package_check_rollback_onec($resumeDocs,$base,$resumeFixture);
 trip_billing_package_rollback_onec($resumeDocs,$base,$resumeFixture,$save,true);

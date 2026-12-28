@@ -133,6 +133,14 @@ function trip_billing_package_copy(array $response,array $payload): array {
         'posted'=>$data['Posted'],'universal'=>$data['ЭтоУниверсальныйДокумент']??null];
 }
 
+function trip_billing_package_same_proof(array $current,mixed $saved): bool {
+    if (!is_array($saved)) return false;
+    // MySQL JSON may reorder object keys. Keep strict equality for keys, values and types.
+    ksort($current,SORT_STRING);
+    ksort($saved,SORT_STRING);
+    return $current===$saved;
+}
+
 function trip_billing_package_create(
     array &$doc,string $url,string $collection,callable $request,callable $save,?callable $beforeWrite=null
 ): array {
@@ -162,7 +170,7 @@ function trip_billing_package_create(
     $proof=trip_billing_package_copy($read,$payload);
     if (empty($doc['createAttempt']) || $proof['posted']
         || (isset($payload['ЭтоУниверсальныйДокумент']) && $proof['universal']!==$payload['ЭтоУниверсальныйДокумент'])
-        || (isset($doc['created']) && $proof!==$doc['created'])) {
+        || (isset($doc['created']) && !trip_billing_package_same_proof($proof,$doc['created']))) {
         throw trip_billing_package_error('Документ 1С отличается от исходной заявки. Проверьте комплект.');
     }
     // Keep the reconciliation, but never finish a package that lacks proof of ownership for rollback.
@@ -175,7 +183,7 @@ function trip_billing_package_create(
 
 function trip_billing_package_current(array $doc,string $url,callable $request): array {
     $read=$request('GET',$url);
-    if (trip_billing_package_copy($read,$doc['payload'])!==($doc['proof']??null)) {
+    if (!trip_billing_package_same_proof(trip_billing_package_copy($read,$doc['payload']),$doc['proof']??null)) {
         throw trip_billing_package_error('Документ комплекта изменился в 1С. Сверьте его перед продолжением.');
     }
     return $read['data'];
@@ -409,7 +417,7 @@ function trip_billing_package_rollback_onec(
             // Clearing the realization flag can advance the linked UPD version.
             $upd=&$docs['upd'];
             $current=trip_billing_package_copy($request('GET',$updUrl),$upd['payload']);
-            if ($current!==array_replace($upd['proof'],['version'=>$current['version']])) {
+            if (!trip_billing_package_same_proof($current,array_replace($upd['proof'],['version'=>$current['version']]))) {
                 throw trip_billing_package_error('УПД изменился после снятия признака УПД с реализации.');
             }
             $upd['proof']=$current;
