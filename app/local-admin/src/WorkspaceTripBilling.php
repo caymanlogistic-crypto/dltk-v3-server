@@ -698,6 +698,8 @@ function trip_billing_present(array $record,?array $details=null): array {
         'busy'=>(bool)$record['busy'],'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
         'canPrepare'=>$canPrepare,'contractChoices'=>$contractChoices,
         'diadocOnly'=>$diadocOnly,'draftLocked'=>$locked,'combined'=>$combined,
+        'compositionCanChangeRoute'=>!$locked && in_array($record['onec_status'],['ready','rejected'],true)
+            && trip_billing_package_scoped_profile($details)!==null,
         'transport'=>$external || $fixture || ($diadocOnly && $standaloneAvailable),'demoTransport'=>$external && trip_billing_demo_enabled(),
         'liveTransport'=>$external && trip_billing_live_connection_available()];
 }
@@ -828,7 +830,8 @@ function trip_billing_preview(array $table,array $client,array $input): array {
     $result=$record ? trip_billing_present($record,$details) : ['id'=>null,'revision'=>0,'onec'=>'ready','diadoc'=>'ready',
         'invoiceDate'=>null,'busy'=>false,'canPrepare'=>true,'canIssue'=>workspace_role_matrix_can('trip.billing.issue'),
         'diadocOnly'=>!$combined && trip_billing_diadoc_only(),'transport'=>trip_billing_transport_enabled(),'demoTransport'=>trip_billing_demo_enabled(),
-        'liveTransport'=>$combined,'combined'=>$combined];
+        'liveTransport'=>$combined,'combined'=>$combined,
+        'compositionCanChangeRoute'=>trip_billing_package_scoped_profile($details)!==null];
     $result['details']=$details;
     $result['templateKind']=$details['templateKind'];
     $result['contractChoices']=workspace_role_matrix_can('catalog.contracts') ? trip_billing_contract_choices($details) : [];

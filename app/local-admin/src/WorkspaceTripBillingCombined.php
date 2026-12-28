@@ -10,13 +10,18 @@ function trip_billing_package_selected(array $record,array $details): bool {
     if (!trip_billing_live_connection_available() || isset($details['demoPayload']) || trip_billing_unnumbered($record)
         || !in_array($record['onec_status'],['ready','rejected'],true)) return false;
     if (!trip_billing_live_scoped()) return true;
+    $profile=trip_billing_package_scoped_profile($details);
+    return $profile!==null && trip_billing_package_covers_lines($profile,$details['lines']??[]);
+}
+
+function trip_billing_package_scoped_profile(array $details): ?array {
+    if (!trip_billing_live_scoped() || !trip_billing_live_connection_available()) return null;
     try {
         $route=trip_billing_onec_route();
         trip_billing_package_require_write_admission($route);
-        $profile=trip_billing_package_accounting_profile($details,hash('sha256',$route['mode']['url']));
-        return $profile!==null && trip_billing_package_covers_lines($profile,$details['lines']??[]);
+        return trip_billing_package_accounting_profile($details,hash('sha256',$route['mode']['url']));
     } catch (ApiError|IntegrationServiceError $error) {
-        return false;
+        return null;
     }
 }
 
