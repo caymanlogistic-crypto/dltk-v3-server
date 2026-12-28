@@ -800,7 +800,7 @@ function diadoc_invoice_catalog_rows(string $bucket,array $query,array $director
         $originals=diadoc_rate_original_selection($sources,$directories,explainConflicts:true);
         $transferConflicts=array_fill_keys(array_keys($originals['conflicts']),DIADOC_RATE_CONFLICTING_ORIGINAL);
         foreach ($originals['revocationPending'] as $id=>$_pending) {
-            $transferConflicts[$id]='Ожидается аннулирование';
+            $transferConflicts[$id]=DIADOC_RATE_REVOCATION_PENDING;
         }
         $versions=$originals['versions'];
         $selected=diadoc_invoice_catalog_prefer_latest($selected,$bucket,$directories,$originals['aliases'],$search);
@@ -1161,7 +1161,7 @@ function diadoc_invoice_catalog_api(string $bucket): never {
     if ($registry && $row['current_recognition'] && $inn!==null
         && $register===null && $bundle===null && $support===null && $closing===null
         && in_array($bucket,['carriers','terminals'],true)) {
-        $originals=diadoc_rate_original_selection([[$row,$inn]],$directories);
+        $originals=diadoc_rate_original_selection([[$row,$inn]],$directories,explainConflicts:true);
         if (isset($originals['aliases'][$id])) {
             $id=$originals['aliases'][$id];
             [$row,$inn,$name]=diadoc_invoice_catalog_find($id,$bucket,$directories,archivedRead:true);
@@ -1294,8 +1294,12 @@ function diadoc_invoice_catalog_api(string $bucket): never {
         if ($saved!==null && diadoc_incoming_invoice_updated_rules()) {
             $comparison['tripPayments']=diadoc_incoming_invoice_visible_payments($row,$saved,$table);
         }
+        if (!$ratesOnly) $comparison['fullyMatched']=diadoc_rate_fully_matched($comparison);
+        if (isset($originals['revocationPending'][$id])) {
+            $comparison['messages']=array_map(static fn(string $message): string=>$message===DIADOC_RATE_CONFLICTING_ORIGINAL
+                ? DIADOC_RATE_REVOCATION_PENDING : $message,$comparison['messages']);
+        }
         if ($ratesOnly) json_response(['comparison'=>$comparison]+array_intersect_key($item,['workflow'=>true]));
-        $comparison['fullyMatched']=diadoc_rate_fully_matched($comparison);
         $item['rateComparison']=$comparison;
         if (!$carrierObserver && diadoc_invoice_summary_manage_allowed($bucket) && $row['archive_version']!==null) {
             $mark=wquery('SELECT value FROM workspace_meta WHERE `key`=?',

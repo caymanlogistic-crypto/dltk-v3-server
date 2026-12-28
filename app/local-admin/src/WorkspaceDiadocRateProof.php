@@ -6,6 +6,7 @@ require_once __DIR__.'/WorkspaceDiadocPdfIndex.php';
 const DIADOC_RATE_MGS_INN='4711006078';
 const DIADOC_RATE_MGS_NUMBER='/\AМГС([0-9]{8})\z/u';
 const DIADOC_RATE_CONFLICTING_ORIGINAL='Есть разные оригиналы счёта с теми же реквизитами. Проверьте покупателя.';
+const DIADOC_RATE_REVOCATION_PENDING='Ожидается аннулирование';
 // The counterparty box ID is normalized in carrier_inbox_partner_expr().
 const DIADOC_RATE_MGS_BOX_HASH='3ad1d79dab1aef85390dab3fe3f2e4d5fd9aa10289ab449ba555131f1a9c6c7c';
 
