@@ -616,6 +616,8 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
     $parties['carrier']=$carrier;
     $destination=$read('K');
     $deliveries=array_values(array_filter(array_map('trim',preg_split('/\R/u',$destination)?:[])));
+    $listedDeliveries=[];
+    $redirectedDestination=false;
     $consigneePhone='';
     $unloadCatalog=$links['K']['id']??null;
     if ($destination!=='' && $unloadCatalog && workspace_can('catalog',(string)$unloadCatalog,'view',$table['id'])) {
@@ -625,6 +627,14 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
             $points=$directoryCache===null ? workspace_unload_points($unloadCatalog)
                 : ($directoryCache['unload'][$unloadCatalog]??=workspace_unload_points($unloadCatalog));
             $pointView=workspace_trip_unload_view($selections,$points,[],false);
+            $redirected=array_values(array_filter($selections,static fn(array $selection): bool=>($selection['redirected']??false)===true));
+            $redirectPoint=count($redirected)===1 ? workspace_trip_unload_point_id($redirected[0]['pointId']??null) : null;
+            if ($redirectPoint!==null && isset($points[$redirectPoint])) {
+                $listedDeliveries=array_column($pointView['details'],'address');
+                $selections=$redirected;
+                $pointView=workspace_trip_unload_view($selections,$points,[],false);
+                $redirectedDestination=true;
+            }
             if ($pointView['details']) $deliveries=array_column($pointView['details'],'address');
             if (count($selections)>1 && count($deliveries)<count($selections)) $deliveries=[];
             $point=$points[(int)($pointView['pointId']??0)]??null;
@@ -669,6 +679,8 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         }
     }
     $routeDetails=['origin'=>$origin,'deliveries'=>$deliveries];
+    if (count($listedDeliveries)>1) $routeDetails['listedDeliveries']=$listedDeliveries;
+    if ($redirectedDestination && $destination!=='') $routeDetails['redirectedDestination']=true;
     $date=$read('F')==='' ? null : workspace_trip_date_key($values['F']);
     [$vehicle,$trailer]=array_pad(preg_split('~\s*/\s*~u',$read('O'),2),2,'');
     [$net,$gross]=workspace_trip_etrn_weights($read('AI'));

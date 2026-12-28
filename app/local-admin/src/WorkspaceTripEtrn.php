@@ -1081,6 +1081,11 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
             'readOnly'=>$viewOnlyPreparation || $draftLocked || $fixedTractor || (!isset($businessDefaults[$name]) && in_array($name,WORKSPACE_TRIP_ETRN_FIXED_FIELDS,true)
                 && (!$diadoc || !in_array($name,['number','orderNumber','orderDate'],true)))];
         $fromSnapshot=array_key_exists($name,$draftSnapshot);
+        if ($name==='destination' && $fields[$name]['value']!=='') {
+            $redirectedAddress=$fromSnapshot ? ($documentInput['redirectedDestinationAddress']??null)
+                : (!empty($routeDetails['redirectedDestination']) ? $sourceValue : null);
+            if ($fields[$name]['value']===$redirectedAddress) $fields[$name]['redirected']=true;
+        }
         $actualSource=match(true) {
             $fromSnapshot=>'Сохранённый черновик Т1',
             $fields[$name]['manual']=>'Введено в черновике',
@@ -1214,7 +1219,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     ],true))+$transportDefaults+($fixTractor ? WORKSPACE_ETRN_FIXED_TRACTOR : []);
     if ($defaultContract!==null) $defaultSources['customerContract']=$defaultContract;
     $draftSources['defaultSources']=$defaultSources;
-    $sourceInputs=[$sources,$manualSources,$observerDetails,$routeDetails];
+    $sourceInputs=[$sources,$manualSources,$observerDetails,array_diff_key($routeDetails,['listedDeliveries'=>true])];
     if ($ownershipGrounds) $sourceInputs[]=$ownershipGrounds;
     // Saving a manual value changes the draft, without changing its trip sources.
     $tripTransportDefaults=workspace_trip_etrn_default_transport($sources,[],$appliedCommonDefaults);
@@ -1494,6 +1499,12 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             'fields'=>$konturReady ? $draftFields : (($next==='local' || !$missing) ? $effective : null),
             'observerParties'=>$observerDetails,'container'=>$form['container'],'fixedTractor'=>true,
             'directoryAddressSources'=>[]];
+        $destination=$effective['destination']??'';
+        $redirectedAddress=$submitSavedDraft ? ($previousInput['redirectedDestinationAddress']??null)
+            : (!empty($form['route']['redirectedDestination']) ? ($sources['destination']??null) : null);
+        if ($destination!=='' && $destination===$redirectedAddress) {
+            $documentInput['redirectedDestinationAddress']=$destination;
+        }
         if ($ownershipGrounds) $documentInput['ownershipGrounds']=$ownershipGrounds;
         if ($identity['demo']) $documentInput['commonDefaults']=$previousInput['commonDefaults']??[];
         foreach (['origin','destination'] as $side) {
