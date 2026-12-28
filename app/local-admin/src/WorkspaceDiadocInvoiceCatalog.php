@@ -498,7 +498,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             if (isset($transferConflicts[$id])) {
                 $row['rate_duplicate']=true;
                 $document['transferBlockedStatus']=['status'=>'Передача заблокирована',
-                    'nextStep'=>DIADOC_RATE_CONFLICTING_ORIGINAL];
+                    'nextStep'=>$transferConflicts[$id]];
             }
             $verifyRecovery=($recoveryKinds[$id]??null)==='unsent';
             $verifyInbox=$showWorkflow && $newRules && (empty($workflows[$id]) || $workflows[$id]['state']==='senior_review');
@@ -797,8 +797,11 @@ function diadoc_invoice_catalog_rows(string $bucket,array $query,array $director
                 $sources[]=[$row,$inn];
             }
         }
-        $originals=diadoc_rate_original_selection($sources,$directories);
-        $transferConflicts=$originals['conflicts'];
+        $originals=diadoc_rate_original_selection($sources,$directories,explainConflicts:true);
+        $transferConflicts=array_fill_keys(array_keys($originals['conflicts']),DIADOC_RATE_CONFLICTING_ORIGINAL);
+        foreach ($originals['revocationPending'] as $id=>$_pending) {
+            $transferConflicts[$id]='Ожидается аннулирование';
+        }
         $versions=$originals['versions'];
         $selected=diadoc_invoice_catalog_prefer_latest($selected,$bucket,$directories,$originals['aliases'],$search);
     }

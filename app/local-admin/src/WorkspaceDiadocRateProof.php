@@ -343,15 +343,15 @@ function diadoc_rate_original_work_history(array $ids): array {
     return $history;
 }
 
-function diadoc_rate_original_selection(array $documents,array $directories): array {
-    return DiadocPdfIndex::reading(static fn(): array=>diadoc_rate_original_groups($documents,$directories));
+function diadoc_rate_original_selection(array $documents,array $directories,bool $explainConflicts=false): array {
+    return DiadocPdfIndex::reading(static fn(): array=>diadoc_rate_original_groups($documents,$directories,$explainConflicts));
 }
 
 function diadoc_rate_conflicting_originals(array $documents,array $directories): array {
     return diadoc_rate_original_selection($documents,$directories)['conflicts'];
 }
 
-function diadoc_rate_original_groups(array $documents,array $directories): array {
+function diadoc_rate_original_groups(array $documents,array $directories,bool $explainConflicts=false): array {
     $targets=$references=$inns=$series=$copies=[];
     foreach ($documents as [$row,$inn]) {
         if ($inn===null || ($reference=diadoc_rate_reference($row))===null) continue;
@@ -363,7 +363,8 @@ function diadoc_rate_original_groups(array $documents,array $directories): array
             $series[$reference['number']]=$reference['number'];
         }
     }
-    if (!$targets) return ['conflicts'=>[],'aliases'=>[],'previews'=>[],'versions'=>[]];
+    $result=['conflicts'=>[],'revocationPending'=>[],'aliases'=>[],'previews'=>[],'versions'=>[]];
+    if (!$targets) return $result;
 
     if ($series) {
         // A newly mirrored copy may have no current recognition row yet.
@@ -459,18 +460,25 @@ function diadoc_rate_original_groups(array $documents,array $directories): array
         }
     }
 
-    $result=['conflicts'=>[],'aliases'=>[],'previews'=>[],'versions'=>[]];
+    $pendingRevocations=$explainConflicts ? array_filter(
+        diadoc_invoice_workflow_records(array_keys(array_intersect_key($protected,$preferredGroups))),
+        static fn(array $workflow): bool=>$workflow['state']==='revoke_pending') : [];
     foreach ($resolved as [$rows,$originals,$order]) {
         $preferred=$order[0]??null;
         $categories=array_intersect_key($active,$originals);
-        if ($preferred!==null && count($categories)===count($originals) && count(array_unique($categories))===1
-            && !array_intersect_key(array_diff_key($originals,[$preferred=>true]),$protected)) {
-            $result['versions'][$preferred]=diadoc_rate_original_version_note($originals,$order);
-            foreach (array_slice($order,1) as $id) {
-                $result['aliases'][$id]=$preferred;
-                $result['previews'][$preferred][]=$originals[$id];
+        if ($preferred!==null && count($categories)===count($originals) && count(array_unique($categories))===1) {
+            $blockedBy=array_intersect_key(array_diff_key($originals,[$preferred=>true]),$protected);
+            if (!$blockedBy) {
+                $result['versions'][$preferred]=diadoc_rate_original_version_note($originals,$order);
+                foreach (array_slice($order,1) as $id) {
+                    $result['aliases'][$id]=$preferred;
+                    $result['previews'][$preferred][]=$originals[$id];
+                }
+                continue;
             }
-            continue;
+            if (isset($rows[$preferred]) && !isset($protected[$preferred]) && !array_diff_key($blockedBy,$pendingRevocations)) {
+                $result['revocationPending'][$preferred]=true;
+            }
         }
         // A group without a proven current version must not create another
         // transfer. Any earlier transfer keeps its existing workflow.
