@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/Format.php';
 require_once __DIR__.'/WorkspaceUnloadPoints.php';
 
 const WORKSPACE_ETRN_PHONE_NOT_SPECIFIED='Не указан';
@@ -60,8 +61,23 @@ function workspace_trip_etrn_diadoc_required(array $fields): array {
     return $required;
 }
 
+const WORKSPACE_ETRN_DRIVER_INN_INVALID='Неверный ИНН водителя. Сверьте номер или очистите поле и заполните данные ВУ.';
+
+function workspace_trip_etrn_driver_inn_issue(string $value): ?string {
+    if ($value==='') return null;
+    if (!preg_match('/^[0-9]{12}$/D',$value)) {
+        return 'Введите 12 цифр ИНН водителя или очистите поле и заполните данные ВУ.';
+    }
+    if ($value==='000000000000') return WORKSPACE_ETRN_DRIVER_INN_INVALID;
+    return workspace_inn_checksum_valid($value) ? null
+        : 'Контрольные цифры ИНН водителя не совпадают. Сверьте номер или очистите поле и заполните данные ВУ.';
+}
+
 function workspace_trip_etrn_diadoc_validate(string $name,string $value): void {
     if ($value==='') return;
+    if ($name==='driverInn' && ($issue=workspace_trip_etrn_driver_inn_issue($value))!==null) {
+        throw new ApiError('etrn_field',$issue,422,['field'=>$name]);
+    }
     $ok=in_array($name,WORKSPACE_ETRN_PHONE_FIELDS,true)
         ? $value===WORKSPACE_ETRN_PHONE_NOT_SPECIFIED || preg_match('/^\+?[0-9 ()-]{7,20}$/D',$value)===1
         : match ($name) {
@@ -75,7 +91,6 @@ function workspace_trip_etrn_diadoc_validate(string $name,string $value): void {
         'loadingOwnerMode'=>in_array($value,['1','2','3'],true),
         'loadingTimezone'=>preg_match('/^\+(?:0[2-9]|1[0-2]):00$/D',$value)===1,
         'loaderInn','loadingOwnerInn'=>preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$value)===1,
-        'driverInn'=>preg_match('/^[0-9]{12}$/D',$value)===1,
         'driverLicenseSeries','driverLicenseNumber'=>preg_match('/^[\p{L}0-9][\p{L}0-9 -]{0,19}$/uD',$value)===1,
         'vehicleMaxWeight','vehicleCapacity','trailerMaxWeight','trailerCapacity'=>preg_match('/^[0-9]{1,3}(?:[.,][0-9]{1,2})?$/D',$value)===1,
         'loadingPlaces','cargoPlaces'=>preg_match('/^[1-9][0-9]{0,3}$/D',$value)===1,

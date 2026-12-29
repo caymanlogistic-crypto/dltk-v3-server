@@ -242,7 +242,6 @@ function workspace_trip_etrn_pair_active(string $field,array $values): bool {
 function workspace_trip_etrn_field_message(string $name,string $label): string {
     $hint=match (true) {
         str_ends_with($name,'Kpp')=>'КПП должен содержать 9 цифр.',
-        $name==='driverInn'=>'Укажите 12 цифр ИНН водителя.',
         str_ends_with($name,'Inn')=>'Укажите 10 цифр для организации или 12 цифр для ИП.',
         str_ends_with($name,'Edo')=>'Скопируйте полный идентификатор участника ЭДО из карточки контрагента.',
         in_array($name,WORKSPACE_ETRN_SIGNING_TIME_FIELDS,true)=>'Укажите дату и время.',
@@ -438,8 +437,8 @@ function workspace_trip_etrn_driver_sources(array $table,int $recordId,int $cata
     if (!workspace_fleet_trip_documents_can_view($tableId)) return $sources;
     $documents=$matched ? (workspace_driver_directory_requisites([$reference])[$reference]??[])
         : (!$reference && $legacyDocuments!=='' ? workspace_fleet_legacy_trip_documents($legacyDocuments)['values'] : []);
-    $inn=$documents['N']??'';
-    if ($matched && preg_match('/^[0-9]{12}$/D',$inn)) $sources['driverInn']=$inn;
+    $inn=trim((string)($documents['N']??''));
+    if ($matched && $inn!=='') $sources['driverInn']=$inn;
     $sources+=workspace_trip_etrn_license_fields($documents['K']??'',$documents['L']??'');
     if ($matched) {
         foreach (array_intersect_key($sources,array_flip(['driverInn','driverLicenseSeries','driverLicenseNumber','driverLicenseDate'])) as $field=>$value) {

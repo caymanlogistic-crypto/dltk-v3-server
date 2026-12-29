@@ -206,6 +206,7 @@ function workspace_trip_etrn_kontur_signer_xml(string $xml,string $box,array $pr
 }
 
 function workspace_trip_etrn_kontur_send_error(IntegrationServiceError $error): string {
+    if (workspace_trip_etrn_diadoc_rejected_driver_inn($error)) return WORKSPACE_ETRN_DRIVER_INN_INVALID;
     $details=$error->validationBody??'';
     $fields=[];
     foreach (['@TransportationDirectives'=>'указания отправителя','/ForwardingContract'=>'номер и дата договора'] as $path=>$label) {
@@ -344,7 +345,8 @@ function workspace_trip_etrn_kontur_prepare_send(array $table,array $record,arra
             throw new ApiError('etrn_send','Реквизиты в Контуре отличаются от сохранённой формы ЛК. Сверьте черновик перед подписью.',409);
         }
     } catch (IntegrationServiceError $error) {
-        throw new ApiError('etrn_send',workspace_trip_etrn_signing_problem($error,$step),422);
+        $details=$step==='generate' && workspace_trip_etrn_diadoc_rejected_driver_inn($error) ? ['field'=>'driverInn'] : [];
+        throw new ApiError('etrn_send',workspace_trip_etrn_signing_problem($error,$step),422,$details);
     }
     $token=bin2hex(random_bytes(24));
     session_start();

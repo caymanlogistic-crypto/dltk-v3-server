@@ -241,7 +241,23 @@ function workspace_trip_etrn_diadoc_transport(): callable {
     };
 }
 
+function workspace_trip_etrn_diadoc_rejected_driver_inn(IntegrationServiceError $error): bool {
+    if (!in_array($error->httpStatus,[400,422],true) || $error->validationBody===null) return false;
+    $decoded=json_decode($error->validationBody,true,16);
+    $message=is_array($decoded) ? ($decoded['Message']??$decoded['message']??'') : $error->validationBody;
+    return is_string($message) && preg_match('~/(?:СвВодит|DriverInfo)(?:\[\d+\])?/@(?:ИННФЛ|Inn)\b~u',$message)===1;
+}
+
 function workspace_trip_etrn_diadoc_generate(callable $request,string $box,string $xml,bool $partial): string {
+    // A pending draft can contain XML built before the local validation was introduced.
+    $document=new DOMDocument();
+    if ($xml==='' || !@$document->loadXML($xml,LIBXML_NONET)) {
+        throw new ApiError('etrn_xml','ЛК не смог прочитать реквизиты Т1. Откройте форму и подготовьте Т1 заново.',422);
+    }
+    $xpath=new DOMXPath($document);
+    foreach ($xpath->query('/LogisticsWaybillConsignorTitle/WaybillInfo/Drivers/DriverInfo/@Inn') as $inn) {
+        workspace_trip_etrn_diadoc_validate('driverInn',$inn->nodeValue);
+    }
     $parameters=['boxId'=>$box,'documentTypeNamedId'=>'LogisticsWaybill','documentFunction'=>'reception',
         'documentVersion'=>'kl_trn_mt_05_01','titleIndex'=>0];
     if ($partial) $parameters['disableValidation']='true';
@@ -325,14 +341,16 @@ function workspace_trip_etrn_diadoc_complete(array $doc,array $form,array $table
     } catch (IntegrationServiceError $error) {
         if (!$discard && (!$attempted || $firstPost && $error->httpStatus===400)) {
             workspace_trip_etrn_diadoc_return_to_local($doc,$input);
-            $rejected=$error->httpStatus===400 && ($firstPost || $generating);
+            $rejected=($error->httpStatus===400 && $firstPost) || ($generating && in_array($error->httpStatus,[400,422],true));
             $message=match (true) {
-                $rejected=>'Диадок отклонил запрос на создание Т1. Сверьте реквизиты накладной.',
+                $rejected=>'Диадок не смог подготовить Т1. '.workspace_trip_etrn_kontur_send_error($error),
                 in_array($error->httpStatus,[401,403],true)=>'Попросите администратора проверить доступ к Диадоку.',
                 $error->httpStatus===429=>'Диадок ограничил частоту запросов. Повторите попытку позже.',
                 default=>'Не удалось подготовить Т1 в Диадоке. Повторите попытку позже.',
             };
-            throw new ApiError('etrn_diadoc_fields',$message,$rejected ? 422 : 503,['reopened'=>true]);
+            $details=['reopened'=>true];
+            if ($rejected && workspace_trip_etrn_diadoc_rejected_driver_inn($error)) $details['field']='driverInn';
+            throw new ApiError('etrn_diadoc_fields',$message,$rejected ? 422 : 503,$details);
         }
         throw new ApiError('etrn_diadoc_pending','Диадок не подтвердил операцию. Проверьте состояние черновика повторно.',503,
             ['reopened'=>!$discard]);

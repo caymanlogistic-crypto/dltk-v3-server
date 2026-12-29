@@ -128,16 +128,19 @@ function workspace_trip_etrn_kontur_draft_error(string $stage,IntegrationService
         default=>'проверить организацию в Контур.Логистике',
     };
     $status=$error->httpStatus;
+    $rejected=in_array($status,[400,422],true) && in_array($stage,['generate','save'],true);
     $message=match (true) {
         in_array($error->kind,['configuration','disabled'],true)=>"Попросите администратора проверить подключение к сервису «$service».",
         in_array($status,[401,403],true) || $status===null && $error->kind==='credentials'=>
             "Не удалось $action. Попросите администратора проверить доступ к сервису «$service».",
         $status===429=>"Сервис «$service» ограничил частоту запросов. Повторите попытку позже.",
-        $status===400 && $stage==='generate'=>'Диадок отклонил запрос на формирование Т1. Сверьте реквизиты накладной.',
-        $status===400 && $stage==='save'=>'Контур.Логистика отклонила запрос на сохранение Т1. Сверьте реквизиты накладной.',
+        $rejected && $stage==='generate'=>'Диадок не смог сформировать Т1. '.workspace_trip_etrn_kontur_send_error($error),
+        $rejected=>'Контур.Логистика не смогла сохранить черновик Т1. '.workspace_trip_etrn_service_problem($error),
         default=>"Не удалось $action. Повторите попытку позже.",
     };
-    return new ApiError('etrn_kontur',$message,$status===400 && in_array($stage,['save','generate'],true) ? 422 : 503,['reopened'=>true]);
+    $details=['reopened'=>true];
+    if ($stage==='generate' && workspace_trip_etrn_diadoc_rejected_driver_inn($error)) $details['field']='driverInn';
+    return new ApiError('etrn_kontur',$message,$rejected ? 422 : 503,$details);
 }
 
 function workspace_trip_etrn_kontur_complete(array $doc,array $table,array $record,
