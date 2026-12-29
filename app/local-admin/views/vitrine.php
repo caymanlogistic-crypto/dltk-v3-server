@@ -374,7 +374,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-driver-fields.js?v=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($directory==='clients' || ($currentTable['catalogKind']??null)==='fleet-drivers'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-driver-directory-card.js?v=6')) ?>"></script>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-driver-directory-card.js?v=7')) ?>"></script>
   <?php endif; ?>
   <?php if (!$embeddedCatalog): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-announcements.js?v=9')) ?>"></script>
@@ -449,7 +449,7 @@ if ($tripViewFragment) ob_start();
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-trip-registry.js?v=2')) ?>"></script>
   <?php endif; ?>
 
-  <?php if (($canManageDirectory && workspace_directory_excel_supported($directory,$currentTable['catalogKind']??null)) || ($terminalTariffs['canEdit']??false)): ?>
+  <?php if (($directory!=='clients' && $canManageDirectory && workspace_directory_excel_supported($directory,$currentTable['catalogKind']??null)) || ($terminalTariffs['canEdit']??false)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-directory-import.js?v=terminal-tariff-labels&discounts=1')) ?>"></script>
   <?php endif; ?>
   <?php if ($invoiceTemplatesView || $showRowDialog || $showRowActions || $showDraftRows || !empty($catalogGrid['canSetEmployeeAccess'])): ?>

@@ -19,8 +19,11 @@ $cardTitleId=$clientCard ? 'client-directory-title' : 'driver-directory-title';
           <legend>Данные клиента</legend>
           <div class="vitrine-driver-add-fields">
             <label class="field vitrine-driver-add-wide"><span class="field-label">Клиент <span aria-hidden="true">*</span></span><input class="field-input" name="A" maxlength="160" required></label>
+            <div class="vitrine-driver-add-wide edo-party-source edo-party-contact" role="group" aria-label="Заполнение по ИНН">
+              <label class="field"><span class="field-label"><?= $escape(WORKSPACE_CLIENT_REQUISITE_LABELS['D']) ?></span><input class="field-input" name="D" inputmode="numeric"></label>
+              <button class="btn btn-secondary" type="button" data-client-fill hidden>Заполнить</button>
+            </div>
             <label class="field vitrine-driver-add-wide"><span class="field-label"><?= $escape(WORKSPACE_CLIENT_REQUISITE_LABELS['E']) ?></span><input class="field-input" name="E" maxlength="160"></label>
-            <label class="field"><span class="field-label"><?= $escape(WORKSPACE_CLIENT_REQUISITE_LABELS['D']) ?></span><input class="field-input" name="D" inputmode="numeric"></label>
             <?php if ($catalogGrid['clientManagerText']): ?>
             <label class="field"><span class="field-label">Менеджер</span><input class="field-input" name="B" maxlength="160"></label>
             <?php endif; ?>

@@ -14,6 +14,7 @@
   const inputs = Array.from(fields.querySelectorAll('input'));
   const closeButtons = [...card.querySelectorAll('[data-close]')];
   const save = card.querySelector('[type=submit]');
+  const fill = card.querySelector('[data-client-fill]');
   const actions = card.querySelector('[data-card-actions]');
   const discardMessage = card.querySelector('[data-discard-message]');
   const discardActions = card.querySelector('[data-discard-actions]');
@@ -83,6 +84,7 @@
       current.values = Object.fromEntries(inputs.map(field => [field.name, field.value]));
       for (const button of fields.querySelectorAll('.ui-date-toggle')) button.hidden = !state.canEdit;
       save.hidden = !state.canEdit;
+      if (fill) fill.hidden = !state.canEdit;
       closeButtons[1].textContent = state.canEdit ? 'Отмена' : 'Закрыть';
       discardMessage.hidden = discardActions.hidden = true;
       actions.hidden = false;
@@ -150,6 +152,31 @@
     for (const calendar of calendars ?? []) calendar?.close();
     fields.inert = false;
     returnFocus?.focus({preventScroll:true});
+  });
+
+  if (fill) on(fill, 'click', async () => {
+    if (busy || !current.canEdit) return;
+    const clientFields = ['A','D','E'].map(name => form.elements.namedItem(name));
+    const input = clientFields.map(field => field.value);
+    busy = fill.disabled = save.disabled = true;
+    clearNotice();
+    try {
+      const result = await send(current.row, {action:'dadata', inn:input[1]});
+      if (scope?.inactive) return;
+      if (clientFields.some((field,index) => field.value !== input[index])) {
+        notify('Реквизиты изменились во время поиска. Нажмите «Заполнить» ещё раз.', 'info');
+        return;
+      }
+      for (const [name,value] of Object.entries(result.values)) form.elements.namedItem(name).value = value;
+      notify('Реквизиты подставлены.', 'success');
+    } catch (error) {
+      if (scope?.inactive) return;
+      notify(error.message);
+      if (error.field) form.elements.namedItem(error.field)?.focus();
+    } finally {
+      busy = fill.disabled = save.disabled = false;
+      if (!scope?.inactive && document.activeElement === document.body) fill.focus();
+    }
   });
 
   on(form, 'submit', async event => {

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function workspace_client_directory_card_endpoint(): never {
+function workspace_client_directory_card_endpoint(?callable $transport=null): never {
     $method=$_SERVER['REQUEST_METHOD'];
     if (!in_array($method,['GET','POST'],true)) throw new ApiError('method','Метод не поддерживается.',405);
     $row=filter_var($_GET['row']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
@@ -12,6 +12,12 @@ function workspace_client_directory_card_endpoint(): never {
         json_response(workspace_client_directory_card_data($catalog,$row));
     }
     $body=wbody();
+    if (($body['action']??null)==='dadata') {
+        $catalog=workspace_client_grid_model()['catalogId'];
+        $state=workspace_client_directory_card_data($catalog,$row);
+        if (!$state['canEdit']) throw new ApiError('forbidden','Запись доступна только для просмотра.',403);
+        json_response(['values'=>workspace_client_directory_dadata($body['inn']??null,$transport)]);
+    }
     if (!is_int($body['revision']??null) || !is_array($body['values']??null)) {
         throw new ApiError('invalid_edit','Проверьте данные карточки.');
     }
@@ -38,6 +44,40 @@ function workspace_client_directory_card_endpoint(): never {
         if (array_key_exists('B',$values)) $payload['manager']=$values['B'];
         return workspace_catalog_write($payload);
     },stableAccess:true));
+}
+
+function workspace_client_directory_dadata(mixed $inn,?callable $transport=null): array {
+    $inn=is_string($inn) ? trim($inn) : '';
+    if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) {
+        throw new ApiError('invalid_inn','ИНН должен содержать 10 или 12 цифр.',400,['field'=>'D']);
+    }
+    require_once __DIR__.'/WorkspaceEdoPartyCard.php';
+    try {
+        $key=integrations_enabled_keys('dadata')['apiKey'];
+        $query=['query'=>$inn,'count'=>25]+(strlen($inn)===10 ? ['branch_type'=>'MAIN'] : []);
+        $suggestions=integration_dadata_suggestions($key,'findById/party',$query,$transport);
+        $choices=workspace_edo_party_dadata_options($suggestions,$inn,'',carrier:true);
+    } catch (IntegrationServiceError $error) {
+        throw new ApiError('client_lookup_unavailable','DaData недоступна. Повторите попытку или введите реквизиты вручную.',503);
+    } catch (ApiError $error) {
+        if ($error->publicCode!=='edo_lookup') throw $error;
+        throw new ApiError('client_lookup_no_match','DaData не нашла однозначных реквизитов. Проверьте ИНН или введите названия вручную.',422,['field'=>'D']);
+    }
+    $names=$mainNames=[];
+    foreach ($choices as $choice) {
+        $values=$choice['values'];
+        $full=$values['G']??'';
+        if ($full==='' || mb_strlen($full)>160 || preg_match('/[\\x00-\\x1F\\x7F]/u',$full)) continue;
+        $pair=['A'=>$values['A'],'E'=>$full];
+        $key=wjson($pair);
+        $names[$key]=$pair;
+        if ($choice['main']) $mainNames[$key]=$pair;
+    }
+    $eligible=$mainNames ?: $names;
+    if (count($eligible)!==1) {
+        throw new ApiError('client_lookup_no_match','Не удалось однозначно определить название по ИНН. Проверьте ИНН или введите реквизиты вручную.',422,['field'=>'D']);
+    }
+    return reset($eligible);
 }
 
 function workspace_client_directory_card_data(int $catalog,int $row,bool $lock=false): array {
