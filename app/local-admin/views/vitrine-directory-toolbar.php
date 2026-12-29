@@ -5,6 +5,7 @@ $archive = $catalogGrid['archive'];
 $edoPartyCard=($currentTable['catalogKind']??'')==='edo-counterparties';
 $carrierCard=($currentTable['catalogKind']??'')==='carriers';
 $directoryCard=$edoPartyCard || $carrierCard;
+$driverCard=($currentTable['catalogKind']??'')==='fleet-drivers';
 $canUploadExcel = !$directoryCard && !$embeddedCatalog && $catalogGrid['canEdit'] && !$archive && workspace_directory_excel_supported($directory,$currentTable['catalogKind']??null);
 $staffDirectory = ($currentTable['catalogKind'] ?? '') === 'managers';
 $systemDirectoryRoute=$isIntegrationDirectory || $isCroneDirectory || $isDatabaseDumpDirectory;
@@ -78,6 +79,9 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
       </svg>
     </button>
     <?php endif; ?>
+    <?php if ($driverCard && $catalogGrid['canEdit'] && !$archive): ?>
+    <button class="btn btn-primary" type="button" data-driver-add>Добавить</button>
+    <?php endif; ?>
   </form>
   <?php if ($catalogGrid['canEdit'] && !$archive && !empty($catalogGrid['syncLabel'])): ?>
   <button class="btn" type="button" id="client-catalog-sync"><?= $escape($catalogGrid['syncLabel']) ?></button>
@@ -89,6 +93,7 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
   <button class="btn" type="button" data-directory-details data-unkeyed>Строки без названия (<?= (int)$catalogGrid['unkeyedCount'] ?>)</button>
   <?php endif; ?>
 </section>
+<?php if ($driverCard) require __DIR__.'/vitrine-driver-directory-card.php'; ?>
 <?php if ($directoryCard): ?>
 <?php require __DIR__.'/vitrine-edo-party-card.php'; ?>
 <?php endif; ?>

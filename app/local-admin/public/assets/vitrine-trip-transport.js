@@ -25,17 +25,8 @@
   const carrierLock=dialog.querySelector('[data-transport-carrier-delivered]');
   const driverGroup=dialog.querySelector('[data-transport-driver-row]');
   const csrf=document.querySelector('meta[name="csrf-token"]').content;
-  const restrictDates=document.querySelector('meta[name="workspace-date-restrictions"]')?.content!=='off';
-  const driverCalendars=Array.from(addDriver.querySelectorAll('[data-calendar-kind]'),field=>{
-    const kind=field.dataset.calendarKind;
-    window.VitrineCompactInput.documentDate.bind(field);
-    const max=restrictDates && ['birth-date','passport-issued'].includes(kind) ? window.VitrineCalendar.todayKey() : '9999-12-31';
-    return window.VitrineCalendar.attach(addDialog,field,{kind,min:restrictDates ? '1900-01-01' : '1000-01-01',max});
-  });
-  for (const phone of addDriver.querySelectorAll('input[type="tel"]')) window.VitrineCompactInput.phone.bind(phone);
+  const driverCalendars=window.VitrineDriverFields.bind(addDialog,addDriver);
   const passportNumber=addForm.elements.namedItem('G');
-  window.VitrineCompactInput.passportNumber.bind(passportNumber);
-  window.VitrineCompactInput.passportDepartment.bind(addForm.elements.namedItem('J'));
   const text=(label,value='')=>({value,label});
   const emptyFleet={tractors:[],trailers:[]};
   let active;

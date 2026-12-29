@@ -84,10 +84,12 @@ function workspace_fleet_values_validated(string $kind,array $values,array $prev
         $patronymic=workspace_unload_text($values['C']??'',45);
         $phone=workspace_phone_storage($values['D']??'',$previous['D']??null);
         $additionalPhone=workspace_phone_storage($values['E']??'',$previous['E']??null);
-        if ($surname==='' || $given==='') throw new ApiError('invalid_driver','Укажите фамилию и имя водителя.');
-        foreach ([$surname,$given,$patronymic] as $part) {
+        if ($surname==='' || $given==='') {
+            throw new ApiError('invalid_driver','Укажите фамилию и имя водителя.',400,['field'=>$surname==='' ? 'A' : 'B']);
+        }
+        foreach (['A'=>$surname,'B'=>$given,'C'=>$patronymic] as $field=>$part) {
             if ($part!=='' && !preg_match("/^\p{L}[\p{L}\p{M}'’ -]*$/uD",$part)) {
-                throw new ApiError('invalid_driver','В полях ФИО допустимы буквы, пробелы и дефисы.');
+                throw new ApiError('invalid_driver','В полях ФИО допустимы буквы, пробелы и дефисы.',400,['field'=>$field]);
             }
         }
         $name=implode(' ',array_filter([$surname,$given,$patronymic],'strlen'));
