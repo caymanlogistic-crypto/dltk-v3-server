@@ -17,7 +17,7 @@ $f=[
     'consignee'=>'Учебный получатель','consigneeInn'=>'7707083893','consigneeKpp'=>'770701001','consigneeEdo'=>'2BM-EXAMPLE-003',
     'consignorPhone'=>'+79990000001','carrierPhone'=>'+79990000002','consigneePhone'=>'+79990000003','customerPhone'=>'+79990000004',
     'forwarder'=>'Нет','customer'=>'Учебный заказчик','customerInn'=>'7707083893','customerKpp'=>'770701001',
-    'customerEdo'=>'2BM-EXAMPLE-004','customerContract'=>'Учебный договор',
+    'customerEdo'=>'2BM-EXAMPLE-004','customerContract'=>'ДЛ-107 от 15.11.2026',
     'origin'=>'Московская область, Электроугли','originZip'=>'142455','originRegion'=>'50',
     'originCity'=>'Электроугли','originStreet'=>'Носовихинское шоссе','originBuilding'=>'1',
     'destination'=>'Московская область, Ногинск','destinationZip'=>'142400','destinationRegion'=>'50',
@@ -404,6 +404,29 @@ $contract=new DOMXPath($contractXml);
 expect_draft($contract->evaluate('string(//ForwardingContract/@DocumentNumber)')==='ДЛ-107'
     && $contract->evaluate('string(//ForwardingContract/@DocumentDate)')==='15.11.2026',
     'Transmit the contract number and date as separate attributes');
+foreach (['','ДЛ-107','от 15.11.2026','ДЛ-107 от 31.11.2026'] as $invalidContract) {
+    $incomplete=array_replace($ready,['forwarder'=>'Да','customerContract'=>$invalidContract]);
+    expect_draft(workspace_trip_etrn_contract_issue($invalidContract)!==null,'Explain missing forwarding contract details');
+    try {
+        workspace_trip_etrn_diadoc_xml($incomplete);
+        throw new RuntimeException('An incomplete forwarding contract reached XML creation');
+    } catch (ApiError $error) {
+        expect_draft($error->httpStatus===422 && ($error->details['field']??null)==='customerContract',
+            'Reject incomplete forwarding contracts before calling Diadoc');
+    }
+}
+$badOption=['id'=>'mirror-incomplete','label'=>'QA-107 от 15.11.2026','preferred'=>false,'complete'=>false,
+    'issue'=>'В договоре заказчика из 1С нет номера и даты.'];
+$contractForm=['canChooseContract'=>true,'contractChoices'=>[$badOption],'fields'=>(object)[]];
+$typedContract=['forwarder'=>'Да','customerContract'=>$badOption['label']];
+try {
+    workspace_trip_etrn_contract_selection($contractForm,$typedContract,['id'=>$badOption['id']],[]);
+    throw new RuntimeException('An incomplete contract from 1C was selected based on its description');
+} catch (ApiError $error) {
+    expect_draft($error->publicMessage===$badOption['issue'],'Reject a defective record with the specific 1C issue');
+}
+expect_draft(workspace_trip_etrn_contract_selection($contractForm,$typedContract,null,[],true)===null,
+    'A manually entered complete contract remains usable when 1C has no complete candidates');
 $facts=workspace_trip_etrn_kontur_loading_facts(['loadingPlan'=>'2026-12-22T13:00','loadingTimezone'=>'+03:00'],
     '<Файл><Документ><СвПогруз ФДатВрПриб="22.12.2026T10:07:25+00:00" НалКоорТочВрФПогр="1" '
     .'ФДатВрУбыт="22.12.2026T10:41:08+00:00" НалКоорТочВрФУбыт="1"/></Документ></Файл>');
