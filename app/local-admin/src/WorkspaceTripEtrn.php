@@ -630,7 +630,14 @@ function workspace_trip_etrn_contracts(array $values,array &$identities): array 
         if ($label==='' || mb_strlen($label)>1000 || preg_match('/[\x00-\x1f]/',$label)) continue;
         $id=hash('sha256',$choice['ref']);
         $identities[$id]=$choice;
-        $options[]=['id'=>$id,'label'=>$label,'preferred'=>$choice['ref']===$preferred];
+        $issue=match (true) {
+            $number==='' && $date==='' => 'В договоре заказчика из 1С нет номера и даты.',
+            $number==='' => 'В договоре заказчика из 1С нет номера.',
+            $date==='' => 'В договоре заказчика из 1С нет даты.',
+            default => null,
+        };
+        $options[]=['id'=>$id,'label'=>$label,'preferred'=>$choice['ref']===$preferred,
+            'complete'=>$issue===null,'issue'=>$issue];
     }
     return $options;
 }
@@ -645,10 +652,11 @@ function workspace_trip_etrn_contract_selection(array $form,array $effective,mix
         $options=!empty($form['canChooseContract']) ? workspace_trip_etrn_contracts($effective,$identities) : [];
         break;
     }
-    $matched=array_values(array_filter($options,static fn(array $option): bool=>$option['label']===($effective['customerContract']??null)));
+    $complete=array_values(array_filter($options,static fn(array $option): bool=>$option['complete']));
+    $matched=array_values(array_filter($complete,static fn(array $option): bool=>$option['label']===($effective['customerContract']??null)));
     $id=is_array($selection) ? ($selection['id']??null) : (count($matched)===1 ? $matched[0]['id'] : null);
     if ($selection===null && $id===null) {
-        if ($edited && $options && !empty($effective['customerContract'])) {
+        if ($edited && $complete && !empty($effective['customerContract'])) {
             throw new ApiError('etrn_field','Выберите договор из списка 1С.',422,['field'=>'customerContract']);
         }
         return null;
@@ -657,7 +665,8 @@ function workspace_trip_etrn_contract_selection(array $form,array $effective,mix
     $valid=$option && $option['label']===($effective['customerContract']??null) && ($effective['forwarder']??'')==='Да';
     if (!$valid) throw new ApiError('etrn_field','Договор больше не подходит. Проверьте стороны и выберите договор заново.',
         422,['field'=>'customerContract']);
-    if (in_array(true,array_column($options,'preferred'),true)) return null;
+    if (!$option['complete']) throw new ApiError('etrn_field',$option['issue'],422,['field'=>'customerContract']);
+    if (in_array(true,array_column($complete,'preferred'),true)) return null;
     $choice=$identities[$id];
     return ['choice'=>$choice,'expected'=>['ref'=>workspace_contract_preferred($choice['party'],$choice['org'],$choice['kind'])]];
 }
@@ -696,6 +705,9 @@ function workspace_trip_etrn_readiness(array $fields,array $values,string $ownIn
     $net=workspace_trip_etrn_weight_number($values['net']??'');
     if ($gross!==null && $net!==null && $net>$gross) $invalid=['gross'=>true,'net'=>true];
     if ($ownInn!=='' && ($values['consignorInn']??'')!==$ownInn) $invalid['consignorInn']=true;
+    if (($values['forwarder']??'')==='Да' && workspace_trip_etrn_contract_issue($values['customerContract']??'')!==null) {
+        $invalid['customerContract']=true;
+    }
     $total=$filled=0;
     $invalidFields=$missingFields=[];
     foreach ($fields as $name=>$field) {
@@ -738,6 +750,36 @@ function workspace_trip_etrn_readiness(array $fields,array $values,string $ownIn
     return $invalidFields ? min($readiness,99) : $readiness;
 }
 
+function workspace_trip_etrn_contract_context_matches(array $fields,array $values): bool {
+    foreach (WORKSPACE_ETRN_CONTRACT_FIELDS as $name) {
+        if (($fields[$name]['value']??'')!==($values[$name]??'')) return false;
+    }
+    return true;
+}
+
+function workspace_trip_etrn_contract_candidate(array $options): ?array {
+    if (count($options)===1) return $options[0];
+    foreach ($options as $option) {
+        if ($option['preferred']) return $option;
+    }
+    return null;
+}
+
+function workspace_trip_etrn_preparation_contract_issue(array $fields,array $values,bool $canChoose=false): ?string {
+    if (!isset($fields['customerContract']) || ($values['forwarder']??'')!=='Да') return null;
+    $label=$values['customerContract']??'';
+    if ($label!=='') return workspace_trip_etrn_contract_issue($label);
+    if (workspace_trip_etrn_contract_context_matches($fields,$values)) {
+        return $fields['customerContract']['sourceIssue']??workspace_trip_etrn_contract_issue('');
+    }
+    if ($canChoose) {
+        $identities=[];
+        $candidate=workspace_trip_etrn_contract_candidate(workspace_trip_etrn_contracts($values,$identities));
+        if (!empty($candidate['issue'])) return $candidate['issue'];
+    }
+    return workspace_trip_etrn_contract_issue('');
+}
+
 function workspace_trip_etrn_draft_values(array $fields,array $sources,array $manualSources,array $stored,array $input,
     array &$edits): array {
     // Removing an optional customer also clears a blank identity field inherited from an older draft.
@@ -748,6 +790,11 @@ function workspace_trip_etrn_draft_values(array $fields,array $sources,array $ma
         }
     }
     [$effective,,$identities,$confirmation]=workspace_trip_etrn_effective_fields($sources,$manualSources,$stored,$input,$edits);
+    if (!empty($fields['customerContract']['defaultContract']) && ($effective['forwarder']??'')==='Да'
+        && ($effective['customerContract']??'')==='' && !array_key_exists('customerContract',$edits+$stored)
+        && workspace_trip_etrn_contract_context_matches($fields,$effective)) {
+        $effective['customerContract']=$fields['customerContract']['value'];
+    }
     foreach (['origin','destination'] as $side) {
         $codeField=$side.'AddressCode';
         if (($fields[$codeField]['source']??null)!=='Справочник · код ФИАС подтверждён Контуром') continue;
@@ -800,7 +847,7 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     if (!is_array($input) || count($input)>count(WORKSPACE_TRIP_ETRN_FIELDS+WORKSPACE_ETRN_DIADOC_FIELDS)) {
         throw new ApiError('etrn_data','Проверьте поля черновика.',422);
     }
-    $view=workspace_trip_etrn_view($table,$record,$draftSources,loadContracts:false);
+    $view=workspace_trip_etrn_view($table,$record,$draftSources,loadContracts:!array_key_exists('customerContract',$input));
     if (!$view['editable']) throw new ApiError('forbidden','Для этого рейса черновик ДЛТК недоступен.',403);
     $fields=(array)$view['fields'];
     $edits=$invalidEdits=[];
@@ -835,6 +882,7 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     $capacities=array_intersect_key($transportValues,['vehicleCapacity'=>true,'trailerCapacity'=>true]);
     $phones=array_intersect_key($effective,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,true));
     return ['readiness'=>$readiness,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,'preparationRestricted'=>$restricted,
+        'customerContractIssue'=>workspace_trip_etrn_preparation_contract_issue($fields,$effective,$view['canChooseContract']),
         'prefilledFields'=>workspace_trip_etrn_prefilled_fields($fields,$draftSources['defaultSources'],$effective,$edits),
         'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($effective,$fields)),
         'transportCapacities'=>(object)$capacities,'transportValues'=>(object)$transportValues,'phoneValues'=>(object)$phones];
@@ -1120,15 +1168,19 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
     $contractChoices=$loadContracts && ($canChooseContract || $showDefaultContract)
         ? workspace_trip_etrn_contracts($values,$contractIdentities) : [];
     $defaultContract=null;
-    if ($showDefaultContract) {
-        $preferred=array_values(array_filter($contractChoices,static fn(array $choice): bool=>$choice['preferred']));
-        $defaultContract=count($contractChoices)===1 ? $contractChoices[0]['label'] : ($preferred[0]['label']??null);
-        if ($defaultContract!==null) {
+    if (($showDefaultContract || $canChooseContract && !array_key_exists('customerContract',$saved))
+        && ($values['forwarder']??'')==='Да' && ($values['customerContract']??'')==='') {
+        $candidate=workspace_trip_etrn_contract_candidate($contractChoices);
+        if (!empty($candidate['complete'])) {
+            $defaultContract=$candidate['label'];
             $values['customerContract']=$fields['customerContract']['value']=$defaultContract;
             $fields['customerContract']['actualSource']='Договоры 1С';
+            if ($canChooseContract) $fields['customerContract']['defaultContract']=$candidate['id'];
+        } elseif (!empty($candidate['issue'])) {
+            $fields['customerContract']['sourceIssue']=$candidate['issue'];
         }
-        $contractChoices=$contractIdentities=[];
     }
+    if ($showDefaultContract) $contractChoices=$contractIdentities=[];
     $draftSources['contractIdentities']=$contractIdentities;
     $draftSources['saved']=$saved;
     $draftSources['documentInput']=$documentInput??[];
@@ -1243,6 +1295,7 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'statusCell'=>workspace_trip_etrn_grid_status($cell,$doc),
         'fields'=>(object)$fields,'requiredRules'=>(object)$rules,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,
         'preparationReadiness'=>$readiness,
+        'customerContractIssue'=>$displayDraftFields ? workspace_trip_etrn_preparation_contract_issue($fields,$values) : null,
         'preparationRestricted'=>$restricted,'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($values,$fields)),
         'observers'=>array_map(static fn(array $observer): array=>
             array_intersect_key($observer,$publicObserverFields),$draftObservers),
@@ -1418,6 +1471,8 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
             $effective=array_replace($effective,array_intersect_key($previousInput['fields'],$visible));
             $pairConfirmation=[];
         }
+        $issue=workspace_trip_etrn_preparation_contract_issue($visible,$effective,$form['canChooseContract']);
+        if ($issue!==null) throw new ApiError('etrn_field',$issue,422,['field'=>'customerContract']);
         $ownershipGrounds=workspace_trip_etrn_matching_ownership_grounds($effective,$draftSources['ownershipGrounds']);
         $choice=workspace_trip_etrn_contract_selection($form,$effective,$body['contractSelection']??null,$draftSources['contractIdentities'],
             isset($manual['customerContract']) && $manual['customerContract']!==($visible['customerContract']['value']??''));
