@@ -17,19 +17,19 @@ function workspace_client_validate_requisites(array $values): array {
         if (!is_string($values[$column])) throw new ApiError('invalid_client_requisites','Проверьте поле «'.$label.'».');
         $value=trim($values[$column]);
         if ($column==='D' && $value!=='' && !preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$value)) {
-            throw new ApiError('invalid_inn','ИНН должен содержать 10 или 12 цифр.');
+            throw new ApiError('invalid_inn','ИНН должен содержать 10 или 12 цифр.',400,['field'=>$column]);
         }
         if (in_array($column,[WORKSPACE_CLIENT_TERMINAL_FREE_DAYS,WORKSPACE_CLIENT_SVH_FREE_DAYS],true) && $value!=='') {
             $days=filter_var(ltrim($value,'0') ?: '0',FILTER_VALIDATE_INT);
             if (!ctype_digit($value) || $days===false) {
-                throw new ApiError('invalid_free_days','Введите целое неотрицательное число бесплатных дней.');
+                throw new ApiError('invalid_free_days','Введите целое неотрицательное число бесплатных дней.',400,['field'=>$column]);
             }
             $value=(string)$days;
         }
         if ($column===WORKSPACE_CLIENT_TERMINAL_COMMISSION && $value!=='') {
             $amount=workspace_trip_amount_minor($value);
             if ($amount===null || $amount<0) {
-                throw new ApiError('invalid_terminal_commission','Введите неотрицательную сумму комиссии ТО в рублях.');
+                throw new ApiError('invalid_terminal_commission','Введите неотрицательную сумму комиссии ТО в рублях.',400,['field'=>$column]);
             }
             $value=workspace_trip_amount_label($amount);
         }
@@ -94,6 +94,10 @@ function workspace_directory_client_filter(int $catalogId): ?array {
     return $client;
 }
 
+function workspace_client_card_has_manager_text(): bool {
+    return !workspace_client_account_managers_enabled() && !workspace_manager_catalog_id();
+}
+
 function workspace_client_grid_data(?array $requestedRows=null,bool $complete=false,bool $ignoreToolbar=false): array {
     $table = workspace_client_grid_model();
     $catalogId = $table['catalogId'];
@@ -118,6 +122,9 @@ function workspace_client_grid_data(?array $requestedRows=null,bool $complete=fa
     $rows = [];
     $rowIds = [];
     $requested = $requestedRows === null ? null : array_fill_keys($requestedRows, true);
+    $readOnly=array_fill_keys(['A',...array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS)],'Откройте карточку клиента.');
+    if (!$table['hasManagerCard']) $readOnly['B']=workspace_client_card_has_manager_text()
+        ? 'Откройте карточку клиента.' : 'Менеджеры назначаются из справочника.';
     foreach ($entries as $entry) {
         $entryId = (int)$entry['id'];
         if ($clientFilter && $entryId!==(int)$clientFilter['id']) continue;
@@ -137,8 +144,7 @@ function workspace_client_grid_data(?array $requestedRows=null,bool $complete=fa
             'kinds'=>$kinds, 'rowActions'=>$canEdit, 'archived'=>!(bool)$entry['active'],
             'singleLine'=>array_fill_keys(array_keys($values),true),
             'edits'=>array_fill_keys(['A','B',...array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS)],$version),
-            'readOnly'=>workspace_manager_catalog_id() && !$table['hasManagerCard']
-                ? ['B'=>'Менеджеры назначаются из справочника.'] : [],
+            'readOnly'=>$readOnly,
         ];
     }
     $syncLabel = $canEdit && function_exists('workspace_catalog_source_label') ? workspace_catalog_source_label($catalogId) : null;
@@ -147,8 +153,8 @@ function workspace_client_grid_data(?array $requestedRows=null,bool $complete=fa
             'clientFilter'=>$clientFilter,
             'clientUnloadCatalog'=>$canViewUnload ? $unloadCatalog : null,
             'clientManagers'=>$table['hasManagerCard'],
-            'draftFields'=>array_diff_key(workspace_directory_draft_fields('clients'),
-                (workspace_client_account_managers_enabled() || workspace_manager_catalog_id()) ? ['B'=>true] : [])],
+            'clientManagerText'=>workspace_client_card_has_manager_text(),
+            'canAdd'=>false],
         'table'=>$table,
         'sheetTitle'=>$table['title'],
         'columns'=>$table['columns'],
@@ -175,25 +181,20 @@ function workspace_client_grid_edit(array $body, bool $pasteCheck = false): arra
     if (!is_int($body['row'] ?? null) || !in_array($body['column'] ?? null, ['A','B',...array_keys(WORKSPACE_CLIENT_REQUISITE_LABELS)], true) || !is_string($body['value'] ?? null)) {
         throw new ApiError('invalid_edit', 'Некорректные данные ячейки справочника.');
     }
-    if ($body['column']==='B') workspace_client_guard_manager_cell($body,$pasteCheck);
+    if ($body['column']!=='B' || workspace_client_card_has_manager_text()) {
+        throw new ApiError('readonly','Откройте карточку клиента.',403);
+    }
+    workspace_client_guard_manager_cell($body,$pasteCheck);
     $entry = wquery('SELECT id,name,active,revision FROM catalog_entries WHERE id=? AND catalog_id=?', [$body['row'], $catalogId])->fetch();
     if (!$entry || !$entry['active']) throw new ApiError('not_found', 'Активная запись справочника не найдена.', 404);
-    $column = $body['column'];
-    $value = match ($column) {
-        'A'=>workspace_catalog_validate_name($body['value']),
-        'B'=>workspace_client_validate_manager($body['value']),
-        default=>workspace_client_validate_requisites([$column=>$body['value']])[$column],
-    };
-    if ($pasteCheck) return ['accepted'=>true];
+    $value = workspace_client_validate_manager($body['value']);
     if (!is_int($body['revision'] ?? null) || ($body['baseHash'] ?? null) !== workspace_client_grid_hash((int)$entry['id'])) {
         throw new ApiError('invalid_edit', 'Обновите справочник и повторите сохранение.');
     }
     $payload = [
         'id'=>(int)$entry['id'], 'catalogId'=>$catalogId, 'active'=>true,
-        'revision'=>$body['revision'], 'name'=>$column==='A' ? $value : $entry['name'],
+        'revision'=>$body['revision'], 'name'=>$entry['name'], 'manager'=>$value,
     ];
-    if ($column==='B') $payload['manager'] = $value;
-    if (isset(WORKSPACE_CLIENT_REQUISITE_LABELS[$column])) $payload['clientRequisites'] = [$column=>$value];
     $result = workspace_catalog_save($payload);
     return $result + ['value'=>$value, 'original'=>$value, 'baseHash'=>$body['baseHash'], 'edited'=>false];
 }

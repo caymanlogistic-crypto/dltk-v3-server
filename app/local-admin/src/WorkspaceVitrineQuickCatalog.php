@@ -63,7 +63,9 @@ function vitrine_quick_catalog_validate_directory(mixed $key,?string $directory)
 function vitrine_quick_catalog_reorder(): never {
     if ($_SERVER['REQUEST_METHOD']!=='POST') throw new ApiError('method','Метод не поддерживается.',405);
     $directory = vitrine_directory_requested();
-    $standalone = $directory!==null && $_GET['quickOrder']===$directory;
+    $clientAlias = $directory==='clients' && ($_GET['catalog']??null)==='entries';
+    $standalone = $directory!==null && ($_GET['quickOrder']===$directory ||
+        ($clientAlias && $_GET['quickOrder']==='entries'));
     $employeeOrder = $standalone && $directory==='employees';
     $quick = $standalone ? null : vitrine_quick_catalog_validate_directory($_GET['quickOrder'],$directory);
     $move = wbody();

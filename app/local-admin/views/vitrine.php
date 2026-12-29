@@ -373,8 +373,8 @@ if ($tripViewFragment) ob_start();
   <?php if (($currentTable['catalogKind']??null)==='fleet-drivers' || $isAvtovyvoz || in_array(true,array_column($columns,'tripTransportCard'),true)): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-driver-fields.js?v=1')) ?>"></script>
   <?php endif; ?>
-  <?php if (($currentTable['catalogKind']??null)==='fleet-drivers'): ?>
-  <script data-src="<?= $escape($viewUrl('/assets/vitrine-driver-directory-card.js?v=4')) ?>"></script>
+  <?php if ($directory==='clients' || ($currentTable['catalogKind']??null)==='fleet-drivers'): ?>
+  <script data-src="<?= $escape($viewUrl('/assets/vitrine-driver-directory-card.js?v=6')) ?>"></script>
   <?php endif; ?>
   <?php if (!$embeddedCatalog): ?>
   <script data-src="<?= $escape($viewUrl('/assets/vitrine-announcements.js?v=9')) ?>"></script>

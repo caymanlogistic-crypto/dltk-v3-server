@@ -10,6 +10,7 @@ function workspace_directory_rows_endpoint(string $directory, array $body): neve
     if ($action==='delete') $body['reason']=workspace_row_delete_reason($body['reason']??null);
     else unset($body['reason']);
     if ($action === 'add') {
+        if ($directory==='clients') throw new ApiError('readonly','Добавьте клиента через карточку.',403);
         $values = $body['values'] ?? null;
         if (!is_array($values) || array_filter($values,static fn($value)=>!is_string($value))) {
             throw new ApiError('invalid_row','Проверьте поля новой строки.');
