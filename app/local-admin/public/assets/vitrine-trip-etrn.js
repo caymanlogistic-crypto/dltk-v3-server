@@ -284,6 +284,7 @@
     dialog.toggleAttribute('data-etrn-status-view',!showDraftFields && !state.issuerOnly);
     state.preparationReadiness = result.preparationReadiness;
     state.customerContractIssue = result.customerContractIssue;
+    state.driverInnIssue = result.driverInnIssue;
     state.preparationRestricted = result.preparationRestricted;
     state.preparationFailed = false;
     state.inputs = new Map();
@@ -404,6 +405,7 @@
     if (state.preparationValidation) return 'ЛК проверяет обязательные поля.';
     if (state.preparationFailed) return 'Проверка полей прервалась. Измените поле, чтобы повторить проверку.';
     if (state.preparationRestricted) return 'Часть полей скрыта. Попросите администратора проверить доступ к ЭТрН.';
+    if (state.driverInnIssue) return state.driverInnIssue;
     if (state.preparationReadiness!==100) {
       const bad = Array.from(state.inputs)
         .filter(([,control])=>control.input?.getAttribute('aria-invalid')==='true')
@@ -647,13 +649,15 @@
     const required = name => state.result.fields[name].required
       || Array.isArray(rules[name]) && rules[name].every(rule => 'equals' in rule
         ? value(rule.field)===rule.equals : Boolean(value(rule.field))===rule.filled);
-    const contractInput = state.inputs.get('customerContract');
-    if (contractInput) {
-      const problem = value('forwarder')==='Да' ? state.customerContractIssue : null;
-      contractInput.note.textContent = [contractInput.originalNote,problem].filter(Boolean).join(' ');
-      contractInput.note.hidden = !contractInput.note.textContent;
-      if (contractInput.note.hidden) contractInput.input.removeAttribute('aria-describedby');
-      else contractInput.input.setAttribute('aria-describedby',contractInput.note.id);
+    const fieldIssues = {customerContract:value('forwarder')==='Да' ? state.customerContractIssue : null,
+      driverInn:state.driverInnIssue};
+    for (const [name,problem] of Object.entries(fieldIssues)) {
+      const control = state.inputs.get(name);
+      if (!control) continue;
+      control.note.textContent = [control.originalNote,problem].filter(Boolean).join(' ');
+      control.note.hidden = !control.note.textContent;
+      if (control.note.hidden) control.input.removeAttribute('aria-describedby');
+      else control.input.setAttribute('aria-describedby',control.note.id);
     }
     const trailer = Boolean(value('trailer'));
     const driverInn = Boolean(value('driverInn'));
@@ -691,9 +695,10 @@
         const issue = !inactive.has(name) && (signingTimes ? timeErrors.has(name) : state.fieldErrors.has(name) || review);
         if (input) {
           const missing = mandatory && !current;
-          const prefilled = !route && current!=='' && !state.pendingSourceFields.has(name)
+          const invalidDriverInn = name==='driverInn' && issue;
+          const prefilled = !route && !invalidDriverInn && current!=='' && !state.pendingSourceFields.has(name)
             && (prefilledFields.has(name) || name==='customerContract' && state.contractSelection?.chosen===false);
-          input.toggleAttribute('data-etrn-missing',!route && missing);
+          input.toggleAttribute('data-etrn-missing',!route && (missing || invalidDriverInn));
           input.toggleAttribute('data-etrn-prefilled',prefilled);
           if (mandatory && !field.readOnly) input.setAttribute('aria-required','true');
           else input.removeAttribute('aria-required');
@@ -1051,6 +1056,9 @@
     input.id = 'trip-etrn-'+name;
     input.setAttribute('aria-label',field.label);
     if (input.value.length>35) input.title = input.value;
+    if (name==='driverInn' && field.readOnly && state.driverInnIssue) {
+      note.textContent = [note.textContent,state.driverInnIssue].filter(Boolean).join(' ');
+    }
     note.hidden = !note.textContent;
     note.id = input.id+'-hint';
     if (!note.hidden) input.setAttribute('aria-describedby',note.id);
@@ -1260,6 +1268,7 @@
           }
           state.preparationReadiness = result.readiness;
           state.customerContractIssue = result.customerContractIssue;
+          state.driverInnIssue = result.driverInnIssue;
           state.preparationRestricted = result.preparationRestricted;
           state.result.prefilledFields = result.prefilledFields;
           state.pendingSourceFields.clear();
@@ -1293,6 +1302,7 @@
       if (active.addressErrors.get(name)?.value!==current) active.addressErrors.delete(name);
       active.fieldErrors.delete(name);
       if (name==='customerContract' || name==='forwarder') active.customerContractIssue = null;
+      if (name==='driverInn') active.driverInnIssue = null;
       if (sourceSelectors.has(name)) {
         active.pendingSourceFields = new Set(Object.keys(active.result.fields));
       } else active.pendingSourceFields.add(name);
@@ -1501,7 +1511,7 @@
           const {changed,target} = reviewSources(state,current,updates);
           updateRow(state,current);
           const context = changed.length ? ' Изменились: '+changed.join(', ')+'.' : '';
-          showError(problem.message+context,target);
+          showError(problem.message+context,state.inputs.get(problem.field)?.input ?? target);
           return;
         } catch { /* Keep the open form and its values if reloading the sources fails. */ }
       }
@@ -1701,21 +1711,25 @@
       reviewDetails.append(node('div',signingHint(state,errors)));
     } else {
       const blocks = [];
+      const issues = {customerContract:state.customerContractIssue,driverInn:state.driverInnIssue};
       for (const {names,element,signingTimes} of state.progress) {
         if (signingTimes || element.classList.contains('is-complete')) continue;
         const invalid = names.filter(name=>state.inputs.get(name)?.input.getAttribute('aria-invalid')==='true'
           || state.fieldErrors.has(name));
         const section = element.closest('details');
         const title = section.querySelector('summary').firstChild.textContent.trim();
-        const labels = invalid.map(name=>(name==='customerContract' ? state.customerContractIssue : null)
-          || addressLabels[name] || fieldLabels[name] || state.result.fields[name]?.label).filter(Boolean);
-        blocks.push({section,title,labels,first:invalid[0]});
+        const messages = invalid.map(name=>issues[name]).filter(Boolean);
+        const labels = invalid.filter(name=>!issues[name])
+          .map(name=>addressLabels[name] || fieldLabels[name] || state.result.fields[name]?.label).filter(Boolean);
+        const remainingFields = labels.length && (messages.length ? 'Поля для проверки — ' : '')+labels.join(', ');
+        const description = [...messages,remainingFields].filter(Boolean).join(' ');
+        blocks.push({section,title,description,first:invalid[0]});
       }
       if (!blocks.length) reviewDetails.append(node('div',signingHint(state,errors)));
       else {
         reviewDetails.append(node('div','Проверьте выделенные поля'));
-        for (const {section,title,labels,first} of blocks) {
-          reviewDetails.append(reviewLine(state,section,title,first,labels.join(', ')));
+        for (const {section,title,description,first} of blocks) {
+          reviewDetails.append(reviewLine(state,section,title,first,description));
         }
       }
     }
@@ -2033,7 +2047,8 @@
             sendDialog.close();
             const {changed,target} = reviewSources(state,current,directEdits);
             updateRow(state,current);
-            showError(message+(changed.length ? ' Изменились: '+changed.join(', ')+'.' : ''),target);
+            showError(message+(changed.length ? ' Изменились: '+changed.join(', ')+'.' : ''),
+              state.inputs.get(problem.field)?.input ?? target);
             return;
           }
           if (sending && current.sendT1Pending) {

@@ -883,6 +883,7 @@ function workspace_trip_etrn_validate_preparation(array $table,array $record,arr
     $phones=array_intersect_key($effective,array_fill_keys(WORKSPACE_ETRN_PHONE_FIELDS,true));
     return ['readiness'=>$readiness,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,'preparationRestricted'=>$restricted,
         'customerContractIssue'=>workspace_trip_etrn_preparation_contract_issue($fields,$effective,$view['canChooseContract']),
+        'driverInnIssue'=>isset($fields['driverInn']) ? workspace_trip_etrn_driver_inn_issue($effective['driverInn']??'') : null,
         'prefilledFields'=>workspace_trip_etrn_prefilled_fields($fields,$draftSources['defaultSources'],$effective,$edits),
         'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($effective,$fields)),
         'transportCapacities'=>(object)$capacities,'transportValues'=>(object)$transportValues,'phoneValues'=>(object)$phones];
@@ -1296,6 +1297,8 @@ function workspace_trip_etrn_view(array $table,array $record,?array &$draftSourc
         'fields'=>(object)$fields,'requiredRules'=>(object)$rules,'invalidFields'=>$invalidFields,'missingFields'=>$missingFields,
         'preparationReadiness'=>$readiness,
         'customerContractIssue'=>$displayDraftFields ? workspace_trip_etrn_preparation_contract_issue($fields,$values) : null,
+        'driverInnIssue'=>$displayDraftFields && isset($fields['driverInn'])
+            ? workspace_trip_etrn_driver_inn_issue($values['driverInn']??'') : null,
         'preparationRestricted'=>$restricted,'addressModes'=>workspace_trip_etrn_address_modes(array_intersect_key($values,$fields)),
         'observers'=>array_map(static fn(array $observer): array=>
             array_intersect_key($observer,$publicObserverFields),$draftObservers),
@@ -1485,6 +1488,7 @@ function workspace_trip_etrn_save_locked(array $table,array $record,array $body,
         if ($gross!==null && $net!==null && $net>$gross) {
             throw new ApiError('etrn_field','Масса нетто превышает массу брутто. Сверьте оба поля в блоке «Груз».',422,['field'=>'net']);
         }
+        if (isset($visible['driverInn'])) workspace_trip_etrn_diadoc_validate('driverInn',$effective['driverInn']??'');
         $readiness=workspace_trip_etrn_draft_readiness($visible,$effective,$pairConfirmation,$identity['inn'],
             $invalidFields,$missingFields,$restricted,$draftSources['confirmedAddresses'],$ownershipGrounds);
         if ($readiness!==100) {

@@ -33,6 +33,34 @@ $f=[
     'weightMethod'=>'01','signer'=>'Учебный Пользователь Тестович','signerPosition'=>'Менеджер',
 ];
 $schema=getenv('DLTK_ETRN_USER_XSD');
+$driverInn='123456789047';
+$licenseFields=['driverLicenseSeries','driverLicenseNumber','driverLicenseDate'];
+$withInn=['driverInn'=>$driverInn]+$f;
+$driverXml=new SimpleXMLElement(workspace_trip_etrn_diadoc_xml($withInn));
+$driver=$driverXml->xpath('//Drivers/DriverInfo')[0];
+expect_draft((string)$driver['Inn']===$driverInn && !isset($driver['LicenseNumber'])
+    && !array_intersect($licenseFields,workspace_trip_etrn_diadoc_required($withInn)),'A valid individual INN identifies the driver without a licence');
+$licenceXml=new SimpleXMLElement(workspace_trip_etrn_diadoc_xml($f));
+$driver=$licenceXml->xpath('//Drivers/DriverInfo')[0];
+expect_draft(!isset($driver['Inn']) && isset($driver['LicenseSeries'],$driver['LicenseNumber'],$driver['LicenseDate'])
+    && !array_diff($licenseFields,workspace_trip_etrn_diadoc_required($f)),'An empty INN requires and uses the complete licence');
+foreach (['123456789057','123456789048','000000000000','1234567ABC47','7707083893'] as $invalidInn) {
+    try {
+        workspace_trip_etrn_diadoc_xml(['driverInn'=>$invalidInn]+$f);
+        throw new RuntimeException('Invalid driver INN reached the XML');
+    } catch (ApiError $error) {
+        expect_draft(($error->details['field']??null)==='driverInn' && str_contains($error->publicMessage,'данные ВУ'),
+            'Invalid driver INN names the field and the alternative');
+    }
+}
+$legacyXml=str_replace($driverInn,'123456789048',workspace_trip_etrn_diadoc_xml($withInn));
+try {
+    workspace_trip_etrn_diadoc_generate(static fn()=>throw new RuntimeException('An invalid legacy XML reached Diadoc'),
+        '11111111-2222-4333-8444-555555555555',$legacyXml,true);
+    throw new RuntimeException('Invalid legacy driver INN accepted');
+} catch (ApiError $error) {
+    expect_draft(($error->details['field']??null)==='driverInn','An unsent legacy draft must pass the driver INN check before Diadoc');
+}
 foreach (['Нет','Да'] as $forwarder) {
     $f['forwarder']=$forwarder;
     foreach (workspace_trip_etrn_diadoc_required($f) as $name) {
@@ -330,6 +358,15 @@ foreach (['organization'=>'Контур.Логистике','sender'=>'отпр�
     expect_draft(str_contains($error->publicMessage,$text) && !preg_match('/private|raw|Черновик сохранён|доступ/',$error->publicMessage),
         'Describe only the failed stage even when HTTP 400 has kind credentials');
 }
+$driverRejection=json_encode(['Message'=>'Location: /Файл/Документ/СодИнфГО/СвВодит/@ИННФЛ, Message: private validator payload'],
+    JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+$providerError=new IntegrationServiceError('credentials','private',400,$driverRejection);
+$draftError=workspace_trip_etrn_kontur_draft_error('generate',$providerError);
+expect_draft($draftError->httpStatus===422 && ($draftError->details['field']??null)==='driverInn'
+    && str_contains($draftError->publicMessage,WORKSPACE_ETRN_DRIVER_INN_INVALID) && !str_contains($draftError->publicMessage,'private'),
+    'Diadoc rejection names the driver INN, preserves the focus target and withholds the vendor payload');
+expect_draft(str_contains(workspace_trip_etrn_signing_problem($providerError,'generate'),WORKSPACE_ETRN_DRIVER_INN_INVALID),
+    'The signing path reports the same reason');
 $legacyObserver=['inn'=>$observer['inn'],'operator'=>''];
 expect_draft(str_contains(workspace_trip_etrn_diadoc_observers(
     $observerLookup([$observerOrg],['inn'=>$observer['inn']]),$xml,[$legacyObserver]),$observerOrg['FnsParticipantId']),

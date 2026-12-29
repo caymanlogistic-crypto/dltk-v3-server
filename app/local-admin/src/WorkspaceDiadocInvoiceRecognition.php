@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/Format.php';
 require_once __DIR__.'/WorkspaceDiadocInvoices.php';
 require_once __DIR__.'/WorkspaceDiadocInvoicePresentation.php';
 require_once __DIR__.'/WorkspaceDiadocInvoiceRegisters.php';
@@ -72,13 +73,7 @@ function diadoc_original_invoice_metadata_sellers(array $payload): array {
 }
 
 function diadoc_original_invoice_inn_checksum(string $inn): bool {
-    $verify=static function(array $weights,int $digit) use ($inn): bool {
-        $sum=0;
-        foreach ($weights as $index=>$weight) $sum+=$weight*(int)$inn[$index];
-        return $sum%11%10===(int)$inn[$digit];
-    };
-    return strlen($inn)===10 ? $verify([2,4,10,3,5,9,4,6,8],9)
-        : $verify([7,2,4,10,3,5,9,4,6,8],10) && $verify([3,7,2,4,10,3,5,9,4,6,8],11);
+    return workspace_inn_checksum_valid($inn);
 }
 
 function diadoc_original_invoice_payee(string $text,bool $beforeSeller=false): array {
