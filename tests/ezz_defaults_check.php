@@ -171,6 +171,73 @@ $carrierOrganization=['OrganizationType'=>'Juridical','Inn'=>$carrierReady['carr
 $titleXml=new DOMDocument();
 $titleXml->loadXML(workspace_ezz_diadoc_xml($carrierReady,$carrierOrganization));
 $titleXPath=new DOMXPath($titleXml);
+$shipperData=array_replace($carrierReady,['senderParticipant'=>'2BM-TEST-SHIPPER']);
+$shipperOrganization=['OrganizationType'=>'Juridical','Inn'=>$shipperData['shipperInn'],'Kpp'=>'123456789',
+    'Ogrn'=>'1234567890123','FullName'=>'Грузоотправитель из Диадока','FnsParticipantId'=>$shipperData['senderParticipant']];
+$shipperAddress=['ZipCode'=>'123456','Region'=>'77','Territory'=>'Учебный округ',
+    'Street'=>'Учебная улица','Building'=>'д. 8','Block'=>'стр. 1','Apartment'=>'офис 1','OtherInformation'=>'Вход со двора'];
+$shipperWithAddress=static function(array $address) use ($shipperOrganization): array {
+    return $shipperOrganization+['Address'=>['RussianAddress'=>$address]];
+};
+$unchangedTitle=workspace_ezz_diadoc_xml($shipperData,$carrierOrganization);
+foreach ([$shipperAddress,array_replace($shipperAddress,['Apartment'=>str_repeat('Я',20)])] as $address) {
+    ezz_defaults_assert(workspace_ezz_diadoc_xml($shipperData,$carrierOrganization,null,$shipperWithAddress($address))===$unchangedTitle,
+        'An ordinary shipper address preserves the original reference XML at and below the twenty-character limit.');
+}
+$longApartment='этаж/помещ. 5/7, офис 2';
+$fallback=$shipperWithAddress(array_replace($shipperAddress,['Apartment'=>$longApartment]));
+$nativeGar=$fallback;
+$nativeGar['Address']['AddressCode']='aabbccdd-1234-1234-1234-123456789abc';
+$nativeGar['Address']['GarAddress']=['RegionCode'=>'77','Garhouse'=>['HouseNumber'=>'8']];
+ezz_defaults_assert(workspace_ezz_diadoc_xml($shipperData,$carrierOrganization,null,$nativeGar)===$unchangedTitle,
+    'Keep the ordinary box reference when a native GAR address is available.');
+$invalidGar=$nativeGar;
+$invalidGar['Address']['GarAddress']['RegionCode']='777';
+ezz_defaults_assert(str_contains(workspace_ezz_diadoc_shipper_address_text($invalidGar)??'',$longApartment),
+    'An invalid native GAR region does not bypass the fallback for an overlong Russian address.');
+$longTitle=new DOMDocument();
+$longTitle->loadXML(workspace_ezz_diadoc_xml($shipperData,$carrierOrganization,null,$fallback));
+$shipperXml=new DOMXPath($longTitle);
+$longAddressPath='//Shipper/OrganizationDetails/Phones/following-sibling::Address/ForeignAddress';
+ezz_defaults_assert(
+    $shipperXml->evaluate('string('.$longAddressPath.'/@Address)')===
+        '123456, регион 77, Учебный округ, Учебная улица, д. 8, стр. 1, '.$longApartment.', Вход со двора'
+    && $shipperXml->evaluate('string('.$longAddressPath.'/@Country)')==='643'
+    && $shipperXml->evaluate('string(//Shipper/OrganizationDetails/@Inn)')===$shipperData['shipperInn']
+    && $shipperXml->evaluate('string(//Shipper/OrganizationDetails/@Kpp)')===$shipperOrganization['Kpp']
+    && $shipperXml->evaluate('string(//Shipper/OrganizationDetails/@FnsParticipantId)')===$shipperData['senderParticipant']
+    && $shipperXml->evaluate('string(//Shipper/OrganizationDetails/Phones/Phone)')===$shipperData['shipperPhone']
+    && $shipperXml->evaluate('count(//Shipper/OrganizationReference | //Carrier//Address)')===0.0,
+    'An overlong shipper detail is preserved in the full address with confirmed identity and no change to the carrier.');
+foreach (['Building'=>str_repeat('Я',21),'Block'=>str_repeat('Я',21),'Street'=>str_repeat('Я',256),'ZipCode'=>'12-456'] as $name=>$value) {
+    $address=$shipperWithAddress(array_replace($shipperAddress,[$name=>$value]));
+    ezz_defaults_assert(str_contains(workspace_ezz_diadoc_shipper_address_text($address)??'',$value),
+        'Fallback preserves any out-of-format address component: '.$name);
+}
+foreach (['Apartment'=>str_repeat('Я',20).' ','Region'=>'77 ','ZipCode'=>'123456 '] as $name=>$value) {
+    $address=$shipperWithAddress(array_replace($shipperAddress,[$name=>$value]));
+    ezz_defaults_assert(workspace_ezz_diadoc_shipper_address_text($address)!==null,
+        'Choose fallback using the original provider value before trimming: '.$name);
+}
+$multilineShipper=$shipperWithAddress(array_replace($shipperAddress,['Apartment'=>"пом. 5/7\r\nофис 2, этаж 3"]));
+ezz_defaults_assert(str_contains(workspace_ezz_diadoc_shipper_address_text($multilineShipper)??'','пом. 5/7 офис 2, этаж 3'),
+    'An overlong multiline provider address becomes one line without dropping any component.');
+$normalMultiline=$shipperWithAddress(array_replace($shipperAddress,['OtherInformation'=>str_repeat('Я',990)."\nВход"]));
+ezz_defaults_assert(workspace_ezz_diadoc_xml($shipperData,$carrierOrganization,null,$normalMultiline)===$unchangedTitle,
+    'A line break alone must not force a representable address into the shorter combined field.');
+foreach ([
+    array_replace($fallback,['FnsParticipantId'=>'2BM-OTHER-SHIPPER']),
+    array_replace($fallback,['Inn'=>'9999999999']),
+    $shipperWithAddress(array_replace($shipperAddress,['OtherInformation'=>str_repeat('Я',1000),'Apartment'=>$longApartment])),
+    $shipperWithAddress(array_replace($shipperAddress,['Apartment'=>$longApartment."\u{FFFE}"])),
+] as $invalidShipper) {
+    try {
+        workspace_ezz_diadoc_xml($shipperData,$carrierOrganization,null,$invalidShipper);
+        ezz_defaults_assert(false,'Do not generate an invalid or truncated address, or use an unverified shipper identity.');
+    } catch (IntegrationServiceError $error) {
+        ezz_defaults_assert($error->kind==='configuration','Invalid shipper data stops generation before any send.');
+    }
+}
 $cache=[];
 foreach (['1256','1 256',"1\u{00A0}256","1\u{202F}256"] as $places) {
     $initial=workspace_ezz_initial_fields(['slug'=>'fixture'],[],['values'=>['AJ'=>$places]],[],[],$cache);
