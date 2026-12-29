@@ -61,7 +61,7 @@ foreach ([['seller'=>'B','currency'=>'RUB'],['seller'=>'A','currency'=>'CNY']] a
 }
 $values=['forwarder'=>'Да','customerContract'=>'QA','customerInn'=>'7700000023','customerKpp'=>'770001001'];
 $form=['fields'=>(object)array_map(static fn(string $v): array=>['value'=>$v],$values),
-    'contractChoices'=>[['id'=>'token','label'=>'QA','preferred'=>true]]];
+    'contractChoices'=>[['id'=>'token','label'=>'QA','preferred'=>true,'complete'=>true,'issue'=>null]]];
 $selection=['id'=>'token','chosen'=>true];
 $ids=['token'=>$choice];
 check_contract(workspace_trip_etrn_contract_selection($form,$values,$selection,$ids)===null,'The current shared choice needs no update');

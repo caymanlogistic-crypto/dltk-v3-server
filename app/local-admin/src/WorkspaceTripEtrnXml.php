@@ -216,12 +216,22 @@ function workspace_trip_etrn_xml_name(string $text): array {
 }
 
 function workspace_trip_etrn_xml_contract(string $label): array {
+    $label=trim($label);
     $details=['DocumentName'=>$label];
-    if (preg_match('/^(.+) от (\d{2})\.(\d{2})\.(\d{4})$/uD',$label,$parts)
+    if (preg_match('/^(.+?)\h+от\h+(\d{2})\.(\d{2})\.(\d{4})$/uD',$label,$parts)
         && checkdate((int)$parts[3],(int)$parts[2],(int)$parts[4])) {
         $details+=['DocumentNumber'=>$parts[1],'DocumentDate'=>"$parts[2].$parts[3].$parts[4]"];
     }
     return $details;
+}
+
+function workspace_trip_etrn_contract_issue(string $label): ?string {
+    if (trim($label)==='') return 'Выберите договор заказчика с номером и датой.';
+    if (isset(workspace_trip_etrn_xml_contract($label)['DocumentDate'])) return null;
+    if (preg_match('/^от\h+\d{2}\.\d{2}\.\d{4}$/iuD',trim($label))) {
+        return 'Укажите номер договора заказчика перед датой.';
+    }
+    return 'Укажите номер и действительную дату договора заказчика в формате «номер от ДД.ММ.ГГГГ».';
 }
 
 const WORKSPACE_ETRN_DEFAULT_DIRECTIVES='Отсутствуют';
@@ -263,6 +273,8 @@ function workspace_trip_etrn_diadoc_xml(array $f,array $ownershipGrounds=[]): st
         match($f['forwarder']) {'Да'=>'1','Нет'=>'0',default=>''}]);
     workspace_trip_etrn_xml_party($shipper,'Shipper',$f,'consignor');
     if ($f['forwarder']==='Да') {
+        $issue=workspace_trip_etrn_contract_issue($f['customerContract']);
+        if ($issue!==null) throw new ApiError('etrn_field',$issue,422,['field'=>'customerContract']);
         $client=workspace_trip_etrn_xml_node($waybill,'ClientInfo');
         workspace_trip_etrn_xml_party($client,'Client',$f,'customer');
         $contract=workspace_trip_etrn_xml_node($client,'ForwardingContract',workspace_trip_etrn_xml_contract($f['customerContract']));

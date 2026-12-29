@@ -283,6 +283,7 @@
     const showDraftFields = result.editable || result.draftLocked || result.viewOnlyPreparation;
     dialog.toggleAttribute('data-etrn-status-view',!showDraftFields && !state.issuerOnly);
     state.preparationReadiness = result.preparationReadiness;
+    state.customerContractIssue = result.customerContractIssue;
     state.preparationRestricted = result.preparationRestricted;
     state.preparationFailed = false;
     state.inputs = new Map();
@@ -585,8 +586,13 @@
   }
 
   const contractFields = ['customerInn','customerKpp','consignorInn','consignorKpp','waybillDate'];
-  const contractItems = choices=>choices.map(({id,label})=>({value:id,label}));
-  const defaultContract = choices=>choices.length===1 ? choices[0] : choices.find(choice=>choice.preferred);
+  const contractItems = choices=>choices.filter(choice=>choice.complete!==false)
+    .map(({id,label})=>({value:id,label}));
+  const contractCandidate = choices=>choices.length===1 ? choices[0] : choices.find(candidate=>candidate.preferred);
+  const defaultContract = choices=>{
+    const choice = contractCandidate(choices);
+    return choice?.complete!==false ? choice : null;
+  };
 
   function refreshContracts(state,value) {
     const control = state.contractPicker;
@@ -598,6 +604,7 @@
     control.key = key;
     clearTimeout(control.timer);
     if (first && value('forwarder')==='Да') return;
+    state.customerContractIssue = null;
     picker.replaceOptions([]);
     if (state.contractSelection || (!first && !control.manual)) picker.field.value = '';
     state.contractSelection = null;
@@ -615,7 +622,9 @@
         const preferred = !control.manual && !picker.field.value && !state.busy ? defaultContract(contractChoices) : null;
         const reopen = document.activeElement===picker.field;
         picker.replaceOptions(contractItems(contractChoices),preferred?.id);
+        if (!picker.field.value) state.customerContractIssue = contractCandidate(contractChoices)?.issue ?? null;
         if (preferred) {
+          state.customerContractIssue = null;
           state.contractSelection = {id:preferred.id,chosen:false};
           schedulePreparationValidation(state,'customerContract');
         }
@@ -638,6 +647,14 @@
     const required = name => state.result.fields[name].required
       || Array.isArray(rules[name]) && rules[name].every(rule => 'equals' in rule
         ? value(rule.field)===rule.equals : Boolean(value(rule.field))===rule.filled);
+    const contractInput = state.inputs.get('customerContract');
+    if (contractInput) {
+      const problem = value('forwarder')==='Да' ? state.customerContractIssue : null;
+      contractInput.note.textContent = [contractInput.originalNote,problem].filter(Boolean).join(' ');
+      contractInput.note.hidden = !contractInput.note.textContent;
+      if (contractInput.note.hidden) contractInput.input.removeAttribute('aria-describedby');
+      else contractInput.input.setAttribute('aria-describedby',contractInput.note.id);
+    }
     const trailer = Boolean(value('trailer'));
     const driverInn = Boolean(value('driverInn'));
     const inactive = new Set([
@@ -995,8 +1012,9 @@
       set = next => picker.replaceOptions(options,next);
     } else if (name==='customerContract' && state.result.canChooseContract && !field.readOnly) {
       const choices = contractItems(state.result.contractChoices);
-      const preferred = (!state.result.phase || state.result.phase==='discarded') && !field.value && state.result.fields.forwarder?.value==='Да'
-        ? defaultContract(state.result.contractChoices) : null;
+      const sourceChoice = state.result.contractChoices.find(choice=>choice.id===field.defaultContract && choice.label===field.value);
+      const preferred = sourceChoice ?? ((!state.result.phase || state.result.phase==='discarded') && !field.value
+        && state.result.fields.forwarder?.value==='Да' ? defaultContract(state.result.contractChoices) : null);
       const picker = window.VitrineSelect.create(choices,preferred?.id ?? '',{
         searchable:true,showLabels:true,floating:true,
         onSelect(id) {
@@ -1044,7 +1062,7 @@
       ? window.VitrineCalendar?.attach(dialog,input,{required:field.required,canOpen:()=>!fields.inert && !input.readOnly})
       : null;
     if (calendar) calendar.toggle.setAttribute('aria-label','Открыть календарь — '+displayLabel);
-    if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,
+    if (!field.readOnly) state.inputs.set(name,{input,initial:field.value,label:field.label,value,set,calendar,note,originalNote:note.textContent,
       trackExplicitEdit: Boolean(field.emptyValue) || transportDefaultFields.has(name) || name==='loadingDeparture'});
     return wrap;
   }
@@ -1241,6 +1259,7 @@
             control.initial = value;
           }
           state.preparationReadiness = result.readiness;
+          state.customerContractIssue = result.customerContractIssue;
           state.preparationRestricted = result.preparationRestricted;
           state.result.prefilledFields = result.prefilledFields;
           state.pendingSourceFields.clear();
@@ -1273,6 +1292,7 @@
       if (name==='loadingArrival') syncLoadingDeparture(active);
       if (active.addressErrors.get(name)?.value!==current) active.addressErrors.delete(name);
       active.fieldErrors.delete(name);
+      if (name==='customerContract' || name==='forwarder') active.customerContractIssue = null;
       if (sourceSelectors.has(name)) {
         active.pendingSourceFields = new Set(Object.keys(active.result.fields));
       } else active.pendingSourceFields.add(name);
@@ -1687,7 +1707,8 @@
           || state.fieldErrors.has(name));
         const section = element.closest('details');
         const title = section.querySelector('summary').firstChild.textContent.trim();
-        const labels = invalid.map(name=>addressLabels[name] || fieldLabels[name] || state.result.fields[name]?.label).filter(Boolean);
+        const labels = invalid.map(name=>(name==='customerContract' ? state.customerContractIssue : null)
+          || addressLabels[name] || fieldLabels[name] || state.result.fields[name]?.label).filter(Boolean);
         blocks.push({section,title,labels,first:invalid[0]});
       }
       if (!blocks.length) reviewDetails.append(node('div',signingHint(state,errors)));
