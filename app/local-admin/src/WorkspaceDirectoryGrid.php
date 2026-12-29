@@ -8,6 +8,10 @@ function vitrine_directory_requested(): ?string {
         return 'contracts';
     }
     if (($_GET['catalog']==='entries' && ($_GET['discounts']??null)==='1')) return 'terminal-discounts';
+    if ($_GET['catalog']==='entries') {
+        $id=filter_var($_GET['id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if ($id && $id===(int)(workspace_client_grid_catalog()['id']??0)) return 'clients';
+    }
     if (!is_string($_GET['catalog']) || (!in_array($_GET['catalog'],['clients','employees','roles','flight-statuses','entries','integrations','terminal-discounts','crone','database-dumps','onec-data','kontur-data','diadoc-data'],true)
         && workspace_order_status_directory($_GET['catalog'])===null)) {
         throw new ApiError('not_found','Страница справочника не найдена.',404);

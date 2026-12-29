@@ -6,7 +6,8 @@ $edoPartyCard=($currentTable['catalogKind']??'')==='edo-counterparties';
 $carrierCard=($currentTable['catalogKind']??'')==='carriers';
 $directoryCard=$edoPartyCard || $carrierCard;
 $driverCard=($currentTable['catalogKind']??'')==='fleet-drivers';
-$canUploadExcel = !$directoryCard && !$embeddedCatalog && $catalogGrid['canEdit'] && !$archive && workspace_directory_excel_supported($directory,$currentTable['catalogKind']??null);
+$clientCard=$directory==='clients';
+$canUploadExcel = !$clientCard && !$directoryCard && !$embeddedCatalog && $catalogGrid['canEdit'] && !$archive && workspace_directory_excel_supported($directory,$currentTable['catalogKind']??null);
 $staffDirectory = ($currentTable['catalogKind'] ?? '') === 'managers';
 $systemDirectoryRoute=$isIntegrationDirectory || $isCroneDirectory || $isDatabaseDumpDirectory;
 $visibilityLabel = $staffDirectory ? 'Все сотрудники' : ($directory === 'clients' ? 'Все клиенты' : null);
@@ -67,7 +68,7 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
     <input class="field-input" type="search" name="q" maxlength="160" value="<?= $escape($catalogGrid['search']) ?>"
            aria-label="<?= $escape($searchLabel) ?>" placeholder="<?= $escape($searchPlaceholder) ?>">
     <?php require __DIR__.'/vitrine-column-filter-reset.php'; ?>
-    <?php if (!$isCroneDirectory && !$isDatabaseDumpDirectory) require __DIR__.($embeddedCatalog || $directoryCard ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
+    <?php if (!$isCroneDirectory && !$isDatabaseDumpDirectory) require __DIR__.($embeddedCatalog || $directoryCard || $clientCard ? '/vitrine-undo-button.php' : '/vitrine-export-button.php'); ?>
     <?php if ($directoryCard && $catalogGrid['canEdit'] && !$archive): ?>
     <button class="btn btn-primary" type="button" data-edo-party-add disabled>Добавить</button>
     <?php endif; ?>
@@ -79,8 +80,8 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
       </svg>
     </button>
     <?php endif; ?>
-    <?php if ($driverCard && $catalogGrid['canEdit'] && !$archive): ?>
-    <button class="btn btn-primary" type="button" data-driver-add>Добавить</button>
+    <?php if (($driverCard || $clientCard) && $catalogGrid['canEdit'] && !$archive): ?>
+    <button class="btn btn-primary" type="button" <?= $clientCard ? 'data-client-add' : 'data-driver-add' ?>>Добавить</button>
     <?php endif; ?>
   </form>
   <?php if ($catalogGrid['canEdit'] && !$archive && !empty($catalogGrid['syncLabel'])): ?>
@@ -93,7 +94,7 @@ $showUnkeyedDetails = $hasImportedDetails && !empty($catalogGrid['unkeyedCount']
   <button class="btn" type="button" data-directory-details data-unkeyed>Строки без названия (<?= (int)$catalogGrid['unkeyedCount'] ?>)</button>
   <?php endif; ?>
 </section>
-<?php if ($driverCard) require __DIR__.'/vitrine-driver-directory-card.php'; ?>
+<?php if ($driverCard || $clientCard) require __DIR__.'/vitrine-driver-directory-card.php'; ?>
 <?php if ($directoryCard): ?>
 <?php require __DIR__.'/vitrine-edo-party-card.php'; ?>
 <?php endif; ?>
