@@ -99,6 +99,18 @@ function workspace_fleet_document_labels(): array {
         'K'=>'Серия и номер ВУ','L'=>'Дата выдачи ВУ','M'=>'ВУ действует до'];
 }
 
+const WORKSPACE_DRIVER_DIRECTORY_REQUIRED_FIELDS = [
+    'A'=>'Фамилия',
+    'B'=>'Имя',
+    'C'=>'Отчество',
+    'G'=>'Серия и номер паспорта',
+    'I'=>'Дата выдачи паспорта',
+    'J'=>'Код подразделения',
+    'H'=>'Кем выдан паспорт',
+    'K'=>'Серия и номер ВУ',
+    'L'=>'Дата выдачи ВУ',
+];
+
 function workspace_driver_directory_fields(): array {
     return [
         'F'=>['Дата рождения','birth_date'],
@@ -169,40 +181,9 @@ function workspace_driver_directory_document_edit(int $catalog,array $body,bool 
             workspace_directory_conflict();
         }
 
-        $key='driver_import_details_'.$driver;
-        $imported=json_decode(wquery('SELECT value FROM workspace_meta WHERE `key`=?',[$key])->fetchColumn()?:'{}',true)??[];
-        $next=$previous;
-        $requisites=$imported;
-        [, $field]=workspace_driver_directory_fields()[$column];
-        if ($column==='J' || $column==='N') {
-            $value=$column==='J' ? workspace_fleet_passport_department($body['value']) : workspace_fleet_driver_inn($body['value']);
-            if ($value==='') unset($requisites[$field]);
-            else $requisites[$field]=$value;
-        } else {
-            $documentColumn=workspace_driver_directory_document_columns()[$column];
-            // Validate against the visible value, including historical imported details.
-            $visiblePrevious=$previous;
-            if (($previous['driver_id']??null)===null) $visiblePrevious[$field]=$imported[$field]??$visiblePrevious[$field];
-            $next[$field]=workspace_fleet_validate_documents($visiblePrevious,[$documentColumn=>$body['value']])[$field];
-            // An explicitly cleared value must stay clear even if the import provided a fallback.
-            if ($next[$field]===null || $next[$field]==='') unset($requisites[$field]);
-        }
+        $saved=workspace_driver_directory_save_documents($driver,$previous,[$column=>$body['value']],$pasteCheck);
         if ($pasteCheck) return ['accepted'=>true];
 
-        $requisitesChanged=$requisites!==$imported;
-        if (($previous['driver_id']??null)===null && ($previous!==$next || $requisitesChanged)) {
-            // The first saved document record has non-null text columns. Carry over other imported text.
-            foreach (workspace_fleet_document_text_limits() as $name=>$limit) {
-                if ($name!==$field && is_string($imported[$name]??null) && mb_strlen($imported[$name])<=$limit) {
-                    $next[$name]=$imported[$name];
-                }
-            }
-        }
-        if ($requisitesChanged) {
-            wquery('INSERT INTO workspace_meta(`key`,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
-                [$key,wjson((object)$requisites)]);
-        }
-        $saved=workspace_fleet_store_documents($driver,$previous,$next,$requisitesChanged);
         $values=workspace_driver_directory_requisites([$driver])[$driver];
         if ((int)$saved['revision']!==(int)$previous['revision']) workspace_event('directory.changed',['key'=>$catalog]);
         $document=['values'=>$values,'revision'=>(int)$saved['revision'],'baseHash'=>$baseHash,'readOnly'=>''];
@@ -211,11 +192,59 @@ function workspace_driver_directory_document_edit(int $catalog,array $body,bool 
     });
 }
 
+/** Save the documents and imported requisites together inside the caller's transaction. */
+function workspace_driver_directory_save_documents(int $driver,array $previous,array $values,bool $validateOnly=false): array {
+    $key='driver_import_details_'.$driver;
+    $imported=json_decode(wquery('SELECT value FROM workspace_meta WHERE `key`=?',[$key])->fetchColumn()?:'{}',true)??[];
+    $requisites=$imported;
+    $documentValues=[];
+    $fields=workspace_driver_directory_fields();
+    $columns=workspace_driver_directory_document_columns();
+    $visiblePrevious=$previous;
+    foreach ($values as $column=>$value) {
+        [, $field]=$fields[$column];
+        if (isset($columns[$column])) {
+            $documentValues[$columns[$column]]=$value;
+            if (($previous['driver_id']??null)===null) $visiblePrevious[$field]=$imported[$field]??$previous[$field];
+            continue;
+        }
+        $value=$column==='J' ? workspace_fleet_passport_department($value) : workspace_fleet_driver_inn($value);
+        if ($value==='') unset($requisites[$field]);
+        else $requisites[$field]=$value;
+    }
+    $next=$previous;
+    if ($documentValues) {
+        $validated=workspace_fleet_validate_documents($visiblePrevious,$documentValues,inputNames:array_flip($columns));
+        foreach (array_keys($documentValues) as $column) {
+            $field=workspace_fleet_document_fields()[$column];
+            $next[$field]=$validated[$field];
+            if ($next[$field]===null || $next[$field]==='') unset($requisites[$field]);
+        }
+    }
+    if ($validateOnly) return $previous;
+
+    $requisitesChanged=$requisites!==$imported;
+    if (($previous['driver_id']??null)===null && ($previous!==$next || $requisitesChanged)) {
+        // Other imported text is still visible once non-null document columns exist.
+        foreach (workspace_fleet_document_text_limits() as $field=>$limit) {
+            if ($next[$field]===$previous[$field] && is_string($requisites[$field]??null)
+                && mb_strlen($requisites[$field])<=$limit) {
+                $next[$field]=$requisites[$field];
+            }
+        }
+    }
+    if ($requisitesChanged) {
+        wquery('INSERT INTO workspace_meta(`key`,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+            [$key,wjson((object)$requisites)]);
+    }
+    return workspace_fleet_store_documents($driver,$previous,$next,$requisitesChanged);
+}
+
 function workspace_fleet_passport_department(string $value): string {
     $value=trim($value);
     if ($value==='') return '';
     if (!preg_match('/^([0-9]{3})[ -]?([0-9]{3})$/D',$value,$parts)) {
-        throw new ApiError('invalid_documents','Введите код подразделения из шести цифр.');
+        throw new ApiError('invalid_documents','Введите код подразделения из шести цифр.',400,['field'=>'J']);
     }
     return $parts[1].'-'.$parts[2];
 }
@@ -223,7 +252,7 @@ function workspace_fleet_passport_department(string $value): string {
 function workspace_fleet_driver_inn(string $value): string {
     $value=trim($value);
     if ($value!=='' && !preg_match('/^[0-9]{12}$/D',$value)) {
-        throw new ApiError('invalid_inn','ИНН водителя должен содержать 12 цифр.');
+        throw new ApiError('invalid_inn','ИНН водителя должен содержать 12 цифр.',400,['field'=>'N']);
     }
     return $value;
 }
@@ -244,7 +273,7 @@ function workspace_fleet_create_driver_from_trip(int $catalogId,array $values): 
     $department=workspace_fleet_passport_department($values['J']??'');
     $inn=workspace_fleet_driver_inn($values['N']??'');
     $previous=workspace_fleet_documents(0);
-    $next=workspace_fleet_validate_documents($previous,$documentValues,passportInputName:'G');
+    $next=workspace_fleet_validate_documents($previous,$documentValues,inputNames:array_flip($documents));
     $saved=workspace_fleet_write_entry('fleet-drivers',$catalogId,array_intersect_key($values,$profile));
     workspace_fleet_store_documents($saved['id'],$previous,$next);
     $requisites=array_filter(['passportDepartment'=>$department,'inn'=>$inn],'strlen');
@@ -313,11 +342,11 @@ function workspace_fleet_document_state(int $vehicle,int $driver,bool $editable,
         'readOnly'=>$editable && $driver ? '' : ($driver ? 'Запись доступна только для просмотра.' : 'Сначала укажите водителя.')];
 }
 
-function workspace_fleet_document_date(string $value,bool $fullYear=false): ?string {
+function workspace_fleet_document_date(string $value,bool $fullYear=false,array $details=[]): ?string {
     if ($value==='') return null;
     if (preg_match('/^[0-9]{8}$/D',$value)) $value=substr($value,0,2).'.'.substr($value,2,2).'.'.substr($value,4);
     if (preg_match('/^(\d{2})\.(\d{2})\.(\d{2}|\d{4})$/D',$value,$parts)) {
-        if ($fullYear && strlen($parts[3])===2) throw new ApiError('invalid_document_date','Укажите год рождения четырьмя цифрами.');
+        if ($fullYear && strlen($parts[3])===2) throw new ApiError('invalid_document_date','Укажите год рождения четырьмя цифрами.',400,$details);
         $year=strlen($parts[3])===2 ? '20'.$parts[3] : $parts[3];
         $value=$year.'-'.$parts[2].'-'.$parts[1];
     }
@@ -325,7 +354,7 @@ function workspace_fleet_document_date(string $value,bool $fullYear=false): ?str
     $minimumYear=WORKSPACE_ENFORCE_DATE_RESTRICTIONS ? 1900 : 1000;
     if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D',$value,$parts)
         || !checkdate((int)$parts[2],(int)$parts[3],(int)$parts[1]) || (int)$parts[1]<$minimumYear) {
-        throw new ApiError('invalid_document_date','Проверьте дату. Формат ДД.ММ.ГГГГ.');
+        throw new ApiError('invalid_document_date','Проверьте дату. Формат ДД.ММ.ГГГГ.',400,$details);
     }
     return $value;
 }
@@ -356,38 +385,41 @@ function workspace_fleet_document_cell(array $body,bool $pasteCheck): array {
     });
 }
 
-function workspace_fleet_validate_documents(array $previous,array $values,?string $passportInputName=null): array {
+function workspace_fleet_validate_documents(array $previous,array $values,?string $passportInputName=null,array $inputNames=[]): array {
     $next=$previous;
     $fields=workspace_fleet_document_fields();
     $limits=workspace_fleet_document_text_limits();
+    if ($passportInputName!==null) $inputNames['J']=$passportInputName;
     foreach ($values as $column=>$value) {
+        $details=isset($inputNames[$column]) ? ['field'=>$inputNames[$column]] : [];
         $field=$fields[$column];
         $value=trim($value);
         $limit=$limits[$field]??null;
         if ($limit===null) {
-            $next[$field]=workspace_fleet_document_date($value,$field==='birth_date');
+            $next[$field]=workspace_fleet_document_date($value,$field==='birth_date',$details);
             if (WORKSPACE_ENFORCE_DATE_RESTRICTIONS && in_array($field,['passport_issued','birth_date'],true)
                 && $next[$field]!==null && $next[$field]>date('Y-m-d')) {
-                throw new ApiError('invalid_document_date','Дата не может быть позже сегодняшнего дня.');
+                throw new ApiError('invalid_document_date','Дата не может быть позже сегодняшнего дня.',400,$details);
             }
         } else {
             if (mb_strlen($value)>$limit || preg_match('/[\x00-\x1F]/u',$value)) {
-                throw new ApiError('invalid_documents','Проверьте длину и формат данных документов.');
+                throw new ApiError('invalid_documents','Проверьте длину и формат данных документов.',400,$details);
             }
             if ($field==='passport_number') {
                 $original=(string)($previous[$field]??'');
                 $normalized=workspace_fleet_passport_format($value,allowCountryCode:true);
                 if ($value===(workspace_fleet_passport_format($original)??$original)) $value=$original;
                 elseif ($normalized!==null) $value=$normalized;
-                else throw new ApiError('invalid_documents',workspace_fleet_passport_format_hint(),400,
-                    $passportInputName===null ? [] : ['field'=>$passportInputName]);
+                else throw new ApiError('invalid_documents',workspace_fleet_passport_format_hint(),400,$details);
             }
             $next[$field]=$value;
         }
     }
     if (WORKSPACE_ENFORCE_DATE_RESTRICTIONS && $next['license_issued']!==null && $next['license_expires']!==null
         && $next['license_expires']<$next['license_issued']) {
-        throw new ApiError('invalid_document_date','Дата окончания ВУ должна быть после даты выдачи.');
+        $column=isset($values['M']) ? 'M' : 'L';
+        $details=isset($inputNames[$column]) ? ['field'=>$inputNames[$column]] : [];
+        throw new ApiError('invalid_document_date','Дата окончания ВУ должна быть после даты выдачи.',400,$details);
     }
     return $next;
 }

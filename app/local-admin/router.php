@@ -47,6 +47,10 @@ try {
         require_once __DIR__.'/src/WorkspaceEdoPartyCard.php';
         workspace_edo_party_card_endpoint($path==='/api/vitrine/carrier');
     }
+    if ($path==='/api/vitrine/driver') {
+        require_once __DIR__.'/src/WorkspaceDriverDirectoryCard.php';
+        workspace_driver_directory_card_endpoint();
+    }
     if ($path==='/api/vitrine/directory-address') {
         require_once __DIR__.'/src/WorkspaceDirectoryAddressCard.php';
         workspace_directory_address_card_endpoint();

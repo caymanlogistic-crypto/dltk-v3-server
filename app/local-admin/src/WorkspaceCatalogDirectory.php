@@ -402,6 +402,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
                 $row['edits'][$column]=['revision'=>$documents[$driver]['revision'],
                     'baseHash'=>workspace_driver_directory_document_hash($id,$driver)];
             }
+            $row['readOnly']=array_fill_keys(array_keys($row['values']),'Откройте карточку водителя.');
         }
         unset($row);
     }
@@ -411,7 +412,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             FROM workspace_meta WHERE `key`=?",['catalog_details_'.$id])->fetch());
     return ['table'=>$model,'columns'=>$model['columns'],'rows'=>$rows,'rowIds'=>$rowIds,'palette'=>workspace_palette(),
         'catalogGrid'=>['id'=>$id,'archive'=>$archive,'showAll'=>$showAll,'search'=>$search,'canEdit'=>$canEdit,
-            'canAdd'=>$canEdit && !in_array($kind,[WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG,'carriers'],true),
+            'canAdd'=>$canEdit && !in_array($kind,[WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG,'carriers','fleet-drivers'],true),
             'syncLabel'=>$canEdit && function_exists('workspace_catalog_source_label') ? workspace_catalog_source_label($id) : null,
             'carrierFleet'=>$kind==='carriers','clientManagers'=>$clientManagerCard,
             'hasDetails'=>(bool)$details,'unkeyedCount'=>(int)($details['unkeyedCount'] ?? 0),
@@ -423,13 +424,13 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
                 ? array_values(array_intersect($clientChoices,[$clientFilter['name']])) : $clientChoices)
                 : match (true) {
                     $managers=>workspace_manager_draft_fields($managerRoles),
+                    in_array($kind,['edo-counterparties','carriers','fleet-drivers'],true)=>[],
                     $fleet=>workspace_fleet_draft_fields($kind),
                     $clientManagerCard=>array_diff_key(workspace_directory_draft_fields('clients'),['B'=>true]),
                     $kind==='margin-rules'=>workspace_directory_draft_fields('entries',catalogKind:$kind)
                         +(workspace_margin_rule_client_catalog() ? ['D'=>['type'=>'choice',
                             'choices'=>[...$marginClientChoices,WORKSPACE_MARGIN_GLOBAL_LABEL],
                             'required'=>true,'allowEmpty'=>true]] : []),
-                    $kind==='edo-counterparties' || $kind==='carriers'=>[],
                     default=>workspace_directory_draft_fields('entries',catalogKind:$kind),
                 }]];
 }
