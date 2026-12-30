@@ -9,6 +9,7 @@ require_once __DIR__.'/WorkspaceTripBillingDemo.php';
 require_once __DIR__.'/WorkspaceTripBillingDiadocOnly.php';
 require_once __DIR__.'/WorkspaceTripBillingComposition.php';
 require_once __DIR__.'/WorkspaceTripBillingCombined.php';
+require_once __DIR__.'/WorkspaceTripBillingHistory.php';
 
 const TRIP_BILLING_VIEW = 'client-billing';
 const TRIP_BILLING_PAGE_SIZE = 50;
@@ -125,7 +126,12 @@ function trip_billing_records(array $table,?array $client,array $options=[]): ar
         $act="JSON_UNQUOTE(JSON_EXTRACT(r.values_json,'$.AQ')) LIKE '%__.__.20__%'";
         $issued="EXISTS (SELECT 1 FROM trip_client_billing_claims c JOIN trip_client_billing b ON b.draft_id=c.draft_id
             WHERE c.record_id=r.id AND (b.onec_status='saved' OR (b.onec_status='ready' AND b.diadoc_status<>'ready')))";
-        $where.=empty($options['keepIssued']) ? " AND $act AND NOT $issued" : " AND ($act OR $issued)";
+        $delivered='';
+        if (!empty($options['includeHistorical'])) {
+            $delivered=" OR EXISTS(SELECT 1 FROM change_history h WHERE h.record_id=r.id AND h.table_id=r.table_id
+                AND h.field_key='A' AND LOWER(TRIM(JSON_UNQUOTE(h.after_value)))='сдан')";
+        }
+        $where.=empty($options['keepIssued']) ? " AND $act AND NOT $issued" : " AND ($act OR $issued$delivered)";
     }
     $search=$options['search']??'';
     if ($search!=='') {
@@ -367,7 +373,7 @@ function trip_billing_days_to_invoice(string $invoiceDate,array $deliveredDates)
     return (int)(new DateTimeImmutable($deliveredDate))->diff(new DateTimeImmutable($invoiceDate))->format('%r%a');
 }
 
-function trip_billing_issue_delays(int $tableId,array $groups): array {
+function trip_billing_issue_delays(int $tableId,array $groups,array $historyInvoices=[]): array {
     $draftsByTrip=$drafts=[];
     foreach ($groups as $group) {
         foreach ($group['rows'] as $row) {
@@ -379,17 +385,19 @@ function trip_billing_issue_delays(int $tableId,array $groups): array {
             }
         }
     }
-    if (!$drafts) return [];
-    $draftIds=array_values($drafts);
-    $draftSlots=implode(',',array_fill(0,count($draftIds),'?'));
+    if (!$drafts && !$historyInvoices) return [];
     $invoiceDates=[];
-    foreach (wquery("SELECT id,details FROM client_invoice_drafts WHERE id IN ($draftSlots)",$draftIds) as $draft) {
-        $details=trip_billing_details($draft);
-        $legacyDate=$details['demoPayload']['Date']??null;
-        $invoiceDate=$details['invoiceDate']??(is_string($legacyDate) ? substr($legacyDate,0,10) : null);
-        if (trip_billing_is_invoice_date($invoiceDate)) $invoiceDates[(int)$draft['id']]=$invoiceDate;
+    if ($drafts) {
+        $draftIds=array_values($drafts);
+        $draftSlots=implode(',',array_fill(0,count($draftIds),'?'));
+        foreach (wquery("SELECT id,details FROM client_invoice_drafts WHERE id IN ($draftSlots)",$draftIds) as $draft) {
+            $details=trip_billing_details($draft);
+            $legacyDate=$details['demoPayload']['Date']??null;
+            $invoiceDate=$details['invoiceDate']??(is_string($legacyDate) ? substr($legacyDate,0,10) : null);
+            if (trip_billing_is_invoice_date($invoiceDate)) $invoiceDates[(int)$draft['id']]=$invoiceDate;
+        }
     }
-    $tripIds=array_keys($draftsByTrip);
+    $tripIds=array_keys($draftsByTrip+$historyInvoices);
     $tripSlots=implode(',',array_fill(0,count($tripIds),'?'));
     $history=wquery("SELECT record_id,before_value,after_value,created_at FROM change_history
         WHERE table_id=? AND field_key='A' AND record_id IN ($tripSlots) ORDER BY created_at,id",
@@ -411,6 +419,12 @@ function trip_billing_issue_delays(int $tableId,array $groups): array {
             $days=isset($invoiceDates[$draftId])
                 ? trip_billing_days_to_invoice($invoiceDates[$draftId],$deliveredDates[$tripId]??[]) : null;
             $delays[$tripId][$draftId]=['number'=>$number,'days'=>$days];
+        }
+    }
+    foreach ($historyInvoices as $tripId=>$documents) {
+        foreach ($documents as $ref=>$invoice) {
+            $delays[$tripId][$ref]=['number'=>$invoice['number'],
+                'days'=>trip_billing_days_to_invoice($invoice['date'],$deliveredDates[$tripId]??[])];
         }
     }
     return $delays;
@@ -1496,7 +1510,8 @@ function trip_billing_page(array $query): array {
     $selectedClient=$clientId ? trip_billing_client($clientId) : null;
     $keepIssued=$group===null;
     $records=$group && !$selectedClient ? [] : trip_billing_records($table,$selectedClient,
-        ['search'=>$search,'group'=>$group,'before'=>$before?:null,'keepIssued'=>$keepIssued]);
+        ['search'=>$search,'group'=>$group,'before'=>$before?:null,'keepIssued'=>$keepIssued,
+        'includeHistorical'=>$group===null && onec_data_schema_prefix()!=='']);
     if ($group && count($records)>TRIP_BILLING_PAGE_SIZE) {
         array_pop($records);
         $next=(int)$records[array_key_last($records)]['row_num'];
@@ -1518,7 +1533,6 @@ function trip_billing_page(array $query): array {
         $entry=$entries[$id];
         [$rows]=trip_billing_rows($table,$entry,$customerRecords,group:$group,projection:$projection,queue:$contexts[$id],mapping:$mapping);
         if ($group===null) {
-            $rows=array_filter($rows,static fn(array $row): bool=>$row['eligible'] || $row['keptIssued']);
             uasort($rows,static fn(array $a,array $b): int=>
                 [workspace_trip_date_key($a['date'])??'9999-12-31',$a['row']]
                 <=>[workspace_trip_date_key($b['date'])??'9999-12-31',$b['row']]);
@@ -1526,10 +1540,31 @@ function trip_billing_page(array $query): array {
         if (!$rows) continue;
         $groups[]=['id'=>$id,'name'=>$entry['name'],'rows'=>$rows];
     }
+    $historyInvoices=trip_billing_history_matches((int)$table['id'],$groups,$contexts,$group);
+    if ($group===null) {
+        foreach ($groups as &$customer) {
+            foreach ($customer['rows'] as $id=>&$row) {
+                if ($row['eligible'] || $row['keptIssued']) continue;
+                if ($row['status']==='Отменён' || !isset($historyInvoices[$id])) {
+                    unset($customer['rows'][$id]);
+                    continue;
+                }
+                $row['status']='Счёт выставлен в 1С';
+                $row['ready']=false;
+                $row['repairs']=$row['reason']=[];
+            }
+            unset($row);
+        }
+        unset($customer);
+        $groups=array_values(array_filter($groups,static fn(array $customer): bool=>(bool)$customer['rows']));
+    }
+    $visibleIds=[];
+    foreach ($groups as $customer) foreach ($customer['rows'] as $row) $visibleIds[$row['id']]=true;
+    $historyInvoices=array_intersect_key($historyInvoices,$visibleIds);
     // The projected rows are handled by this view and never mount the editable Avtovyvoz grid.
     return ['table'=>$grid,'preferences'=>trip_billing_preferences($grid),'billing'=>[
         'groups'=>$groups,'client'=>$clientId?:null,'draft'=>$draftClient ? ($current?:null) : null,
-        'issueDelays'=>trip_billing_issue_delays((int)$table['id'],$groups),
+        'historyInvoices'=>$historyInvoices,'issueDelays'=>trip_billing_issue_delays((int)$table['id'],$groups,$historyInvoices),
         'draftClient'=>$draftClient?:null,'search'=>$search,'group'=>$group,'next'=>$next,'before'=>$before?:null,
         'canPrepare'=>workspace_role_matrix_can('trip.billing.prepare'),
         'canRepairTemplate'=>workspace_role_matrix_can('trip.billing.prepare')

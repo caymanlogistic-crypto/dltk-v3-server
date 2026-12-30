@@ -51,18 +51,22 @@ function workspace_trip_undated_transit_record(int $recordId,array $values): boo
     return workspace_trip_transit_status($name===false ? workspace_string($values['A']??'') : $name);
 }
 
-function workspace_trip_date_key(mixed $raw): ?string {
+function workspace_trip_single_date_key(mixed $raw): ?string {
     if (is_int($raw) || is_float($raw)) {
         $raw=display_cell(['effectiveValue'=>['numberValue'=>floor($raw)],
             'effectiveFormat'=>['numberFormat'=>['type'=>'DATE']]]);
     }
     if (!is_string($raw)) return null;
+    $date=vitrine_compact_input($raw,'date');
+    if ($date===null || $date==='') return null;
+    [$day,$month,$year]=explode('.',$date);
+    return "20$year-$month-$day";
+}
+
+function workspace_trip_date_key(mixed $raw): ?string {
+    $date=workspace_trip_single_date_key($raw);
+    if ($date!==null || !is_string($raw)) return $date;
     $value=trim($raw);
-    $date=vitrine_compact_input($value,'date');
-    if ($date!==null && $date!=='') {
-        [$day,$month,$year]=explode('.',$date);
-        return "20$year-$month-$day";
-    }
     // Some imported rows store a date range. Use its start only when a year is known.
     if (!preg_match('~^([0-9]{1,2})(?:[./]([0-9]{1,2})(?:[./]((?:20)?[0-9]{2}))?)?\.?\s*[-–—]\s*([0-9]{1,2})[./]([0-9]{1,2})(?:[./]((?:20)?[0-9]{2}))?\.?$~uD',$value,$match)) return null;
     [, $startDay,$startMonth,$startYear,$endDay,$endMonth]=$match;
