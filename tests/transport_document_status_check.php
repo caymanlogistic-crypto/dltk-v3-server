@@ -150,6 +150,45 @@ $ambiguous=transport_status_ezz_matches([$tied],$shared,links:[$key=>[656=>true,
 transport_status_check(($ambiguous[656]['status']??null)==='needs_review'
     && ($ambiguous[657]['status']??null)==='needs_review','Conflicting exact bindings require review.');
 
+$legacyRoute=transport_status_ezz_unload_route(null,81);
+$selection='[{"pointId":81,"redirected":false},{"pointId":91,"redirected":true}]';
+$multiRoute=transport_status_ezz_unload_route($selection,81);
+transport_status_check($legacyRoute===[[81,false]] && $multiRoute===[[81,false],[91,true]],
+    'Use the legacy first point or every structured point with its redirection flag and original order.');
+foreach (['[]','{"0":{"pointId":81,"redirected":false}}','[{"pointId":81}]',
+    '[{"pointId":82,"redirected":false}]','[{"pointId":81,"redirected":false},{"pointId":0,"redirected":false}]'] as $invalid) {
+    transport_status_check(transport_status_ezz_unload_route($invalid,81)===null,
+        'Incomplete or inconsistent structured unloading data does not prove a duplicate.');
+}
+$shipmentKey=['2026-12-29','12:00',[51,61,71],$multiRoute,'route'];
+$copies=[$c=>array_map(static fn(array $trip): array=>$trip+['shipmentKey'=>$shipmentKey],$shared[$c])];
+$matched=transport_status_ezz_matches([$tied],$copies);
+transport_status_check(($matched[656]['status']??null)==='accepted' && !isset($matched[657]),
+    'A signed external EZZ with no direct link belongs to the only active copy of the same shipment.');
+$reverse=[$c=>array_reverse($copies[$c])];
+transport_status_check(transport_status_ezz_matches([$tied],$reverse)===$matched,
+    'Archived copy removal is independent of trip order.');
+foreach (['another active trip'=>array_replace($copies[$c][1],['archived'=>false]),
+          'another shipment'=>array_replace($copies[$c][1],['shipmentKey'=>array_replace($shipmentKey,[1=>'14:00'])]),
+          'another second stop'=>array_replace($copies[$c][1],['shipmentKey'=>array_replace($shipmentKey,[3=>
+              transport_status_ezz_unload_route(str_replace('91','92',$selection),81)])]),
+          'different redirection'=>array_replace($copies[$c][1],['shipmentKey'=>array_replace($shipmentKey,[3=>
+              transport_status_ezz_unload_route(str_replace('true','false',$selection),81)])]),
+          'legacy text differs'=>array_replace($copies[$c][1],['shipmentKey'=>array_replace($shipmentKey,[4=>'other route'])]),
+          'unknown shipment'=>array_replace($copies[$c][1],['shipmentKey'=>null])] as $case=>$other) {
+    $conflict=transport_status_ezz_matches([$tied],[$c=>[$copies[$c][0],$other]]);
+    transport_status_check(($conflict[656]['status']??null)==='needs_review','Retain the conflict for '.$case.'.');
+}
+$archiveBound=transport_status_ezz_matches([$tied],$copies,links:[$key=>[657=>true]]);
+transport_status_check(!isset($archiveBound[656]) && ($archiveBound[657]['status']??null)==='accepted',
+    'A direct link to an archived row takes precedence over an active copy.');
+$archiveWithTitle=transport_status_ezz_matches([$tied],$copies,links:['other-title'=>[657=>true]]);
+transport_status_check(($archiveWithTitle[656]['status']??null)==='needs_review',
+    'An archived row with its own document evidence remains a candidate.');
+$severalTitles=transport_status_ezz_matches([$tied,$external],$copies);
+transport_status_check(($severalTitles[656]['status']??null)==='needs_review' && !isset($severalTitles[657]),
+    'Removing an archived copy does not resolve a conflict between two titles.');
+
 $archivedTitle=$tied+['archive_id'=>17];
 $verify=static fn(array $candidate): array=>$archiveCandidate['assignment'];
 $repeated=transport_status_ezz_matches([$archivedTitle],$shared,$verify,historical:[656=>$verifiedTrip]);
@@ -160,6 +199,9 @@ transport_status_check(workspace_ezz_verified_archive_match($planned,$verifiedTr
     ===$repeated[656]['historicalCandidate']
     && workspace_ezz_verified_archive_match($newTractor,$verifiedTrip,[$repeated[656]['historicalCandidate']])===null,
     'Verify the current assignment before choosing the retained title.');
+$copiedHistorical=transport_status_ezz_matches([$archivedTitle],$copies,$verify,historical:[656=>$verifiedTrip]);
+transport_status_check($copiedHistorical===$repeated,
+    'A saved archival mapping keeps its original verification even for identical copies.');
 foreach ([
     'map not unique'=>[$archivedTitle,[],[656=>$verifiedTrip,657=>$verifiedTrip]],
     'signature not confirmed'=>[array_replace($archivedTitle,['reply_confirmed'=>false]),[],[656=>$verifiedTrip]],
