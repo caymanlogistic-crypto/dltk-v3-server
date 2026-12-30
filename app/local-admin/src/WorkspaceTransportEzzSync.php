@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocSync.php';
 require_once __DIR__.'/WorkspaceTripDates.php';
 require_once __DIR__.'/WorkspaceEzzAssignment.php';
+require_once __DIR__.'/WorkspaceFlightStatusGrid.php';
 require_once __DIR__.'/WorkspaceUnloadPoints.php';
 
 const TRANSPORT_STATUS_EZZ_TYPE='LogisticsOrderRequest';
@@ -213,16 +214,21 @@ function transport_status_ezz_without_archived_duplicates(array $eligible,array 
 }
 
 function transport_status_ezz_matches(array $documents,array $trips,?callable $assignment=null,array $links=[],array $historical=[],
-    array $guarded=[]): array {
+    array $guarded=[],array $cancelledTrips=[]): array {
     $matches=[];
     $archiveOwners=workspace_ezz_historical_archive_owners($historical);
     $linkedTrips=workspace_ezz_linked_trip_ids($links);
+    // Keep verified historical titles on their original trips, even when those trips leave matching.
+    $cancelledArchives=array_fill_keys(array_filter(array_column(array_intersect_key($historical,$cancelledTrips),'documentId')),true)
+        +array_fill_keys(array_values(array_intersect_key($guarded,$cancelledTrips)),true);
     foreach ($documents as $doc) {
         $container=$doc['container_number'];
         if (!isset($trips[$container]) || !$doc['document_day'] || $doc['state']==='removed') continue;
         $bound=$links[implode(':',[$doc['box_id'],$doc['message_id'],$doc['entity_id']??''])]??[];
+        if (!$bound && isset($cancelledArchives[(int)($doc['archive_id']??0)])) continue;
         $eligible=[];
         foreach ($trips[$container] as $trip) {
+            if (isset($cancelledTrips[$trip['id']])) continue;
             if ($bound ? isset($bound[$trip['id']])
                 : abs(strtotime($trip['day'].' UTC')-strtotime($doc['document_day'].' UTC'))<=7*86400) $eligible[]=$trip;
         }
@@ -322,21 +328,27 @@ function transport_status_ezz_project(string $box): int {
         if (!$table) throw new RuntimeException('Live Avtovyvoz table unavailable');
         $trips=[];
         $activeTrips=[];
-        $archivedTrips=[];
+        $inactiveTrips=[];
+        $cancelledTrips=[];
         foreach (wquery("SELECT r.id,r.archived,r.values_json->>'$.F' AS day,r.values_json->>'$.G' AS trip_time,
             r.values_json->>'$.H' AS container,r.values_json->>'$.K' AS unload_text,
             r.values_json->'$.tripUnloadPoints' AS unload_points,s.entry_id AS carrier_id,b.entry_id AS client_id,
-            e.entry_id AS loading_id,k.entry_id AS unloading_id,
+            e.entry_id AS loading_id,k.entry_id AS unloading_id,trip_status.name AS trip_status_name,
             LOWER(TRIM(COALESCE(c.name,r.values_json->>'$.S','')))='авто клиента' AS client_transport
             FROM records r LEFT JOIN record_references s ON s.record_id=r.id AND s.field_key='S'
             LEFT JOIN record_references b ON b.record_id=r.id AND b.field_key='B'
             LEFT JOIN record_references e ON e.record_id=r.id AND e.field_key='E'
             LEFT JOIN record_references k ON k.record_id=r.id AND k.field_key='K'
-            LEFT JOIN catalog_entries c ON c.id=s.entry_id WHERE r.table_id=?",[$table]) as $row) {
+            LEFT JOIN catalog_entries c ON c.id=s.entry_id
+            LEFT JOIN cell_versions status_cell ON status_cell.record_id=r.id AND status_cell.field_key='A' AND status_cell.active=TRUE
+            LEFT JOIN catalog_entries trip_status ON trip_status.id=status_cell.status_id AND trip_status.active=TRUE
+            WHERE r.table_id=?",[$table]) as $row) {
             $id=(int)$row['id'];
-            // Archive evidence must survive temporary exclusion from document matching.
-            if ($row['archived']) $archivedTrips[$id]=true;
-            if ($row['client_transport']) continue;
+            $cancelled=workspace_trip_cancelled_name((string)$row['trip_status_name']);
+            // Protected evidence remains available if an inactive trip returns to matching.
+            if ($row['archived'] || $cancelled) $inactiveTrips[$id]=true;
+            if ($cancelled) $cancelledTrips[$id]=true;
+            if ($row['client_transport'] || $cancelled) continue;
             if (!$row['archived']) $activeTrips[$id]=true;
             $container=transport_status_ezz_container((string)$row['container']);
             $day=workspace_trip_date_key($row['day']);
@@ -383,9 +395,9 @@ function transport_status_ezz_project(string $box): int {
             $key=implode(':',[$candidate['box_id'],$candidate['message_id'],$candidate['entity_id'],
                 $candidate['archive_version'],$candidate['state']]);
             return $assignments[$key]??=workspace_ezz_archive_assignment($candidate);
-        },workspace_ezz_local_title_links(),$historical,$guarded);
-        $all=array_diff_key($all,$archivedTrips);
-        $archivedProofs=array_intersect_key($guarded,$archivedTrips);
+        },workspace_ezz_local_title_links(),$historical,$guarded,$cancelledTrips);
+        $all=array_diff_key($all,$inactiveTrips);
+        $inactiveProofs=array_intersect_key($guarded,$inactiveTrips);
         foreach (array_intersect_key($guarded,$activeTrips) as $id=>$documentId) {
             if (isset($all[$id]['historicalCandidate'])) continue;
             // The old historical status must not return if the verified candidate disappeared.
@@ -404,7 +416,7 @@ function transport_status_ezz_project(string $box): int {
                 ON DUPLICATE KEY UPDATE evidence=fresh.evidence',[$id,wjson($evidence)]);
             ++$count;
         }
-        foreach (array_chunk(array_keys(array_diff_key($current,$all,$archivedProofs)),250) as $ids) {
+        foreach (array_chunk(array_keys(array_diff_key($current,$all,$inactiveProofs)),250) as $ids) {
             wquery('UPDATE trip_ezz_synced_status SET evidence=NULL WHERE record_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids);
             $count+=count($ids);
         }
