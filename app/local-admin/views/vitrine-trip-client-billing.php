@@ -141,6 +141,13 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
               <?php endforeach; ?>
               <?php if (!$bills && !$row['legacy']): ?>—<?php endif; ?>
             </td>
+            <?php $issueDelays=$billing['issueDelays'][$row['id']]??[]; ?>
+            <td data-column="I" class="registry-ui-number">
+              <?php if (!$issueDelays): ?>—<?php endif; ?>
+              <?php foreach ($issueDelays as $delay): ?>
+              <div><?= count($issueDelays)>1 ? $escape($delay['number'].' · ') : '' ?><?= $delay['days']===null ? '—' : (int)$delay['days'] ?></div>
+              <?php endforeach; ?>
+            </td>
             <td data-column="H"><?php $issued=array_filter($row['documents'],static fn(array $item): bool=>$item['onec_status']==='saved'); ?>
               <?php $standalone=array_filter($row['documents'],static fn(array $item): bool=>!empty($item['unnumbered'])); ?>
               <?= $escape($issued ? implode(' · ',array_map(static fn(array $item): string=>$diadocLabels[$item['diadoc_status']],$issued)) : ($standalone ? '' : '—')) ?>

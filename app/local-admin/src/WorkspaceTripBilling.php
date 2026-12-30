@@ -14,8 +14,8 @@ const TRIP_BILLING_VIEW = 'client-billing';
 const TRIP_BILLING_PAGE_SIZE = 50;
 const TRIP_BILLING_MAX_SELECTED = 50;
 const TRIP_BILLING_COLUMNS = ['A'=>'Рейс','B'=>'Дата загрузки','C'=>'Контейнер','D'=>'Клиент',
-    'E'=>'Готовность','F'=>'Сумма клиенту','G'=>'Счёт 1С','H'=>'Черновик Диадока'];
-const TRIP_BILLING_WIDTHS = ['B'=>120,'C'=>143,'D'=>170,'E'=>242,'F'=>125,'G'=>146,'H'=>158];
+    'E'=>'Готовность','F'=>'Сумма клиенту','G'=>'Счёт 1С','I'=>'Дней до счёта','H'=>'Черновик Диадока'];
+const TRIP_BILLING_WIDTHS = ['B'=>120,'C'=>143,'D'=>170,'E'=>242,'F'=>125,'G'=>146,'I'=>130,'H'=>158];
 
 function trip_billing_service_group(string $key): string {
     if ($key==='BO') return 'idle';
@@ -355,6 +355,65 @@ function trip_billing_issued_amounts(array $claims): array {
         }
     }
     return $amounts;
+}
+
+function trip_billing_days_to_invoice(string $invoiceDate,array $deliveredDates): ?int {
+    if (!$deliveredDates) return null;
+    $deliveredDate=$deliveredDates[0];
+    foreach ($deliveredDates as $date) {
+        if ($date>$invoiceDate) break;
+        $deliveredDate=$date;
+    }
+    return (int)(new DateTimeImmutable($deliveredDate))->diff(new DateTimeImmutable($invoiceDate))->format('%r%a');
+}
+
+function trip_billing_issue_delays(int $tableId,array $groups): array {
+    $draftsByTrip=$drafts=[];
+    foreach ($groups as $group) {
+        foreach ($group['rows'] as $row) {
+            foreach ($row['documents'] as $document) {
+                if ($document['onec_status']!=='saved' || empty($document['onec_number'])) continue;
+                $draftId=(int)$document['draft_id'];
+                $draftsByTrip[$row['id']][$draftId]=$document['onec_number'];
+                $drafts[$draftId]=$draftId;
+            }
+        }
+    }
+    if (!$drafts) return [];
+    $draftIds=array_values($drafts);
+    $draftSlots=implode(',',array_fill(0,count($draftIds),'?'));
+    $invoiceDates=[];
+    foreach (wquery("SELECT id,details FROM client_invoice_drafts WHERE id IN ($draftSlots)",$draftIds) as $draft) {
+        $details=trip_billing_details($draft);
+        $legacyDate=$details['demoPayload']['Date']??null;
+        $invoiceDate=$details['invoiceDate']??(is_string($legacyDate) ? substr($legacyDate,0,10) : null);
+        if (trip_billing_is_invoice_date($invoiceDate)) $invoiceDates[(int)$draft['id']]=$invoiceDate;
+    }
+    $tripIds=array_keys($draftsByTrip);
+    $tripSlots=implode(',',array_fill(0,count($tripIds),'?'));
+    $history=wquery("SELECT record_id,before_value,after_value,created_at FROM change_history
+        WHERE table_id=? AND field_key='A' AND record_id IN ($tripSlots) ORDER BY created_at,id",
+        [$tableId,...$tripIds]);
+    $utc=new DateTimeZone('UTC');
+    $moscow=new DateTimeZone('Europe/Moscow');
+    $deliveredDates=[];
+    foreach ($history as $event) {
+        $after=json_decode($event['after_value']??'null',true);
+        $before=json_decode($event['before_value']??'null',true);
+        if (!is_string($after) || !workspace_trip_delivered_name($after)
+            || (is_string($before) && workspace_trip_delivered_name($before))) continue;
+        $deliveredDates[(int)$event['record_id']][]=(new DateTimeImmutable($event['created_at'],$utc))
+            ->setTimezone($moscow)->format('Y-m-d');
+    }
+    $delays=[];
+    foreach ($draftsByTrip as $tripId=>$numbers) {
+        foreach ($numbers as $draftId=>$number) {
+            $days=isset($invoiceDates[$draftId])
+                ? trip_billing_days_to_invoice($invoiceDates[$draftId],$deliveredDates[$tripId]??[]) : null;
+            $delays[$tripId][$draftId]=['number'=>$number,'days'=>$days];
+        }
+    }
+    return $delays;
 }
 
 function trip_billing_projection(array $table,array $records,bool $includeDrafts,bool $keepIssued=false): array {
@@ -1008,10 +1067,14 @@ function trip_billing_verify_confirmed_totals(array $record,mixed $confirmed): v
     }
 }
 
+function trip_billing_is_invoice_date(mixed $value): bool {
+    return is_string($value) && preg_match('/^([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})$/D',$value,$parts)
+        && checkdate((int)$parts[2],(int)$parts[3],(int)$parts[1]);
+}
+
 function trip_billing_invoice_date(mixed $value): ?string {
     if ($value===null) return null;
-    if (!is_string($value) || !preg_match('/^([1-9][0-9]{3})-([0-9]{2})-([0-9]{2})$/D',$value,$parts)
-        || !checkdate((int)$parts[2],(int)$parts[3],(int)$parts[1])) {
+    if (!trip_billing_is_invoice_date($value)) {
         throw new ApiError('invalid_billing_date','Введите действительную дату счёта в формате ДД.ММ.ГГГГ.',
             400,['field'=>'invoiceDate']);
     }
@@ -1466,6 +1529,7 @@ function trip_billing_page(array $query): array {
     // The projected rows are handled by this view and never mount the editable Avtovyvoz grid.
     return ['table'=>$grid,'preferences'=>trip_billing_preferences($grid),'billing'=>[
         'groups'=>$groups,'client'=>$clientId?:null,'draft'=>$draftClient ? ($current?:null) : null,
+        'issueDelays'=>trip_billing_issue_delays((int)$table['id'],$groups),
         'draftClient'=>$draftClient?:null,'search'=>$search,'group'=>$group,'next'=>$next,'before'=>$before?:null,
         'canPrepare'=>workspace_role_matrix_can('trip.billing.prepare'),
         'canRepairTemplate'=>workspace_role_matrix_can('trip.billing.prepare')

@@ -1025,6 +1025,25 @@ function workspace_undo_delivered_targets(iterable $changes): array {
     return $targets;
 }
 
+function workspace_undo_delivery_statuses(int $tableId,array $recordIds): array {
+    if (!$recordIds) return [];
+    $slots=implode(',',array_fill(0,count($recordIds),'?'));
+    $result=[];
+    foreach (wquery("SELECT r.id,r.row_num,r.values_json,r.baseline_json,r.metadata_zlib,
+            v.record_id AS has_version,v.value,v.active,e.name AS status_name
+        FROM records r LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
+        LEFT JOIN catalog_entries e ON e.id=v.status_id AND e.active=TRUE AND e.catalog_id=(
+            SELECT c.id FROM catalogs c JOIN catalog_bindings b ON b.catalog_id=c.id
+            WHERE b.table_id=r.table_id AND b.field_key='A' AND c.kind='status' LIMIT 1)
+        WHERE r.table_id=? AND r.archived=FALSE AND r.id IN ($slots)",[$tableId,...$recordIds]) as $record) {
+        $result[(int)$record['id']]=[
+            'row'=>(int)$record['row_num'],
+            'status'=>workspace_trip_delivered_status($record,$record['has_version']===null ? [] : $record),
+        ];
+    }
+    return $result;
+}
+
 function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?array $deliveryRequest=null): array {
     $_SERVER['DLTK_UNDO_REQUEST'] = true;
     try {
@@ -1053,11 +1072,16 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
             $deliveryChanges=wquery("SELECT table_name,before_row,after_row FROM workspace_undo_changes
                 WHERE batch_id=? AND table_name IN ('records','cell_versions','record_references') ORDER BY id DESC",[$batch['id']]);
             $deliveryTargets=workspace_undo_delivered_targets($deliveryChanges);
+            $deliveryBefore=[];
             if ($deliveryTargets) {
                 $tripTableId=wquery("SELECT id FROM table_definitions WHERE slug='vyvoz'")->fetchColumn();
                 // The batch's unchanged authority already covers the original operation, including derived cells.
-                if ($tripTableId!==false) workspace_trip_require_delivered_confirmation(
-                    ['id'=>(int)$tripTableId,'slug'=>'vyvoz'],$deliveryTargets,$deliveryRequest,byId:true,fieldRights:false);
+                if ($tripTableId!==false) {
+                    workspace_trip_require_delivered_confirmation(
+                        ['id'=>(int)$tripTableId,'slug'=>'vyvoz'],$deliveryTargets,$deliveryRequest,byId:true,fieldRights:false);
+                    $deliveryIds=array_keys(array_filter($deliveryTargets,static fn(array $fields): bool=>isset($fields['A'])));
+                    $deliveryBefore=workspace_undo_delivery_statuses((int)$tripTableId,$deliveryIds);
+                }
             }
             $markupBefore = $scope==='vyvoz' ? workspace_undo_markup_totals(workspace_undo_markup_rows($batch['id'])) : [];
             $capture = workspace_undo_capture($actor['id'],$batch['authority']);
@@ -1096,6 +1120,15 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
                 if ($record) $audit += ['tableId'=>$record['table_id'],'row'=>$record['row_num'],'recordId'=>$id];
             }
             workspace_audit($audit);
+            if ($deliveryBefore) {
+                foreach (workspace_undo_delivery_statuses((int)$tripTableId,array_keys($deliveryBefore)) as $id=>$state) {
+                    $before=$deliveryBefore[$id]['status'];
+                    $after=$state['status'];
+                    if (workspace_trip_delivered_name($before)===workspace_trip_delivered_name($after)) continue;
+                    workspace_audit(['tableId'=>(int)$tripTableId,'recordId'=>$id,'row'=>$state['row'],
+                        'column'=>'A','label'=>'Статус','before'=>$before,'after'=>$after,'action'=>$audit['action']]);
+                }
+            }
             [$viewChange,$refreshRows]=workspace_undo_view_change($viewImpact,$scope);
             $event=['actorId'=>$actor['id'],'scopeTableId'=>$scopeTableId,'reload'=>$reload,'viewChange'=>$viewChange];
             if ($privateCatalog) $event['_internationalPrivate']=true;
