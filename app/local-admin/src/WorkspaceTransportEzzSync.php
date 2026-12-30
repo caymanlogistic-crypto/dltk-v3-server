@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/WorkspaceDiadocSync.php';
 require_once __DIR__.'/WorkspaceTripDates.php';
 require_once __DIR__.'/WorkspaceEzzAssignment.php';
+require_once __DIR__.'/WorkspaceUnloadPoints.php';
 
 const TRANSPORT_STATUS_EZZ_TYPE='LogisticsOrderRequest';
 const TRANSPORT_STATUS_EZZ_CATCHUP_BUDGET=25_000_000_000;
@@ -184,9 +185,38 @@ function transport_status_ezz_candidate(array $document,?array $assignment): arr
         'archiveVersion'=>$document['archive_version'],'assignment'=>$assignment];
 }
 
+function transport_status_ezz_unload_route(?string $stored,int $firstPoint): ?array {
+    if ($firstPoint<=0) return null;
+    if ($stored===null) return [[$firstPoint,false]];
+    $points=json_decode($stored);
+    if (!is_array($points) || !$points) return null;
+    $route=[];
+    foreach ($points as $point) {
+        $id=workspace_trip_unload_point_id($point->pointId??null);
+        $redirected=$point->redirected??null;
+        if ($id===null || !is_bool($redirected)) return null;
+        $route[]=[$id,$redirected];
+    }
+    return $route[0][0]===$firstPoint ? $route : null;
+}
+
+function transport_status_ezz_without_archived_duplicates(array $eligible,array $linkedTrips,array $historical,array $guarded): array {
+    $active=array_filter($eligible,static fn(array $trip): bool=>empty($trip['archived']));
+    if (count($active)!==1) return $eligible;
+    $activeTrip=reset($active);
+    $shipmentKey=$activeTrip['shipmentKey']??null;
+    if ($shipmentKey===null) return $eligible;
+    // An archive with independent document evidence may be a separate shipment.
+    return array_filter($eligible,static fn(array $trip): bool=>empty($trip['archived'])
+        || ($trip['shipmentKey']??null)!==$shipmentKey
+        || isset($linkedTrips[$trip['id']]) || isset($historical[$trip['id']]) || isset($guarded[$trip['id']]));
+}
+
 function transport_status_ezz_matches(array $documents,array $trips,?callable $assignment=null,array $links=[],array $historical=[],
     array $guarded=[]): array {
     $matches=[];
+    $archiveOwners=workspace_ezz_historical_archive_owners($historical);
+    $linkedTrips=workspace_ezz_linked_trip_ids($links);
     foreach ($documents as $doc) {
         $container=$doc['container_number'];
         if (!isset($trips[$container]) || !$doc['document_day'] || $doc['state']==='removed') continue;
@@ -196,13 +226,14 @@ function transport_status_ezz_matches(array $documents,array $trips,?callable $a
             if ($bound ? isset($bound[$trip['id']])
                 : abs(strtotime($trip['day'].' UTC')-strtotime($doc['document_day'].' UTC'))<=7*86400) $eligible[]=$trip;
         }
+        if (!$bound && count($eligible)>1 && empty($archiveOwners[(int)($doc['archive_id']??0)])) {
+            $eligible=transport_status_ezz_without_archived_duplicates($eligible,$linkedTrips,$historical,$guarded);
+        }
         foreach ($eligible as $trip) {
             $matches[$trip['id']][]=$doc+['trip'=>$trip,'bound'=>(bool)$bound,'ambiguous'=>count($bound ?: $eligible)!==1];
         }
     }
     $resolved=[];
-    $archiveOwners=workspace_ezz_historical_archive_owners($historical);
-    $linkedTrips=workspace_ezz_linked_trip_ids($links);
     foreach ($matches as $id=>$versions) {
         $issued=array_values(array_filter($versions,static fn(array $doc): bool=>!in_array($doc['state'],['draft','annulled'],true)));
         $drafts=array_values(array_filter($versions,static fn(array $doc): bool=>$doc['state']==='draft'));
@@ -291,14 +322,28 @@ function transport_status_ezz_project(string $box): int {
         if (!$table) throw new RuntimeException('Live Avtovyvoz table unavailable');
         $trips=[];
         $activeTrips=[];
-        foreach (wquery("SELECT r.id,r.archived,r.values_json->>'$.F' AS day,r.values_json->>'$.H' AS container
+        foreach (wquery("SELECT r.id,r.archived,r.values_json->>'$.F' AS day,r.values_json->>'$.G' AS trip_time,
+            r.values_json->>'$.H' AS container,r.values_json->>'$.K' AS unload_text,
+            r.values_json->'$.tripUnloadPoints' AS unload_points,s.entry_id AS carrier_id,b.entry_id AS client_id,
+            e.entry_id AS loading_id,k.entry_id AS unloading_id
             FROM records r LEFT JOIN record_references s ON s.record_id=r.id AND s.field_key='S'
+            LEFT JOIN record_references b ON b.record_id=r.id AND b.field_key='B'
+            LEFT JOIN record_references e ON e.record_id=r.id AND e.field_key='E'
+            LEFT JOIN record_references k ON k.record_id=r.id AND k.field_key='K'
             LEFT JOIN catalog_entries c ON c.id=s.entry_id WHERE r.table_id=?
             AND LOWER(TRIM(COALESCE(c.name,r.values_json->>'$.S','')))<>'авто клиента'",[$table]) as $row) {
             if (!$row['archived']) $activeTrips[(int)$row['id']]=true;
             $container=transport_status_ezz_container((string)$row['container']);
             $day=workspace_trip_date_key($row['day']);
-            if ($container && $day) $trips[$container][]=['id'=>(int)$row['id'],'day'=>$day,'archived'=>(bool)$row['archived']];
+            if (!$container || !$day) continue;
+            $time=trim((string)$row['trip_time']);
+            $references=[(int)$row['client_id'],(int)$row['carrier_id'],(int)$row['loading_id']];
+            $unloadRoute=transport_status_ezz_unload_route($row['unload_points']??null,(int)$row['unloading_id']);
+            // Legacy rows may hold further address text outside the structured route.
+            $unloadText=mb_strtolower(trim((string)($row['unload_text']??'')));
+            $shipmentKey=$time!=='' && min($references)>0 && $unloadRoute!==null
+                ? [$day,$time,$references,$unloadRoute,$unloadText] : null;
+            $trips[$container][]=['id'=>(int)$row['id'],'day'=>$day,'archived'=>(bool)$row['archived'],'shipmentKey'=>$shipmentKey];
         }
         $current=array_column(wquery('SELECT record_id,evidence FROM trip_ezz_synced_status WHERE evidence IS NOT NULL')->fetchAll(),
             'evidence','record_id');
@@ -334,8 +379,13 @@ function transport_status_ezz_project(string $box): int {
                 $candidate['archive_version'],$candidate['state']]);
             return $assignments[$key]??=workspace_ezz_archive_assignment($candidate);
         },workspace_ezz_local_title_links(),$historical,$guarded);
+        $archivedProofs=[];
         foreach ($trips as $records) foreach ($records as $trip) {
-            if ($trip['archived']) unset($all[$trip['id']]);
+            if (!$trip['archived']) continue;
+            $id=$trip['id'];
+            unset($all[$id]);
+            // Preserve a previously verified archive reference when clearing stale statuses.
+            if (isset($guarded[$id])) $archivedProofs[$id]=true;
         }
         foreach (array_intersect_key($guarded,$activeTrips) as $id=>$documentId) {
             if (isset($all[$id]['historicalCandidate'])) continue;
@@ -355,7 +405,7 @@ function transport_status_ezz_project(string $box): int {
                 ON DUPLICATE KEY UPDATE evidence=fresh.evidence',[$id,wjson($evidence)]);
             ++$count;
         }
-        foreach (array_chunk(array_keys(array_diff_key($current,$all)),250) as $ids) {
+        foreach (array_chunk(array_keys(array_diff_key($current,$all,$archivedProofs)),250) as $ids) {
             wquery('UPDATE trip_ezz_synced_status SET evidence=NULL WHERE record_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids);
             $count+=count($ids);
         }
