@@ -150,6 +150,28 @@ $ambiguous=transport_status_ezz_matches([$tied],$shared,links:[$key=>[656=>true,
 transport_status_check(($ambiguous[656]['status']??null)==='needs_review'
     && ($ambiguous[657]['status']??null)==='needs_review','Conflicting exact bindings require review.');
 
+$secondActive=array_replace($shared[$c][1],['archived'=>false]);
+$sameContainer=[$c=>[$shared[$c][0],$secondActive]];
+$cancelledCandidate=[657=>true];
+$confirmed=transport_status_ezz_matches([$tied],$sameContainer,cancelledTrips:$cancelledCandidate);
+transport_status_check(($confirmed[656]['status']??null)==='accepted' && !isset($confirmed[657]),
+    'An officially cancelled trip is excluded from external title matching.');
+transport_status_check((transport_status_ezz_matches([$tied],$sameContainer)[656]['status']??null)==='needs_review',
+    'A trip restored from cancellation competes for the title again.');
+transport_status_check(transport_status_ezz_matches([$tied],$sameContainer,links:[$key=>[657=>true]],cancelledTrips:$cancelledCandidate)===[],
+    'Do not reassign the title of a cancelled trip when its original direct link is known.');
+transport_status_check(transport_status_ezz_matches([$tied],[$c=>[$secondActive]],cancelledTrips:$cancelledCandidate)===[],
+    'A title remains unmatched if every eligible trip was cancelled.');
+$cancelledArchive=$tied+['archive_id'=>17];
+transport_status_check(transport_status_ezz_matches([$cancelledArchive],[$c=>[$shared[$c][0]]],
+    historical:[657=>$verifiedTrip],cancelledTrips:$cancelledCandidate)===[],
+    'Keep an already verified archive title out of fallback matching after cancellation, even when the owner is absent from the trip pool.');
+transport_status_check(transport_status_ezz_matches([$cancelledArchive],$sameContainer,guarded:[657=>17],cancelledTrips:$cancelledCandidate)===[],
+    'Keep a protected historical title from leaking to an active neighbour when the cancelled row has only a guard.');
+transport_status_check((transport_status_ezz_matches([$cancelledArchive],$sameContainer,
+    links:[$key=>[656=>true]],historical:[657=>$verifiedTrip],cancelledTrips:$cancelledCandidate)[656]['status']??null)==='accepted',
+    'A direct active link still takes priority over a historical mapping on a cancelled row.');
+
 $legacyRoute=transport_status_ezz_unload_route(null,81);
 $selection='[{"pointId":81,"redirected":false},{"pointId":91,"redirected":true}]';
 $multiRoute=transport_status_ezz_unload_route($selection,81);
