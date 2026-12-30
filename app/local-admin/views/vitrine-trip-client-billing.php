@@ -139,7 +139,12 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
               <a class="vitrine-tariff-back analytics-tab"
                 href="<?= $escape($billingUrl(['table'=>'vyvoz','tripView'=>'counterparty-settlements','q'=>$row['row']])) ?>"><?= $escape($number) ?></a>
               <?php endforeach; ?>
-              <?php if (!$bills && !$row['legacy']): ?>—<?php endif; ?>
+              <?php $historyNumbers=array_diff(array_unique(array_column($billing['historyInvoices'][$row['id']]??[],'number')),
+                  $row['legacy'],array_column($bills,'onec_number')); ?>
+              <?php foreach ($historyNumbers as $number): ?>
+              <div><?= $escape($number) ?></div>
+              <?php endforeach; ?>
+              <?php if (!$bills && !$row['legacy'] && !$historyNumbers): ?>—<?php endif; ?>
             </td>
             <?php $issueDelays=$billing['issueDelays'][$row['id']]??[]; ?>
             <td data-column="I" class="registry-ui-number">
