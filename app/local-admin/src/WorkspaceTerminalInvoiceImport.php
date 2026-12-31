@@ -210,7 +210,10 @@ function terminal_invoice_prepare_import(array $source): array {
     $catalog=(int)wquery("SELECT c.id FROM catalog_bindings b JOIN catalogs c ON c.id=b.catalog_id
         JOIN table_definitions t ON t.id=b.table_id WHERE t.slug='vyvoz' AND b.field_key='E' AND c.kind='terminals-main'
         ORDER BY c.id LIMIT 1")->fetchColumn();
-    if (!$catalog || !terminal_invoice_locations($catalog,$terminal,$source['sellerInn'])) {
+    $existing=wquery('SELECT id FROM terminal_invoice_documents WHERE document_id=? AND terminal_id=? AND seller_inn=?',
+        [$id,$terminal,$source['sellerInn']])->fetchColumn();
+    $locations=$catalog ? terminal_invoice_locations($catalog,$terminal,$source['sellerInn'],$existing ? (int)$existing : null) : [];
+    if (!$locations) {
         throw new ApiError('terminal_import_seller','ИНН поставщика не подтверждён справочником выбранного терминала.',409);
     }
     $main=terminal_invoice_import_document($id);
@@ -258,7 +261,7 @@ function terminal_invoice_prepare_import(array $source): array {
     $identity=hash('sha256',wjson([$source['sellerInn'],$source['buyerInn'],mb_strtoupper($number),$date]));
     return ['document'=>$id,'terminal'=>$terminal,'number'=>$number,'date'=>$date,'amount'=>$amount,'identity'=>$identity,
         'sellerInn'=>$source['sellerInn'],'buyerInn'=>$source['buyerInn'],'files'=>$files,'lines'=>$lines,
-        'contents'=>array_column($contents,0)];
+        'locations'=>$locations,'contents'=>array_column($contents,0)];
 }
 
 function terminal_invoice_save_import(array $invoice,bool $check): array {
@@ -284,6 +287,7 @@ function terminal_invoice_save_import(array $invoice,bool $check): array {
         [$invoice['document'],$invoice['identity'],$invoice['terminal'],$invoice['sellerInn'],$invoice['buyerInn'],
             $invoice['number'],$invoice['date'],$invoice['amount'],wjson($invoice['files']),wjson($invoice['lines'])]);
     $id=(int)workspace_db()->lastInsertId();
+    wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?)',['terminal_invoice_locations_'.$id,wjson($invoice['locations'])]);
     foreach ($invoice['files'] as $index=>$file) terminal_invoice_store_original($file['sha256'],$invoice['contents'][$index]);
     return ['document'=>$invoice['document'],'id'=>$id,'result'=>'inserted'];
 }

@@ -53,7 +53,38 @@ function workspace_terminal_directory_details(int $catalogId,?int $entryId=null)
     }
     $officialRequisites=workspace_client_catalog_metadata('terminal_official_requisites_'.$catalogId);
     if ($officialRequisites) $details['officialRequisites']=$officialRequisites;
+    // Manual edits are per terminal, never shared by tax number.
+    foreach (wquery("SELECT e.id,m.value FROM catalog_entries e
+        JOIN workspace_meta m ON m.`key`=CONCAT('terminal_requisites_',e.id)
+        WHERE e.catalog_id=?".$where,$args) as $row) {
+        $details['manualRequisites'][(int)$row['id']]=json_decode($row['value'],true,flags:JSON_THROW_ON_ERROR);
+    }
     return $details;
+}
+
+function workspace_terminal_requisite_input(string $column,string $value): string {
+    $value=workspace_terminal_requisite_text($value);
+    if (!mb_check_encoding($value,'UTF-8') || mb_strlen($value)>20000 || preg_match('/[\x00-\x09\x0B-\x1F\x7F]/u',$value)) {
+        throw new ApiError('invalid_terminal_requisite','Проверьте текст реквизита. Допустимо до 20 000 символов.');
+    }
+    $lines=array_map('trim',explode("\n",$value));
+    if ($column==='F') {
+        $lines=array_unique(array_filter($lines,static fn(string $line): bool=>$line!==''));
+        foreach ($lines as $inn) {
+            if (!preg_match('/^(?:[0-9]{10}|[0-9]{12})$/D',$inn)) {
+                throw new ApiError('invalid_terminal_inn','Введите 10 или 12 цифр ИНН. Каждый ИНН укажите с новой строки.');
+            }
+        }
+    } elseif ($column==='G') {
+        foreach ($lines as $kpp) {
+            if ($kpp!=='' && !preg_match('/^[0-9]{9}$/D',$kpp)) {
+                throw new ApiError('invalid_terminal_kpp','Введите 9 цифр КПП. Каждый КПП укажите с новой строки.');
+            }
+        }
+    } elseif ($column!=='H') {
+        throw new ApiError('invalid_terminal_requisite','Выберите реквизит терминала.');
+    }
+    return trim(implode("\n",$lines))==='' ? '' : implode("\n",$lines);
 }
 
 function workspace_terminal_requisite_values(array $details,int $entryId): array {
@@ -79,7 +110,8 @@ function workspace_terminal_requisite_values(array $details,int $entryId): array
         $names[]=$name!=='' ? $name : '—';
         $kpps[]=$kpp;
     }
-    return ['E'=>implode("\n",$addresses),'F'=>implode("\n",$inns),
+    $manual=$details['manualRequisites'][$entryId]??[];
+    return ['E'=>implode("\n",$addresses)]+$manual+['F'=>implode("\n",$inns),
         'G'=>$hasKpp ? implode("\n",$kpps) : '', 'H'=>$hasName ? implode("\n",$names) : ''];
 }
 
@@ -155,7 +187,6 @@ function workspace_catalog_directory_model(): array {
         }
         if ($kind==='terminals-main' && isset(WORKSPACE_TERMINAL_REQUISITE_LABELS[$letter])) {
             $column['multiline']=true;
-            if ($letter!=='E') $column['readOnly']=WORKSPACE_TERMINAL_REQUISITE_READ_ONLY;
         }
         if ($kind==='carriers' && $letter==='F') {
             $column+=['kind'=>'carrier-fleet','readOnly'=>'Откройте транспорт из ячейки.','export'=>false];
@@ -295,8 +326,7 @@ function workspace_catalog_directory_data(?array $requestedRows,bool $complete=f
             'edits'=>array_fill_keys(array_keys($values),['revision'=>(int)$entry['revision']])];
         if (isset($terminalPrices)) unset($row['singleLine']['D'],$row['edits']['D']);
         if ($terminalDetails!==null) {
-            unset($row['singleLine']['E'],$row['singleLine']['F'],$row['singleLine']['G'],$row['singleLine']['H'],
-                $row['edits']['F'],$row['edits']['G'],$row['edits']['H']);
+            unset($row['singleLine']['E'],$row['singleLine']['F'],$row['singleLine']['G'],$row['singleLine']['H']);
             if (!workspace_terminal_address_editable($terminalDetails,$entryId)) {
                 unset($row['edits']['E']);
                 $row['readOnly']['E']=WORKSPACE_TERMINAL_REQUISITE_READ_ONLY;
@@ -469,9 +499,6 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     if ($kind==='terminals-main' && $column==='D') {
         throw new ApiError('forbidden','Скидки редактируются на вкладке «Скидки» в справочнике «Терминалы».',403);
     }
-    if ($kind==='terminals-main' && $column!=='E' && isset(WORKSPACE_TERMINAL_REQUISITE_LABELS[$column])) {
-        throw new ApiError('forbidden',WORKSPACE_TERMINAL_REQUISITE_READ_ONLY,403);
-    }
     if ($kind==='clients' && $column==='B' && workspace_client_account_managers_enabled() &&
         (int)(workspace_client_grid_catalog()['id']??0)===$id) workspace_client_guard_manager_cell($body,$pasteCheck);
     if ($kind==='fleet-drivers' && isset(workspace_driver_directory_fields()[$column])) {
@@ -640,6 +667,9 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
         $payload['containerRule']=$rule;
         $value=workspace_container_type_rule_values($rule)[$column];
         if (in_array($column,['B','D'],true)) $catalogStyle=['catalogFill'=>$rule[$column==='B' ? 'typeColor' : 'warningColor']];
+    } elseif ($kind==='terminals-main' && in_array($column,['F','G','H'],true)) {
+        $value=workspace_terminal_requisite_input($column,$value);
+        $terminalEdit=[$column=>$value];
     } elseif ($kind==='terminals-main' && $column==='E') {
         $details=workspace_terminal_directory_details($id,(int)$entry['id']);
         if (!workspace_terminal_address_editable($details,(int)$entry['id'])) {
@@ -664,7 +694,9 @@ function workspace_catalog_directory_edit(array $body, bool $pasteCheck = false)
     $baseHash = workspace_catalog_directory_hash($id,$body['row']);
     if (($body['baseHash'] ?? null) !== $baseHash || !is_int($body['revision'] ?? null)) workspace_directory_conflict();
     $payload['revision']=$body['revision'];
-    $result=workspace_catalog_save($payload);
+    $result=isset($terminalEdit)
+        ? workspace_transaction(static fn()=>workspace_catalog_write($payload,terminalEdit:$terminalEdit))
+        : workspace_catalog_save($payload);
     return $result+[
         'value'=>$value,'original'=>$value,'baseHash'=>$baseHash,'edited'=>false,'orderFill'=>$fill,'values'=>$updatedValues]+$catalogStyle;
 }

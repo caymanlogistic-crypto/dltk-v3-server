@@ -25,6 +25,18 @@ function workspace_ezz_loading_terminal_details(array $occurrences): array {
     return ['address'=>reset($addresses),'ownerInn'=>count($candidates)===1 ? (string)array_key_first($candidates) : ''];
 }
 
+function workspace_terminal_loading_identity(array $directory,int $id): array {
+    $terminal=workspace_ezz_loading_terminal_details($directory['entries'][$id]??[]);
+    if ($terminal['address']==='') return $terminal;
+    $manual=$directory['manualRequisites'][$id]??[];
+    if (isset($manual['F'])) $terminal['ownerInn']=workspace_ezz_terminal_inn($manual['F']);
+    if (isset($manual['H'])) {
+        $name=trim($manual['H']);
+        $terminal['owner']=$terminal['ownerInn']==='' || $name==='—' || preg_match('/\R/u',$name) ? '' : $name;
+    }
+    return $terminal;
+}
+
 function workspace_ezz_loading_owner_names(): array {
     $names=[];
     foreach (wquery("SELECT `key`,value FROM workspace_meta WHERE `key` LIKE 'ezz!_loading!_owner!_name!_%' ESCAPE '!'") as $row) {
@@ -45,7 +57,7 @@ function workspace_ezz_loading_owner(array $table,array $row,array &$cache): arr
         || !workspace_can('catalog',(string)$catalogId,'view',$table['id'])) return $empty;
     if (!isset($cache['loadingTerminals'][$terminalId])) {
         $directory=$cache['terminalDirectory']??workspace_terminal_directory_details($catalogId,$terminalId);
-        $cache['loadingTerminals'][$terminalId]=workspace_ezz_loading_terminal_details($directory['entries'][$terminalId]??[]);
+        $cache['loadingTerminals'][$terminalId]=workspace_terminal_loading_identity($directory,$terminalId);
     }
     $terminal=$cache['loadingTerminals'][$terminalId];
     $names=$cache['loadingOwnerNames']??=workspace_ezz_loading_owner_names();
@@ -62,7 +74,9 @@ function workspace_ezz_loading_owner_candidates(array $table,array $recordIds,bo
     $result=[];
     foreach ($rows as $row) {
         $owner=workspace_ezz_loading_owner($table,$row,$cache);
-        if ($owner['ownerInn']!=='') $result[(int)$byRow[$row['rowIndex']]]=$owner;
+        if ($owner['ownerInn']!=='' && !isset($cache['loadingTerminals'][$row['references']['E']['id']]['owner'])) {
+            $result[(int)$byRow[$row['rowIndex']]]=$owner;
+        }
     }
     return $result;
 }

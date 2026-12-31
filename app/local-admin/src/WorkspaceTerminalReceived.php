@@ -8,7 +8,7 @@ require_once __DIR__.'/WorkspaceCarrierInbox.php';
 const TERMINAL_RECEIVED_FROM='2026-12-09';
 
 function terminal_received_directory(int $catalog): array {
-    $details=workspace_client_catalog_metadata('catalog_details_'.$catalog);
+    $details=workspace_terminal_directory_details($catalog);
     $directory=[];
     foreach (wquery('SELECT id,name FROM catalog_entries WHERE catalog_id=? ORDER BY active DESC,id',[$catalog]) as $entry) {
         $inns=workspace_terminal_requisite_values($details,(int)$entry['id'])['F'];
@@ -18,8 +18,47 @@ function terminal_received_directory(int $catalog): array {
     return $directory;
 }
 
+// Store one range per affected supplier and confirmed box, not one write per document.
+// The upper bound is the local arrival sequence, independent of the invoice date.
+function terminal_received_preserve_directory(int $catalog,string $before,string $after): void {
+    $old=workspace_terminal_inn_numbers($before);
+    $new=workspace_terminal_inn_numbers($after);
+    $changed=array_merge(array_diff($old,$new),array_diff($new,$old));
+    if (!$changed) return;
+    $through=(int)wquery('SELECT MAX(id) FROM diadoc_documents')->fetchColumn();
+    if (!$through) return;
+    $directory=terminal_received_directory($catalog);
+    $keys=[];
+    foreach ($changed as $inn) $keys['inn_'.$inn]=$inn;
+    foreach (wquery('SELECT partner_box_id,MIN(inn) AS inn FROM terminal_received_partners
+        GROUP BY partner_box_id HAVING COUNT(*)=1') as $box) {
+        if (isset($keys['inn_'.$box['inn']])) $keys['box_'.$box['partner_box_id']]=$box['inn'];
+    }
+    ksort($keys);
+    foreach ($keys as $suffix=>$inn) {
+        $key='terminal_history_'.$suffix;
+        $history=workspace_client_catalog_metadata($key,true);
+        $first=$history ? end($history)['through']+1 : 1;
+        if ($first>$through) continue;
+        $history[]=['first'=>$first,'through'=>$through,'inn'=>$inn,'locations'=>$directory[$inn]??[]];
+        wquery('INSERT INTO workspace_meta (`key`,value) VALUES (?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+            [$key,wjson($history)]);
+    }
+}
+
+function terminal_received_preserve_undo(int $entry,?array $target): void {
+    $catalog=(int)wquery("SELECT e.catalog_id FROM catalog_entries e JOIN catalogs c ON c.id=e.catalog_id
+        WHERE e.id=? AND c.kind='terminals-main'",[$entry])->fetchColumn();
+    if (!$catalog) workspace_undo_conflict();
+    $details=workspace_terminal_directory_details($catalog,$entry);
+    $current=workspace_terminal_requisite_values($details,$entry)['F'];
+    $details['manualRequisites'][$entry]=json_decode($target['value']??'{}',true,32,JSON_THROW_ON_ERROR);
+    $restored=workspace_terminal_requisite_values($details,$entry)['F'];
+    if ($restored!==$current) terminal_received_preserve_directory($catalog,$current,$restored);
+}
+
 function terminal_received_query(array $directory,bool $invoiceConnection=false): string {
-    $inns=implode(',',array_fill(0,count($directory),'?'));
+    $inns=$directory ? implode(',',array_fill(0,count($directory),'?')) : 'NULL';
     $payable=diadoc_invoice_payable_for_exclusion_sql();
     $fields=$invoiceConnection ? ',ci.register_id,ca.seller_inn,'.carrier_inbox_partner_expr()
         ." AS partner,($payable) AS exclusion_payable" : '';
@@ -28,17 +67,30 @@ function terminal_received_query(array $directory,bool $invoiceConnection=false)
             AND ca.analysis_version='.CARRIER_INBOX_ANALYSIS_VERSION : '';
     $filter=$invoiceConnection ? diadoc_invoice_connection_condition()
         : "d.document_direction='Inbound' AND COALESCE(d.payload->>'$.IsDeleted','false')<>'true'";
-    $eligible=diadoc_invoice_exclusion_source_sql('COALESCE(i.seller_inn,p.inn)');
+    $partner=carrier_inbox_partner_expr();
+    // The box establishes identity. Its first confirmation can be later than an INN change.
+    // Always resolve locations (including an empty snapshot) by that INN at arrival.
+    $identity='COALESCE(i.seller_inn,box_at_arrival.inn,p.inn)';
+    $eligible=diadoc_invoice_exclusion_source_sql($identity);
     return "SELECT d.id,d.box_id,d.message_id,d.entity_id,d.document_date,d.document_number,d.document_type,d.type_label,
         NULLIF(d.payload->>'$.Title','null') AS provider_title,m.archive_version,e.evidence,i.id AS invoice_id,i.linked_trips AS invoice_trips,
-        COALESCE(i.seller_inn,p.inn) AS terminal_inn$fields
+        saved_terminal.name AS invoice_terminal,h.hi AS historic_through,h.locations AS historic_locations,$identity AS terminal_inn$fields
         FROM diadoc_documents d JOIN diadoc_messages m USING (box_id,message_id)
         LEFT JOIN terminal_invoice_documents i ON i.document_id=d.id
+        LEFT JOIN catalog_entries saved_terminal ON saved_terminal.id=i.terminal_id
         LEFT JOIN (SELECT partner_box_id,MIN(inn) AS inn FROM terminal_received_partners
-            GROUP BY partner_box_id HAVING COUNT(*)=1) p ON i.document_id IS NULL AND p.partner_box_id=LOWER(REPLACE(
-            SUBSTRING_INDEX(d.payload->>'$.CounteragentBoxId','@',1),'-',''))
+            GROUP BY partner_box_id HAVING COUNT(*)=1) p ON i.document_id IS NULL AND p.partner_box_id=$partner
+        LEFT JOIN workspace_meta box_history ON box_history.`key`=CONCAT('terminal_history_box_',$partner)
+        LEFT JOIN JSON_TABLE(COALESCE(box_history.value,JSON_ARRAY()),'$[*]' COLUMNS (
+            lo BIGINT PATH '$.first',hi BIGINT PATH '$.through',inn VARCHAR(12) CHARACTER SET ascii COLLATE ascii_bin PATH '$.inn'))
+            box_at_arrival ON d.id BETWEEN box_at_arrival.lo AND box_at_arrival.hi
+        LEFT JOIN workspace_meta inn_history ON inn_history.`key`=CONCAT('terminal_history_inn_',$identity)
+        LEFT JOIN JSON_TABLE(COALESCE(inn_history.value,JSON_ARRAY()),'$[*]' COLUMNS (
+            lo BIGINT PATH '$.first',hi BIGINT PATH '$.through',locations JSON PATH '$.locations'))
+            h ON d.id BETWEEN h.lo AND h.hi
         LEFT JOIN terminal_received_evidence e ON e.document_id=d.id AND e.archive_version=m.archive_version$joins
-        WHERE $filter AND $eligible AND COALESCE(i.seller_inn,p.inn) IN ($inns)";
+        WHERE $filter AND $eligible AND ((h.hi IS NULL AND p.inn IN ($inns)) OR JSON_LENGTH(h.locations)>0
+            OR i.id IS NOT NULL OR EXISTS (SELECT 1 FROM terminal_received_trips saved WHERE saved.document_id=d.id))";
 }
 
 function terminal_received_connection_allowed(array $row,array $carrierDirectory,array $carrierMaps): bool {
@@ -135,14 +187,17 @@ function terminal_received_indexed_trips(array $index,array $evidence,array $lin
 }
 
 function terminal_received_trips(array $table,array $locations,array $evidence, array $linked=[],string $search=''): array {
-    if (!$locations || (!$evidence && !$linked && $search==='')) return [];
-    $slots=implode(',',array_fill(0,count($locations),'?'));
+    if (!$linked && (!$locations || (!$evidence && $search===''))) return [];
+    $slots=$locations ? implode(',',array_fill(0,count($locations),'?')) : 'NULL';
     $parts=[];
-    $args=[$table['id'],...array_keys($locations),...array_values($locations)];
+    $args=[$table['id']];
+    // Keep saved links visible even after the supplier's INN changes.
+    $saved='';
     if ($linked) {
-        $parts[]='r.id IN ('.implode(',',array_fill(0,count($linked),'?')).')';
+        $saved='r.id IN ('.implode(',',array_fill(0,count($linked),'?')).') OR ';
         array_push($args,...$linked);
     }
+    array_push($args,...array_keys($locations),...array_values($locations));
     $containers=array_keys($evidence);
     if ($search!=='') {
         $container=terminal_invoice_container($search);
@@ -162,8 +217,8 @@ function terminal_received_trips(array $table,array $locations,array $evidence, 
         LEFT JOIN cell_versions v ON v.record_id=r.id AND v.field_key='A'
         LEFT JOIN catalog_entries status_entry ON status_entry.id=v.status_id AND status_entry.active=TRUE
         WHERE r.table_id=? AND r.row_num>1 AND ".workspace_archive_row_visible()."
-        AND (rr.entry_id IN ($slots) OR (rr.entry_id IS NULL AND r.values_json->>'$.E' COLLATE utf8mb4_bin IN ($slots)))
-        AND (".implode(' OR ',$parts).") ORDER BY r.row_num,r.id",$args)->fetchAll();
+        AND ($saved ((rr.entry_id IN ($slots) OR (rr.entry_id IS NULL AND r.values_json->>'$.E' COLLATE utf8mb4_bin IN ($slots)))
+        AND (".($parts ? implode(' OR ',$parts) : 'FALSE')."))) ORDER BY r.row_num,r.id",$args)->fetchAll();
     $result=[];
     foreach ($records as $record) {
         $values=json_decode($record['values_json'],true,128,JSON_THROW_ON_ERROR);
@@ -192,18 +247,24 @@ function terminal_received_record_ids(array $row,?array $editable=null): array {
 function terminal_received_row(array $table,array $directory,array $row,string $tripSearch='',
     ?array $tripIndex=null,?array $editableLinks=null,bool $invoiceConnection=false): array {
     $title=(string)$row['provider_title'];
-    $locations=$directory[$row['terminal_inn']];
+    $locations=$directory[$row['terminal_inn']??'']??[];
+    if (isset($row['historic_locations'])) {
+        $locations=json_decode($row['historic_locations'],true,32,JSON_THROW_ON_ERROR);
+    }
     $evidence=json_decode($row['evidence']??'{}',true,32,JSON_THROW_ON_ERROR);
     $evidence+=terminal_received_evidence($title);
     [$linked,$editableLinks]=terminal_received_record_ids($row,$editableLinks);
     $trips=$tripIndex!==null ? terminal_received_indexed_trips($tripIndex,$evidence,$linked)
         : terminal_received_trips($table,$locations,$evidence,$linked,$tripSearch);
+    if ($tripIndex!==null && ($missing=array_diff($linked,array_keys($trips)))) {
+        $trips+=terminal_received_trips($table,[],[],array_values($missing));
+    }
     foreach ($trips as &$trip) $trip['editableLink']=in_array($trip['id'],$editableLinks,true);
     unset($trip);
     $archive=$invoiceConnection ? diadoc_invoice_connection_archive_path($row) : null;
     $result=['id'=>(int)$row['id'],'date'=>$row['document_date'],'number'=>$row['document_number'],
         'title'=>$title,'type'=>$invoiceConnection ? 'Счёт' : (DIADOC_DOCUMENT_LABELS[$row['document_type']]??$row['type_label']),
-        'terminal'=>implode(' / ',array_unique($locations)),'containers'=>array_keys($evidence),
+        'terminal'=>$row['invoice_terminal']??implode(' / ',array_unique($locations)),'containers'=>array_keys($evidence),
         'trips'=>array_values($trips),'invoiceId'=>$row['invoice_id']===null ? null : (int)$row['invoice_id'],
         'archivedDocument'=>$invoiceConnection ? ($archive!==null && is_file($archive)) : $row['archive_version']!==null,
         'recognized'=>$row['evidence']!==null];
@@ -212,7 +273,7 @@ function terminal_received_row(array $table,array $directory,array $row,string $
 }
 
 function terminal_received_document(array $directory,int $id,bool $lock=false,bool $invoiceConnection=false): array {
-    if (!$directory || !$id) throw new ApiError('not_found','Входящий документ терминала не найден.',404);
+    if (!$id) throw new ApiError('not_found','Входящий документ терминала не найден.',404);
     $rows=wquery(terminal_received_query($directory,$invoiceConnection).' AND d.id=?'.($lock ? ' FOR UPDATE OF d' : ''),
         [...array_keys($directory),$id])->fetchAll();
     if (count($rows)!==1) throw new ApiError('not_found','Входящий документ терминала не найден.',404);
@@ -226,25 +287,23 @@ function terminal_received_document(array $directory,int $id,bool $lock=false,bo
 }
 
 function terminal_received_list(array $table,array $directory,string $search,int $before,bool $cutoff,bool $invoiceConnection=false): array {
-    if (!$directory) return ['documents'=>[],'nextBefore'=>null];
     $filter='';
     $args=array_keys($directory);
     if ($search!=='') {
         $filter.=" AND (LOCATE(?,d.document_number)>0 OR LOCATE(?,d.payload->>'$.Title')>0
-            OR LOCATE(?,CAST(e.evidence AS CHAR))>0";
+            OR LOCATE(?,CAST(e.evidence AS CHAR))>0 OR LOCATE(?,CAST(h.locations AS CHAR))>0";
         $inns=[];
         foreach ($directory as $inn=>$locations) if (str_contains(mb_strtolower(implode(' ',$locations)),mb_strtolower($search))) $inns[]=$inn;
         if ($inns) {
             $filter.=' OR COALESCE(i.seller_inn,p.inn) IN ('.implode(',',array_fill(0,count($inns),'?')).')';
         }
         $filter.=')';
-        array_push($args,$search,$search,$search,...$inns);
+        array_push($args,$search,$search,$search,$search,...$inns);
     }
     $documents=[];
     $tripIndex=$cutoff || $invoiceConnection ? terminal_received_trip_index($table,$directory) : null;
     $carrierDirectory=$invoiceConnection ? carrier_inbox_directory() : [];
     $carrierMaps=$invoiceConnection ? carrier_inbox_identity_maps($carrierDirectory,true) : [];
-    if ($cutoff && !$tripIndex) return ['documents'=>[],'nextBefore'=>null];
     if ($cutoff) {
         $filter.=" AND (JSON_LENGTH(e.evidence)>0 OR JSON_LENGTH(i.linked_trips)>0
             OR EXISTS (SELECT 1 FROM terminal_received_trips l WHERE l.document_id=d.id)
@@ -272,12 +331,23 @@ function terminal_received_list(array $table,array $directory,string $search,int
                 $links[(int)$row['document_id']][]=(int)$row['record_id'];
             }
         }
+        $historic=[];
+        if ($tripIndex!==null) {
+            foreach ($records as $record) {
+                if (!isset($record['historic_locations'])) continue;
+                $key=$record['terminal_inn'].'@'.$record['historic_through'];
+                if (!isset($tripIndex[$key])) $historic[$key]??=json_decode($record['historic_locations'],true,32,JSON_THROW_ON_ERROR);
+            }
+            if ($historic) $tripIndex+=terminal_received_trip_index($table,$historic);
+        }
         foreach ($byId as $id=>$versions) {
             $before=$id;
             if (count($versions)!==1) continue;
             if ($invoiceConnection && !terminal_received_connection_allowed($versions[0],$carrierDirectory,$carrierMaps)) continue;
+            $key=$versions[0]['terminal_inn']??'';
+            if (isset($versions[0]['historic_through'])) $key.='@'.$versions[0]['historic_through'];
             $item=terminal_received_row($table,$directory,$versions[0],'',
-                $tripIndex!==null ? ($tripIndex[$versions[0]['terminal_inn']]??[]) : null,$links[$id]??[],$invoiceConnection);
+                $tripIndex!==null ? ($tripIndex[$key]??[]) : null,$links[$id]??[],$invoiceConnection);
             if ($cutoff && !array_any($item['trips'],static fn(array $trip): bool=>$trip['date']>=TERMINAL_RECEIVED_FROM)) continue;
             $documents[]=$item;
             if (count($documents)===50) return ['documents'=>$documents,'nextBefore'=>$before];

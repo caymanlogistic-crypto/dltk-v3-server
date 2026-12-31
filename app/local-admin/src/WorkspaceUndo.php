@@ -1084,15 +1084,20 @@ function workspace_undo_apply(string $expected,bool $redo,?string $scope=null,?a
                 }
             }
             $markupBefore = $scope==='vyvoz' ? workspace_undo_markup_totals(workspace_undo_markup_rows($batch['id'])) : [];
-            $capture = workspace_undo_capture($actor['id'],$batch['authority']);
             $changes = wquery('SELECT * FROM workspace_undo_changes WHERE batch_id=? ORDER BY id DESC',[$batch['id']]);
             foreach ($changes->fetchAll() as $change) {
                 if ($change['table_name']!=='workspace_meta') continue;
                 $row=json_decode($change['after_row']??$change['before_row'],true,512,JSON_THROW_ON_ERROR);
+                // Undo and redo start a new interval. Earlier arrivals retain their own mapping.
+                if (preg_match('/^terminal_requisites_(\d+)$/D',$row['key']??'',$match)) {
+                    require_once __DIR__.'/WorkspaceTerminalReceived.php';
+                    terminal_received_preserve_undo((int)$match[1],workspace_undo_image($change['before_row']));
+                }
                 if (($row['key']??null)===WORKSPACE_ROLE_MATRIX_KEY) {
                     throw new ApiError('undo_unavailable','Измените права в разделе «Права доступа».',409);
                 }
             }
+            $capture = workspace_undo_capture($actor['id'],$batch['authority']);
             $changes->execute();
             $versions = $records = $linkTargets = $restored = $viewImpact = [];
             $previous = $scope!==null ? [] : null;

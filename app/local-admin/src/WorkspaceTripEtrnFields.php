@@ -664,16 +664,17 @@ function workspace_trip_etrn_source_values(array $table,array $record,?array &$o
         elseif ($address==='' && count($addresses)===1) $origin=reset($addresses);
         if ($origin!=='' && $entry) $addressEntries['origin']=$entry;
         if ($origin!=='' && workspace_role_matrix_can('terminal.main')) {
-            $selectedTerminal=workspace_ezz_loading_terminal_details($details['entries'][$entry]??[]);
+            $selectedTerminal=workspace_terminal_loading_identity($details,$entry);
             if ($selectedTerminal['address']===$origin && $selectedTerminal['ownerInn']!=='') {
                 $inn=$selectedTerminal['ownerInn'];
-                $name=trim((string)($details['officialRequisites'][$inn]['name']??''));
-                if ($name==='') {
+                $name=$selectedTerminal['owner']??trim((string)($details['officialRequisites'][$inn]['name']??''));
+                $inDirectory=$name!=='';
+                if ($name==='' && !isset($selectedTerminal['owner'])) {
                     $names=$directoryCache===null ? workspace_ezz_loading_owner_names()
                         : ($directoryCache['loadingOwnerNames']??=workspace_ezz_loading_owner_names());
                     $name=$names[$inn]??'';
                 }
-                $terminalOwner=['inn'=>$inn,'name'=>$name,'nameInDirectory'=>!empty($details['officialRequisites'][$inn]['name'])];
+                $terminalOwner=['inn'=>$inn,'name'=>$name,'nameInDirectory'=>$inDirectory];
             }
         }
     }
