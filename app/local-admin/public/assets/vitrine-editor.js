@@ -263,6 +263,9 @@
   function isTerminalAddress(cell) {
     return document.body.dataset.vitrineCatalogKind==='terminals-main' && cell.dataset.column==='E';
   }
+  function isTerminalRequisite(cell) {
+    return document.body.dataset.vitrineCatalogKind==='terminals-main' && ['F','G','H'].includes(cell.dataset.column);
+  }
   const loadError = document.querySelector('meta[name="vitrine-load-error"]')?.content;
   if (loadError) report(loadError,'danger');
   function element(tag, className, text) {
@@ -569,6 +572,12 @@
       const exact=String(value??'');
       output.dataset.tripMarginValue=exact;
       output.textContent=window.VitrineCompactInput.tripMarginDisplay(exact);
+    } else if (isTerminalRequisite(output) && output.dataset.column!=='H') {
+      output.replaceChildren(...String(value??'').split('\n').flatMap((line,index)=>{
+        const part=element('div','nowrap',line);
+        if (!line) part.append(document.createElement('br'));
+        return index ? ['\n',part] : [part];
+      }));
     } else output.textContent=value;
     window.VitrineRows?.updateSettlementAmount?.(output,value);
   }
@@ -2135,7 +2144,8 @@
       consequence.textContent='Ввод водителя, тягача и прицепа снова закроется. Уже внесённые данные останутся в рейсе.';
       consequence.hidden=false;
     } else {
-      clearMessage.replaceChildren('Поле ',label,transport ? ' будет очищено.' : ' и его зависимые значения будут очищены.');
+      if (isTerminalRequisite(cell)) clearMessage.replaceChildren('Будет очищено только поле «',label,'».');
+      else clearMessage.replaceChildren('Поле ',label,transport ? ' будет очищено.' : ' и его зависимые значения будут очищены.');
     }
     clearDialog.showModal();
     if (expense) clearDialog.querySelector('[data-clear-cell-cancel]').focus();
@@ -2336,7 +2346,7 @@
     const inEditor = active && (event.target===active.field || event.target===active.cargoWeights?.gross);
     if ((!cell && !inEditor) || !event.clipboardData) return;
     // Keep pasted address text in the draft so it can be corrected before saving.
-    if (inEditor && isTerminalAddress(active.cell)) return;
+    if (inEditor && (isTerminalAddress(active.cell) || isTerminalRequisite(active.cell))) return;
     if (inEditor && (active.cell.dataset.kind === 'password' || active.cell.dataset.kind === 'slot' || window.VitrineCompactInput[active.cell.dataset.compactInput] || active.field.getAttribute('aria-autocomplete') === 'list'
       || active.cell.closest('[data-draft-slot]'))) return;
     if (selectableOrderRows && !inEditor && range?.pendingRowCopy?.() && window.VitrineRowClipboard) {

@@ -146,7 +146,11 @@ function workspace_ezz_source_snapshot(array $table,array $trip,?array $row=null
     $containerPlaces=isset($visible['AJ']) ? workspace_ezz_container_place_choices(vitrine_container_input((string)($values['H']??'')),
         $containerType,trim((string)($values['AJ']??'')),$containerDimensions) : [];
     if ($containerType==='40') $notes['cargoLength']='Габариты высокого 40-футового контейнера (High Cube) по умолчанию.';
-    if ($data['points'][0]['owner']!=='') $notes['points.0.owner']='Полное наименование DaData по ИНН из справочника «Терминалы».';
+    if ($data['points'][0]['owner']!=='') {
+        $notes['points.0.owner']=isset($sourcesCache['loadingTerminals'][$references['E']['id']]['owner'])
+            ? 'Владелец из справочника «Терминалы».'
+            : 'Полное наименование DaData по ИНН из справочника «Терминалы».';
+    }
     $fromFields=static fn(array $keys): array=>array_intersect_key($data,array_fill_keys($keys,true));
     $groups=[
         'carrier'=>[...$carrierIdentity,$fromFields(WORKSPACE_EZZ_CARRIER_FIELDS)],

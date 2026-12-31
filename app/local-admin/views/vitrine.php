@@ -56,6 +56,7 @@ $showDraftRows = ($catalogGrid['canAdd'] ?? $canManageDirectory) && !$catalogGri
 // Version these entry points independently of the order of adjacent feature scripts.
 $viewUrl = static function(string $path): string {
     $asset=explode('?',$path,2)[0];
+    if ($asset==='/assets/vitrine-editor.js') $path.=(str_contains($path,'?') ? '&' : '?').'terminal-requisites=1';
     if (in_array($asset,[
         '/assets/vitrine-diadoc-invoice-preview.js',
         '/assets/vitrine-terminal-invoices.js',
