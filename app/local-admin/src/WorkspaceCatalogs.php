@@ -108,7 +108,7 @@ function workspace_catalog_save(array $b, ?string $deleteReason=null): array {
 }
 
 function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $confirmedCarrierKpp=null,
-    ?array $carrierNameEdit=null): array {
+    ?array $carrierNameEdit=null, ?array $terminalEdit=null): array {
     $cid=(int)($b['catalogId']??0);$catalog=wquery('SELECT * FROM catalogs WHERE id=?',[$cid])->fetch();if(!$catalog||workspace_catalog_kind_retired($catalog['kind']))throw new ApiError('not_found','Справочник не найден.',404);
     workspace_require_catalog_directory($catalog['kind']);
     if (!workspace_catalog_matrix_can_edit($catalog['kind'])) {
@@ -170,6 +170,22 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
             throw new ApiError('invalid_action','Откройте справочник для редактирования записи.');
         }
         $active=array_key_exists('active',$b)?(bool)$b['active']:true;
+        if ($terminalEdit!==null) {
+            workspace_role_matrix_require('terminal.main');
+            workspace_require('catalog',(string)$cid,'view');
+            if ($catalog['kind']!=='terminals-main' || !$old || !$old['active'] || !$active || $deleteReason!==null) {
+                throw new ApiError('forbidden','Выберите действующий терминал.',403);
+            }
+            $entryId=(int)$old['id'];
+            $terminalDetails=workspace_terminal_directory_details($cid,$entryId);
+            $terminalValues=workspace_terminal_requisite_values($terminalDetails,$entryId);
+            $terminalBefore=array_intersect_key($terminalValues,$terminalEdit);
+            if ($terminalBefore===$terminalEdit) return ['id'=>$entryId,'revision'=>(int)$old['revision']];
+            if (isset($terminalEdit['F'])) {
+                require_once __DIR__.'/WorkspaceTerminalReceived.php';
+                workspace_undo_exclude(static fn()=>terminal_received_preserve_directory($cid,$terminalBefore['F'],$terminalEdit['F']));
+            }
+        }
         $fixedStatus=in_array($catalog['kind'],[WORKSPACE_EZZ_STATUS_CATALOG,WORKSPACE_ETRN_STATUS_CATALOG],true);
         if ($fixedStatus && (!$old || !$active || $deleteReason!==null)) {
             throw new ApiError('invalid_action','В этом справочнике редактируются подпись и цвет статуса.',403);
@@ -272,7 +288,7 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
             $beforeTerminalAddress=workspace_terminal_requisite_text((string)($details['entries'][$entryId][0]['values'][1]??''));
         }
         $terminalAddressChanged=$terminalAddress!==null && $terminalAddress!==$beforeTerminalAddress;
-        if($deleteReason===null&&$old&&$old['name']===$name&&$old['normalized']===$norm&&$old['color']===$color&&(bool)$old['active']===$active&&!$managerChanged&&!$requisitesChanged&&!$logistChanged&&!$dropoffChanged&&!$carrierChanged&&!$nameChanges&&!$ruleChanged&&!$partyChanged&&!$containerChanged&&!$terminalAddressChanged){return ['id'=>(int)$old['id'],'revision'=>(int)$old['revision']];}
+        if($terminalEdit===null&&$deleteReason===null&&$old&&$old['name']===$name&&$old['normalized']===$norm&&$old['color']===$color&&(bool)$old['active']===$active&&!$managerChanged&&!$requisitesChanged&&!$logistChanged&&!$dropoffChanged&&!$carrierChanged&&!$nameChanges&&!$ruleChanged&&!$partyChanged&&!$containerChanged&&!$terminalAddressChanged){return ['id'=>(int)$old['id'],'revision'=>(int)$old['revision']];}
         if($old){wquery('UPDATE catalog_entries SET name=?,normalized=?,color=?,active=?,revision=? WHERE id=?',[$name,$norm,$color,(int)$active,$revision,$old['id']]);$id=(int)$old['id'];}
         else{wquery('INSERT INTO catalog_entries(catalog_id,name,normalized,color,active) VALUES(?,?,?,?,?)',[$cid,$name,$norm,$color,(int)$active]);$id=(int)workspace_db()->lastInsertId();}
         if($managerChanged)workspace_client_set_manager($cid,$id,$manager);
@@ -280,6 +296,15 @@ function workspace_catalog_write(array $b, ?string $deleteReason=null, ?string $
         if($old&&!$edoOperator&&!$partyCatalog&&!in_array($catalog['kind'],['status','margin-rules'],true)&&$old['normalized']!==$norm)workspace_client_remember_alias($cid,$id,$old['normalized']);
         $before=$old?['id'=>$id,'name'=>$old['name'],'color'=>$old['color'],'active'=>(bool)$old['active']]:null;
         $after=['id'=>$id,'name'=>$name,'color'=>$color,'active'=>$active];
+        if ($terminalEdit!==null) {
+            // Freeze the displayed pair when INN changes. A blank is an explicit edit.
+            $manual=$terminalEdit+($terminalDetails['manualRequisites'][$id]??[]);
+            if (isset($terminalEdit['F'])) $manual+=['G'=>$terminalValues['G'],'H'=>$terminalValues['H']];
+            wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
+                ['terminal_requisites_'.$id,wjson($manual)]);
+            $before['terminalRequisites']=$terminalBefore;
+            $after['terminalRequisites']=$terminalEdit;
+        }
         if ($terminalAddressChanged) {
             wquery('INSERT INTO workspace_meta VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)',
                 ['terminal_address_'.$id,wjson(['address'=>$terminalAddress])]);

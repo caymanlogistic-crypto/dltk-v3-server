@@ -280,7 +280,10 @@ function workspace_ezz_project_grid(array $data,?array $trips=null,bool $inline=
         if ($allowed && $trip['mayManage'] && $restriction==='' && !array_key_exists($id,$documents)) {
             $owner=$readiness!==null
                 ? $sources['data']['points'][0] : workspace_ezz_loading_owner($table,$row,$sourcesCache);
-            if ($owner['owner']==='' && $owner['ownerInn']!=='') $ownerDefault=$id.':'.$owner['ownerInn'];
+            if ($owner['owner']==='' && $owner['ownerInn']!==''
+                && !isset($sourcesCache['loadingTerminals'][$row['references']['E']['id']]['owner'])) {
+                $ownerDefault=$id.':'.$owner['ownerInn'];
+            }
         }
         if ($canRememberContracts && $trip['mayManage'] && $restriction==='' && !array_key_exists($id,$documents)
             && $contract!==null && !$contract['preferred'] && !isset($queuedDefaults[$contract['id']])) {

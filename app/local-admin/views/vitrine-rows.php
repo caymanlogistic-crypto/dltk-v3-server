@@ -212,7 +212,8 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
               if (is_bool($value)) $value = $value ? 'TRUE' : 'FALSE';
               $tripPersonName = $compactTripRows && in_array($letter,['AL','AM'],true);
               $displayValue = $tripPersonName ? workspace_account_short_names((string)$value) : $value;
-              $terminalRequisite = ($data['table']['catalogKind']??null)==='terminals-main' && in_array($letter,['F','G','H'],true);
+              $terminalRequisite = ($data['table']['catalogKind']??null)==='terminals-main' && in_array($letter,['F','G'],true);
+              $terminalOwner = ($data['table']['catalogKind']??null)==='terminals-main' && $letter==='H';
               $tripMargin = $compactTripRows && !$exportTripValues && $letter==='Z' && isset($column['derivedSource']);
               $globalMarginRule = $letter==='D' && ($data['table']['catalogKind']??null)==='margin-rules'
                   && $value===WORKSPACE_MARGIN_GLOBAL_LABEL;
@@ -253,7 +254,7 @@ if ($legacyInvoiceLayout) foreach ($columns as $column) {
               $edited = !empty($edit['active']);
               $conflict = !empty($edit['conflict']);
               $readOnlyMessage = $column['readOnly'] ?? $row['readOnly'][$letter] ?? (!empty($row['archived']) ? 'Запись в архиве.' : ($catalogReadOnly ? 'Запись доступна только для просмотра.' : ''));
-              if ($terminalRequisite && $letter==='H' && $value!=='') {
+              if ($terminalOwner && $value!=='' && $readOnlyMessage!=='') {
                   $readOnlyMessage.=' '.implode(' · ',array_filter(explode("\n",$value),static fn(string $line): bool=>$line!==''));
               }
               if ($tripLogistEditor) $readOnlyMessage='';

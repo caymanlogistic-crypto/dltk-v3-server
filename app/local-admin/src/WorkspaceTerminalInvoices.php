@@ -101,12 +101,18 @@ function terminal_invoice_list(array $table,string $search,int $before): array {
         'nextBefore'=>$more ? (int)$rows[array_key_last($rows)]['id'] : null];
 }
 
-function terminal_invoice_locations(int $catalog,int $terminal,string $inn): array {
+function terminal_invoice_locations(int $catalog,int $terminal,string $inn,?int $invoiceId=null): array {
+    // Older invoices predate manual edits. Their original mapping remains in catalog_details.
+    if ($invoiceId!==null) {
+        $snapshot=workspace_client_catalog_metadata('terminal_invoice_locations_'.$invoiceId);
+        if ($snapshot) return $snapshot;
+    }
     $entries=wquery('SELECT id,name FROM catalog_entries WHERE catalog_id=? ORDER BY id',[$catalog])->fetchAll();
     $selected=array_column($entries,'name','id')[$terminal]??null;
     if ($selected===null) return [];
     $base=vitrine_catalog_key(workspace_terminal_tariff_base($selected));
-    $details=workspace_client_catalog_metadata('catalog_details_'.$catalog);
+    $details=$invoiceId===null ? workspace_terminal_directory_details($catalog)
+        : workspace_client_catalog_metadata('catalog_details_'.$catalog);
     $locations=[];
     foreach ($entries as $entry) {
         if (vitrine_catalog_key(workspace_terminal_tariff_base($entry['name']))!==$base) continue;
@@ -120,7 +126,7 @@ function terminal_invoice_locations(int $catalog,int $terminal,string $inn): arr
 function terminal_invoice_trip_records(array $table,array $invoice,?array $only=null,bool $lock=false): array {
     if ($only===[]) return [];
     require_once __DIR__.'/WorkspaceTerminalTariffs.php';
-    $locations=terminal_invoice_locations($table['terminalInvoiceCatalog'],(int)$invoice['terminal_id'],$invoice['seller_inn']);
+    $locations=terminal_invoice_locations($table['terminalInvoiceCatalog'],(int)$invoice['terminal_id'],$invoice['seller_inn'],(int)$invoice['id']);
     if (!$locations) return [];
     $slots=implode(',',array_fill(0,count($locations),'?'));
     $selected=$only===null ? '' : ' AND r.id IN ('.implode(',',array_fill(0,count($only),'?')).')';
