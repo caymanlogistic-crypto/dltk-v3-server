@@ -142,7 +142,18 @@ function diadoc_invoice_catalog_query(bool $point=false,bool $approval=false,boo
 function diadoc_invoice_catalog_directories(?array $table=null): array {
     $carriers=carrier_inbox_directory();
     [$terminals,$terminalBoxes]=carrier_inbox_connection_terminal_parties($table??workspace_table('vyvoz'));
-    return [$carriers,$terminals,$terminalBoxes];
+    $history=[];
+    foreach (wquery("SELECT `key`,value FROM workspace_meta WHERE `key` LIKE 'terminal!_history!_%' ESCAPE '!'") as $item) {
+        $history[substr($item['key'],strlen('terminal_history_'))]=json_decode($item['value'],true,64,JSON_THROW_ON_ERROR);
+    }
+    return [$carriers,$terminals,$terminalBoxes,$history];
+}
+
+function diadoc_invoice_terminal_snapshot(array $directories,array $row,string $key): ?array {
+    foreach ($directories[3][$key]??[] as $version) {
+        if ($row['id']>=$version['first'] && $row['id']<=$version['through']) return $version;
+    }
+    return null;
 }
 
 function diadoc_invoice_catalog_box_inns(array $row,array $carriers,array $terminalBoxes): array {
@@ -168,14 +179,20 @@ function diadoc_invoice_catalog_party(array $row,array $directories,array &$boxe
     $inn=$row['seller_inn'];
     if ($row['seller_conflict']) return ['unclassified',null,'Реквизиты требуют проверки'];
     if ($inn===null) {
-        $key=$row['box_id'].'/'.$row['partner'];
+        $history=diadoc_invoice_terminal_snapshot($directories,$row,'box_'.$row['partner']);
+        if ($history!==null) {
+            if ($history['locations']) $terminalBoxes[$row['partner']]=$history['inn'];
+            else unset($terminalBoxes[$row['partner']]);
+        }
+        $key=$row['box_id'].'/'.$row['partner'].($history===null ? '' : '/'.$history['through']);
         $evidence=$boxes[$key]??=diadoc_invoice_catalog_box_inns($row,$carriers,$terminalBoxes);
         if (count($evidence)>1) return ['unclassified',null,'Несколько ИНН у ящика'];
         $inn=$evidence[0]??null;
     }
     if ($inn===null) return ['unclassified',null,'ИНН поставщика неизвестен'];
     $carrierIds=$carriers[1][$inn]??[];
-    $terminalNames=$terminals[$inn]??[];
+    $snapshot=diadoc_invoice_terminal_snapshot($directories,$row,'inn_'.$inn);
+    $terminalNames=$snapshot['locations']??$terminals[$inn]??[];
     if ($carrierIds && $terminalNames) return ['unclassified',$inn,'ИНН есть в обоих справочниках'];
     if ($carrierIds) {
         $names=array_map(static fn(int $id): string=>$carriers[0][$id]['name'],$carrierIds);
@@ -420,7 +437,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
     $reviews=diadoc_package_register_reviews(array_column($selected,0));
     $readingRows=$bucket!=='unclassified' ? diadoc_invoice_trip_readings(array_map(static fn(array $item): int=>(int)$item[0]['id'],$selected)) : [];
     $serviceReviews=$bucket==='carriers' ? diadoc_invoice_service_reviews(array_column(array_column($selected,0),'id')) : [];
-    $documents=$readings=$containers=$originals=[];
+    $documents=$readings=$containers=$originals=$tripKeys=[];
     $reviewInCard=$bucket!=='unclassified' && diadoc_rate_full_archive_allowed();
     $logistLabels=null;
     if ($selected && $bucket==='carriers' && $reviewInCard) {
@@ -469,7 +486,11 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
             $readings[$id]=$reading;
             $originals[$id]=$row;
             if ($inn!==null && ($reading['serviceReview']??null)!=='revoked') {
-                foreach (diadoc_invoice_trip_containers(['services'=>$reading['services']??[]]) as $container) $containers[$inn][$container]=$container;
+                $snapshot=$terminal ? diadoc_invoice_terminal_snapshot($directories,$row,'inn_'.$inn) : null;
+                $lookup=$snapshot ? $inn.'@'.$snapshot['through'] : $inn;
+                if ($snapshot) $directories[1][$lookup]=$snapshot['locations'];
+                $tripKeys[$id]=$lookup;
+                foreach (diadoc_invoice_trip_containers(['services'=>$reading['services']??[]]) as $container) $containers[$lookup][$container]=$container;
             }
             if ($terminal && $document['archive']) $document+=diadoc_invoice_catalog_terminal_service_summary($row,$reading);
         }
@@ -492,7 +513,7 @@ function diadoc_invoice_catalog_list_documents(array $selected,string $bucket,ar
         $id=$document['id'];
         $reading=$readings[$id]??null;
         if ($reading===null) continue;
-        $evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$document['sellerInn']]??[]);
+        $evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$tripKeys[$id]??$document['sellerInn']]??[]);
         if (!isset($receipts[$id])) {
             $row=$originals[$id];
             if (isset($transferConflicts[$id])) {
@@ -990,6 +1011,9 @@ function diadoc_invoice_catalog_detail(array $row,?string $inn,string $name,stri
         $reviewed=$bucket==='carriers' && $item['archive'] ? diadoc_invoice_service_reviews([$id]) : [];
         $reading=diadoc_invoice_catalog_reading($row,$source,$saved[$id]??null,$related ? [$related] : [],$reviewed[$id]??null,$terminal);
         $containers=diadoc_invoice_trip_containers($reading);
+        if ($terminal && $inn!==null && ($snapshot=diadoc_invoice_terminal_snapshot($directories,$row,'inn_'.$inn))) {
+            $directories[1][$inn]=$snapshot['locations'];
+        }
         $trips=$inn===null || ($reading['serviceReview']??null)==='revoked' ? []
             : diadoc_invoice_trip_lookup($containers ? [$inn=>$containers] : [],$terminal,$directories);
         $evidence=diadoc_invoice_trip_evidence($reading,$terminal,$trips[$inn]??[]);

@@ -298,7 +298,7 @@ function workspace_directory_excel_plan(array $schema,array $entries,array $shee
                         $matches=$column==='F'
                             ? workspace_terminal_inn_numbers($incoming)===workspace_terminal_inn_numbers($saved)
                             : $incoming===$saved;
-                        if (!$matches) directory_xlsx_error('Реквизит «'.$label.'» доступен только для просмотра.');
+                        if (!$matches) directory_xlsx_error('Измените реквизит «'.$label.'» в справочнике «Терминалы», затем повторите выгрузку.');
                     }
                     $values[$column]=$saved;
                 }
