@@ -1081,7 +1081,22 @@
     finally { setBusy(false); }
   }
 
+  const amountDialog = document.querySelector('#trip-client-billing-amount');
+  const amountDetails = amountDialog.querySelector('[data-billing-amount-details]');
+  let amountOpener;
+  amountDialog.addEventListener('close', () => {
+    amountDetails.replaceChildren();
+    if (amountOpener?.isConnected) amountOpener.focus();
+    amountOpener = null;
+  });
   grid.addEventListener('click', event => {
+    const amountButton = event.target.closest('[data-billing-amount-open]');
+    if (amountButton && !amountDialog.open) {
+      amountOpener = amountButton;
+      amountDetails.replaceChildren(amountButton.closest('td').querySelector('template').content.cloneNode(true));
+      amountDialog.showModal();
+      return;
+    }
     const button = event.target.closest('[data-billing-open]');
     if (!button || busy) return;
     const id = Number(button.dataset.billingOpenClient) || rowClient(button);
