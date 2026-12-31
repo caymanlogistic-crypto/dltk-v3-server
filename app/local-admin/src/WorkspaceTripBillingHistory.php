@@ -135,8 +135,9 @@ function trip_billing_history_gross(array $invoice,array $line): ?int {
     return $vat===null || $vat<0 ? null : $net+$vat;
 }
 
-function trip_billing_history_links_for_invoices(iterable $invoices,array $targets,array $byBox,array $byDate,array $rubles,?string $group): array {
-    $matches=$byService=$lineCounts=[];
+function trip_billing_history_links_for_invoices(iterable $invoices,array $targets,array $byBox,array $byDate,array $rubles,?string $group,
+    ?array &$serviceInvoices=null): array {
+    $matches=$byService=$lineCounts=$totals=[];
     foreach ($invoices as $invoice) {
         $ref=onec_data_guid($invoice['Ref_Key']??null);
         $buyer=onec_data_party_reference($invoice);
@@ -148,6 +149,7 @@ function trip_billing_history_links_for_invoices(iterable $invoices,array $targe
         if (!$ref || !$buyer || !$seller || !$contract || !isset($rubles[$currency]) || $number==='' || !trip_billing_is_invoice_date($date)
             || ($invoice['Posted']??null)!==true || ($invoice['DeletionMark']??null)!==false
             || preg_match('/^\s*ЛК\h+ДЛТК\b/iu',(string)($invoice['Комментарий']??''))) continue;
+        if ($serviceInvoices!==null) $totals[$ref]=workspace_trip_amount_minor($invoice['СуммаДокумента']??null);
         foreach ($invoice['Товары']??[] as $line) {
             $label=trim((string)($line['Содержание']??''));
             $service=trip_billing_history_service($label);
@@ -180,12 +182,13 @@ function trip_billing_history_links_for_invoices(iterable $invoices,array $targe
             $ref=array_key_first($refs);
             if ($lineCounts[$id][$service][$ref]!==1) continue;
             $confirmed[$id][$ref]=$matches[$id][$ref];
+            if ($serviceInvoices!==null) $serviceInvoices[$id][$service][$ref]=$matches[$id][$ref]+['total'=>$totals[$ref]];
         }
     }
     return $confirmed;
 }
 
-function trip_billing_history_matches(int $tableId,array $groups,array $contexts,?string $group): array {
+function trip_billing_history_matches(int $tableId,array $groups,array $contexts,?string $group,?array &$serviceInvoices=null): array {
     if (!$groups || ($schema=onec_data_schema_prefix())==='') return [];
     $targets=$buyers=$boxes=[];
     foreach ($groups as $rows) {
@@ -245,5 +248,5 @@ function trip_billing_history_matches(int $tableId,array $groups,array $contexts
             }
         }
     })();
-    return trip_billing_history_links_for_invoices($documents,$targets,$byBox,$byDate,$rubles,$group);
+    return trip_billing_history_links_for_invoices($documents,$targets,$byBox,$byDate,$rubles,$group,$serviceInvoices);
 }

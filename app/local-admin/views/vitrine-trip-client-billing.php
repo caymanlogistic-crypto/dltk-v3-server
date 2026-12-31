@@ -7,6 +7,8 @@ $billingUrl=static fn(array $query): string=>$viewUrl('/vitrine?'.http_build_que
 $templateUrl=static fn(array $query): string=>$viewUrl('/accounting/invoice-templates?'.http_build_query($query,'','&',PHP_QUERY_RFC3986));
 $labels=['A'=>TRIP_BILLING_COLUMNS['A']]+array_column($data['table']['columns'],'label','letter');
 $serviceLabels=array_diff_key($labels,TRIP_BILLING_COLUMNS);
+$amountPalette=array_column($data['palette'],'fill','name');
+$amountColors=['issued'=>$amountPalette['Синий'],'paid'=>$amountPalette['Зелёный']];
 $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем результат','rejected'=>'Ошибка сохранения','saved'=>'Сохранён','recycled'=>'В корзине'];
 ?>
 <section class="vitrine-catalog-toolbar vitrine-avtovyvoz-toolbar" data-billing-toolbar aria-label="Управление таблицей">
@@ -162,8 +164,46 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
                 aria-haspopup="dialog" aria-controls="trip-client-billing-dialog"><?= $escape($diadocLabels[$draft['diadoc_status']]) ?></button>
               <?php endforeach; ?>
             </td>
-            <?php foreach ($serviceLabels as $letter=>$label): $amount=$row['serviceAmounts'][$letter]??0; ?>
-            <td data-column="<?= $escape($letter) ?>" class="registry-ui-number"><?= $amount===0 ? '—' : $escape(workspace_trip_amount_label($amount).' ₽') ?></td>
+            <?php foreach ($serviceLabels as $letter=>$label):
+                $amount=$row['serviceAmounts'][$letter]??0;
+                $state=$billing['serviceInvoices'][$row['id']][$letter]??[];
+                $color=$amountColors[$state['status']??'']??null;
+                $statusLabel=match ($state['status']??null) {
+                    'paid'=>'Оплачен', 'issued'=>'Выставлен', default=>null,
+                };
+            ?>
+            <td data-column="<?= $escape($letter) ?>" class="registry-ui-number<?= $color ? ' has-status-color' : '' ?>"
+              <?php if ($color): ?>data-status-color="<?= $escape($color) ?>"<?php endif; ?>>
+              <?php if ($amount===0): ?>—
+              <?php else: $amountLabel=workspace_trip_amount_label($amount).' ₽'; ?>
+              <span class="inline-form" data-billing-toolbar>
+                <button type="button" data-billing-amount-open
+                  aria-haspopup="dialog" aria-controls="trip-client-billing-amount"
+                  aria-label="<?= $escape($label.' · '.$amountLabel.($statusLabel ? ' · '.$statusLabel : '')) ?>"><?= $escape($amountLabel) ?></button>
+              </span>
+              <template>
+                <p><?= $escape($label.' · '.$amountLabel) ?></p>
+                <?php if (empty($state['invoices'])): ?><p>Счёт по этой услуге не подтверждён.</p><?php endif; ?>
+                <?php foreach ($state['invoices']??[] as $invoice): ?>
+                <section>
+                  <strong><?= $escape('Счёт №'.$invoice['number'].($invoice['date'] ? ' от '.implode('.',array_reverse(explode('-',$invoice['date']))) : '')) ?></strong>
+                  <?php if ($invoice['amount']!==$amount): ?>
+                  <p><?= $escape('В счёте за услугу '.workspace_trip_amount_label($invoice['amount']).' ₽') ?></p>
+                  <?php endif; ?>
+                  <?php if ($invoice['total']!==null): ?>
+                  <p><?= $escape('Сумма счёта '.workspace_trip_amount_label($invoice['total']).' ₽') ?></p>
+                  <?php endif; ?>
+                  <p><?= $escape(match (true) {
+                      $invoice['removed']=>'Счёт в 1С больше не подтверждается.',
+                      $invoice['paid']===null=>'Выставлен. Оплата не подтверждена.',
+                      $invoice['paid']===$invoice['total']=>'Оплачен полностью',
+                      default=>'Оплачен частично · '.workspace_trip_amount_label($invoice['paid']).' ₽',
+                  }) ?></p>
+                </section>
+                <?php endforeach; ?>
+              </template>
+              <?php endif; ?>
+            </td>
             <?php endforeach; ?>
           </tr>
           <?php endforeach; ?>
@@ -176,6 +216,15 @@ $diadocLabels=['ready'=>'Ожидает','pending'=>'Проверяем резу
     </div>
   </section>
 </div>
+<dialog class="vitrine-status-dialog vitrine-catalog-dialog" id="trip-client-billing-amount" aria-labelledby="trip-client-billing-amount-title">
+  <form method="dialog">
+    <header class="modal-head"><h2 class="modal-title" id="trip-client-billing-amount-title">Данные счёта</h2></header>
+    <div class="modal-body" data-billing-amount-details></div>
+    <footer class="modal-foot" data-billing-toolbar><div class="modal-foot-actions">
+      <button type="submit" class="btn btn-secondary" autofocus>Закрыть</button>
+    </div></footer>
+  </form>
+</dialog>
 <?php require __DIR__.'/vitrine-hide-column-dialog.php'; ?>
 <?php if ($billing['group']): ?>
 <nav class="vitrine-catalog-toolbar" aria-label="Страницы рейсов" data-trip-billing-pages<?= !$billing['next'] && !$billing['before'] ? ' hidden' : '' ?>>

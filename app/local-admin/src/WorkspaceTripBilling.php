@@ -10,6 +10,7 @@ require_once __DIR__.'/WorkspaceTripBillingDiadocOnly.php';
 require_once __DIR__.'/WorkspaceTripBillingComposition.php';
 require_once __DIR__.'/WorkspaceTripBillingCombined.php';
 require_once __DIR__.'/WorkspaceTripBillingHistory.php';
+require_once __DIR__.'/WorkspaceTripBillingAmountStatus.php';
 
 const TRIP_BILLING_VIEW = 'client-billing';
 const TRIP_BILLING_PAGE_SIZE = 50;
@@ -1540,7 +1541,8 @@ function trip_billing_page(array $query): array {
         if (!$rows) continue;
         $groups[]=['id'=>$id,'name'=>$entry['name'],'rows'=>$rows];
     }
-    $historyInvoices=trip_billing_history_matches((int)$table['id'],$groups,$contexts,$group);
+    $historyServices=[];
+    $historyInvoices=trip_billing_history_matches((int)$table['id'],$groups,$contexts,$group,$historyServices);
     if ($group===null) {
         foreach ($groups as &$customer) {
             foreach ($customer['rows'] as $id=>&$row) {
@@ -1562,9 +1564,10 @@ function trip_billing_page(array $query): array {
     foreach ($groups as $customer) foreach ($customer['rows'] as $row) $visibleIds[$row['id']]=true;
     $historyInvoices=array_intersect_key($historyInvoices,$visibleIds);
     // The projected rows are handled by this view and never mount the editable Avtovyvoz grid.
-    return ['table'=>$grid,'preferences'=>trip_billing_preferences($grid),'billing'=>[
+    return ['table'=>$grid,'palette'=>workspace_palette(),'preferences'=>trip_billing_preferences($grid),'billing'=>[
         'groups'=>$groups,'client'=>$clientId?:null,'draft'=>$draftClient ? ($current?:null) : null,
         'historyInvoices'=>$historyInvoices,'issueDelays'=>trip_billing_issue_delays((int)$table['id'],$groups,$historyInvoices),
+        'serviceInvoices'=>trip_billing_amount_status($groups,$projection[1],array_intersect_key($historyServices,$visibleIds)),
         'draftClient'=>$draftClient?:null,'search'=>$search,'group'=>$group,'next'=>$next,'before'=>$before?:null,
         'canPrepare'=>workspace_role_matrix_can('trip.billing.prepare'),
         'canRepairTemplate'=>workspace_role_matrix_can('trip.billing.prepare')
